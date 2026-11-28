@@ -17,6 +17,7 @@ Covers (per the S09 session brief):
 """
 import os
 import sys
+import tempfile
 import unittest
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -89,7 +90,7 @@ class TestEscalationLadder(unittest.TestCase):
         self.assertEqual(rung3, {"model_id": "claude-opus-5-5", "native_effort": "medium"})
 
     def test_escalation_exhausts_at_top_rung(self):
-        top = {"model_id": "claude-opus-5-5", "native_effort": "max"}
+        top = {"model_id": "claude-opus-5-5", "native_effort": "xhigh"}
         result = rr.escalate("linchpin", "anthropic", current=top, ssot_path=REAL_SSOT)
         self.assertEqual(result, "exhausted")
 
@@ -225,10 +226,7 @@ class TestTierRankUnrecognizedTierRaises(unittest.TestCase):
     have silently mis-ranked an unrecognized tier instead of failing loudly)."""
 
     def test_unrecognized_tier_in_floor_comparison_raises(self):
-        import os as _os
-        here = _os.path.dirname(_os.path.abspath(__file__))
-        ssot_path = FIXTURE_SSOT
-        with open(ssot_path, encoding="utf-8") as f:
+        with open(FIXTURE_SSOT, encoding="utf-8") as f:
             text = f.read()
         profile = rr._Profile(text, "no_ladder_provider")
         with self.assertRaises(rr.RouteResolverError):
@@ -269,6 +267,100 @@ class TestCodexReviewRegressions(unittest.TestCase):
         # cheap_fast the pre-fix code would have returned here.
         self.assertEqual(escalated["model_id"], "m-frontier-2")
         self.assertNotEqual(escalated["model_id"], "m-cheap-2", "escalation must never land below the absolute floor")
+
+
+_ORDER = ["cheap_fast", "workhorse", "frontier_reasoner"]
+_MODELS = {"cheap_fast": "m-c", "workhorse": "m-w", "frontier_reasoner": "m-f"}
+
+
+def _ssot(min_tier=None, degrade="floor: workhorse", extra_model=""):
+    """Temp SSOT text. `degrade` is a floor line, 'none', 'nonee' or None (no key)."""
+    row = "{ tier: workhorse, effort: standard" + (f", min_tier: {min_tier}" if min_tier else "") + " }"
+    if degrade is None:
+        block = ""
+    elif degrade.startswith("floor:"):
+        block = (
+            "    degrade:\n      signals: [unavailable]\n"
+            "      ladder: { frontier_reasoner: cheap_fast, workhorse: cheap_fast }\n"
+            f"      {degrade}\n"
+        )
+    else:
+        block = f"    degrade: {degrade}\n"
+    return (
+        f"\ntask_classes:\n  x: {row}\n\n"
+        "providers:\n  p:\n    models:\n      cheap_fast: m-c\n      workhorse: m-w\n"
+        f"      frontier_reasoner: m-f\n{extra_model}"
+        "    effort:\n      map:\n        workhorse: { standard: medium }\n"
+        "    escalation:\n      effort_ladder:\n        cheap_fast: [low, high]\n"
+        "        workhorse: [medium]\n"
+        # misordered on purpose: only a floor keeps escalation off cheap_fast
+        "      model_ladder: [workhorse, cheap_fast, frontier_reasoner]\n"
+        f"{block}"
+    )
+
+
+class _TempSsot(unittest.TestCase):
+    def ssot(self, text):
+        fd, path = tempfile.mkstemp(suffix=".yaml")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        self.addCleanup(os.remove, path)
+        return path
+
+
+class TestMinTierFloor(_TempSsot):
+    """Effective floor = max(provider floor, task class min_tier), both walks."""
+
+    def test_degrade_and_escalate_matrix(self):
+        for provider_floor in ("cheap_fast", "workhorse"):
+            for min_tier in (None, *_ORDER):
+                floor = max(_ORDER.index(provider_floor), _ORDER.index(min_tier or "cheap_fast"))
+                path = self.ssot(_ssot(min_tier, f"floor: {provider_floor}"))
+                with self.subTest(provider_floor=provider_floor, min_tier=min_tier):
+                    for start in ("workhorse", "frontier_reasoner"):
+                        got = rr.degrade("x", "p", {"model_id": _MODELS[start]}, ssot_path=path)
+                        if _ORDER.index(start) <= floor:
+                            self.assertEqual(got, "exhausted")
+                        else:  # ladder says cheap_fast; the floor clamps it
+                            self.assertEqual(got["model_id"], _MODELS[_ORDER[floor]])
+                    got = rr.escalate("x", "p", {"model_id": "m-w", "native_effort": "medium"}, ssot_path=path)
+                    expected = "m-c" if floor == 0 else "m-f"
+                    self.assertEqual(got["model_id"], expected)
+
+    def test_escalation_does_not_climb_effort_below_min_tier(self):
+        path = self.ssot(_ssot("workhorse", "none"))
+        got = rr.escalate("x", "p", {"model_id": "m-c", "native_effort": "low"}, ssot_path=path)
+        self.assertNotEqual(got["model_id"], "m-c")
+
+    def test_unknown_min_tier_raises(self):
+        path = self.ssot(_ssot("frontier"))
+        with self.assertRaises(rr.RouteResolverError):
+            rr.degrade("x", "p", {"model_id": "m-f"}, ssot_path=path)
+
+    def test_unknown_task_class_raises_on_ladder_walks(self):
+        with self.assertRaises(rr.RouteResolverError):
+            rr.escalate("linchpn", "p", {"model_id": "m-w"}, ssot_path=self.ssot(_ssot()))
+
+
+class TestEscalateDegradeKey(_TempSsot):
+    CUR = {"model_id": "m-w", "native_effort": None}
+
+    def test_missing_or_malformed_degrade_refuses_escalation(self):
+        for degrade in (None, "nonee"):
+            with self.subTest(degrade=degrade), self.assertRaises(rr.RouteResolverError):
+                rr.escalate("x", "p", self.CUR, ssot_path=self.ssot(_ssot(degrade=degrade)))
+
+    def test_degrade_none_has_no_provider_floor(self):
+        got = rr.escalate("x", "p", {"model_id": "m-w", "native_effort": "medium"},
+                          ssot_path=self.ssot(_ssot(degrade="none")))
+        self.assertEqual(got["model_id"], "m-c")
+
+
+class TestCustomTierRank(unittest.TestCase):
+    def test_fourth_tier_ranks_in_declaration_order(self):
+        profile = rr._Profile(_ssot(extra_model="      ultra: m-u\n"), "p")
+        ranks = [profile.tier_rank(t) for t in (*_ORDER, "ultra")]
+        self.assertEqual(ranks, [0, 1, 2, 3])
 
 
 if __name__ == "__main__":
