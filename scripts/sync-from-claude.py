@@ -112,6 +112,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.parse
 from pathlib import Path
 
@@ -1059,8 +1060,60 @@ def check_provenance_stamp(repo_dir: Path) -> list[str]:
 # Scan layer 1: secrets (gitleaks -> semgrep -> loud gap)
 # ---------------------------------------------------------------------------
 
+# Python constant-folds split fake tokens ("AKIA" + "...") into real-looking
+# secrets inside bytecode. Gitleaks also skips binary .pyc in Git diffs, so Git
+# paths are refused explicitly and only verified local cache files are exempted.
+BYTECODE_PATHSPECS = ["*.pyc", "*__pycache__*"]
+
+
+def _plain_pathspec_env() -> dict:
+    """GIT_*_PATHSPECS would silently change what the globs above match."""
+    return {k: v for k, v in os.environ.items()
+            if not (k.startswith("GIT_") and k.endswith("_PATHSPECS"))}
+
+
+def _raise(err: OSError) -> None:
+    raise err
+
+
+def verified_bytecode(repo_dir: Path) -> tuple[list[str], str | None]:
+    """(repo-relative .pyc paths safe to exempt from the filesystem scan, error).
+    Safe means: nothing bytecode-like is in the index, and every .pyc on disk is
+    git-ignored AND inside __pycache__/. Any doubt returns an error (fail closed).
+    """
+    git = ["git", "-C", str(repo_dir)]
+    listed = subprocess.run([*git, "ls-files", "--cached", "--", *BYTECODE_PATHSPECS],
+                            capture_output=True, text=True, errors="replace",
+                            env=_plain_pathspec_env())
+    if listed.returncode != 0:
+        return [], f"git ls-files failed (rc={listed.returncode}): {listed.stderr.strip()}"
+    if listed.stdout.strip():
+        return [], f"bytecode is tracked or staged in Git:\n{listed.stdout.strip()}"
+    found: list[str] = []
+    try:
+        for root, dirs, files in os.walk(repo_dir, onerror=_raise):
+            dirs[:] = [d for d in dirs if d != ".git"]
+            found += [(Path(root) / f).relative_to(repo_dir).as_posix()
+                      for f in files if f.endswith(".pyc")]
+    except OSError as e:
+        return [], f"cannot enumerate .pyc files: {e}"
+    for rel in found:
+        rc = subprocess.run([*git, "check-ignore", "--quiet", "--", rel], capture_output=True,
+                            env=_plain_pathspec_env()).returncode
+        if rc not in (0, 1):
+            return [], f"git check-ignore failed (rc={rc}) for {rel}"
+        if rc == 1:
+            return [], f"untracked .pyc is NOT git-ignored: {rel}"
+        if "__pycache__" not in rel.split("/")[:-1]:
+            return [], f".pyc outside __pycache__/: {rel}"
+    return found, None
+
+
 def run_secret_scan(repo_dir: Path, allow_missing: bool) -> tuple[bool, str, str, str, int]:
     """Returns (is_green, scanner_name, scanner_version, output_text, finding_count)."""
+    bytecode, error = verified_bytecode(repo_dir)
+    if error:
+        return False, "bytecode-guard", "n/a", f"secret scan BLOCKED (fail-closed): {error}\n", -1
     gitleaks = shutil.which("gitleaks")
     if gitleaks:
         ver = subprocess.run([gitleaks, "version"], capture_output=True, text=True).stdout.strip()
@@ -1089,8 +1142,21 @@ def run_secret_scan(repo_dir: Path, allow_missing: bool) -> tuple[bool, str, str
         # scanned tree raised UnicodeDecodeError HERE and took the whole run
         # down mid-scan — the loudest possible way to learn nothing. A scanner
         # that cannot report is worse than a scanner that reports mojibake.
-        proc = subprocess.run(cmd, capture_output=True, text=True,
-                              errors="replace", cwd=str(repo_dir))
+        with tempfile.TemporaryDirectory() as tmp:
+            if bytecode:
+                # Ephemeral overlay: .gitleaks.toml stays untouched; only the
+                # exact paths verified above are exempt.
+                overlay = Path(tmp) / "overlay.toml"
+                # ensure_ascii=False: TOML rejects JSON's surrogate-pair escapes.
+                paths = ", ".join(json.dumps(f"^{re.escape(p)}$", ensure_ascii=False) for p in bytecode)
+                overlay.write_text(
+                    f"[extend]\npath = {json.dumps(config_rel)}\n\n"
+                    f"[[allowlists]]\ndescription = \"verified ignored bytecode\"\npaths = [{paths}]\n",
+                    encoding="utf-8",
+                )
+                cmd[cmd.index(config_rel)] = str(overlay)
+            proc = subprocess.run(cmd, capture_output=True, text=True,
+                                  errors="replace", cwd=str(repo_dir))
         output = proc.stdout + proc.stderr
         # gitleaks --no-git scans the filesystem tree directly, which WOULD include
         # dotfiles/hidden files (no shell-glob dotfile exclusion applied) — this is the
@@ -1269,7 +1335,8 @@ _FORBIDDEN_TRAILER_RX = [(p, re.compile(p, re.IGNORECASE)) for p in FORBIDDEN_CO
 
 def _git_out(repo_dir: Path, args: list[str]) -> str:
     return subprocess.run(
-        ["git", "-C", str(repo_dir), *args], capture_output=True, text=True, check=True
+        ["git", "-C", str(repo_dir), *args], capture_output=True, text=True, check=True,
+        env=_plain_pathspec_env(),
     ).stdout
 
 
@@ -1331,6 +1398,14 @@ def run_outgoing_object_scan(
             # the docs legitimately name these trailers, so blobs are exempt.
             hits += _match_all(label, raw_chunk, _FORBIDDEN_TRAILER_RX,
                                kind="forbidden commit trailer")
+
+        # (a2) no outgoing commit may introduce bytecode, even one later removed
+        # (hence --full-history) or one only a merge adds (-m).
+        added = _git_out(repo_dir, [
+            "log", "--format=", "--name-only", "--no-renames", "--diff-filter=d",
+            "--root", "-m", "--full-history", local_oid, *excl, "--", *BYTECODE_PATHSPECS,
+        ])
+        hits += [f"outgoing commit introduces bytecode: {p}" for p in added.splitlines() if p.strip()]
 
         # (b) every blob new in the range
         listing = _git_out(repo_dir, ["rev-list", "--objects", local_oid, *excl])

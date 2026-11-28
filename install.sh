@@ -224,7 +224,7 @@ managed_rels() {
   for pair in "${COPY_PAIRS[@]}"; do
     src_rel="${pair%%:*}"; dst_rel="${pair##*:}"
     if [[ -d "$REPO_DIR/$src_rel" ]]; then
-      (cd "$REPO_DIR/$src_rel" && find . -type f | sed "s|^\./|$dst_rel/|")
+      (cd "$REPO_DIR/$src_rel" && find . -name __pycache__ -prune -o -type f ! -name '*.pyc' -print | sed "s|^\./|$dst_rel/|")
     else
       printf '%s\n' "$dst_rel"
     fi
@@ -457,7 +457,7 @@ copy_tree_with_backup() {
     backup_if_differs "$dst" "$f"
     cp -p "$f" "$dst"
     copies+=("$rel")
-  done < <(find "$src_root" -type f -print0)
+  done < <(find "$src_root" -name __pycache__ -prune -o -type f ! -name '*.pyc' -print0)
 }
 
 # Stage the final model-routing.yaml content (source + --provider swap applied)
