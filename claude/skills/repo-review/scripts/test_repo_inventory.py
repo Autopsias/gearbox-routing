@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPT_PATH = Path(__file__).resolve().parent / "repo_inventory.py"
 
 
@@ -194,8 +196,11 @@ def test_skips_worktrees_backups_and_venv_ci_while_keeping_claude_configs(tmp_pa
 def test_evals_json_referenced_fixtures_are_manual_eval_not_unreferenced(tmp_path):
     # Copy of the real jev-fit-scan fixtures. evals.json is written here because the
     # exported one lists no `files` until the next harness export.
+    source = SCRIPT_PATH.parents[4] / "harness" / "skills" / "jev-fit-scan"
+    if not source.is_dir():
+        pytest.skip("repo checkout only: an installed tree has no harness/")
     skill = tmp_path / "jev-fit-scan"
-    shutil.copytree(SCRIPT_PATH.parents[4] / "harness" / "skills" / "jev-fit-scan", skill)
+    shutil.copytree(source, skill)
     cases = ["evals/fixtures/broker-desk", "evals/fixtures/pr-gate"]
     (skill / "evals" / "evals.json").write_text(
         json.dumps({"evals": [{"files": [c]} for c in cases]}), encoding="utf-8"

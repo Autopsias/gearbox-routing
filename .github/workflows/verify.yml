@@ -95,13 +95,16 @@ jobs:
           TMP_HOME="$RUNNER_TEMP/gearbox-ci-home"
           ./install.sh --claude-home "$TMP_HOME" --accept-example-profile --provider anthropic
 
+      # Both leak checks run even when an earlier step failed.
       - name: Run gitleaks (CREDENTIALS ONLY — does not look for client names or personal paths)
+        if: ${{ !cancelled() }}
         uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
         env:
           GITLEAKS_CONFIG: .gitleaks.toml
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Local gate integrity (the identifier scan lives in these hooks, NOT in CI)
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           echo "NOTE: this job does NOT scan for confidential identifiers."

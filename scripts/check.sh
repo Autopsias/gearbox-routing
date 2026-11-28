@@ -20,8 +20,9 @@ step pytest -q -p no:cacheprovider -n auto \
     harness/skills/trust-review/scripts harness/skills/trust-review/references/scripts \
     harness/skills/trust-run/scripts \
     harness/hooks/test_{git_tree_guard,turnend_guard,verify_state_guard,context_tokens,instructions_inventory,improve_nudge,agent_elapsed_nag}.py
-# Defines main() and no test_* functions: pytest would collect nothing from it.
+# Their assertions live in main(), which pytest does not call.
 step python3 harness/hooks/test_routing_cadence_check.py
+step python3 harness/hooks/test_agent_elapsed_nag.py
 
 if command -v node >/dev/null 2>&1; then
     step node --test harness/skills/plan-builder/scripts/test_dashboard_status.js
