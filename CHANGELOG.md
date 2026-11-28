@@ -6,6 +6,25 @@ All notable changes to the Gearbox routing policy and framework. Format follows
 
 ## [Unreleased]
 
+### Changed (routing policy v2.9.0, 2026-11-28)
+- **`claude/model-routing.yaml` → v2.9.0 (MINOR: model ids and prices).** Each
+  value was checked against the vendor's own pages on 2026-11-28. Anthropic: the
+  apex example moves to `claude-fable-5-2` ($8 / $40), with a new price row (the
+  `claude-fable-5-1` row stays so old transcripts are still priced). OpenAI:
+  `gpt-6.2-sol` / `gpt-6.2-astra` replace `gpt-6.1-sol` / `gpt-6-astra`, also in
+  `orchestrator_lane`. Gemini: `gemini-4-hydrogen` / `gemini-4-neon` replace
+  `gemini-3.8-flash` / `gemini-3.1-pro-preview`; neither takes `minimal`.
+  No `task_classes` row or `effort.map` value moved.
+- **Staleness warning after 90 days.** `verify-routing.sh` now defaults
+  `ROUTING_STALE_DAYS` to 90 (was 180), in line with the quarterly re-check that
+  `docs/PROVIDERS.md` asks for.
+
+### Changed (routing policy v2.8.0, 2026-11-27)
+- **`claude/model-routing.yaml` → v2.8.0 (MINOR: model id).** The Z.ai example
+  frontier tier moves from `glm-5.3` to `glm-5.4`. The ids were probed live on the
+  vendor's Anthropic-compatible endpoint: there is no `glm-5.4-flash`, so the
+  flash tiers stay on `glm-5.3-flash`.
+
 ### Changed (harness sync of 2026-11-28)
 This sync carries the private harness changes from 2026-11-20 to 2026-11-28.
 The routing policy (`claude/model-routing.yaml`) does not change.

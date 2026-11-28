@@ -62,8 +62,8 @@
 #      `^version:` / `^last_reviewed:` pair.
 # ============================================================================
 
-version: "2.7.1"
-last_reviewed: 2026-10-09   # v2.7.1: comment fix (the epic-dev suite ships under harness/). v2.7.0: model_prices claude-haiku-5-5 gains a long_prompt row, because a request over 100k prompt tokens bills whole at 0.50/2.50 (platform.claude.com pricing); /cost-audit and /routing-retro price per request. v2.6.0: every example profile moved to the lineup current at this date (Anthropic Haiku/Sonnet/Opus 5.5; OpenAI gpt-6-luna/gpt-6.1-sol/gpt-6-astra; Gemini 3.5 Flash-Lite/3.8 Flash/3.1 Pro; Z.ai prices added), each checked against the vendor's own pages. v2.5.0: Anthropic prices re-checked (claude-sonnet-5 corrected to $2/$10; rows added for claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5). v2.4.0: five generic lessons from a private deployment's history (effort_policy, apex_model, orchestrator_lane, providers.zai, model_prices + cost_accounting) and ADR 0001. No task_classes row moved. v2.3.0 de-calibrated the EXAMPLE grid; this file still demonstrates the SHAPE of a routing policy, never a measured one.
+version: "2.9.0"
+last_reviewed: 2026-11-28   # v2.9.0: Anthropic apex claude-fable-5-1 -> claude-fable-5-2, OpenAI workhorse/frontier gpt-6.1-sol/gpt-6-astra -> gpt-6.2-sol/gpt-6.2-astra (also orchestrator_lane), Gemini workhorse/frontier 3.8 Flash/3.1 Pro -> 4 Hydrogen/4 Neon, each checked against the vendor's own pages; the routing guard's staleness warning drops from 180 to 90 days. v2.8.0: zai example frontier glm-5.3 -> glm-5.4 (live-probed 2026-11-27; no glm-5.4-flash exists, so the flash tiers are unchanged). v2.7.1: comment fix (the epic-dev suite ships under harness/). v2.7.0: model_prices claude-haiku-5-5 gains a long_prompt row, because a request over 100k prompt tokens bills whole at 0.50/2.50 (platform.claude.com pricing); /cost-audit and /routing-retro price per request. v2.6.0: every example profile moved to the lineup current at this date (Anthropic Haiku/Sonnet/Opus 5.5; OpenAI gpt-6-luna/gpt-6.1-sol/gpt-6-astra; Gemini 3.5 Flash-Lite/3.8 Flash/3.1 Pro; Z.ai prices added), each checked against the vendor's own pages. v2.5.0: Anthropic prices re-checked (claude-sonnet-5 corrected to $2/$10; rows added for claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5). v2.4.0: five generic lessons from a private deployment's history (effort_policy, apex_model, orchestrator_lane, providers.zai, model_prices + cost_accounting) and ADR 0001. No task_classes row moved. v2.3.0 de-calibrated the EXAMPLE grid; this file still demonstrates the SHAPE of a routing policy, never a measured one.
 
 active_provider: anthropic_typo   # the only line a provider swap edits — see ARCHITECTURE.md §3
 
@@ -200,7 +200,7 @@ codex_peer:
 # class resolves to it.
 orchestrator_lane:
   vendor: openai                    # must differ from active_provider for the review to be independent
-  model_example: gpt-6.1-sol        # EXAMPLE as_of 2026-10-01 — verify the id; ids move monthly
+  model_example: gpt-6.2-sol        # EXAMPLE as_of 2026-11-28 — verify the id; ids move monthly
   effort: standard                  # an INTENT; translate it through that vendor's own dial, never through active_provider's map
   owned_by: "the second vendor's own CLI config (user-owned); a drift guard may WARN on a mismatch, never block"
   rules:
@@ -281,7 +281,7 @@ providers:
   anthropic:
     calibration:
       status: researched
-      date: 2026-10-09
+      date: 2026-11-28
       provider_version: null
       research_ref: "ILLUSTRATIVE PROFILE — not a calibration record. No measured result backs any value in this block. Model ids and prices checked against platform.claude.com (see date above); re-verify before use."
     # ------------------------------------------------------------------
@@ -294,7 +294,7 @@ providers:
     # provider generation, so anyone's published grid is stale on arrival;
     # that is the argument for measuring rather than inheriting.
     # ------------------------------------------------------------------
-    models:                  # EXAMPLE — verify current model lineup before relying on this. as_of: 2026-10-09
+    models:                  # EXAMPLE — verify current model lineup before relying on this. as_of: 2026-11-28
       cheap_fast:        claude-haiku-5-5   # $0.10 / $0.50 per MTok in/out for prompts up to 100k tokens ($0.50 / $2.50 above); effort low..max, default `medium`
       workhorse:         claude-sonnet-5-5  # $2 / $10 per MTok in/out; effort low..max, default `high`
       frontier_reasoner: claude-opus-5-5    # $4 / $20 per MTok in/out; effort low..max, default `medium`
@@ -308,7 +308,7 @@ providers:
         cheap_fast:        { light: low,      standard: medium, thorough: high   }  # claude-haiku-5-5 supports the effort param (default medium)
         workhorse:         { light: low,      standard: medium, thorough: high   }  # a plain one-intent-per-rung mapping, shown as the starting shape
         frontier_reasoner: { light: low,      standard: medium, thorough: high   }  # ditto. If a real calibration ever collapses TWO intents onto one native level, treat that as a staleness smell and re-measure — see docs/METHODOLOGY.md §2
-      source: "https://platform.claude.com/docs/en/build-with-claude/effort (fetched 2026-10-09)"
+      source: "https://platform.claude.com/docs/en/build-with-claude/effort (fetched 2026-11-28)"
     escalation:
       trigger: "2 failures at the same root cause"
       # SHOWN UNTRUNCATED ON PURPOSE. These ladders run all the way to the
@@ -326,7 +326,7 @@ providers:
       # v2.4.0 — APEX (see effort_policy). Not a tier and not in the model list
       # above, so resolve_route.py never returns it; an operator or a plan runner
       # takes this step explicitly after frontier_reasoner's ladder is spent.
-      apex_model: claude-fable-5-1     # EXAMPLE as_of 2026-10-09 — $10 / $50 per MTok in/out; verify the id, price and availability before use
+      apex_model: claude-fable-5-2     # EXAMPLE as_of 2026-11-28 — $8 / $40 per MTok in/out; verify the id, price and availability before use
       apex_effort_ladder: [low, medium, high, xhigh]   # climb one rung per repeated failure; never `max`
       invariants:
         - "never auto-drop judgement work below workhorse"
@@ -351,13 +351,13 @@ providers:
   openai:
     calibration:
       status: researched
-      date: 2026-10-09
+      date: 2026-11-28
       provider_version: null
       research_ref: "ILLUSTRATIVE PROFILE — model ids, prices and effort values checked against developers.openai.com/api/docs (models + pricing pages), see date above; no measured result backs the maps"
-    models:                  # EXAMPLE — verify current model lineup before relying on this. as_of: 2026-10-09 (see calibration.date above)
+    models:                  # EXAMPLE — verify current model lineup before relying on this. as_of: 2026-11-28 (see calibration.date above)
       cheap_fast:        gpt-6-luna     # $0.10 / $0.50 per MTok in/out (up to 272k input); reasoning.effort none..max, default `medium`
-      workhorse:         gpt-6.1-sol    # $2 / $10 per MTok in/out (up to 272k input); reasoning.effort low..max, default `medium` (no none/minimal)
-      frontier_reasoner: gpt-6-astra    # $10 / $50 per MTok in/out (up to 272k input); reasoning.effort low..max
+      workhorse:         gpt-6.2-sol    # $2 / $10 per MTok in/out (up to 272k input); rejects reasoning.effort `none`; the migration guide says to start at `medium`
+      frontier_reasoner: gpt-6.2-astra  # $8 / $40 per MTok in/out (up to 272k input); rejects reasoning.effort `none`
     effort:
       control: reasoning_effort   # OpenAI's native dial name (Responses API: `reasoning.effort`; Chat Completions: `reasoning_effort`)
       # POLICY (intent -> native level), per tier. OpenAI's reasoning_effort
@@ -370,9 +370,9 @@ providers:
       # models named above; verify per model before relying on it.
       map:
         cheap_fast:        { light: low,     standard: medium, thorough: high   }  # gpt-6-luna (also accepts `none`)
-        workhorse:         { light: low,     standard: medium, thorough: high   }  # gpt-6.1-sol: medium is the API default
-        frontier_reasoner: { light: low,     standard: medium, thorough: high   }  # gpt-6-astra: unverified whether low underperforms — measure before trusting
-      source: "https://developers.openai.com/api/docs/models (per-model pages, fetched 2026-10-09)"
+        workhorse:         { light: low,     standard: medium, thorough: high   }  # gpt-6.2-sol: vendor suggests starting at medium; use low where you would have used none/minimal
+        frontier_reasoner: { light: low,     standard: medium, thorough: high   }  # gpt-6.2-astra: unverified whether low underperforms — measure before trusting
+      source: "https://developers.openai.com/api/docs/models (per-model pages, fetched 2026-11-28)"
     escalation:
       trigger: "2 failures at the same root cause"
       effort_ladder:
@@ -390,15 +390,15 @@ providers:
   gemini:
     calibration:
       status: researched
-      date: 2026-10-09
+      date: 2026-11-28
       provider_version: null
       research_ref: "ILLUSTRATIVE PROFILE — model ids, prices and thinking levels checked against ai.google.dev/gemini-api/docs (models, pricing, thinking pages), see date above; no measured result backs the maps"
-    models:                  # EXAMPLE — verify current model lineup before relying on this. as_of: 2026-10-09 (see calibration.date above)
+    models:                  # EXAMPLE — verify current model lineup before relying on this. as_of: 2026-11-28 (see calibration.date above)
       cheap_fast:        gemini-3.5-flash-lite   # $0.30 / $2.50 per MTok in/out; thinking_level minimal..high, default `minimal`
-      workhorse:         gemini-3.8-flash        # $0.75 / $3.75 per MTok in/out through 2026-12-31, $1.50 / $7.50 from 2027-01-01; thinking_level low..high, default `medium`
-      frontier_reasoner: gemini-3.1-pro-preview  # $2.00 / $12.00 per MTok in/out (<=200k ctx; higher above); thinking_level low..high, default `high`
+      workhorse:         gemini-4-hydrogen       # $1.50 / $7.50 per MTok in/out; thinking_level low..xhigh, default `high` (no `minimal`)
+      frontier_reasoner: gemini-4-neon           # $3.00 / $15.00 per MTok in/out, paid tier only; thinking_level low..xhigh, default `high` (no `minimal`)
     effort:
-      control: thinking_level   # Gemini's native dial name; values: minimal | low | medium | high. Mutually exclusive with legacy `thinking_budget` (400 error if both set)
+      control: thinking_level   # Gemini's native dial name; values: minimal | low | medium | high | xhigh (which ones a model takes is model-dependent). Mutually exclusive with legacy `thinking_budget` (400 error if both set)
       # POLICY (intent -> native level), per tier. Gemini's thinking_level is
       # documented as a MAXIMUM-DEPTH ceiling on internal reasoning before
       # producing a response — a bound, not a spend-shaping dial the way
@@ -407,9 +407,9 @@ providers:
       # this map's shape carries over from Anthropic or OpenAI.
       map:
         cheap_fast:        { light: minimal, standard: low,    thorough: medium }  # gemini-3.5-flash-lite defaults to minimal
-        workhorse:         { light: low,     standard: medium, thorough: high   }  # gemini-3.8-flash: no `minimal` level
-        frontier_reasoner: { light: low,     standard: medium, thorough: high   }  # gemini-3.1-pro-preview defaults to high; low/medium unverified for dominance vs Anthropic-style "low already strong" shape
-      source: "https://ai.google.dev/gemini-api/docs/thinking (levels per model, fetched 2026-10-09)"
+        workhorse:         { light: low,     standard: medium, thorough: high   }  # gemini-4-hydrogen: no `minimal` level
+        frontier_reasoner: { light: low,     standard: medium, thorough: high   }  # gemini-4-neon defaults to high; low/medium unverified for dominance vs Anthropic-style "low already strong" shape
+      source: "https://ai.google.dev/gemini-api/docs/thinking (levels per model, fetched 2026-11-28)"
     escalation:
       trigger: "2 failures at the same root cause"
       effort_ladder:
@@ -436,20 +436,20 @@ providers:
   zai:
     calibration:
       status: researched
-      date: 2026-10-09
+      date: 2026-11-27
       provider_version: null
-      research_ref: "ILLUSTRATIVE PROFILE — not a calibration record. Shape taken from the vendor's model pages (reasoning_effort low|high|max; max recommended for coding, for the flash model explicitly; thinking always on). Re-verify before use."
-    models:                  # EXAMPLE — verify current model lineup before relying on this. as_of: 2026-10-09 (ids re-checked on docs.z.ai; glm-5.3-flashx also exists as a faster flash)
+      research_ref: "ILLUSTRATIVE PROFILE — not a calibration record. Shape taken from the vendor's model pages (reasoning_effort low|high|max; max recommended for coding, for the flash model explicitly; thinking always on). Ids live-probed 2026-11-27 on the vendor's Anthropic-compatible endpoint: glm-5.4 served, NO glm-5.4-flash exists (the flash tiers stay on glm-5.3-flash), glm-5.3 still served. Re-verify before use."
+    models:                  # EXAMPLE — verify current model lineup before relying on this. as_of: 2026-11-27 (glm-5.4 is the vendor flagship since ~2026-11-23, shipped as a single model — no flash sibling; glm-5.3-flashx also exists as a faster flash)
       cheap_fast:        glm-5.3-flash   # aliased with workhorse on purpose — the vendor's small model carries both
       workhorse:         glm-5.3-flash
-      frontier_reasoner: glm-5.3         # the ceiling of this profile; no apex above it
+      frontier_reasoner: glm-5.4         # the ceiling of this profile; no apex above it (glm-5.3 through v2.7.1)
     effort:
       control: reasoning_effort   # the vendor's native dial; values: low | high | max
       map:
         cheap_fast:        { light: low,  standard: max, thorough: max }   # flash: below max is the documented rough zone for serious work
         workhorse:         { light: low,  standard: max, thorough: max }
         frontier_reasoner: { light: high, standard: max, thorough: max }
-      source: "the vendor's model documentation pages (fetched 2026-10-09)"
+      source: "the vendor's model documentation pages (fetched 2026-11-28)"
     escalation:
       trigger: "2 failures at the same root cause"
       effort_ladder:
@@ -474,20 +474,20 @@ providers:
 # live example of a same-model price change already scheduled).
 prices:
   anthropic:
-    frontier_reasoner: { in: 4.00, out: 20.00, as_of: 2026-10-09, note: "EXAMPLE — verify pricing. claude-opus-5-5" }
-    workhorse:         { in: 2.00, out: 10.00, as_of: 2026-10-09, note: "EXAMPLE — verify pricing. claude-sonnet-5-5" }
-    cheap_fast:        { in: 0.10, out:  0.50, as_of: 2026-10-09, note: "EXAMPLE — verify pricing. claude-haiku-5-5, prompts up to 100k tokens ($0.50/$2.50 above)" }
-    source: "https://platform.claude.com/docs/en/about-claude/pricing (fetched 2026-10-09)"
+    frontier_reasoner: { in: 4.00, out: 20.00, as_of: 2026-11-28, note: "EXAMPLE — verify pricing. claude-opus-5-5" }
+    workhorse:         { in: 2.00, out: 10.00, as_of: 2026-11-28, note: "EXAMPLE — verify pricing. claude-sonnet-5-5" }
+    cheap_fast:        { in: 0.10, out:  0.50, as_of: 2026-11-28, note: "EXAMPLE — verify pricing. claude-haiku-5-5, prompts up to 100k tokens ($0.50/$2.50 above)" }
+    source: "https://platform.claude.com/docs/en/about-claude/pricing (fetched 2026-11-28)"
   openai:
-    frontier_reasoner: { in: 10.00, out: 50.00, as_of: 2026-10-09, note: "EXAMPLE — verify pricing. gpt-6-astra, up to 272k input tokens" }
-    workhorse:         { in: 2.00, out: 10.00, as_of: 2026-10-09, note: "EXAMPLE — verify pricing. gpt-6.1-sol, up to 272k input tokens" }
-    cheap_fast:        { in: 0.10, out:  0.50, as_of: 2026-10-09, note: "EXAMPLE — verify pricing. gpt-6-luna, up to 272k input tokens" }
-    source: "https://developers.openai.com/api/docs/pricing (fetched 2026-10-09)"
+    frontier_reasoner: { in:  8.00, out: 40.00, as_of: 2026-11-28, note: "EXAMPLE — verify pricing. gpt-6.2-astra, up to 272k input tokens" }
+    workhorse:         { in: 2.00, out: 10.00, as_of: 2026-11-28, note: "EXAMPLE — verify pricing. gpt-6.2-sol, up to 272k input tokens" }
+    cheap_fast:        { in: 0.10, out:  0.50, as_of: 2026-11-28, note: "EXAMPLE — verify pricing. gpt-6-luna, up to 272k input tokens" }
+    source: "https://developers.openai.com/api/docs/pricing (fetched 2026-11-28)"
   gemini:
-    frontier_reasoner: { in: 2.00, out: 12.00, as_of: 2026-10-09, note: "EXAMPLE — verify pricing. gemini-3.1-pro-preview, <=200k context tier; higher above 200k" }
-    workhorse:         { in: 0.75, out:  3.75, as_of: 2026-10-09, note: "EXAMPLE — verify pricing. gemini-3.8-flash, through 2026-12-31; $1.50/$7.50 from 2027-01-01" }
-    cheap_fast:        { in: 0.30, out:  2.50, as_of: 2026-10-09, note: "EXAMPLE — verify pricing. gemini-3.5-flash-lite, text/image/video input rate" }
-    source: "https://ai.google.dev/gemini-api/docs/pricing (fetched 2026-10-09)"
+    frontier_reasoner: { in: 3.00, out: 15.00, as_of: 2026-11-28, note: "EXAMPLE — verify pricing. gemini-4-neon" }
+    workhorse:         { in: 1.50, out:  7.50, as_of: 2026-11-28, note: "EXAMPLE — verify pricing. gemini-4-hydrogen" }
+    cheap_fast:        { in: 0.30, out:  2.50, as_of: 2026-11-28, note: "EXAMPLE — verify pricing. gemini-3.5-flash-lite, text/image/video input rate" }
+    source: "https://ai.google.dev/gemini-api/docs/pricing (fetched 2026-11-28)"
   # zai: no example prices recorded — read the vendor's pricing page before any cost math.
 
 # model_prices — v2.4.0. BILLING rates per SERVED model id, $/MTok. prices: above
@@ -503,12 +503,13 @@ prices:
 # page; some do not bill cache writes separately, so do not copy these multipliers.
 model_prices:
   claude-opus-4-8:   { in: 5.00, out: 25.00, cache_read: 0.50, cache_write_5m: 6.25, cache_write_1h: 10.00 }
-  claude-sonnet-5:   { in: 2.00, out: 10.00, cache_read: 0.20, cache_write_5m: 2.50, cache_write_1h: 4.00 }   # $2/$10 is the standard price; the planned $3/$15 rise was cancelled (as_of 2026-10-09)
-  claude-opus-5-5:   { in: 4.00, out: 20.00, cache_read: 0.20, cache_write_5m: 5.00, cache_write_1h: 8.00 }   # cache hits at 0.05x input (as_of 2026-10-09)
-  claude-sonnet-5-5: { in: 2.00, out: 10.00, cache_read: 0.10, cache_write_5m: 2.50, cache_write_1h: 4.00 }   # cache hits at 0.05x input (as_of 2026-10-09)
-  claude-haiku-5-5:  { in: 0.10, out:  0.50, cache_read: 0.01, cache_write_5m: 0.125, cache_write_1h: 0.20, long_prompt: { over: 100000, in: 0.50, out: 2.50, cache_read: 0.05, cache_write_5m: 0.625, cache_write_1h: 1.00 } }  # prompts up to 100k tokens; above that the whole request bills 0.50/2.50 (as_of 2026-10-09)
+  claude-sonnet-5:   { in: 2.00, out: 10.00, cache_read: 0.20, cache_write_5m: 2.50, cache_write_1h: 4.00 }   # $2/$10 is the standard price; the planned $3/$15 rise was cancelled (as_of 2026-11-28)
+  claude-opus-5-5:   { in: 4.00, out: 20.00, cache_read: 0.20, cache_write_5m: 5.00, cache_write_1h: 8.00 }   # cache hits at 0.05x input (as_of 2026-11-28)
+  claude-sonnet-5-5: { in: 2.00, out: 10.00, cache_read: 0.10, cache_write_5m: 2.50, cache_write_1h: 4.00 }   # cache hits at 0.05x input (as_of 2026-11-28)
+  claude-haiku-5-5:  { in: 0.10, out:  0.50, cache_read: 0.01, cache_write_5m: 0.125, cache_write_1h: 0.20, long_prompt: { over: 100000, in: 0.50, out: 2.50, cache_read: 0.05, cache_write_5m: 0.625, cache_write_1h: 1.00 } }  # prompts up to 100k tokens; above that the whole request bills 0.50/2.50 (as_of 2026-11-28)
   claude-haiku-4-5:  { in: 1.00, out:  5.00, cache_read: 0.10, cache_write_5m: 1.25, cache_write_1h: 2.00 }
-  claude-fable-5-1:  { in: 10.00, out: 50.00, cache_read: 0.25, cache_write_5m: 12.50, cache_write_1h: 20.00 }   # the apex example; as_of 2026-10-09
+  claude-fable-5-2:  { in: 8.00, out: 40.00, cache_read: 0.20, cache_write_5m: 10.00, cache_write_1h: 16.00 }   # the apex example; cache hits at 0.025x input (as_of 2026-11-28)
+  claude-fable-5-1:  { in: 10.00, out: 50.00, cache_read: 0.25, cache_write_5m: 12.50, cache_write_1h: 20.00 }   # the earlier apex, kept so old transcripts stay priced (as_of 2026-11-28)
 
 # Cost accounting — v2.4.0. Read by people and by any cost report built on
 # model_prices above. The rule exists because a report that leaves cache-creation

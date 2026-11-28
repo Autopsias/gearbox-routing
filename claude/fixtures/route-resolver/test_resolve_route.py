@@ -54,11 +54,11 @@ class TestBaselineResolveRealProviders(unittest.TestCase):
         # to `high`. This test expected `medium` from the day it was written, while
         # the policy said `thorough`; CI never ran pytest, so nobody saw it.
         result = rr.resolve("deep_reasoning", "openai", ssot_path=REAL_SSOT)
-        self.assertEqual(result, {"model_id": "gpt-6-astra", "native_effort": "high"})
+        self.assertEqual(result, {"model_id": "gpt-6.2-astra", "native_effort": "high"})
 
     def test_gemini_linchpin(self):
         result = rr.resolve("linchpin", "gemini", ssot_path=REAL_SSOT)
-        self.assertEqual(result, {"model_id": "gemini-3.1-pro-preview", "native_effort": "high"})
+        self.assertEqual(result, {"model_id": "gemini-4-neon", "native_effort": "high"})
 
     def test_unknown_task_class_raises(self):
         with self.assertRaises(rr.RouteResolverError):

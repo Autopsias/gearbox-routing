@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -94,7 +95,9 @@ def test_public_policy_is_mirrored_with_task_tokens(tmp_path):
                  "      frontier_reasoner: opus ", "      apex_model: fable ",
                  "      frontier_reasoner: glm-5.3".replace("glm-5.3", "opus")):
         assert line in text, line
-    assert "gpt-6.1-sol" in text                     # other profiles keep vendor ids
+    openai = (repo / "claude" / "model-routing.yaml").read_text().split("\n  openai:\n", 1)[1]
+    workhorse = re.search(r"^      workhorse:\s+(\S+)", openai, re.M)
+    assert workhorse and workhorse.group(1) in text   # other profiles keep vendor ids
     assert "  claude-haiku-5-5:" in text             # so does the price table
 
 
