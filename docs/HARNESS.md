@@ -175,6 +175,6 @@ leak as already-compromised secret material:
 
 ## Installing harness modules
 
-`install.sh` installs only the routing framework. Harness modules are copied
-by hand, one module at a time: see [`MODULES.md`](MODULES.md) and
-[`INSTALL.md`](INSTALL.md) Part 2.
+`install.sh` installs only the routing framework. Harness modules are installed
+one at a time with `./install-module <name>`, which follows the module's card:
+see [`MODULES.md`](MODULES.md) and [`INSTALL.md`](INSTALL.md) Part 2.

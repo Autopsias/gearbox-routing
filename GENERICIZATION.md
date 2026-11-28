@@ -66,11 +66,12 @@ strings live in the manifest rather than in the published script.
 
 ## Drops
 
-- **All `epic-*` agent rows** in the policy `agents:` block, and the
-  epic-dev-assignments cross-check machinery that references them. The routing
-  policy does not assign models to the epic-dev suite. The suite itself still
-  ships in the harness (`harness/commands/epic-dev.md`,
-  `harness/agents/epic-implementer.md`).
+- **All `epic-*` agent rows** in the `agents:` block of
+  `claude/model-routing.yaml`, and the cross-check machinery in `claude/` that
+  references them. That policy does not assign models to the epic-dev suite. The
+  suite itself still ships in the harness (`harness/commands/epic-dev.md`,
+  `harness/agents/epic-implementer.md`), with its own assignments file,
+  `harness/epic-dev-assignments.yaml`.
 
 ## Exclusions (never ported at all)
 

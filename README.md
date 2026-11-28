@@ -39,7 +39,8 @@ matches this repo.
 **Not a fit if you:**
 
 - want one package that installs everything. Apart from the routing
-  framework, you copy each part by hand, and each part has its own steps;
+  framework, you install modules one at a time with `./install-module`, and
+  each module has its own card;
 - need support or a stable API. `harness/` is a copy of one person's working
   setup, and it changes when that setup changes;
 - do not use Claude Code. Only the routing policy and a few skills work
@@ -49,8 +50,8 @@ matches this repo.
 
 - **Context.** Every skill, command and subagent that Claude can start on its
   own adds its name and description to every turn. Install only what you use.
-- **Setup work.** The routing framework is one command. Each module is a few
-  copy commands and a check, all on its card.
+- **Setup work.** The routing framework is one command. Each module is one
+  `./install-module` command and a check, described on its card.
 - **Trust.** Hooks run on your machine on every tool call they watch. Read a
   hook before you wire it in.
 
@@ -59,7 +60,7 @@ matches this repo.
 | Part | What it is | How you install it |
 |---|---|---|
 | **Routing framework** (`claude/`) | One policy file that maps each kind of task to a model and an effort level, plus the scripts that check it and apply it | `install.sh`: one command, with backups and an uninstall |
-| **Harness** (`harness/`) | Skills, slash commands, subagents, hooks and scripts, grouped into modules | By hand, one module at a time. Each module has a card with every file it needs and how to install, check and remove it |
+| **Harness** (`harness/`) | Skills, slash commands, subagents, hooks and scripts, grouped into modules | `./install-module <name>`, one module at a time. Each module has a card with every file it needs and how to install, check and remove it |
 
 - **[The catalogue](docs/CATALOG.md)** lists every skill, command, subagent
   and hook, with one line on what it does, how you start it, and its module

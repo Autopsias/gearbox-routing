@@ -299,6 +299,15 @@ skips itself when its file is missing.
 | `Stop` | all | `turnend-guard.py` | Refuses to end a turn while a plan this session dispatched still has unfinished work |
 | `SessionStart` | all | `routing-cadence-check.py` | Nudges you when routing outcomes have piled up unanalysed |
 | `SessionStart` | `compact` | `compact-policy.py session-start` | Restores context after a compaction |
+| `SessionStart` | `startup` | `improve-nudge.py session-start` | Reminds you when the last full `/improve` is more than 30 days old |
+| `UserPromptSubmit` | all | `improve-nudge.py prompt` | Suggests `/improve` after the third pushback in a session |
+| `PostToolUse` | `Bash` | `improve-nudge.py finished` | Suggests `/improve` after a push, deploy or merge |
+| `InstructionsLoaded` | all | `instructions-inventory.py` | Logs each instruction file a session loads |
+| `PreToolUse` | `Agent` | `dispatch-audit.py` | Logs the model and effort each subagent dispatch asks for |
+| `PreToolUse` | `Skill` | `skill-usage-log.py` | Logs each skill call |
+| `PreToolUse` | all | `agent-elapsed-nag.py pre` | Reminds Claude to report cost when a subagent or background task runs 30 minutes |
+| `SubagentStop` | all | `agent-elapsed-nag.py stop` | Closes the timer of a finished subagent |
+| `Stop` | all | `agent-elapsed-nag.py stopbg` | Drops timers of finished background tasks |
 | `UserPromptSubmit` | all | `compact-policy.py prompt` | Applies the compaction policy to each prompt |
 | `PreToolUse` | `Bash` | `governor-hook.py` | Refuses a heavy test run that skips the `govrun` queue |
 | `PreToolUse` | `Bash` | `git-tree-guard.py` | Blocks risky git commands on a shared tree |

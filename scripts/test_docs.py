@@ -10,6 +10,8 @@ that does not exist.
 3. Every skill folder, command and agent under harness/ is named by some card.
 4. docs/CATALOG.md matches what scripts/build_catalog.py generates from harness/.
 5. CHANGELOG.md names the date of the last sync (harness/SYNCED-FROM exported_at).
+6. README.md and CHANGELOG.md carry the policy version; every claude/ skill has
+   a card, card claude/ paths exist, and no doc names harness/CLAUDE.md.
 """
 import glob
 import re
@@ -136,6 +138,38 @@ def test_cross_platform_agent_context():
         "CLAUDE.md must start with @AGENTS.md so Claude Code imports AGENTS.md without duplication")
     assert "<!-- BEGIN ROUTING -->" not in claude_md.read_text(encoding="utf-8"), (
         "Routing digest belongs only in AGENTS.md, not duplicated in CLAUDE.md")
+
+
+def test_policy_version_matches_readme_and_changelog():
+    policy = (ROOT / "claude" / "model-routing.yaml").read_text(encoding="utf-8")
+    version = re.escape(re.search(r'^version:\s*"?([\d.]+)', policy, re.M).group(1))
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert re.search(rf"policy version {version}(?![\d]|\.\d)", readme), "README.md status line is stale"
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert re.search(rf"^#.*\bv{version}(?![\d]|\.\d)", changelog, re.M), "CHANGELOG.md has no heading for the version"
+
+
+def test_every_claude_skill_has_a_card_and_valid_paths():
+    index = (ROOT / "docs" / "MODULES.md").read_text(encoding="utf-8")
+    text = "\n".join((ROOT / "docs" / t).read_text(encoding="utf-8")
+                     for t in LINK.findall(index) if t.startswith("modules/"))
+    orphans = [d.name for d in sorted((ROOT / "claude" / "skills").iterdir())
+               if d.is_dir() and d.name != "__pycache__"
+               and not re.search(rf"(?<![\w-]){re.escape(d.name)}(?![\w-])", text)]
+    assert not orphans, f"claude/skills with no indexed module card: {orphans}"
+    # the lookbehind skips installed paths such as ~/.claude/...
+    missing = sorted({f"{card.name}: {path}" for card in CARDS
+                      for token in re.findall(r"(?<![\w.~/-])claude/[A-Za-z0-9_.\-/{},*]*",
+                                              card.read_text(encoding="utf-8"))
+                      for path in _expand_braces(token.rstrip(".,"))
+                      if not glob.glob(str(ROOT / path))})
+    assert not missing, "module cards name claude paths that do not exist:\n" + "\n".join(missing)
+
+
+def test_no_stale_harness_claude_md_references():
+    stale = [str(d.relative_to(ROOT)) for d in DOCS if d.name != "CHANGELOG.md"
+             and re.search(r"harness/CLAUDE\.md(?!\.template)", d.read_text(encoding="utf-8"))]
+    assert not stale, f"docs still name the removed harness/CLAUDE.md: {stale}"
 
 
 def test_harness_claude_md_is_template():
