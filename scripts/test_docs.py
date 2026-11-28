@@ -94,6 +94,15 @@ def test_catalog_is_current():
     assert out.returncode == 0, out.stderr
 
 
+def test_catalog_attributes_ci_commands_to_their_card():
+    catalog = (ROOT / "docs" / "CATALOG.md").read_text(encoding="utf-8")
+    for name in ("ci-orchestrate", "ship-tail", "coverage"):
+        row = next(ln for ln in catalog.splitlines() if ln.startswith(f"| `{name}` | `/{name}`"))
+        assert "(modules/test-and-ci.md)" in row, row
+    bmad = catalog.split("(modules/bmad.md)** · install", 1)[1].split("\n\n**", 1)[0]
+    assert "- 53 commands, listed on the card" in bmad, bmad
+
+
 def test_changelog_names_the_last_sync_date():
     stamp = (ROOT / "harness" / "SYNCED-FROM").read_text(encoding="utf-8")
     date = re.search(r"^exported_at:\s*(\d{4}-\d{2}-\d{2})", stamp, re.M).group(1)

@@ -75,7 +75,11 @@ def first_doc_line(path):
 def _card_globs(card):
     """harness/ paths a card names, braces and globs expanded (as scripts/test_docs.py does)."""
     found = set()
-    for token in re.findall(r"harness/[A-Za-z0-9_.\-/{},*]*", card.read_text(encoding="utf-8")):
+    text = card.read_text(encoding="utf-8")
+    # paths relative to harness/ are invisible here, and the stem fallback then picks an unrelated card
+    if re.search(r"^\s*cd\s+harness\b", text, re.M):
+        sys.exit(f"{card.name}: write explicit harness/ paths instead of `cd harness`")
+    for token in re.findall(r"harness/[A-Za-z0-9_.\-/{},*]*", text):
         token = token.rstrip(".,")
         stack = [token]
         while stack:

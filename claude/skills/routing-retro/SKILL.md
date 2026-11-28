@@ -51,10 +51,11 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/retro_scan.py" \
   transcript path); the scanner also drops headless/SDK-entrypoint sessions itself.
 - Useful variants: `--project <substring>` to scope to one project; `--since
   YYYY-MM-DD`; `--last N`; `--provider <name>` to price against a provider other than
-  the SSOT's current `active_provider:` (rare — only for "what would this have cost
-  under provider X" questions).
-- Output per session: model mix %, token breakdown, **cost against the active
-  provider's `prices:` row**, duration, tool/API error counts, `max_tokens`
+  the SSOT's current `active_provider:` (rare — it picks that provider's tier map;
+  served ids are still priced from `model_prices:`).
+- Output per session: model mix %, token breakdown, **cost from the
+  `model_prices:` row of each served model id** (ids with no row are listed in
+  `unpriced_models`; a null cost means unpriced, not zero), duration, tool/API error counts, `max_tokens`
   truncations, routing receipts (`class -> tier` lines), model/effort switch
   commands, first prompt, AI title.
 - Read the JSON output, not the transcripts. Only open a raw transcript when a

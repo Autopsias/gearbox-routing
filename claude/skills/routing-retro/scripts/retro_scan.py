@@ -3,7 +3,7 @@
 
 Walks session transcript files (default layout: <projects-dir>/*/<session>.jsonl)
 and emits per-session JSON: model mix (by abstract TIER, not raw model id), token
-breakdown, cost (computed against the SSOT's ACTIVE PROVIDER `prices:` row),
+breakdown, cost (computed from the SSOT's `model_prices:` row of the served id),
 duration, error/truncation counts, routing receipts, and /model-/effort switch
 commands — so the judgment layer never has to read raw megabyte JSONLs.
 
@@ -20,10 +20,12 @@ optionally floor-bounded by --since (file mtime). Sessions whose records carry a
 `entrypoint` starting with "sdk" (headless Agent-SDK runs) and any --exclude-session
 id (pass the CURRENT session's id!) are skipped and reported in `skipped`.
 
-Pricing is resolved against `providers.<provider>.models` (raw model id -> tier) and
-`prices.<provider>.<tier>` (tier -> $/MTok in/out) from the SSOT. `--provider`
-defaults to the SSOT's `active_provider:`; override only to price a scan against a
-different provider's rate card (rare — e.g. "what would this have cost on provider X").
+Transcript cost is priced by exact served model id from `model_prices:` ONLY; an id
+with no row is UNPRICED (`cost_accounting.unknown_id`), never priced by tier or family,
+and a cost of null means "nothing here could be priced", not zero. Tiers come from
+`providers.<provider>.models`; `prices.<provider>.<tier>`, when present, is only
+reported as `tier_prices` for tier-level estimates. `--provider` (default: the SSOT's
+`active_provider:`) picks the tier map and tier prices; it does not change served-id rates.
 """
 
 import argparse
@@ -34,14 +36,7 @@ import re
 import sys
 from datetime import datetime, timezone
 
-# Cache pricing multipliers relative to the SSOT input rate (Anthropic-style cache
-# semantics: cache read = 0.1x input; cache write = 1.25x (5m TTL) / 2x (1h TTL)
-# input). This ratio is an industry-common convention, not a per-provider SSOT
-# value — if a provider's cache economics differ materially, extend this script
-# rather than bending the SSOT schema to carry it.
-CACHE_READ_X = 0.10
-CACHE_W5M_X = 1.25
-CACHE_W1H_X = 2.00
+RATE_KEYS = ("in", "out", "cache_read", "cache_write_5m", "cache_write_1h")
 
 RECEIPT_RX = re.compile(
     r"\b(mechanical|standard_build|agentic_build|deep_reasoning|linchpin)\b"
@@ -82,8 +77,69 @@ def default_ssot():
     return next((c for c in candidates if os.path.isfile(c)), candidates[0])
 
 
+def _flow_map(text, i):
+    """Parse the YAML flow map opening at text[i] (numbers and nested maps only).
+    Returns (dict, index after the closing brace); raises ValueError otherwise."""
+    out, i = {}, i + 1
+    entry = re.compile(r"\s*([\w-]+)\s*:\s*(?:(\{)|([\d.]+))")
+    while True:
+        end = re.compile(r"\s*\}").match(text, i)
+        if end:
+            return out, end.end()
+        mo = entry.match(text, i)
+        if not mo:
+            raise ValueError(f"bad flow map near {text[i:i + 40]!r}")
+        if mo.group(2):
+            out[mo.group(1)], i = _flow_map(text, mo.start(2))
+        else:
+            out[mo.group(1)], i = float(mo.group(3)), mo.end()
+        comma = re.compile(r"\s*,").match(text, i)
+        i = comma.end() if comma else i
+
+
+def parse_model_prices(ssot_path):
+    """{served model id: row} from `model_prices:`; {} when the block is absent."""
+    with open(ssot_path, encoding="utf-8") as f:
+        block = _sub_block(f.read(), "model_prices", 0)
+    if block is None:
+        return {}
+    rows = {}
+    for mo in re.finditer(r"^  ([\w.\-\[\]]+):\s*(?=\{)", block, re.M):
+        try:
+            rows[mo.group(1)] = _flow_map(block, mo.end())[0]
+        except ValueError as e:
+            sys.exit(f"FATAL: model_prices.{mo.group(1)} in {ssot_path}: {e}")
+    if not rows:
+        sys.exit("FATAL: parsed zero rows from model_prices — parser or SSOT broken")
+    return rows
+
+
+def message_cost(model_prices, model_id, usage):
+    """USD for one API response, or None (unpriced) when the exact id has no complete row."""
+    row = model_prices.get(model_id)
+    if row is None:
+        return None
+    tin = usage.get("input_tokens") or 0
+    tout = usage.get("output_tokens") or 0
+    cr = usage.get("cache_read_input_tokens") or 0
+    cw = usage.get("cache_creation_input_tokens") or 0
+    cc = usage.get("cache_creation") or {}
+    w5 = cc.get("ephemeral_5m_input_tokens") or 0
+    w1 = cc.get("ephemeral_1h_input_tokens") or 0
+    if w5 + w1 == 0:
+        w5 = cw  # no TTL breakdown — assume the cheaper 5m rate
+    long_row = row.get("long_prompt")
+    if long_row and tin + cr + cw > long_row.get("over", float("inf")):
+        row = long_row  # the whole request bills at the long-prompt rates
+    if not all(k in row for k in RATE_KEYS):
+        return None
+    tokens = (tin, tout, cr, w5, w1)
+    return sum(n * row[k] for n, k in zip(tokens, RATE_KEYS)) / 1_000_000
+
+
 def parse_ssot(ssot_path, provider_override=None):
-    """Returns (active_provider, {tier: (in_rate, out_rate)}, {raw_model_id: tier})."""
+    """Returns (active_provider, {tier: (in_rate, out_rate)}, {raw_model_id: tier}).
+    The tier prices are {} for a provider with no `prices.<provider>:` rows."""
     with open(ssot_path, encoding="utf-8") as f:
         text = f.read()
 
@@ -103,21 +159,18 @@ def parse_ssot(ssot_path, provider_override=None):
     models_block = _sub_block(prov_body, "models", 4)
     model_to_tier = {}
     if models_block:
-        for mo in re.finditer(r"^\s{6}(\w+):\s*(\S+)", models_block, re.M):
+        for mo in re.finditer(r"^\s{6}([\w-]+):\s*(\S+)", models_block, re.M):
             tier, model_id = mo.group(1), mo.group(2)
             if tier in TIERS:
                 model_to_tier[model_id.rstrip(",")] = tier
 
     # prices.<active_provider>.<tier>: {in, out}
-    prices_block = _sub_block(text, "prices", 0)
-    if prices_block is None:
-        sys.exit("FATAL: no `prices:` block in " + ssot_path)
-    price_body = _sub_block(prices_block, active_provider, 2)
-    if price_body is None:
-        sys.exit(f"FATAL: no `prices.{active_provider}:` block in " + ssot_path)
-
+    price_body = _sub_block(_sub_block(text, "prices", 0) or "", active_provider, 2)
     prices = {}
-    for mo in re.finditer(r"^\s{4}(\w+):\s*\{\s*in:\s*([\d.]+),\s*out:\s*([\d.]+)", price_body, re.M):
+    if price_body is None:  # e.g. zai: no example prices recorded
+        return active_provider, prices, model_to_tier
+
+    for mo in re.finditer(r"^\s{4}([\w-]+):\s*\{\s*in:\s*([\d.]+),\s*out:\s*([\d.]+)", price_body, re.M):
         tier = mo.group(1)
         if tier in TIERS:
             prices[tier] = (float(mo.group(2)), float(mo.group(3)))
@@ -154,7 +207,7 @@ def iter_text_blocks(content):
                 yield blk.get("text") or ""
 
 
-def scan_session(path, prices, model_to_tier):
+def scan_session(path, model_prices, model_to_tier):
     s = {
         "session_id": os.path.splitext(os.path.basename(path))[0],
         "project": os.path.basename(os.path.dirname(path)),
@@ -168,8 +221,9 @@ def scan_session(path, prices, model_to_tier):
         "duration_min": None,
         "assistant_messages": 0,
         "sidechain_messages": 0,
-        "tiers": {},           # tier -> {messages, in, out, cache_w, cache_r, cost_usd}
+        "tiers": {},           # tier (or "other") -> {messages, in, out, cache_w, cache_r, cost_usd, unpriced_messages}
         "unknown_models": {},  # raw id -> message count (no tier resolved)
+        "unpriced_models": {},  # raw id -> message count (no model_prices row; not in cost_usd)
         "cost_usd": 0.0,
         "tool_errors": 0,
         "api_errors": 0,
@@ -178,6 +232,8 @@ def scan_session(path, prices, model_to_tier):
         "model_effort_switches": [],
     }
     ts_first = ts_last = None
+    seen_ids, truncated_ids = set(), set()
+    priced_messages = 0
     with open(path, encoding="utf-8") as f:
         for line in f:
             try:
@@ -213,47 +269,49 @@ def scan_session(path, prices, model_to_tier):
                         s["model_effort_switches"].append((mo.group(1) + " " + mo.group(2)).strip())
 
             elif rtype == "assistant":
-                if d.get("isSidechain"):
-                    s["sidechain_messages"] += 1
-                s["assistant_messages"] += 1
-                tier = resolve_tier(msg.get("model"), model_to_tier)
-                usage = msg.get("usage") or {}
-                if tier is None or tier not in prices:
-                    key = msg.get("model") or "?"
-                    s["unknown_models"][key] = s["unknown_models"].get(key, 0) + 1
-                else:
-                    row = s["tiers"].setdefault(tier, {"messages": 0, "in": 0, "out": 0, "cache_w": 0, "cache_r": 0, "cost_usd": 0.0})
-                    row["messages"] += 1
-                    tin = usage.get("input_tokens") or 0
-                    tout = usage.get("output_tokens") or 0
-                    cw = usage.get("cache_creation_input_tokens") or 0
-                    cr = usage.get("cache_read_input_tokens") or 0
-                    cc = usage.get("cache_creation") or {}
-                    w5 = cc.get("ephemeral_5m_input_tokens") or 0
-                    w1 = cc.get("ephemeral_1h_input_tokens") or 0
-                    if w5 + w1 == 0:
-                        w5 = cw  # no TTL breakdown — assume the cheaper 5m rate
-                    in_rate, out_rate = prices[tier]
-                    cost = (
-                        tin * in_rate
-                        + tout * out_rate
-                        + cr * in_rate * CACHE_READ_X
-                        + w5 * in_rate * CACHE_W5M_X
-                        + w1 * in_rate * CACHE_W1H_X
-                    ) / 1_000_000
-                    row["in"] += tin
-                    row["out"] += tout
-                    row["cache_w"] += cw
-                    row["cache_r"] += cr
-                    row["cost_usd"] += cost
-                    s["cost_usd"] += cost
+                # One API response is written as one line per content block, all with the
+                # same message.id and usage: count usage once, read content on every line.
+                mid = msg.get("id")
                 if (msg.get("stop_reason") == "max_tokens") or (
                     isinstance(msg.get("stop_details"), dict) and msg["stop_details"].get("reason") == "max_tokens"
                 ):
-                    s["max_tokens_truncations"] += 1
+                    if not mid or mid not in truncated_ids:
+                        s["max_tokens_truncations"] += 1
+                    truncated_ids.add(mid)
                 for text in iter_text_blocks(msg.get("content")):
                     for mo in RECEIPT_RX.finditer(text):
                         s["routing_receipts"].append(f"{mo.group(1)} -> {mo.group(2)}")
+                if mid and mid in seen_ids:
+                    continue
+                if mid:
+                    seen_ids.add(mid)
+                if d.get("isSidechain"):
+                    s["sidechain_messages"] += 1
+                s["assistant_messages"] += 1
+                model = msg.get("model")
+                usage = msg.get("usage") or {}
+                if model == "<synthetic>":  # local record, no API request: nothing to price
+                    s["unknown_models"][model] = s["unknown_models"].get(model, 0) + 1
+                    continue
+                tier = resolve_tier(model, model_to_tier)
+                cost = message_cost(model_prices, model, usage)
+                if tier is None:
+                    key = model or "?"
+                    s["unknown_models"][key] = s["unknown_models"].get(key, 0) + 1
+                row = s["tiers"].setdefault(tier or "other", {"messages": 0, "in": 0, "out": 0, "cache_w": 0, "cache_r": 0, "cost_usd": None, "unpriced_messages": 0})
+                row["messages"] += 1
+                row["in"] += usage.get("input_tokens") or 0
+                row["out"] += usage.get("output_tokens") or 0
+                row["cache_w"] += usage.get("cache_creation_input_tokens") or 0
+                row["cache_r"] += usage.get("cache_read_input_tokens") or 0
+                if cost is None:
+                    key = model or "?"
+                    row["unpriced_messages"] += 1
+                    s["unpriced_models"][key] = s["unpriced_models"].get(key, 0) + 1
+                else:
+                    priced_messages += 1
+                    row["cost_usd"] = (row["cost_usd"] or 0.0) + cost
+                    s["cost_usd"] += cost
 
     if ts_first and ts_last:
         try:
@@ -266,8 +324,9 @@ def scan_session(path, prices, model_to_tier):
     total_msgs = sum(r["messages"] for r in s["tiers"].values())
     for r in s["tiers"].values():
         r["mix_pct"] = round(100.0 * r["messages"] / total_msgs, 1) if total_msgs else 0.0
-        r["cost_usd"] = round(r["cost_usd"], 4)
-    s["cost_usd"] = round(s["cost_usd"], 4)
+        if r["cost_usd"] is not None:
+            r["cost_usd"] = round(r["cost_usd"], 4)
+    s["cost_usd"] = None if s["unpriced_models"] and not priced_messages else round(s["cost_usd"], 4)
     s["routing_receipts"] = s["routing_receipts"][:20]
     s["model_effort_switches"] = s["model_effort_switches"][:20]
     return s
@@ -284,11 +343,12 @@ def main():
                           "<three levels up>/model-routing.yaml and <three levels up>/claude/model-routing.yaml)")
     ap.add_argument("--projects-dir", default=os.path.expanduser("~/.claude/projects"),
                      help="root dir containing <project>/<session>.jsonl transcripts")
-    ap.add_argument("--provider", default=None, help="price against this provider instead of the SSOT's active_provider")
+    ap.add_argument("--provider", default=None, help="use this provider's tier map instead of the SSOT's active_provider")
     args = ap.parse_args()
 
     ssot_path = os.path.normpath(args.ssot)
     active_provider, prices, model_to_tier = parse_ssot(ssot_path, args.provider)
+    model_prices = parse_model_prices(ssot_path)
 
     since_ts = None
     if args.since:
@@ -309,7 +369,7 @@ def main():
         if sid in args.exclude_session:
             skipped.append({"session_id": sid, "reason": "excluded (current session?)"})
             continue
-        s = scan_session(fp, prices, model_to_tier)
+        s = scan_session(fp, model_prices, model_to_tier)
         if s["entrypoint"] and s["entrypoint"].startswith("sdk"):
             skipped.append({"session_id": sid, "reason": f"entrypoint={s['entrypoint']}"})
             continue
@@ -320,21 +380,22 @@ def main():
 
     out = {
         "note": (
-            f"Costs are computed against the SSOT prices.{active_provider} block "
-            f"({ssot_path}) with standard cache multipliers "
-            f"(read {CACHE_READ_X}x-in, write {CACHE_W5M_X}x/{CACHE_W1H_X}x-in). "
+            f"Costs are priced by exact served model id from model_prices: ({ssot_path}). "
+            "Messages in unpriced_models are NOT in any cost_usd; null cost_usd means unpriced, not zero. "
             "Effort is NOT recorded in transcripts — it must be INFERRED "
             "(local settings + env overrides + receipts), never claimed as measured."
         ),
         "active_provider": active_provider,
         "params": {"last": args.last, "since": args.since, "project": args.project,
                    "excluded": args.exclude_session},
-        "prices_used": {k: {"in": v[0], "out": v[1]} for k, v in sorted(prices.items())},
+        "tier_prices": {k: {"in": v[0], "out": v[1]} for k, v in sorted(prices.items())},
         "sessions": sessions,
         "skipped": skipped,
         "totals": {
             "sessions": len(sessions),
-            "cost_usd": round(sum(s["cost_usd"] for s in sessions), 2),
+            "cost_usd": (None if sessions and all(s["cost_usd"] is None for s in sessions)
+                         else round(sum(s["cost_usd"] or 0 for s in sessions), 2)),
+            "unpriced_messages": sum(sum(s["unpriced_models"].values()) for s in sessions),
             "tool_errors": sum(s["tool_errors"] for s in sessions),
             "api_errors": sum(s["api_errors"] for s in sessions),
             "max_tokens_truncations": sum(s["max_tokens_truncations"] for s in sessions),

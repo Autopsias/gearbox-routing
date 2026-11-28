@@ -29,10 +29,8 @@ All paths are under `harness/`. Several commands also read
 
 ```bash
 mkdir -p ~/.claude/commands ~/.claude/references
-cd harness
-cp commands/{test-orchestrate,ci-orchestrate,commit-orchestrate,ship-tail,coverage,create-test-plan}.md ~/.claude/commands/
-cp -R references/{test-orchestrate,ci-orchestrate,commit-orchestrate,ship-tail,coverage,create-test-plan,shared,lib} ~/.claude/references/
-cd ..
+cp harness/commands/{test-orchestrate,ci-orchestrate,commit-orchestrate,ship-tail,coverage,create-test-plan}.md ~/.claude/commands/
+cp -R harness/references/{test-orchestrate,ci-orchestrate,commit-orchestrate,ship-tail,coverage,create-test-plan,shared,lib} ~/.claude/references/
 ```
 
 Then install the [support agents](support-agents.md).
