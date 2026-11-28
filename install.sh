@@ -42,6 +42,8 @@
 # <home>/claude/.gearbox-install-ledger (first state per file wins), so
 # --uninstall restores exactly those files and nothing else under <home>.
 set -euo pipefail
+# This script's own python runs must not leave bytecode in the installed home.
+export PYTHONDONTWRITEBYTECODE=1
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TIMESTAMP="$(date +%Y%m%d%H%M%S)"
