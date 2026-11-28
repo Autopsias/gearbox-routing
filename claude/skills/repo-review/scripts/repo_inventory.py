@@ -252,7 +252,7 @@ def _collect_evals_and_tests(root: Path, all_files: list[Path], ci_workflows: li
                 fixture_dirs.add("/".join(parts[: idx + 1]))
                 break
 
-    unreferenced = ic.find_unreferenced_fixture_dirs(root, sorted(fixture_dirs), test_files, ci_workflows)
+    unreferenced, manual_eval = ic.find_unreferenced_fixture_dirs(root, sorted(fixture_dirs), test_files, ci_workflows)
     warnings = [
         {
             "code": "unreferenced_fixture_dir", "path": uf,
@@ -268,6 +268,7 @@ def _collect_evals_and_tests(root: Path, all_files: list[Path], ci_workflows: li
         "eval_paths": eval_paths[:30],
         "fixture_dirs": sorted(fixture_dirs),
         "unreferenced_fixture_dirs": unreferenced,
+        "manual_eval_fixture_dirs": manual_eval,
     }, warnings
 
 

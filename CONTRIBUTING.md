@@ -20,6 +20,7 @@ describes the change instead. Pull requests to the module cards in
 
 ## Before you open a PR
 
+- Run `bash scripts/check.sh`. CI runs the same script.
 - Run `./install.sh --target-home <tempdir> --accept-example-profile` (and
   `--platform codex` / `--platform antigravity` if changing installer or digest
   paths) and confirm `verify-routing.sh --full` passes. Never touch your real
@@ -46,8 +47,8 @@ describes the change instead. Pull requests to the module cards in
 
 ## CI
 
-Every PR runs **structural checks only**: `verify-routing.sh --full --strict`,
-the unit tests and the docs check (`pytest claude scripts`), `install.sh` into a fresh dir, pinned gitleaks (credentials), and an integrity
+Every PR runs **structural checks only**: `scripts/check.sh` (routing guard, lint,
+types, unit tests, docs check, repo inventory), `install.sh` into a fresh dir, pinned gitleaks (credentials), and an integrity
 check of the local hook files (see `.github/workflows/verify.yml`).
 
 **CI does not scan for confidential identifiers and cannot** — that sweep needs

@@ -1592,7 +1592,7 @@ def main(argv: list[str] | None = None) -> int:
     report_lines = [
         "=== sync-from-claude.py scan report ===",
         f"repo_dir: {repo_dir}",
-        f"scan_scope: WHOLE Gearbox working tree (git ls-files --cached --others --exclude-standard)",
+        "scan_scope: WHOLE Gearbox working tree (git ls-files --cached --others --exclude-standard)",
         f"tree_commit_hash: {tree_hash}",
         "",
         f"--- Layer 1: secrets ({scanner} {scanner_ver}) ---",

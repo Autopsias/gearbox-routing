@@ -141,7 +141,10 @@ def hook_rows():
 
 def table(head, rows):
     out = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
-    cell = lambda i, v: f"`{v}`" if i == 0 else re.sub(r"(?<!\\)\|", r"\\|", v)
+
+    def cell(i, v):
+        return f"`{v}`" if i == 0 else re.sub(r"(?<!\\)\|", r"\\|", v)
+
     out += ["| " + " | ".join(cell(i, v) for i, v in enumerate(r)) + " |" for r in rows]
     return "\n".join(out)
 
@@ -181,7 +184,10 @@ def by_area(s, c, h):
     """One section per module-index area; under it each module, its install line and its parts.
 
     Each part is (name, short line, card link, kind)."""
-    card_of = lambda link: (re.search(r"\(modules/([\w.-]+\.md)\)", link) or [None, None])[1]
+
+    def card_of(link):
+        return (re.search(r"\(modules/([\w.-]+\.md)\)", link) or [None, None])[1]
+
     parts = [(f"/{r[0]}", r[2], r[3], "skill", "") for r in s] + \
             [(f"/{r[0]}", r[2], r[3], "command", "") for r in c] + \
             [(r[0], r[2], r[3], "hook", f" *(hook, runs on {r[1]})*") for r in h]
