@@ -20,7 +20,7 @@ All notable changes to the Gearbox routing policy and framework. Format follows
   `sync_scan.py` (scan layers). The private provenance ledger row is now appended
   only after every scan is green. The exported policy's `consumers:` paths and
   the exported `CLAUDE.md.template` render command now name installed paths; both
-  take effect at the next export.
+  are in the 2026-11-29 harness sync below.
 
 ### Changed (routing policy v2.9.0, 2026-11-28)
 - **`claude/model-routing.yaml` → v2.9.0 (MINOR: model ids and prices).** Each
