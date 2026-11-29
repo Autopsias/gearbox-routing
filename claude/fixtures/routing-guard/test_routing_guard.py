@@ -209,6 +209,24 @@ def test_missing_consumers_table_fails_the_guard(tmp_path):
     assert "consumers" in proc.stderr
 
 
+def test_empty_consumers_table_fails_the_guard(tmp_path):
+    ssot = tmp_path / "empty.yaml"
+    text = REAL_SSOT.read_text(encoding="utf-8")
+    head, tail = text.split("\nconsumers:\n", 1)
+    rows = tail.split("\n")
+    while rows and (not rows[0].strip() or rows[0].startswith((" ", "#"))):
+        rows.pop(0)
+    ssot.write_text(head + "\nconsumers:\n\n" + "\n".join(rows), encoding="utf-8")
+    proc = _verify(tmp_path, "--core", SSOT=str(ssot))
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert "zero rows" in proc.stderr
+
+
+def test_consumers_header_may_carry_a_comment(tmp_path):
+    proc = _verify(tmp_path, "--core", edit=("\nconsumers:\n", "\nconsumers:  # who follows this file\n"))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
 def test_unknown_min_tier_fails_the_guard(tmp_path):
     proc = _verify(tmp_path, "--core", edit=(FLOORED_ROW[0], FLOORED_ROW[1].replace(
         "min_tier: frontier_reasoner", "min_tier: frontier")))
