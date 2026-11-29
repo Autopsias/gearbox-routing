@@ -33,6 +33,8 @@ Every session is terminal and the plan runs on its own branch (schema v7+ or `be
 
 Run `PYBP land <dir>`. It merges the default branch into the plan branch, merges the plan into a detached land worktree, commits the plan record, and re-runs the plan's union of verify gates on the exact tree about to be pushed.
 
+Under plan-level isolation, a session with no `post_session` git step needs no hand commit: when it becomes `DONE` (`apply`, `verify-finalize`, `ack-checkpoint`) the files its items declare in `touches` are committed on the plan branch, after every other `DOING` session has finished. Read `plan_commit` in that output: `failed` (a hook refused) and `left_uncommitted` files are yours to commit or discard before `land`, which still parks `plan-worktree-dirty` on them.
+
 ### Outcomes
 
 - **`land-awaits-review`** — the last human gate before pushing to the default branch. Present `brief` verbatim (also in `LAND_NOTICE.txt`). The operator approves with:

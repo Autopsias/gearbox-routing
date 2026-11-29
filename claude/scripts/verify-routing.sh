@@ -317,8 +317,13 @@ a_start = ssot_text.find("\nagents:\n")
 if a_start == -1:
     print("FATAL: could not locate `agents:` block in SSOT", file=sys.stderr)
     sys.exit(2)
-if "\nconsumers:\n" not in ssot_text:
+consumers_head = re.search(r"^consumers:[ \t]*(?:#.*)?$", ssot_text, re.M)
+if not consumers_head:
     print("FATAL: could not locate `consumers:` block in SSOT", file=sys.stderr)
+    sys.exit(2)
+consumers_block = ssot_text[consumers_head.end():find_next_top_level_key(ssot_text, consumers_head.end())]
+if not re.search(r"^\s+\S+:\s*\{\s*stamp:\s*[\w-]+\s*\}", consumers_block, re.M):
+    print("FATAL: parsed zero rows from SSOT `consumers:` block — parser or SSOT is broken", file=sys.stderr)
     sys.exit(2)
 a_end = find_next_top_level_key(ssot_text, a_start + len("\nagents:\n"))
 agents_block = ssot_text[a_start:a_end]
