@@ -225,10 +225,10 @@ cards.
    description of every installed skill, slash command and subagent to its
    context on every turn, also in sessions that do not use them
    ([Claude Code docs: plugins](https://code.claude.com/docs/en/plugins)).
-   The harness has 140 of them.
+   [The catalogue](CATALOG.md) counts them.
 2. **Install into `~/.claude`.** Many harness files name `~/.claude/...` paths
    directly. A module copied anywhere else does not find its parts.
-3. **Never copy `harness/settings.json` or `harness/CLAUDE.md` over your own.**
+3. **Never copy `harness/settings.json` or `harness/CLAUDE.md.template` over your own.**
    They would replace your settings and your global instructions. Merge only
    the hook entries that a module card gives you.
 4. **Copy every path on the card.** A module can need helper files in other

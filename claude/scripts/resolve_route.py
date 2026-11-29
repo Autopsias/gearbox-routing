@@ -155,8 +155,12 @@ def _parse_task_classes(ssot_text: str) -> dict:
     if tc_start == -1:
         raise RouteResolverError("SSOT has no `task_classes:` block")
     block = _sub_block(ssot_text, "task_classes", 0) or ""
-    rx = re.compile(r"^\s*([\w-]+):\s*\{\s*tier:\s*([\w-]+),\s*effort:\s*(\w+)\s*\}", re.M)
-    parsed = {mo.group(1): {"tier": mo.group(2), "intent": mo.group(3)} for mo in rx.finditer(block)}
+    # Narrow grammar: one single-line flow map per row, `{ tier:, effort: [, min_tier:] }`.
+    rx = re.compile(r"^\s*([\w-]+):\s*\{\s*tier:\s*([\w-]+),\s*effort:\s*(\w+)\s*(?:,\s*min_tier:\s*([\w-]+)\s*)?\}", re.M)
+    parsed = {
+        mo.group(1): {"tier": mo.group(2), "intent": mo.group(3), "min_tier": mo.group(4)}
+        for mo in rx.finditer(block)
+    }
     if not parsed:
         raise RouteResolverError("parsed zero rows from SSOT `task_classes:` — parser or SSOT broken")
     return parsed
@@ -244,7 +248,7 @@ def _parse_degrade(provider_block: str) -> Optional[dict]:
         )
     block = _sub_block(provider_block, "degrade", 4)
     if block is None:
-        return None
+        raise RouteResolverError("provider `degrade:` is neither a block nor the literal `none`")
     on_signals = _find_list(block, "signals") or []
     # `ladder:` / `effort_on_degrade:` are single-line flow mappings in the SSOT
     # (e.g. `ladder: { frontier_reasoner: workhorse }`) — try the flow-map shape
@@ -260,7 +264,10 @@ def _parse_degrade(provider_block: str) -> Optional[dict]:
         eod_slice = _sub_block(block, "effort_on_degrade", 6) or ""
         effort_on_degrade = dict(re.findall(r"^\s*([\w-]+):\s*([\w-]+)", eod_slice, re.M))
     if not ladder and not floor:
-        return None
+        raise RouteResolverError(
+            "provider `degrade:` block has neither `ladder:` nor `floor:` — malformed; "
+            "write `degrade: none` to opt out"
+        )
     return {"signals": on_signals, "ladder": ladder, "floor": floor, "effort_on_degrade": effort_on_degrade}
 
 
@@ -343,24 +350,21 @@ class _Profile:
         return tier_map.get(intent, tier_map["standard"])
 
     def tier_rank(self, tier: str) -> int:
-        """Ordinal rank of `tier` for floor/ceiling comparisons, derived from
-        THIS PROFILE's own `models:` key order — never the hardcoded `_TIERS`
-        module constant. `_TIERS` is Gearbox's shipped 3-tier vocabulary
-        (cheap_fast < workhorse < frontier_reasoner) used only as the FALLBACK
-        rank source for a profile that happens to use those exact names; a
-        profile is not required to. Raises RouteResolverError on a tier name
+        """Ordinal rank of `tier` for floor/ceiling comparisons. A profile that
+        uses only Gearbox's shipped `_TIERS` names ranks in that order
+        (cheap_fast < workhorse < frontier_reasoner); any other profile ranks by
+        its own `models:` key order, lowest first. Raises RouteResolverError on a tier name
         this profile doesn't recognize at all, rather than silently defaulting
         it to an edge rank (-1/least, or a large number/greatest) the way a
         `.get(tier, sentinel)` lookup would — that silent default is exactly
         the kind of Anthropic-shape-borrowing this module otherwise refuses to
         do (Claude adversarial review finding #4, S09 closeout)."""
         if tier in self.models:
-            # Prefer the profile's own declared tier order when it matches the
-            # known vocabulary; fall back to the shipped _TIERS order otherwise
-            # (both orderings agree for every shipped example profile today).
-            ordered = [t for t in _TIERS if t in self.models] or list(self.models)
-            if tier in ordered:
-                return ordered.index(tier)
+            # _TIERS order only when the profile uses nothing but that vocabulary;
+            # a custom tier means its own `models:` declaration order is the ranking.
+            if set(self.models) <= set(_TIERS):
+                return [t for t in _TIERS if t in self.models].index(tier)
+            return list(self.models).index(tier)
         raise RouteResolverError(
             f"tier '{tier}' is not a recognized tier for provider '{self.name}' "
             f"(known tiers: {sorted(self.models)}) — cannot compare it against a floor/ceiling"
@@ -396,7 +400,13 @@ def _baseline(task_classes: dict, profile: _Profile, task_class: str) -> dict:
     return {"model_id": model_id, "native_effort": profile.native_effort(tier, intent)}
 
 
-def _escalation_walk(profile: _Profile, current: dict) -> "dict | str":
+def _effective_floor(profile: _Profile, provider_floor: Optional[str], min_tier: Optional[str]) -> Optional[str]:
+    """The higher of the provider's `degrade.floor` and the task class's `min_tier`."""
+    floors = [t for t in (provider_floor, min_tier) if t]
+    return max(floors, key=profile.tier_rank) if floors else None
+
+
+def _escalation_walk(profile: _Profile, current: dict, min_tier: Optional[str] = None) -> "dict | str":
     if profile.escalation is None:
         return "exhausted"  # explicit opt-out, never an Anthropic-shaped default
     cur_model = current.get("model_id") if current else None
@@ -407,8 +417,18 @@ def _escalation_walk(profile: _Profile, current: dict) -> "dict | str":
     if cur_tier is None:
         raise RouteResolverError(f"current model_id '{cur_model}' is not in provider '{profile.name}' models")
 
-    # 1) walk the CURRENT tier's effort_ladder past the current rung.
+    # Read before any rung is returned: a missing/malformed `degrade:` key raises;
+    # only the explicit `degrade: none` means "no provider floor".
+    floor = _effective_floor(profile, profile.degrade["floor"] if profile.degrade else None, min_tier)
+
+    # 1) walk the CURRENT tier's effort_ladder past the current rung — unless the
+    # current model sits below the task class's min_tier (aliased ids count as
+    # their highest tier).
     rungs = profile.escalation["effort_ladder"].get(cur_tier, [])
+    if min_tier and max(
+        profile.tier_rank(t) for t, m in profile.models.items() if m == cur_model
+    ) < profile.tier_rank(min_tier):
+        rungs = []
     if cur_effort in rungs:
         idx = rungs.index(cur_effort)
         if idx + 1 < len(rungs):
@@ -422,20 +442,12 @@ def _escalation_walk(profile: _Profile, current: dict) -> "dict | str":
     # one rung, entering the NEW tier's effort_ladder at ITS FIRST rung (not its
     # intent-map level) per ARCHITECTURE.md §3. Skip a rung whose resolved
     # model_id equals the current one (tier-aliasing no-op), and skip any rung
-    # BELOW the provider's absolute floor (`degrade.floor` — floor is a single
-    # provider-wide concept ARCHITECTURE.md §3 says overrides "any ladder step,
-    # escalation OR degrade", so an escalation model_ladder that happens to be
+    # BELOW the effective floor (`degrade.floor` / `min_tier`; ARCHITECTURE.md §3
+    # says the floor overrides "any ladder step, escalation OR degrade", so an escalation model_ladder that happens to be
     # authored out of ascending order, e.g. [workhorse, cheap_fast,
     # frontier_reasoner], must not be able to escalate a task DOWN below the
     # floor. Codex adversarial review finding #2, S09 closeout — reproduced: a
     # misordered ladder let escalation land on cheap_fast with floor=workhorse).
-    # A profile with no `degrade:` block (or `degrade: none`) has no floor to
-    # enforce here — nothing to skip against.
-    floor = None
-    try:
-        floor = profile.degrade.get("floor") if profile.degrade else None
-    except RouteResolverError:
-        floor = None  # a missing degrade: key means "no floor known" for THIS check
     model_ladder = profile.escalation["model_ladder"]
     if cur_tier not in model_ladder:
         return "exhausted"
@@ -450,7 +462,7 @@ def _escalation_walk(profile: _Profile, current: dict) -> "dict | str":
     return "exhausted"
 
 
-def _degrade_walk(profile: _Profile, current: dict, signal: str) -> "dict | str":
+def _degrade_walk(profile: _Profile, current: dict, signal: str, min_tier: Optional[str] = None) -> "dict | str":
     if profile.degrade is None:
         return "exhausted"  # explicit opt-out
     if signal not in profile.degrade["signals"]:
@@ -466,7 +478,7 @@ def _degrade_walk(profile: _Profile, current: dict, signal: str) -> "dict | str"
     if cur_tier is None:
         raise RouteResolverError(f"current model_id '{cur_model}' is not in provider '{profile.name}' models")
 
-    floor = profile.degrade["floor"]
+    floor = _effective_floor(profile, profile.degrade["floor"], min_tier)
     if floor and profile.tier_rank(cur_tier) <= profile.tier_rank(floor):
         return "exhausted"  # already at/below the absolute floor
 
@@ -509,9 +521,13 @@ def resolve(
 
     if signal == "none":
         return _baseline(task_classes, profile, task_class)
+    if task_class not in task_classes:
+        # a typo here would silently drop the class's min_tier floor
+        raise RouteResolverError(f"unknown task_class '{task_class}'")
+    min_tier = task_classes[task_class]["min_tier"]
     if signal == "failure":
-        return _escalation_walk(profile, current or {})
-    return _degrade_walk(profile, current or {}, signal)
+        return _escalation_walk(profile, current or {}, min_tier)
+    return _degrade_walk(profile, current or {}, signal, min_tier)
 
 
 def escalate(
@@ -524,9 +540,8 @@ def escalate(
     """Convenience wrapper over resolve(..., signal='failure'). `reason` (e.g.
     "2 failures at the same root cause") is caller-side audit text only — this
     function does not evaluate whether escalation is warranted, only what the
-    next rung is once the caller has already decided it is. `task_class` is
-    accepted for symmetry/logging with `resolve()`'s signature but is not
-    re-consulted mid-ladder — the escalation walk is driven entirely by `current`."""
+    next rung is once the caller has already decided it is. The walk is driven by
+    `current`; `task_class` supplies only the class's optional `min_tier` floor."""
     _ = reason  # audit-only, intentionally unused in logic
     return resolve(task_class, active_provider, current=current, signal="failure", ssot_path=ssot_path)
 

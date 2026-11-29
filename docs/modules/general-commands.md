@@ -80,9 +80,3 @@ rm -f ~/.claude/hooks/improve-nudge.py ~/.claude/scripts/improve_digest.py   # t
 
 `./install-module --remove general-commands` also takes the nudge's three
 entries out of `settings.json`.
-
-## Archived
-
-`harness/commands-archive/` holds `/parallel` and `/user-testing`. The
-subagents they call were retired, so the original setup archived them too.
-Do not install them.

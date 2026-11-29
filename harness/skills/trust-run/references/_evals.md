@@ -18,6 +18,13 @@ self-checks its own artefact (their `references/_evals.md`); this layer
 only verifies the orchestration record. All script-type, run inline via
 `scripts/eval_checks.py` (§2.3).
 
+## Contents
+
+- [The checks](#the-checks)
+- [Grading protocol (contract §2.3)](#grading-protocol-contract-23)
+- [🧪 report block (contract §2.5)](#-report-block-contract-25)
+- [Memory focus (contract §3)](#memory-focus-contract-3)
+
 ## The checks
 
 ```

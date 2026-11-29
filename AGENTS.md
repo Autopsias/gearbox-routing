@@ -10,7 +10,7 @@
 ## Task routing — classify before you start
 
 Classify the task, set the tier. Authority: `claude/model-routing.yaml`
-(v2.8.0, active_provider=anthropic).
+(v2.9.0, active_provider=anthropic).
 
 | Class | Cues | Resolved tier |
 |---|---|---|
@@ -29,10 +29,11 @@ Classify the task, set the tier. Authority: `claude/model-routing.yaml`
 
 ## Verify
 
-- `bash claude/scripts/verify-routing.sh --full --strict`
-- `mypy --ignore-missing-imports scripts claude`
-- `pytest -q -p no:cacheprovider -n auto claude scripts` (needs `pytest-xdist`; drop `-n auto` without it)
-- `pytest -q -p no:cacheprovider harness/skills/plan-builder/scripts harness/skills/routing-retro/scripts harness/skills/trust-review/scripts harness/skills/trust-review/references/scripts`
+- `bash scripts/check.sh` runs every check CI runs on the code: routing guard,
+  ruff, mypy, unit tests, the fast portable `harness/` suites, the dashboard
+  `node` test and the repo inventory.
+- Tools: `ruff`, `mypy`, `pytest`, `pytest-xdist` (the `dev` extra in
+  `pyproject.toml`); `node` is optional outside CI.
 
 ## Commit messages here carry no trailers
 

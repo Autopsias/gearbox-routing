@@ -42,10 +42,10 @@ the bottom).
           --scan-status-out /tmp/scan-status.json
     It copies every `publish` / `scrub-then-publish` manifest entry into
     harness/, applies the scrub transforms, stamps harness/SYNCED-FROM with
-    the export date and pipeline version, records the step-2 SHA in the
-    private provenance ledger beside the manifest (NOT in this repo — see
-    scripts/README.md §Provenance), then fails if either scan layer finds a
-    hit. NEVER weaken the scan to make it pass — fix the manifest transform
+    the export date and pipeline version, then fails if either scan layer finds a
+    hit. Only on green does it record the step-2 SHA in the private provenance
+    ledger beside the manifest (NOT in this repo — see scripts/README.md
+    §Provenance). NEVER weaken the scan to make it pass — fix the manifest transform
     or the source file instead.
  4. document the sync, then run the docs check:
     pytest scripts/test_docs.py scripts/test_install_module.py -q
@@ -80,7 +80,7 @@ To add something new to the export:
    [...] }`.
 2. If `verdict` is `scrub-then-publish` and the needed rewrite is anything
    beyond the blanket personal-path scrub, add a targeted transform function
-   to `TARGETED_TRANSFORMS` in `scripts/sync-from-claude.py`, keyed by the
+   to `TARGETED_TRANSFORMS` in `scripts/sync_scrub.py`, keyed by the
    entry's relative path. The script fails closed (refuses to run) if a
    `scrub-then-publish` entry has no matching transform — this is
    deliberate; an unhandled scrub instruction must never silently ship as a
@@ -175,6 +175,6 @@ leak as already-compromised secret material:
 
 ## Installing harness modules
 
-`install.sh` installs only the routing framework. Harness modules are copied
-by hand, one module at a time: see [`MODULES.md`](MODULES.md) and
-[`INSTALL.md`](INSTALL.md) Part 2.
+`install.sh` installs only the routing framework. Harness modules are installed
+one at a time with `./install-module <name>`, which follows the module's card:
+see [`MODULES.md`](MODULES.md) and [`INSTALL.md`](INSTALL.md) Part 2.

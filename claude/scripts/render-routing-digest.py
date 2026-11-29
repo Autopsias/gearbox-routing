@@ -122,8 +122,8 @@ def parse_task_classes(yaml_text: str) -> dict:
         raise fatal("could not find `task_classes:` block in SSOT yaml")
     tc_end = find_next_top_level_key(yaml_text, tc_start + len("\ntask_classes:\n"))
     block = yaml_text[tc_start:tc_end]
-    # GUARD PARSE CONTRACT: `{ tier:, effort: }`, not `{ model:, effort: }`.
-    rx = re.compile(r"^\s*([\w-]+):\s*\{\s*tier:\s*([\w-]+),\s*effort:\s*(\w+)\s*\}", re.M)
+    # GUARD PARSE CONTRACT: `{ tier:, effort: [, min_tier:] }`, not `{ model:, effort: }`.
+    rx = re.compile(r"^\s*([\w-]+):\s*\{\s*tier:\s*([\w-]+),\s*effort:\s*(\w+)\s*(?:,\s*min_tier:\s*[\w-]+\s*)?\}", re.M)
     parsed = {mo.group(1): (mo.group(2), mo.group(3)) for mo in rx.finditer(block)}
     if not parsed:
         raise fatal("parsed zero rows from SSOT `task_classes:` block — parser or SSOT is broken")
@@ -142,8 +142,8 @@ def parse_provider_profile(yaml_text: str, provider: str) -> dict:
     p_start = yaml_text.find("\nproviders:\n")
     if p_start == -1:
         raise fatal("SSOT has no `providers:` block")
-    p_end = yaml_text.find("\nprices:\n", p_start)
-    providers_block = yaml_text[p_start: p_end if p_end != -1 else len(yaml_text)]
+    p_end = find_next_top_level_key(yaml_text, p_start + len("\nproviders:\n"))
+    providers_block = yaml_text[p_start:p_end]
     m = re.search(rf"^  {re.escape(provider)}:\s*$", providers_block, re.M)
     if not m:
         raise fatal(f"active_provider '{provider}' has no `providers.{provider}:` block")

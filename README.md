@@ -39,7 +39,8 @@ matches this repo.
 **Not a fit if you:**
 
 - want one package that installs everything. Apart from the routing
-  framework, you copy each part by hand, and each part has its own steps;
+  framework, you install modules one at a time with `./install-module`, and
+  each module has its own card;
 - need support or a stable API. `harness/` is a copy of one person's working
   setup, and it changes when that setup changes;
 - do not use Claude Code. Only the routing policy and a few skills work
@@ -49,8 +50,8 @@ matches this repo.
 
 - **Context.** Every skill, command and subagent that Claude can start on its
   own adds its name and description to every turn. Install only what you use.
-- **Setup work.** The routing framework is one command. Each module is a few
-  copy commands and a check, all on its card.
+- **Setup work.** The routing framework is one command. Each module is one
+  `./install-module` command and a check, described on its card.
 - **Trust.** Hooks run on your machine on every tool call they watch. Read a
   hook before you wire it in.
 
@@ -59,7 +60,7 @@ matches this repo.
 | Part | What it is | How you install it |
 |---|---|---|
 | **Routing framework** (`claude/`) | One policy file that maps each kind of task to a model and an effort level, plus the scripts that check it and apply it | `install.sh`: one command, with backups and an uninstall |
-| **Harness** (`harness/`) | Skills, slash commands, subagents, hooks and scripts, grouped into modules | By hand, one module at a time. Each module has a card with every file it needs and how to install, check and remove it |
+| **Harness** (`harness/`) | Skills, slash commands, subagents, hooks and scripts, grouped into modules | `./install-module <name>`, one module at a time. Each module has a card with every file it needs and how to install, check and remove it |
 
 - **[The catalogue](docs/CATALOG.md)** lists every skill, command, subagent
   and hook, with one line on what it does, how you start it, and its module
@@ -129,13 +130,13 @@ remove it.
 
 | Provider | Cheap tier | Workhorse tier | Strongest tier | Effort control |
 |---|---|---|---|---|
-| Anthropic | Claude Haiku 5.5 | Claude Sonnet 5.5 | Claude Opus 5.5 (Fable 5.1 as escalation-only top) | `effort` |
-| OpenAI | `gpt-6-luna` | `gpt-6.1-sol` | `gpt-6-astra` | `reasoning.effort` |
-| Gemini | `gemini-3.5-flash-lite` | `gemini-3.8-flash` | `gemini-3.1-pro-preview` | `thinking_level` |
+| Anthropic | Claude Haiku 5.5 | Claude Sonnet 5.5 | Claude Opus 5.5 (Fable 5.2 as escalation-only top) | `effort` |
+| OpenAI | `gpt-6-luna` | `gpt-6.2-sol` | `gpt-6.2-astra` | `reasoning.effort` |
+| Gemini | `gemini-3.5-flash-lite` | `gemini-4-hydrogen` | `gemini-4-neon` | `thinking_level` |
 | Z.ai | `glm-5.3-flash` | `glm-5.3-flash` | `glm-5.4` | `reasoning_effort` |
 
 The model ids and prices were checked against each vendor's own pages on
-2026-10-09 (Z.ai re-checked live on 2026-11-27: `glm-5.4` is the flagship and
+2026-11-28 (Z.ai ids re-checked live on 2026-11-27: `glm-5.4` is the flagship and
 ships with no flash sibling, so the flash tiers stay on `glm-5.3-flash`). They
 are examples: check them before you rely on them
 ([`docs/PROVIDERS.md`](docs/PROVIDERS.md)).
@@ -274,7 +275,7 @@ Each example below comes from the "Check it works" part of its card.
 
 ## Status
 
-- **Routing framework:** policy version 2.7.1. CI runs the drift check, the
+- **Routing framework:** policy version 2.9.0. CI runs the drift check, the
   unit tests, a docs check and a scratch install on every pull request and on
   every push to `master`.
 - **Harness modules:** a copy of one person's daily setup, refreshed from time

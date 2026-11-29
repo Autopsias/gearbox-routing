@@ -5,6 +5,7 @@ Read-only: never executes target-repository code or modifies files.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -362,25 +363,44 @@ def collect_skill_entries(root: Path) -> tuple[list[dict[str, Any]], list[dict[s
     return entries, broken_symlinks, warnings
 
 
+def _evals_json_refs(root: Path, fixture_dir: str) -> set[str]:
+    """Paths listed in the `files` of the evals.json beside a fixtures dir (relative to the skill dir)."""
+    evals_dir = (root / fixture_dir).parent
+    try:
+        data = json.loads(read_text_safe(evals_dir / "evals.json") or "")
+        return {
+            rel_path(evals_dir.parent / f, root)
+            for case in data["evals"] for f in case.get("files", []) if isinstance(f, str)
+        }
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return set()
+
+
 def find_unreferenced_fixture_dirs(
     root: Path,
     fixture_dirs: list[str],
     test_files: list[str],
     ci_workflows: list[dict[str, Any]],
-) -> list[str]:
+) -> tuple[list[str], list[str]]:
+    """Return (unreferenced, manual_eval) fixture dirs."""
     if not fixture_dirs:
-        return []
+        return [], []
     parts = [read_text_safe(root / tf) or "" for tf in test_files]
     parts.extend(read_text_safe(root / wf["path"]) or "" for wf in ci_workflows)
     combined = "\n".join(parts)
 
     unreferenced: list[str] = []
+    manual: list[str] = []
     for fdir in fixture_dirs:
+        refs = _evals_json_refs(root, fdir)
         p = root / fdir
         subdirs = [c for c in sorted(p.iterdir()) if c.is_dir() and c.name not in SKIP_DIRS] if p.is_dir() else []
         targets = [rel_path(c, root) for c in subdirs] if subdirs else [fdir]
         for target in targets:
             t_path = root / target
+            if any(r == target or r.startswith(target + "/") for r in refs):
+                manual.append(target)
+                continue
             has_local_test = any(
                 (f.name.startswith("test_") and f.name.endswith(".py")) or f.name.endswith("_test.py")
                 for f in t_path.rglob("*") if f.is_file()
@@ -389,4 +409,4 @@ def find_unreferenced_fixture_dirs(
                 continue
             if target not in combined and Path(target).name not in combined:
                 unreferenced.append(target)
-    return sorted(set(unreferenced))
+    return sorted(set(unreferenced)), sorted(set(manual))

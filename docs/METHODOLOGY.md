@@ -241,7 +241,7 @@ filling in a new `providers.<name>` block and nothing else:
    *active* provider.
 7. **Switch to it.** Set `active_provider: <name>` — see `docs/PROVIDERS.md`
    for the install-time and post-install switch paths — and run the drift
-   guard (`claude/scripts/verify-routing.sh`) to confirm the new profile
+   guard (`claude/scripts/verify-routing.sh --full`) to confirm the new profile
    resolves every tier the task classes reference.
 
 No code changes are required to add a provider: the resolver

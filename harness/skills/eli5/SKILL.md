@@ -8,7 +8,8 @@ effort: medium  # storyboard + audience question + render-verify loop; was low w
 
 Build one HTML artifact that explains the topic as a story, and publish it
 with the Artifact tool. Load the `artifact-design` skill first, as with any
-artifact.
+artifact. `artifact-design` and `artifact-capabilities` are optional companions:
+if one is not installed, use the page tool's own guidance and continue.
 
 Topic: $ARGUMENTS. If no topic was given, ask for one and stop.
 

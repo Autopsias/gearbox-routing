@@ -41,6 +41,11 @@ targeting a provider with no ladder gets an explicit "no automatic
 escalation/degrade" answer from the resolver, never a default borrowed from
 another provider.
 
+A `task_classes` row may add `min_tier: <tier>`. Both ladder walks then use the
+higher of `min_tier` and the provider's `degrade.floor` as the floor, so pass
+the real `task_class` to `escalate()`/`degrade()` (an unknown one raises).
+Baseline resolution does not apply it.
+
 `resolve_route.py` also exports `escalate(task_class, active_provider,
 current, reason=None)` and `degrade(task_class, active_provider, current,
 signal="unavailable")` — thin convenience wrappers over `resolve(...,

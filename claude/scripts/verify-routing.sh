@@ -60,7 +60,7 @@ SSOT="${SSOT:-$REPO_DIR/claude/model-routing.yaml}"
 AGENTS_DIR="${AGENTS_DIR:-$REPO_DIR/claude/agents}"
 DIGEST_RENDERER="$REPO_DIR/claude/scripts/render-routing-digest.py"
 DIGEST_TARGET="${DIGEST_TARGET:-}"
-STALE_DAYS="${ROUTING_STALE_DAYS:-180}"   # as_of staleness WARN threshold (days)
+STALE_DAYS="${ROUTING_STALE_DAYS:-90}"   # as_of staleness WARN threshold (days)
 
 DEFAULT_MODE="core"
 MODE="$DEFAULT_MODE"
@@ -75,7 +75,7 @@ for arg in "$@"; do
       echo "usage: verify-routing.sh [--core|--full] [--strict]"
       echo "  env: CLAUDE_HOME (default ~/.claude), SSOT (default <repo>/claude/model-routing.yaml),"
       echo "       AGENTS_DIR (default <repo>/claude/agents), DIGEST_TARGET (default AGENTS.md/CLAUDE.md),"
-      echo "       ROUTING_STALE_DAYS (default 180)"
+      echo "       ROUTING_STALE_DAYS (default 90)"
       exit 0
       ;;
     *)
@@ -183,9 +183,7 @@ p_start = ssot_text.find("\nproviders:\n")
 if p_start == -1:
     print("FATAL: SSOT has no `providers:` block", file=sys.stderr)
     sys.exit(2)
-p_end = ssot_text.find("\nprices:\n", p_start)
-if p_end == -1:
-    p_end = len(ssot_text)
+p_end = find_next_top_level_key(ssot_text, p_start + len("\nproviders:\n"))
 providers_block = ssot_text[p_start:p_end]
 
 # provider names are 2-space-indented top-level keys under `providers:`
@@ -260,15 +258,15 @@ if tc_start == -1:
     sys.exit(2)
 tc_end = find_next_top_level_key(ssot_text, tc_start + len("\ntask_classes:\n"))
 tc_block = ssot_text[tc_start:tc_end]
-# GUARD PARSE CONTRACT: rows are `{ tier: <tier>, effort: <intent> }` — NOT `model:`.
-tc_rx = re.compile(r"^\s*([\w-]+):\s*\{\s*tier:\s*([\w-]+),\s*effort:\s*(\w+)\s*\}", re.M)
-task_classes = {mo.group(1): (mo.group(2), mo.group(3)) for mo in tc_rx.finditer(tc_block)}
+# GUARD PARSE CONTRACT: rows are `{ tier: <tier>, effort: <intent>[, min_tier: <tier>] }` — NOT `model:`.
+tc_rx = re.compile(r"^\s*([\w-]+):\s*\{\s*tier:\s*([\w-]+),\s*effort:\s*(\w+)\s*(?:,\s*min_tier:\s*([\w-]+)\s*)?\}", re.M)
+task_classes = {mo.group(1): (mo.group(2), mo.group(3), mo.group(4)) for mo in tc_rx.finditer(tc_block)}
 if not task_classes:
     print("FATAL: parsed zero task_classes rows (expected `{ tier:, effort: }` shape per "
           "the GUARD PARSE CONTRACT header in model-routing.yaml) — parser or SSOT is broken", file=sys.stderr)
     sys.exit(2)
 
-all_tiers_used = {tier for tier, _effort in task_classes.values()}
+all_tiers_used = {t for tier, _effort, min_tier in task_classes.values() for t in (tier, min_tier) if t}
 
 # ---- ADDED: every task_class tier resolves in EVERY provider's models map -----
 print("-- tier <-> provider-map completeness (every task_class tier, every provider) --")
@@ -316,10 +314,10 @@ if ACTIVE_PROVIDER in provider_status:
 # means "this tier's active-provider effort map is all-null (rejects the dial) —
 # expect NO effort: key on disk", generalizing the source guard's haiku-only check.
 a_start = ssot_text.find("\nagents:\n")
-a_end = ssot_text.find("\nconsumers:\n", a_start if a_start != -1 else 0)
-if a_start == -1 or a_end == -1:
-    print("FATAL: could not locate `agents:` .. `consumers:` block in SSOT", file=sys.stderr)
+if a_start == -1:
+    print("FATAL: could not locate `agents:` block in SSOT", file=sys.stderr)
     sys.exit(2)
+a_end = find_next_top_level_key(ssot_text, a_start + len("\nagents:\n"))
 agents_block = ssot_text[a_start:a_end]
 agent_rx = re.compile(r"^\s*([\w-]+):\s*\{\s*tier:\s*([\w-]+),\s*effort:\s*(\w+)\s*\}", re.M)
 ssot_agents = {mo.group(1): (mo.group(2), mo.group(3)) for mo in agent_rx.finditer(agents_block)}
@@ -471,19 +469,28 @@ if not hasattr(mod, "resolve"):
 # (underscore-prefixed); calling the public resolve() end-to-end is the
 # contract this check exists to enforce, not a reason to reach into internals.
 import re
+
+
+def find_next_top_level_key(text, start):
+    """Same rule as the copy in the (a)/(b) process above (separate python3 run)."""
+    for m in re.finditer(r"^[^\s#]", text[start:], re.M):
+        return start + m.start()
+    return len(text)
+
+
 with open(SSOT, encoding="utf-8") as f:
     ssot_text = f.read()
-tc_rx = re.compile(r"^\s*([\w-]+):\s*\{\s*tier:\s*([\w-]+),\s*effort:\s*(\w+)\s*\}", re.M)
+tc_rx = re.compile(r"^\s*([\w-]+):\s*\{\s*tier:\s*([\w-]+),\s*effort:\s*(\w+)\s*(?:,\s*min_tier:\s*([\w-]+)\s*)?\}", re.M)
 tc_start = ssot_text.find("\ntask_classes:\n")
-tc_end = ssot_text.find("\nmain_session:\n", tc_start)
-task_classes = [mo.group(1) for mo in tc_rx.finditer(ssot_text[tc_start:tc_end if tc_end != -1 else len(ssot_text)])]
-if not task_classes:
+tc_end = find_next_top_level_key(ssot_text, tc_start + len("\ntask_classes:\n"))
+task_classes = [mo.group(1) for mo in tc_rx.finditer(ssot_text[tc_start:tc_end])]
+if tc_start == -1 or not task_classes:
     print("  [DRIFT] parsed zero task_classes names for the resolver check", file=sys.stderr)
     sys.exit(1)
 
 p_start = ssot_text.find("\nproviders:\n")
-p_end = ssot_text.find("\nprices:\n", p_start)
-providers_block = ssot_text[p_start: p_end if p_end != -1 else len(ssot_text)]
+p_end = find_next_top_level_key(ssot_text, p_start + len("\nproviders:\n"))
+providers_block = ssot_text[p_start:p_end]
 provider_names = re.findall(r"^  ([\w-]+):\s*$", providers_block, re.M)
 if not provider_names:
     print("  [DRIFT] parsed zero provider names for the resolver check", file=sys.stderr)
@@ -502,7 +509,8 @@ for provider in sorted(provider_names):
             print(f"  [DRIFT] resolve('{tc}', '{provider}') returned {result!r} — baseline resolve must "
                   f"always produce a real model_id", file=sys.stderr)
             failed = True
-    print(f"  [OK ] provider '{provider}': every task_class resolves via resolve_route.resolve()")
+    print(f"  [OK ] provider '{provider}': every task_class resolves via resolve_route.resolve() "
+          f"({', '.join(sorted(task_classes))})")
 
 sys.exit(1 if failed else 0)
 PY

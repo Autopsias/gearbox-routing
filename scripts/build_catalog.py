@@ -75,7 +75,11 @@ def first_doc_line(path):
 def _card_globs(card):
     """harness/ paths a card names, braces and globs expanded (as scripts/test_docs.py does)."""
     found = set()
-    for token in re.findall(r"harness/[A-Za-z0-9_.\-/{},*]*", card.read_text(encoding="utf-8")):
+    text = card.read_text(encoding="utf-8")
+    # paths relative to harness/ are invisible here, and the stem fallback then picks an unrelated card
+    if re.search(r"^\s*cd\s+harness\b", text, re.M):
+        sys.exit(f"{card.name}: write explicit harness/ paths instead of `cd harness`")
+    for token in re.findall(r"harness/[A-Za-z0-9_.\-/{},*]*", text):
         token = token.rstrip(".,")
         stack = [token]
         while stack:
@@ -137,7 +141,10 @@ def hook_rows():
 
 def table(head, rows):
     out = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
-    cell = lambda i, v: f"`{v}`" if i == 0 else re.sub(r"(?<!\\)\|", r"\\|", v)
+
+    def cell(i, v):
+        return f"`{v}`" if i == 0 else re.sub(r"(?<!\\)\|", r"\\|", v)
+
     out += ["| " + " | ".join(cell(i, v) for i, v in enumerate(r)) + " |" for r in rows]
     return "\n".join(out)
 
@@ -177,7 +184,10 @@ def by_area(s, c, h):
     """One section per module-index area; under it each module, its install line and its parts.
 
     Each part is (name, short line, card link, kind)."""
-    card_of = lambda link: (re.search(r"\(modules/([\w.-]+\.md)\)", link) or [None, None])[1]
+
+    def card_of(link):
+        return (re.search(r"\(modules/([\w.-]+\.md)\)", link) or [None, None])[1]
+
     parts = [(f"/{r[0]}", r[2], r[3], "skill", "") for r in s] + \
             [(f"/{r[0]}", r[2], r[3], "command", "") for r in c] + \
             [(r[0], r[2], r[3], "hook", f" *(hook, runs on {r[1]})*") for r in h]

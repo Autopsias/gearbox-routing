@@ -18,4 +18,17 @@ if [ "$FOUND" != "$PINNED" ]; then
     exit 1
 fi
 
+# gitleaks skips binary .pyc in staged diffs, so refuse bytecode by path.
+# These variables would silently change what the globs below match.
+unset GIT_GLOB_PATHSPECS GIT_LITERAL_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+STAGED_PYC=$(git diff --cached --name-only --no-renames -- '*.pyc' '*__pycache__*') || {
+    echo "pre-commit: git diff failed — commit BLOCKED (fail-closed)." >&2
+    exit 1
+}
+if [ -n "$STAGED_PYC" ]; then
+    echo "pre-commit: Python bytecode staged — commit BLOCKED (fail-closed):" >&2
+    echo "$STAGED_PYC" >&2
+    exit 1
+fi
+
 exec gitleaks protect --staged --config .gitleaks.toml --verbose

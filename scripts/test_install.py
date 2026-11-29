@@ -5,6 +5,7 @@ earlier install.sh put them under <home>/claude/skills/, so /routing-update and
 /routing-retro never showed up. Also checks that a second run changes nothing.
 """
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -277,3 +278,21 @@ def test_unset_or_empty_home_still_guards_real_live_home():
         assert refused.returncode == 2, refused.stdout + refused.stderr
         assert "refuses to touch a real live agent home" in refused.stderr
         assert "--i-understand-this-mutates-live-home" in refused.stderr
+
+
+def test_bytecode_in_the_source_tree_is_never_installed(tmp_path):
+    repo = tmp_path / "repo"
+    shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc"))
+    scripts = repo / "claude" / "skills" / "repo-review" / "scripts"
+    (scripts / "__pycache__").mkdir(parents=True, exist_ok=True)
+    (scripts / "__pycache__" / "probe.cpython-314.pyc").write_bytes(b"x")
+    (scripts / "stray.pyc").write_bytes(b"x")
+    home = tmp_path / "home"
+    done = subprocess.run(
+        [str(repo / "install.sh"), "--claude-home", str(home),
+         "--accept-example-profile", "--provider", "anthropic"],
+        cwd=repo, capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (home / "skills" / "repo-review" / "SKILL.md").is_file()
+    assert not [p for p in home.rglob("*") if p.name == "__pycache__" or p.suffix == ".pyc"]
+    assert ".pyc" not in (home / "claude" / ".gearbox-install-ledger").read_text()

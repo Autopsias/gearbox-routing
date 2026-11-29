@@ -98,6 +98,21 @@ def test_an_agent_write_elsewhere_passes():
     assert run("Bash", {"command": "echo x >> notes.md"}).returncode == 0
 
 
+@pytest.mark.parametrize("path", [
+    "/tmp/fx/_plans/pa-2026-11-20/_verify_state/s01.findings.ndjson",
+    "/private/tmp/example/fx/_plans/pa-2026-11-20/_verify_state/s01.findings.ndjson",
+])
+def test_an_agent_fixture_write_under_tmp_passes(path):
+    assert run("Write", {"file_path": path, "content": "{}"}).returncode == 0
+
+
+def test_tmp_traversal_or_symlink_escape_is_still_refused(tmp_path):
+    assert run("Write", {"file_path": "/tmp/../repo/_plans/x/_verify_state/s01.findings.ndjson"}).returncode == 2
+    link = tmp_path / "escape"
+    link.symlink_to("/repo")
+    assert run("Write", {"file_path": f"{link}/_plans/x/_verify_state/s01.findings.ndjson"}).returncode == 2
+
+
 def test_a_malformed_payload_never_blocks():
     r = subprocess.run([sys.executable, str(HOOK)], input="not json",
                        capture_output=True, text=True)

@@ -39,7 +39,7 @@ Counts: 38 skills · 68 commands · 41 subagents · 14 hooks.
 **[BMAD method and epic builds](modules/bmad.md)** · install: `./install-module bmad`
 
 - `/epic-dev-conductor` — Conducts a BMAD /epic-dev build for any project.
-- 55 commands, listed on the card
+- 53 commands, listed on the card
 
 ### Review and decisions
 
@@ -95,7 +95,6 @@ Counts: 38 skills · 68 commands · 41 subagents · 14 hooks.
 **[Repo health](modules/repo-health.md)** · install: `./install-module repo-health`
 
 - `/repo-health` — The one front door for whole-repo reviews.
-- `/coverage` — Analyzes test coverage gaps, prioritizes by risk, and orchestrates improvement.
 
 **[Code quality](modules/code-quality.md)** · install: `./install-module code-quality`
 
@@ -114,8 +113,11 @@ Counts: 38 skills · 68 commands · 41 subagents · 14 hooks.
 
 **[Test and CI commands](modules/test-and-ci.md)** · install: `./install-module test-and-ci`
 
+- `/ci-orchestrate` — Analyzes CI/CD pipeline failures, categorizes issues (lint, type, test, build), and dispatches parallel …
 - `/commit-orchestrate` — Runs lint, type and test checks in parallel, then commits, and pushes if you ask.
+- `/coverage` — Analyzes test coverage gaps, prioritizes by risk, and orchestrates improvement.
 - `/create-test-plan` — Generates structured test plans from requirements: epics, stories, features, or custom functionality.
+- `/ship-tail` — Ship-tail: run the full ops chain — fix local tests → quality commit → push + open PR → watch CI to green …
 - `/test-orchestrate` — Sorts failing tests by kind and sends a specialist subagent to fix each kind.
 - `/usertestgates` — Discovers the next unrun test gate from epic/story definitions and executes it.
 
@@ -292,10 +294,10 @@ Counts: 38 skills · 68 commands · 41 subagents · 14 hooks.
 | `bmad-tea-testarch-test-design` | `/bmad-tea-testarch-test-design` | Dual-mode workflow: (1) System-level testability review in Solutioning phase, or (2) Epic-level test planning in Implementation phase. | [BMAD method and epic builds](modules/bmad.md) |
 | `bmad-tea-testarch-test-review` | `/bmad-tea-testarch-test-review` | Review test quality using comprehensive knowledge base and best practices validation | [BMAD method and epic builds](modules/bmad.md) |
 | `bmad-tea-testarch-trace` | `/bmad-tea-testarch-trace` | Generate requirements-to-tests traceability matrix, analyze coverage, and make quality gate decision (PASS/CONCERNS/FAIL/WAIVED) | [BMAD method and epic builds](modules/bmad.md) |
-| `ci-orchestrate` | `/ci-orchestrate` | Analyzes CI/CD pipeline failures, categorizes issues (lint, type, test, build), and dispatches parallel specialist agents to fix them. | [BMAD method and epic builds](modules/bmad.md) |
+| `ci-orchestrate` | `/ci-orchestrate` | Analyzes CI/CD pipeline failures, categorizes issues (lint, type, test, build), and dispatches parallel specialist agents to fix them. | [Test and CI commands](modules/test-and-ci.md) |
 | `code-quality` | `/code-quality` | Scans codebase for quality violations (file size >500 LOC, function length >100 lines, complexity >12 via ruff C901, plus an advisory slop scan) and dispatches … | [Code quality](modules/code-quality.md) |
 | `commit-orchestrate` | `/commit-orchestrate` | Runs pre-commit quality checks (ruff, mypy, pytest) in parallel, stages changes intelligently, and commits with proper formatting — optionally pushing after. | [Test and CI commands](modules/test-and-ci.md) |
-| `coverage` | `/coverage` | Analyzes test coverage gaps, prioritizes by risk, and orchestrates improvement. | [Repo health](modules/repo-health.md) |
+| `coverage` | `/coverage` | Analyzes test coverage gaps, prioritizes by risk, and orchestrates improvement. | [Test and CI commands](modules/test-and-ci.md) |
 | `create-test-plan` | `/create-test-plan` | Generates structured test plans from requirements: epics, stories, features, or custom functionality. | [Test and CI commands](modules/test-and-ci.md) |
 | `epic-dev` | `/epic-dev` | Orchestrates BMAD development: standard, TDD/ATDD (--full), UAT (--uat), or end-of-epic validation (--end). | [BMAD method and epic builds](modules/bmad.md) |
 | `nextsession` | `/nextsession` | Creates a self-contained continuation prompt capturing current context, progress, and next steps for seamless handoff to a new Claude Code session. | [General commands](modules/general-commands.md) |
@@ -303,7 +305,7 @@ Counts: 38 skills · 68 commands · 41 subagents · 14 hooks.
 | `pr` | `/pr` | Manages Git PR workflows: stage, commit, push, create PRs, check status, sync branches, and merge. | [General commands](modules/general-commands.md) |
 | `research` | `/research` | Mark this session as research/analysis so the compaction policy keeps the full 1M window (auto-compaction is deferred to ~817k on a 1M model instead of the 300k window). | [General commands](modules/general-commands.md) |
 | `review` | `/review` | [ROUTING ALIAS — demoted s08] /review now routes to a canonical reviewer. | [General commands](modules/general-commands.md) |
-| `ship-tail` | `/ship-tail` | Ship-tail: run the full ops chain — fix local tests → quality commit → push + open PR → watch CI to green (auto-fix + re-push on red) — as one named, explicit step. | [BMAD method and epic builds](modules/bmad.md) |
+| `ship-tail` | `/ship-tail` | Ship-tail: run the full ops chain — fix local tests → quality commit → push + open PR → watch CI to green (auto-fix + re-push on red) — as one named, explicit step. | [Test and CI commands](modules/test-and-ci.md) |
 | `test-orchestrate` | `/test-orchestrate` | Analyzes test failures and dispatches parallel specialist agents (unit-test-fixer, api-test-fixer, database-test-fixer, e2e-test-fixer) to fix them. | [Test and CI commands](modules/test-and-ci.md) |
 | `usertestgates` | `/usertestgates` | Discovers the next unrun test gate from epic/story definitions and executes it. | [Test and CI commands](modules/test-and-ci.md) |
 | `wait-what` | `/wait-what` | Re-explain your last reply in plain words, because it did not land. | [General commands](modules/general-commands.md) |

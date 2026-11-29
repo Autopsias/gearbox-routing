@@ -21,7 +21,7 @@
 #      an earlier outgoing commit, in a commit message, or in content since
 #      replaced by a clean uncommitted edit.
 #      This layer ALSO enforces the repo-local commit-trailer policy
-#      (FORBIDDEN_COMMIT_TRAILERS in scripts/sync-from-claude.py): no outgoing
+#      (FORBIDDEN_COMMIT_TRAILERS in scripts/sync_scan.py): no outgoing
 #      commit message may carry a session URL or a `Co-Authored-By:` line. It is
 #      the second half of `.githooks/commit-msg` — that hook stops such a commit
 #      being CREATED, this one stops one made with hooks disabled being PUSHED.
@@ -108,7 +108,7 @@ esac
 # --- layer 3: allowlist what publishes --------------------------------------
 # Checked BEFORE the expensive scans: an unexpected top-level path is the most
 # alarming finding and the cheapest to detect.
-ALLOWED=".github .githooks .gitignore .gitleaks.toml AGENTS.md ARCHITECTURE.md CHANGELOG.md CLAUDE.md CODEOWNERS CODE_OF_CONDUCT.md CONTRIBUTING.md GENERICIZATION.md LICENSE README.md SECURITY.md claude docs harness install-module install.sh scripts"
+ALLOWED=".github .githooks .gitignore .gitleaks.toml AGENTS.md ARCHITECTURE.md CHANGELOG.md CLAUDE.md CODEOWNERS CODE_OF_CONDUCT.md CONTRIBUTING.md GENERICIZATION.md LICENSE README.md SECURITY.md claude docs harness install-module install.sh pyproject.toml scripts"
 UNEXPECTED=""
 for top in $(git ls-files | cut -d/ -f1 | sort -u); do
     case " $ALLOWED " in

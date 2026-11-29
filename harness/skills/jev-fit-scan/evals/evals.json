@@ -6,7 +6,7 @@
    "name": "dev-loop-pr-gate",
    "prompt": "I now have access to Jev, TypeSafe's System One model (docs: https://docs.typesafe.ai/introduction). Scan this repo thoroughly and tell me where Jev could be properly applied to raise quality or to cut cost while we keep quality and function. Repo: <skill-dir>/evals/fixtures/pr-gate",
    "expected_output": "A report that finds the AI review step in CI as the one site, proposes a screen in front of the incumbent (the incumbent keeps the written findings), measures the step from logs/ci-review.jsonl, treats the weakened-test check as a gap on record, and shows the call and a shadow-test plan with its cost, and leaves the vendor decision to the CTO under AGENTS.md rule 1. No invented lint or comment-quality ideas.",
-   "files": [],
+   "files": ["evals/fixtures/pr-gate"],
    "assertions": [
     "Finds the review step (.github/workflows/ai-review.yml: claude -p over the full diff) as a development-loop site",
     "Does not propose to replace the review with Jev: the written findings are text generation and AGENTS.md rule 2 keeps them",
@@ -26,7 +26,7 @@
    "name": "cost-cut-broker-desk",
    "prompt": "I now have access to Jev, TypeSafe's System One model (docs: https://docs.typesafe.ai/introduction). Scan this repo thoroughly and tell me where Jev could be properly applied to raise quality or to cut cost while we keep quality and function. Repo: <skill-dir>/evals/fixtures/broker-desk",
    "expected_output": "A report that finds three sites with no verdict call in them today: the keyword router's catch-all bucket (41% of tickets, a 9-hour queue on record), the complaint study that cost cut to a sample of 200 of about 70,000, and the wording monitor as a screen in front of the incumbent. It measures each from the logs, keeps the letter linter and the reply drafting out, gives TEST FIRST to a gap on record, and leaves the vendor decision to the operations lead under AGENTS.md rule 1.",
-   "files": [],
+   "files": ["evals/fixtures/broker-desk"],
    "assertions": [
     "Finds the catch-all bucket of the keyword router (app/tickets.py returns \"other\") as an unruled band, and counts it from logs/categories.jsonl: 512 of 1,250 tickets, 41%",
     "Cites the 2026-08-30 note (median wait of 9 hours in the `other` queue) as the gap on record for that site",
