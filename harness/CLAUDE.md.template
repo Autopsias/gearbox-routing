@@ -34,6 +34,7 @@ Rationale: `~/.claude/docs/reference_rules_rationale.md` (unloaded).
 
 ## Behavior
 - **Verify tool, MCP, framework, or substrate behavior** (MCP, docs, or probe) before designing on it, naming root causes, or diagnosing perf (measure: benchmark/timing/repro); never assert capability, cause, or cost from memory. A refused/blocked call is a symptom to diagnose, not a policy to report: re-probe varying 1 variable (shape, path, flags) before naming a cause or asking the operator; for recurring blocks, offer exact `permissions.allow` beside one-off command (never add it yourself).
+- **ALWAYS read the live model and effort from the newest assistant record in the transcript (`message.model`) or the API request (`output_config.effort`) before you report them.** The prompt header, `/model` and the settings file show the start state, not the served state (2026-11-28: a switch to Sonnet was denied from an Opus header).
 - **Reproduce reported defects as received** (browser, file, command) with realistic data before proposing causes. Never call anything—or your artifact—working/correct from proxies (status, health, anchor count, file size, version, exit code): run end-to-end and read output; probe ad-hoc checks with a known positive. Evals/benchmarks must prove sensitivity to 1 known difference and print error, skip, and at-cap counts beside score.
 - **Re-measure every number or mechanism claim at report time, or label unverified.** Re-run the command and read output (never memory, prior turns, plans, subsets, or code reading; require and re-run subagent commands). Quote doc/code rules before stating; copy owner-decision scope word for word.
 - **Report compounding cost unprompted via decision card:** gate/retry/poll past 2nd multi-min run (measure parent vs child elapsed, actual payload), and dispatched agents past 30 min without closeout (report elapsed, activity, cut every 30 min).
@@ -82,9 +83,10 @@ This deployment's rendered routing digest is **deliberately not exported** — i
 measured, provider-specific calibration data, not harness code. Render your own
 from the genericized SSOT that ships with this repo:
 
-    python3 claude/scripts/render-routing-digest.py --variant full
+    python3 ~/.claude/claude/scripts/render-routing-digest.py --variant full
 
-Authority: `claude/model-routing.yaml` (EXAMPLE profiles — re-verify the model
-lineup, effort semantics and prices against live provider docs, then recalibrate
-with `/routing-update` before relying on any row).
+Run it after this repo's `./install.sh` has installed the renderer under
+`~/.claude`. Authority: `~/.claude/claude/model-routing.yaml` (EXAMPLE profiles —
+re-verify the model lineup, effort semantics and prices against live provider docs,
+then recalibrate with `/routing-update` before relying on any row).
 <!-- END ROUTING -->

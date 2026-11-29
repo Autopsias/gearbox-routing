@@ -6,6 +6,15 @@ All notable changes to the Gearbox routing policy and framework. Format follows
 
 ## [Unreleased]
 
+### Changed (harness sync of 2026-11-29)
+- Dropped three dead surfaces from the export: `harness/hooks/gearbox-drift-warn.sh`
+  (expired), `harness/hooks/skill-eval-hook.ts` (not wired) and
+  `harness/commands-archive/` (four retired commands). Remove your own copies if
+  you installed them.
+- The sync adds the `trust-run` Office fixture test and a table of contents in its
+  `_evals.md`, so `scripts/check_inventory.py` no longer allowlists any file.
+- `harness/hooks/verify-state-guard.py` now allows fixture writes under `/tmp`.
+
 ### Changed (export pipeline)
 - `scripts/sync-from-claude.py` is split into `sync_scrub.py` (rewrites) and
   `sync_scan.py` (scan layers). The private provenance ledger row is now appended

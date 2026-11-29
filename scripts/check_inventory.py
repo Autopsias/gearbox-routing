@@ -9,8 +9,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 INVENTORY = ROOT / "claude" / "skills" / "repo-review" / "scripts" / "repo_inventory.py"
-# Temporary: harness/ is an export, so this TOC is fixed at the source. Remove after the next export.
-TOC_ALLOWED = {"harness/skills/trust-run/references/_evals.md"}
 
 
 def problems(data: dict) -> list[str]:
@@ -19,7 +17,7 @@ def problems(data: dict) -> list[str]:
     found += [f"unreferenced fixture dir: {d}" for d in data["evals_and_tests"]["unreferenced_fixture_dirs"]]
     for w in data["agentic_surfaces"]["warnings"]:
         code, path = w["code"], w["path"]
-        if code == "skill_md_over_500_lines" or (code == "reference_missing_toc" and path not in TOC_ALLOWED):
+        if code in ("skill_md_over_500_lines", "reference_missing_toc"):
             found.append(f"{code}: {path} ({w['detail']})")
     # A scan that stopped early or saw no skill would pass while checking nothing.
     if data["repo"]["scan_truncated"]:
@@ -35,9 +33,6 @@ def main() -> int:
         sys.stderr.write(out.stderr)
         return out.returncode
     data = json.loads(out.stdout)
-    for w in data["agentic_surfaces"]["warnings"]:
-        if w["code"] == "reference_missing_toc" and w["path"] in TOC_ALLOWED:
-            print(f"allowlisted warning: {w['code']}: {w['path']}")
     found = problems(data)
     for line in found:
         print(f"FAIL: {line}", file=sys.stderr)

@@ -144,6 +144,7 @@ tables need it, but say so in the delivery message.
 Write it in a neutral professional register, not in the user's own voice.
 When the user wants it as themselves, hand `brief.md` to the `voice` skill
 afterwards; do not blend the two.
+`voice` and `video-creator` are optional companions: without `voice` keep the neutral register, and without `video-creator` skip the video and say so.
 
 ## 6. Storyboard once, render many
 

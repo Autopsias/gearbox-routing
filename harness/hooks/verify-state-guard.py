@@ -94,13 +94,21 @@ def bash_writes(command):
     return any(_segment_writes(s) for s in _SEP.split(command) if MARK in s)
 
 
+def _in_tmp(path):
+    """True only when the resolved realpath lives strictly inside /tmp or /private/tmp."""
+    if not path:
+        return False
+    real = os.path.realpath(path)
+    return real.startswith("/tmp/") or real.startswith("/private/tmp/")
+
+
 def refused(payload):
     if not payload.get("agent_id"):
         return None
     tool, ti = payload.get("tool_name"), payload.get("tool_input") or {}
     if tool in FILE_TOOLS:
         path = str(ti.get("file_path") or ti.get("notebook_path") or "")
-        return path if f"/{MARK}/" in "/" + path else None
+        return path if f"/{MARK}/" in "/" + path and not _in_tmp(path) else None
     cmd = ti.get("command") if tool == "Bash" else None
     return cmd if isinstance(cmd, str) and MARK in cmd and bash_writes(cmd) else None
 

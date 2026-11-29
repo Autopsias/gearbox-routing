@@ -13,7 +13,6 @@ install them.** This page exists so that you know what they are.
 | `harness/scripts/quiesce-check.sh` | Checks that no session writes to `~/.claude` before a deploy. | Used only by `gearbox deploy`. |
 | `harness/scripts/verify-assignments.sh`, `harness/epic-dev-assignments.yaml` | Checks the model and effort of each `/epic-dev` subagent against one table. | Works only on a home laid out like the original one. |
 | `harness/scripts/install-hooks.sh`, `harness/githooks/` | Wires git hooks into the private source repo. | The script looks for a top-level `githooks/` folder; here the folder is `harness/githooks/`, so it stops with an error. The hooks also need that repo's files. |
-| `harness/hooks/gearbox-drift-warn.sh` | Runs `gearbox drift` at session start. | Expired; see [small hooks](small-hooks.md). |
 | `harness/skills/*/codex/` and `*/manifest.toml` | Codex CLI versions of some skills, which `gearbox deploy` copies into `~/.codex/skills/`. | There is no turnkey installer (no `install.sh` path) for them here. `gearbox-codex.py render` can copy the manifest-named files, and it takes `--claude-dir`, `--pathspec` and `--codex-skills` to point elsewhere. It is written for the original layout, so use it at your own risk. You can also copy one `SKILL.md` by hand. |
 
 If you only want a secret scan before each commit in your own repos, use

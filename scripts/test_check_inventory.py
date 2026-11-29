@@ -1,5 +1,5 @@
 """check_inventory.py must fail on each kind of rot it claims to catch."""
-from check_inventory import TOC_ALLOWED, problems
+from check_inventory import problems
 
 
 def _data(links=(), symlinks=(), fixtures=(), warnings=(), truncated=False, files=({"kind": "skill"},)):
@@ -15,9 +15,8 @@ def _warning(code, path):
     return {"code": code, "path": path, "detail": "d"}
 
 
-def test_clean_and_allowlisted_data_pass():
+def test_clean_data_passes():
     assert problems(_data()) == []
-    assert problems(_data(warnings=[_warning("reference_missing_toc", p) for p in TOC_ALLOWED])) == []
 
 
 def test_each_kind_of_rot_fails():
