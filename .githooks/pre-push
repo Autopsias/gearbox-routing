@@ -21,7 +21,7 @@
 #      an earlier outgoing commit, in a commit message, or in content since
 #      replaced by a clean uncommitted edit.
 #      This layer ALSO enforces the repo-local commit-trailer policy
-#      (FORBIDDEN_COMMIT_TRAILERS in scripts/sync-from-claude.py): no outgoing
+#      (FORBIDDEN_COMMIT_TRAILERS in scripts/sync_scan.py): no outgoing
 #      commit message may carry a session URL or a `Co-Authored-By:` line. It is
 #      the second half of `.githooks/commit-msg` — that hook stops such a commit
 #      being CREATED, this one stops one made with hooks disabled being PUSHED.

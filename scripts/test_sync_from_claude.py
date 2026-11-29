@@ -1,5 +1,7 @@
 """Unit tests for sync-from-claude.py CLAUDE.md template export and marker fail-closed guard."""
 import importlib.util
+import io
+import json
 import py_compile
 import shutil
 import subprocess
@@ -219,3 +221,65 @@ def test_pathspec_env_cannot_hide_bytecode(repo, monkeypatch, var):
     head = _git(repo, "rev-parse", "HEAD")
     monkeypatch.setenv(var, "1")
     assert not sync.run_outgoing_object_scan(repo, [(head, base)], [])[0]
+
+# --- publish order: stamp is scanned, ledger only after green ---------------
+
+def _export(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "claude").mkdir(parents=True)
+    shutil.copy(_ROOT / "claude" / "model-routing.yaml", repo / "claude")
+    _git(repo, "init", "-q")
+    source = tmp_path / "src"
+    (source / "skills" / "good").mkdir(parents=True)
+    (source / "skills" / "good" / "SKILL.md").write_text("ok\n", encoding="utf-8")
+    manifest = tmp_path / "private" / "manifest.json"
+    manifest.parent.mkdir()
+    manifest.write_text(json.dumps({
+        "_meta": {"schema_version": "2"},
+        "entries": [{"path": "skills/good/", "verdict": "publish"}],
+        "blocked_patterns": ["never-matches-anything-xyz"],
+        "scrub_rules": [{"find": "never-matches-anything-xyz", "replace": "x"}],
+    }), encoding="utf-8")
+    argv = ["--manifest", str(manifest), "--source", str(source), "--repo-dir", str(repo)]
+    return repo, argv, manifest.parent / sync.PROVENANCE_LEDGER_NAME
+
+
+@pytest.mark.parametrize("fail,rc", [
+    (None, 0), ("secrets", 1), ("stamp-key", 1), ("outgoing", 1), ("catalog", 2), ("ledger", 2),
+])
+def test_stamp_is_scanned_and_ledger_appends_only_after_green(tmp_path, monkeypatch, capsys, fail, rc):
+    repo, argv, ledger = _export(tmp_path)
+    stamp = repo / "harness" / "SYNCED-FROM"
+    seen = []
+
+    def secrets(repo_dir, allow_missing):  # the external scanner is the system edge
+        seen.append(stamp.read_bytes())
+        assert not ledger.is_file(), "ledger written before the scans finished"
+        return fail != "secrets", "stub", "0", "", 0
+
+    monkeypatch.setattr(sync, "run_secret_scan", secrets)
+    if fail == "stamp-key":
+        monkeypatch.setattr(sync, "SYNCED_FROM_HEADER", "source_revision: deadbeef\n")
+    if fail == "outgoing":
+        monkeypatch.setattr(sync, "run_outgoing_object_scan", lambda *a, **k: (False, "hit", 1))
+        monkeypatch.setattr(sync.sys, "stdin", io.StringIO(f"r {'a' * 40} r {'0' * 40}\n"))
+        argv.append("--scan-push-input")
+    if fail == "catalog":
+        (repo / "scripts").mkdir()
+        (repo / "scripts" / "build_catalog.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
+    if fail == "ledger":
+        ledger.mkdir()  # cannot be opened for append
+
+    assert sync.main(argv) == rc
+    out = capsys.readouterr()
+    if fail == "catalog":
+        assert not seen
+    else:
+        assert seen == [stamp.read_bytes()]  # scanned bytes are the published bytes
+    if fail == "stamp-key":
+        assert "LAYER 2 STATUS: RED" in out.out and "'source_revision'" in out.out
+    if fail is None:
+        record = json.loads(ledger.read_text(encoding="utf-8"))
+        assert f"exported_at: {record['exported_at']}" in stamp.read_text(encoding="utf-8")
+    else:
+        assert not ledger.is_file()

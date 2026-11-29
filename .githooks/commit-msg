@@ -32,7 +32,7 @@ if [ -z "$MSG_FILE" ] || [ ! -r "$MSG_FILE" ]; then
     exit 1
 fi
 
-# Kept in lockstep with FORBIDDEN_COMMIT_TRAILERS in scripts/sync-from-claude.py,
+# Kept in lockstep with FORBIDDEN_COMMIT_TRAILERS in scripts/sync_scan.py,
 # which enforces the same policy over OUTGOING commits at pre-push. The URL form
 # is written escaped so this file does not itself contain the literal string an
 # identifier sweep looks for.

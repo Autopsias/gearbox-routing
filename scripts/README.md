@@ -7,6 +7,8 @@ machine, never something an adopter's `install.sh` run touches.
 | Script | Purpose |
 |---|---|
 | `sync-from-claude.py` | Manifest-driven export pipeline (PKG-02/PKG-03). Copies the `publish`/`scrub-then-publish` surfaces named in an EXTERNAL manifest from the private source repo into `harness/`, applies scrub transforms + a blanket path scrub, stamps `harness/SYNCED-FROM` with the export date and pipeline version (see "Provenance" below), then runs two scan layers over the WHOLE Gearbox tree (secrets: gitleaks using this repo's `.gitleaks.toml`, falling back to semgrep, never a silent skip; blocked-pattern grep from the manifest, plus the provenance-stamp shape check) and hard-fails on any hit. Never commits, never pushes. |
+| `sync_scrub.py` | Imported by `sync-from-claude.py`: manifest loading, scrub rules, per-file transforms and the public routing-policy mirror. |
+| `sync_scan.py` | Imported by `sync-from-claude.py`: the secret, blocked-pattern, outgoing-object and provenance-stamp scans. |
 | `sync-from-claude.manifest.example.json` | Fake-placeholder schema example only — every value is invented. The REAL manifest (real blocked patterns: client names, personal paths, emails) is confidential and lives OUTSIDE this repo; `sync-from-claude.py` refuses to run if `--manifest` resolves inside the Gearbox worktree. |
 
 ## Why the manifest lives outside this repo
@@ -53,9 +55,10 @@ does, and the scan blocks its return.
   hard failure (exit 2), never a silent skip.
 
 Join the two on the timestamp: the ledger's `exported_at` is byte-identical to
-the one in `harness/SYNCED-FROM`. To answer "which source revision produced the
-export in commit X?", read X's `SYNCED-FROM`, then grep the ledger for that
-timestamp.
+the one in `harness/SYNCED-FROM`. A row is appended only after every scan is
+green; after a red run, fix the cause and re-run the full sync. To answer
+"which source revision produced the export in commit X?", read X's
+`SYNCED-FROM`, then grep the ledger for that timestamp.
 
 Scrub rules: `../GENERICIZATION.md`. Adding a manifest entry: add one row to
 the private manifest's `entries[]` with `path`, `verdict`

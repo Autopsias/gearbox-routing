@@ -26,14 +26,15 @@ else.** A source-repo commit id is not resolvable by anyone reading this repo,
 so it was never provenance a public reader could act on — it was a permanent,
 unique token correlating this repo to a private history, republished on every
 sync. The field list is a closed **allowlist** (`check_provenance_stamp()` in
-`scripts/sync-from-claude.py`, run inside scan layer 2, therefore enforced by
+`scripts/sync_scan.py`, run inside scan layer 2, therefore enforced by
 `pre-push`): any other key in that file blocks the push. An allowlist, not a
 "no SHA-shaped token" regex, because the class to keep out is *every*
 private-tier fact about the source repo, not just the one removed last time.
 
 The source revision is still recorded — in `gearbox-export-provenance.jsonl`,
 appended next to the (private-tier, out-of-repo) export manifest, joined to the
-public stamp by the identical `exported_at` timestamp. A ledger the pipeline
+public stamp by the identical `exported_at` timestamp. The row is appended only
+after every scan is green, so a failed run leaves none. A ledger the pipeline
 cannot write is a hard failure, not a silent skip: it is the only record there
 is. See `scripts/README.md` §Provenance.
 
@@ -41,7 +42,7 @@ is. See `scripts/README.md` §Provenance.
 
 The deploy classifier's three sections are not the same disclosure, so the
 export treats them differently (`_scrub_deploy_pathspec` in
-`scripts/sync-from-claude.py`):
+`scripts/sync_scrub.py`):
 
 - `[live-state]` and `[settings-churn-keys]` ship **real**. They are generic
   categories — glob classes over runtime surfaces this harness documents openly,
@@ -175,7 +176,7 @@ enforced in both directions:
 
 - **`.githooks/commit-msg`** rejects the message at commit time.
 - **`.githooks/pre-push`** (scan layer 2b, `FORBIDDEN_COMMIT_TRAILERS` in
-  `scripts/sync-from-claude.py`) rejects any *outgoing commit message* carrying
+  `scripts/sync_scan.py`) rejects any *outgoing commit message* carrying
   them — so a commit made with `--no-verify` still cannot be pushed.
 
 Those patterns are hardcoded rather than manifest-driven: they are generic
@@ -207,7 +208,7 @@ If something published anyway, in this order:
    until Support confirms, treat the content as public.
 4. If the leak was a **non-rotatable identifier** (a client name, a home path, a
    person's name), rewriting is cosmetic. Record it, and fix the scrub rule in
-   `scripts/sync-from-claude.py` so the whole class cannot recur.
+   your export manifest so the whole class cannot recur.
 
 ## Verification per port session
 

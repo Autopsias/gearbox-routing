@@ -3,8 +3,12 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 _spec = importlib.util.spec_from_file_location(
     "sync_from_claude", Path(__file__).with_name("sync-from-claude.py")
@@ -147,3 +151,70 @@ def test_a_missing_source_stops_the_copy_before_anything_is_written(tmp_path):
         raise AssertionError("a missing source must stop the copy")
     assert list(harness.iterdir()) == []
 
+
+
+_ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_mirrored_consumers_name_deployed_paths_and_leave_the_source_alone(tmp_path):
+    source = _ROOT / "claude" / "model-routing.yaml"
+    before = source.read_bytes()
+    sync.mirror_public_files(_ROOT, tmp_path)
+    block = (tmp_path / "model-routing.yaml").read_text().split("\nconsumers:\n", 1)[1]
+    keys = re.findall(r"^  (\S+):\s+\{", block, re.M)
+    assert {"skills/routing-update/", "skills/routing-retro/", "scripts/resolve_route.py"} <= set(keys)
+    assert not [k for k in keys if k.startswith("claude/")]
+    assert source.read_bytes() == before
+
+
+def test_consumer_rewrite_fails_closed_on_an_unmapped_claude_path():
+    with pytest.raises(sync.SyncError):
+        sync.to_deployed_consumer_paths("a: 1\nconsumers:\n  claude/other.md: { stamp: x }\n")
+
+
+def test_exported_digest_command_runs_in_a_scratch_install(tmp_path):
+    template = sync._scrub_claude_md((_ROOT / "harness" / "CLAUDE.md.template").read_text(encoding="utf-8"))
+    assert not re.search(r"(?<![\w./])claude/(?:scripts|model-routing)", template)
+    [command] = re.findall(r"^    (python3 .*render-routing-digest\.py.*)$", template, re.M)
+
+    env = {**os.environ, "HOME": str(tmp_path), "PYTHONDONTWRITEBYTECODE": "1"}
+    env.pop("CLAUDE_HOME", None)
+    home = tmp_path / ".claude"
+    install = subprocess.run(
+        ["bash", str(_ROOT / "install.sh"), "--target-home", str(home),
+         "--i-understand-this-mutates-live-home", "--accept-example-profile"],
+        capture_output=True, text=True, env=env, cwd=tmp_path)
+    assert install.returncode == 0, install.stdout + install.stderr
+    (home / "CLAUDE.md").write_text(template, encoding="utf-8")  # the adopter's rules file
+
+    run = subprocess.run(["sh", "-c", command], capture_output=True, text=True, env=env, cwd=tmp_path)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "deliberately not exported" not in (home / "CLAUDE.md").read_text(encoding="utf-8")
+
+
+def test_pre_push_scan_only_invocation_still_works(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    for name in ("sync-from-claude.py", "sync_scrub.py", "sync_scan.py"):
+        shutil.copy(_ROOT / "scripts" / name, repo / "scripts")
+    shutil.copy(_ROOT / ".gitleaks.toml", repo)
+    (repo / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PYTHONDONTWRITE"))}
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+           "-c", "core.hooksPath=/dev/null"]
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "base"]):
+        subprocess.run([*git, *args], check=True, env=env)
+    head = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True,
+                          env=env).stdout.strip()
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"_meta": {"schema_version": "2"}, "entries": [{}],
+                                    "blocked_patterns": ["never-matches-anything-xyz"]}))
+    argv = [sys.executable, "scripts/sync-from-claude.py", "--scan-only", "--scan-push-input",
+            "--push-remote", "origin", "--manifest", str(manifest)]
+    if not shutil.which("gitleaks"):
+        argv.append("--allow-missing-scanner")  # CI runs the unit tests without a scanner
+    proc = subprocess.run(argv, input=f"refs/heads/x {head} refs/heads/x {'0' * 40}\n",
+                          capture_output=True, text=True, cwd=repo, env=env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "scanned 1 outgoing commit(s)" in proc.stdout and "OVERALL: GREEN" in proc.stdout
+    assert not (tmp_path / "gearbox-export-provenance.jsonl").exists()
