@@ -211,10 +211,12 @@ def test_pre_push_scan_only_invocation_still_works(tmp_path):
                                     "blocked_patterns": ["never-matches-anything-xyz"]}))
     argv = [sys.executable, "scripts/sync-from-claude.py", "--scan-only", "--scan-push-input",
             "--push-remote", "origin", "--manifest", str(manifest)]
+    verdict = "GREEN"
     if not shutil.which("gitleaks"):
         argv.append("--allow-missing-scanner")  # CI runs the unit tests without a scanner
+        verdict = "GREEN" if shutil.which("semgrep") else "INCOMPLETE"
     proc = subprocess.run(argv, input=f"refs/heads/x {head} refs/heads/x {'0' * 40}\n",
                           capture_output=True, text=True, cwd=repo, env=env)
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "scanned 1 outgoing commit(s)" in proc.stdout and "OVERALL: GREEN" in proc.stdout
+    assert "scanned 1 outgoing commit(s)" in proc.stdout and f"OVERALL: {verdict}" in proc.stdout
     assert not (tmp_path / "gearbox-export-provenance.jsonl").exists()

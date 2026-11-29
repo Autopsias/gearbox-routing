@@ -136,7 +136,8 @@ The JSON that `--scan-status-out` writes (`{status, blocked_pattern_hits,
 secret_findings, scanner, scanner_version, scan_scope, tree_or_commit_hash}`)
 is what a CI job or reviewer should parse — `status=="green"` requires BOTH
 hit counts to be exactly zero; a scanner-absent run without
-`--allow-missing-scanner` is a hard failure, never a soft pass.
+`--allow-missing-scanner` is a hard failure, never a soft pass. With the flag, a
+skipped secret scan reads `incomplete` (`OVERALL: INCOMPLETE`), never `green`.
 
 ## POST-PUBLISH leak-response runbook
 

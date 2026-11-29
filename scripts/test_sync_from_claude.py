@@ -296,6 +296,8 @@ def test_stamp_is_scanned_and_ledger_appends_only_after_green(tmp_path, monkeypa
         assert not seen
     else:
         assert len(seen) == 1 and stamp.read_bytes().startswith(seen[0])
+    if fail == "no-scanner":
+        assert "LAYER 1 STATUS: SKIPPED" in out.out and "OVERALL: INCOMPLETE" in out.out
     if fail and fail.startswith("ledger"):
         assert not report.exists() and not (repo / "leaked.jsonl").exists()
     if fail == "stamp-key":
