@@ -100,7 +100,7 @@ def test_an_agent_write_elsewhere_passes():
 
 @pytest.mark.parametrize("path", [
     "/tmp/fx/_plans/pa-2026-11-20/_verify_state/s01.findings.ndjson",
-    "/private/tmp/claude-501/improve-scan/fx/_plans/pa-2026-11-20/_verify_state/s01.findings.ndjson",
+    "/private/tmp/example/fx/_plans/pa-2026-11-20/_verify_state/s01.findings.ndjson",
 ])
 def test_an_agent_fixture_write_under_tmp_passes(path):
     assert run("Write", {"file_path": path, "content": "{}"}).returncode == 0

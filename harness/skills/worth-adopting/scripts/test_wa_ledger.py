@@ -1,5 +1,7 @@
+import collections
 import io
 import os
+import shutil
 import sys
 
 import pytest
@@ -170,3 +172,34 @@ def test_add_row_refuses_a_report_that_skips_the_big_picture(tmp_path, report, s
         with pytest.raises(SystemExit):
             run(p, "add-row", stdin=new)
         assert open(p, encoding="utf-8").read() == before
+
+
+LIVE_LEDGER = os.path.join(os.path.dirname(__file__), "..", "..", "..", "docs", "worth-adopting", "LEDGER.md")
+# The public export carries this test but not the ledger.
+needs_ledger = pytest.mark.skipif(not os.path.exists(LIVE_LEDGER), reason="no live ledger in this checkout")
+
+
+@needs_ledger
+def test_live_ledger_has_no_duplicate_date_source_rows():
+    lines = ledger.load(LIVE_LEDGER)
+    data = [ledger.cells(ln) for ln in lines if ln.startswith("| 202")]
+    keys = collections.Counter((c["date"], c["source"], c["author"], c["url"]) for c in data)
+
+    assert data
+    assert [key for key, n in keys.items() if n > 1] == []
+    assert "run 2026-11-11/12" in ledger.match_one(lines, "2026-11-10")[1]
+
+
+@needs_ledger
+def test_note_updates_2026_11_10_on_live_ledger_copy(tmp_path):
+    p = str(tmp_path / "LEDGER.md")
+    shutil.copyfile(LIVE_LEDGER, p)
+    before = ledger.load(p)
+    i, line = ledger.match_one(before, "2026-11-10")
+
+    run(p, "note", "2026-11-10", "dry-run-probe")  # a non-zero exit would raise SystemExit
+
+    after = ledger.load(p)
+    assert after[:i] + after[i + 1:] == before[:i] + before[i + 1:]
+    old, new = ledger.cells(line), ledger.cells(after[i])
+    assert new == {**old, "result": old["result"] + " · dry-run-probe"}
