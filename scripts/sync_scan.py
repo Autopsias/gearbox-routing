@@ -48,11 +48,13 @@ def check_provenance_stamp(repo_dir: Path) -> list[str]:
     stamp = repo_dir / SYNCED_FROM_REL
     if not stamp.is_file():
         return []  # nothing exported yet — not this check's business
+    return _stamp_hits(stamp.read_text(encoding="utf-8", errors="replace"), SYNCED_FROM_REL)
+
+
+def _stamp_hits(text: str, label: str) -> list[str]:
     allowed = ", ".join(sorted(SYNCED_FROM_KEY_SHAPES))
     hits: list[str] = []
-    for lineno, line in enumerate(
-        stamp.read_text(encoding="utf-8", errors="replace").splitlines(), start=1
-    ):
+    for lineno, line in enumerate(text.splitlines(), start=1):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
@@ -61,14 +63,14 @@ def check_provenance_stamp(repo_dir: Path) -> list[str]:
         shape = SYNCED_FROM_KEY_SHAPES.get(key) if sep else None
         if shape is None:
             hits.append(
-                f"{SYNCED_FROM_REL}:{lineno}: field {key!r} is not on the published-provenance "
+                f"{label}:{lineno}: field {key!r} is not on the published-provenance "
                 f"allowlist ({allowed}) — source-repo revisions and worktree state belong in "
                 f"the operator-side ledger ({PROVENANCE_LEDGER_NAME}), never in this repo: "
                 f"{stripped[:200]}"
             )
         elif not shape.match(value):
             hits.append(
-                f"{SYNCED_FROM_REL}:{lineno}: {key} value {value!r} does not match its "
+                f"{label}:{lineno}: {key} value {value!r} does not match its "
                 f"published shape {shape.pattern!r}"
             )
     return hits
@@ -445,6 +447,9 @@ def run_outgoing_object_scan(
             ).stdout
             scanned_blobs += 1
             hits += _match_all(f"outgoing blob {paths.get(oid, oid)}@{oid[:12]}", raw, compiled)
+            if paths.get(oid) == SYNCED_FROM_REL:  # history publishes too, not only the checkout
+                hits += _stamp_hits(raw.decode("utf-8", errors="replace"),
+                                    f"outgoing {SYNCED_FROM_REL}@{oid[:12]}")
 
     hits = list(dict.fromkeys(hits))
     header = f"scanned {scanned_commits} outgoing commit(s), {scanned_blobs} new blob(s)"

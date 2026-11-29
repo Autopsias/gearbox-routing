@@ -113,6 +113,7 @@ import datetime
 import json
 import re
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -441,11 +442,14 @@ def append_provenance_ledger(record: dict, manifest_path: Path) -> Path:
 
 def main(argv: list[str] | None = None) -> int:
     unrecorded: list[Path] = []  # a stamp written this run that has no ledger row yet
+    # A plain SIGTERM skips `finally`. shortcut: SIGKILL still does; needs a ledger-row check at pre-push.
+    previous = signal.signal(signal.SIGTERM, lambda signum, _frame: sys.exit(128 + signum))
     try:
         return _run(argv, unrecorded)
     finally:
+        signal.signal(signal.SIGTERM, previous)
         # Any failed or unrecorded export must stay red under --scan-only / pre-push.
-        for stamp in unrecorded:
+        for stamp in filter(Path.is_file, unrecorded):
             with open(stamp, "a", encoding="utf-8") as fh:
                 fh.write("unrecorded_export: no ledger row, re-run the full sync\n")
 
@@ -506,6 +510,7 @@ def _run(argv: list[str] | None, unrecorded: list[Path]) -> int:
             return 2
         harness_dir = repo_dir / "harness"
         harness_dir.mkdir(parents=True, exist_ok=True)
+        unrecorded.append(harness_dir / "SYNCED-FROM")  # armed before the first copy
         try:
             scrub_rules = compile_scrub_rules(manifest)
             copied = copy_entries(manifest, source_dir, harness_dir, scrub_rules)
@@ -527,7 +532,6 @@ def _run(argv: list[str] | None, unrecorded: list[Path]) -> int:
             return 2
         scrub_tree(harness_dir, scrub_rules)
         provenance = write_provenance_stamp(harness_dir, source_dir, args.private_commit)
-        unrecorded.append(harness_dir / "SYNCED-FROM")
         print(f"== synced {len(copied)} entries into {harness_dir} ==")
         print(f"   harness/SYNCED-FROM stamps export date + pipeline_version {PIPELINE_VERSION} only")
         # docs/CATALOG.md is generated from harness/; a synced skill description makes it

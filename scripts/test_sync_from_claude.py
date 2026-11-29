@@ -2,8 +2,10 @@
 import importlib.util
 import io
 import json
+import os
 import py_compile
 import shutil
+import signal
 import subprocess
 from pathlib import Path
 
@@ -246,7 +248,7 @@ def _export(tmp_path):
 
 @pytest.mark.parametrize("fail,rc", [
     (None, 0), ("secrets", 1), ("stamp-key", 1), ("outgoing", 1), ("catalog", 2), ("ledger", 2),
-    ("ledger-in-repo", 2), ("no-scanner", 0),
+    ("ledger-in-repo", 2), ("no-scanner", 0), ("sigterm", 143), ("copy", 2),
 ])
 def test_stamp_is_scanned_and_ledger_appends_only_after_green(tmp_path, monkeypatch, capsys, fail, rc):
     repo, argv, ledger = _export(tmp_path)
@@ -256,6 +258,9 @@ def test_stamp_is_scanned_and_ledger_appends_only_after_green(tmp_path, monkeypa
     def secrets(repo_dir, allow_missing):  # the external scanner is the system edge
         seen.append(stamp.read_bytes())
         assert not ledger.is_file(), "ledger written before the scans finished"
+        if fail == "sigterm":
+            assert signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL
+            os.kill(os.getpid(), signal.SIGTERM)
         name = "NONE(allow-missing-scanner)" if fail == "no-scanner" else "stub"
         return fail != "secrets", name, "0", "", 0
 
@@ -276,9 +281,18 @@ def test_stamp_is_scanned_and_ledger_appends_only_after_green(tmp_path, monkeypa
     report = tmp_path / "report.txt"
     argv += ["--scan-report-out", str(report)]
 
-    assert sync.main(argv) == rc
+    if fail == "copy":  # stops mid-export: the previous export's stamp must not stay green
+        stamp.parent.mkdir()
+        stamp.write_text("pipeline_version: 3\n", encoding="utf-8")
+        shutil.rmtree(tmp_path / "src" / "skills")
+    if fail == "sigterm":
+        with pytest.raises(SystemExit) as stop:
+            sync.main(argv)
+        assert stop.value.code == rc
+    else:
+        assert sync.main(argv) == rc
     out = capsys.readouterr()
-    if fail == "catalog":
+    if fail in ("catalog", "copy"):
         assert not seen
     else:
         assert len(seen) == 1 and stamp.read_bytes().startswith(seen[0])
@@ -294,3 +308,14 @@ def test_stamp_is_scanned_and_ledger_appends_only_after_green(tmp_path, monkeypa
         assert f"exported_at: {record['exported_at']}" in stamp.read_text(encoding="utf-8")
     else:
         assert not ledger.is_file()
+
+
+def test_outgoing_scan_checks_the_stamp_in_history_not_only_the_checkout(repo):
+    base = _git(repo, "rev-parse", "HEAD")
+    (repo / "harness").mkdir()
+    for line in ("unrecorded_export: x", "pipeline_version: 3"):  # bad commit, then a clean one
+        (repo / "harness" / "SYNCED-FROM").write_text(line + "\n", encoding="utf-8")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", "stamp")
+    green, output, _ = sync.run_outgoing_object_scan(repo, [(_git(repo, "rev-parse", "HEAD"), base)], [])
+    assert not green and "'unrecorded_export'" in output
