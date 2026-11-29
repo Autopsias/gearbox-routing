@@ -186,6 +186,7 @@ from apply_guards import (
 import checkpoint_answer as ca
 import closeout_pipeline as cp
 import dispatch as dsp
+import done_commit as dc
 import finish
 import escalation as esca
 import provider_lane as pl
@@ -3105,17 +3106,16 @@ def _apply_verify_handoff(blocked, completed, dry_run_shipping, gate, hc, parsed
             "until": "verify-finalize" if verify_pending else "ack-checkpoint",
         }
     if not verify_pending:
-        # SECONDARY, best-effort visual confirmation (PS-01) — only meaningful
-        # once the session has actually finalized here (verify-pending sessions
-        # get their own render-verify pass at verify-finalize). Never allowed to
-        # raise: an environment with no headless Chrome must still finish.
+        # SECONDARY, best-effort visual confirmation (PS-01), only once the session
+        # has finalized here (verify-pending ones get it at verify-finalize). Never
+        # allowed to raise: an environment with no headless Chrome must still finish.
         try:
             out["render_verify"] = rv.check(plan_dir)
         except Exception as e:  # noqa: BLE001 — fail open: render check is best effort; an error becomes status unavailable  # pragma: no cover - defensive
             out["render_verify"] = {"status": "unavailable", "reason": f"render-verify errored: {e}"}
     if dry_run_shipping and post_session:
         out["shipping_dry_run"] = shp.ship_begin(plan_dir, session_id, dry_run=True)
-    _out(out, plan_dir=plan_dir)
+    _out(dc.attach(plan_dir, out), plan_dir=plan_dir)
 
 
 def _apply_session_outcome(blocked, completed, dry_run_shipping, hc, hc_auto_continue, manifest, parsed, plan_dir, res, session, session_id, verify_block, verify_pending, worktree_commit):
@@ -3482,7 +3482,7 @@ def _ack_approved(plan_dir, session_id, manifest, co, note):
     if plan_impact:
         out["replan"] = _replan_out(rp.park(plan_dir, session_id, plan_impact, manifest))
         out["next"] = _replan_next_step(plan_dir, session_id, out["replan"])
-    _out(out, plan_dir=plan_dir)
+    _out(dc.attach(plan_dir, out), plan_dir=plan_dir)
 
 
 def cmd_ack_checkpoint(plan_dir, session_id, note=None, decision=None):
@@ -3536,7 +3536,7 @@ def cmd_ack_checkpoint(plan_dir, session_id, note=None, decision=None):
                 "--decision verified-on-box (finishes the verify pass; shipping "
                 "proceeds) or --decision blocked (stops the session; nothing ships). "
                 f"The brief is in _verify_state/{session_id}.feedback.md.")
-        _out(vpk.resolve(plan_dir, session_id, decision, note), plan_dir=plan_dir)
+        _out(dc.attach(plan_dir, vpk.resolve(plan_dir, session_id, decision, note)), plan_dir=plan_dir)
         return
     if decision:
         raise SystemExit(
@@ -4203,7 +4203,7 @@ def cmd_verify_run(plan_dir, session_id, gate):
 
 
 def cmd_verify_finalize(plan_dir, session_id):
-    _out(vfy.verify_finalize(plan_dir, session_id), plan_dir=plan_dir)
+    _out(dc.attach(plan_dir, vfy.verify_finalize(plan_dir, session_id)), plan_dir=plan_dir)
 
 
 def cmd_verify_status(plan_dir, session_id):

@@ -623,6 +623,15 @@ def _baseline(task_classes: dict, profile: _Profile, task_class: str) -> dict:
     return {"model_id": model_id, "native_effort": profile.native_effort(tier, intent)}
 
 
+def _under_floor(profile: _Profile, tier: str) -> bool:
+    """Is `tier` below `degrade.floor`? No `degrade:` key means no floor is known."""
+    try:
+        floor = profile.degrade.get("floor") if profile.degrade else None
+    except RouteResolverError:
+        return False
+    return bool(floor) and profile.tier_rank(tier) < profile.tier_rank(floor)
+
+
 def _escalation_walk(profile: _Profile, current: dict) -> "dict | str":
     if profile.escalation is None:
         return EXHAUSTED  # explicit opt-out, never an Anthropic-shaped default
@@ -635,7 +644,7 @@ def _escalation_walk(profile: _Profile, current: dict) -> "dict | str":
         raise RouteResolverError(f"current model_id '{cur_model}' is not in provider '{profile.name}' models")
 
     # 1) walk the CURRENT tier's effort_ladder past the current rung.
-    rungs = profile.escalation["effort_ladder"].get(cur_tier, [])
+    rungs = [] if _under_floor(profile, cur_tier) else profile.escalation["effort_ladder"].get(cur_tier, [])
     if cur_effort in rungs:
         idx = rungs.index(cur_effort)
         if idx + 1 < len(rungs):
@@ -671,16 +680,7 @@ def _escalation_walk(profile: _Profile, current: dict) -> "dict | str":
     # provider-wide concept ARCHITECTURE.md §3 says overrides "any ladder step,
     # escalation OR degrade", so an escalation model_ladder that happens to be
     # authored out of ascending order, e.g. [workhorse, cheap_fast,
-    # frontier_reasoner], must not be able to escalate a task DOWN below the
-    # floor. Codex adversarial review finding #2, S09 closeout — reproduced: a
-    # misordered ladder let escalation land on cheap_fast with floor=workhorse).
-    # A profile with no `degrade:` block (or `degrade: none`) has no floor to
-    # enforce here — nothing to skip against.
-    floor = None
-    try:
-        floor = profile.degrade.get("floor") if profile.degrade else None
-    except RouteResolverError:
-        floor = None  # a missing degrade: key means "no floor known" for THIS check
+    # frontier_reasoner], must not be able to escalate a task DOWN below the floor.
     model_ladder = profile.escalation["model_ladder"]
     if cur_tier not in model_ladder:
         return EXHAUSTED
@@ -688,7 +688,7 @@ def _escalation_walk(profile: _Profile, current: dict) -> "dict | str":
         nxt_model = profile.models.get(nxt_tier)
         if nxt_model is None or nxt_model == cur_model:
             continue  # dead/aliased rung — keep walking
-        if floor and profile.tier_rank(nxt_tier) < profile.tier_rank(floor):
+        if _under_floor(profile, nxt_tier):
             continue  # below the absolute floor — never escalate a task down to it
         nxt_rungs = profile.escalation["effort_ladder"].get(nxt_tier, [])
         entry = (profile.escalation.get("model_ladder_entry") or {}).get(nxt_tier)

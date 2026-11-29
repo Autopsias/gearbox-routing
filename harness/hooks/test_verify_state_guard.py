@@ -87,6 +87,18 @@ def test_an_agent_can_still_read_verify_state(cmd):
     assert r.returncode == 0, (cmd, r.stderr)
 
 
+@pytest.mark.parametrize("tool,ti", [
+    ("Write", {"file_path": "/repo/_plans/x/_VERIFY_STATE/s01.json", "content": "{}"}),
+    ("Bash", {"command": "echo x >> _plans/x/_Verify_State/s01.findings.ndjson"}),
+])
+def test_the_folder_name_in_other_letter_case_is_still_refused(tool, ti):
+    assert run(tool, ti).returncode == 2
+
+
+def test_a_read_in_other_letter_case_stays_open():
+    assert run("Bash", {"command": "cat _plans/x/_VERIFY_STATE/s01.feedback.md"}).returncode == 0
+
+
 def test_the_main_session_is_never_blocked():
     """No agent_id = the orchestrator. It writes `accepted.json` for the owner."""
     assert run("Write", {"file_path": "/r/_plans/x/_verify_state/s01.accepted.json"},

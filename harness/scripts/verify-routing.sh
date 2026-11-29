@@ -169,6 +169,9 @@ consumer_rx = re.compile(r"^\s*(\S+):\s*\{\s*stamp:\s*([\w-]+)\s*\}", re.M)
 consumers = {}
 for mo in consumer_rx.finditer(consumers_block):
     consumers[mo.group(1)] = mo.group(2)
+if not consumers:
+    print("FATAL: parsed zero rows from SSOT `consumers:` block — parser or SSOT is broken", file=sys.stderr)
+    sys.exit(2)
 
 
 def resolve_consumer_path(raw):
