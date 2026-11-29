@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # gearbox-weekly-drift.sh — the PERMANENT half of the drift guard.
 #
-# The SessionStart hook (hooks/gearbox-drift-warn.sh) is a two-week habit-formation
-# affordance and gets demoted. This does not: harness source edited directly in the
-# deploy target must surface even in a week with no interactive sessions.
+# Harness source edited directly in the deploy target must surface even in a week
+# with no interactive sessions.
 #
 # Same shape and posture as scripts/loop-trigger-weekly-check.sh: read-only, local
 # notification + append-only log, never writes to the repo, never pages anyone.

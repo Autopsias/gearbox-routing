@@ -102,13 +102,21 @@ def _in_tmp(path):
     return real.startswith("/tmp/") or real.startswith("/private/tmp/")
 
 
+def _tmp_fixture(path):
+    """Under /tmp and no manifest.json in the plan folder: a live plan has one, wherever it is."""
+    if not _in_tmp(path):
+        return False
+    plan = os.path.realpath(path).split(f"/{MARK}/")[0]
+    return not os.path.exists(os.path.join(plan, "manifest.json"))
+
+
 def refused(payload):
     if not payload.get("agent_id"):
         return None
     tool, ti = payload.get("tool_name"), payload.get("tool_input") or {}
     if tool in FILE_TOOLS:
         path = str(ti.get("file_path") or ti.get("notebook_path") or "")
-        return path if f"/{MARK}/" in "/" + path and not _in_tmp(path) else None
+        return path if f"/{MARK}/" in "/" + path and not _tmp_fixture(path) else None
     cmd = ti.get("command") if tool == "Bash" else None
     return cmd if isinstance(cmd, str) and MARK in cmd and bash_writes(cmd) else None
 

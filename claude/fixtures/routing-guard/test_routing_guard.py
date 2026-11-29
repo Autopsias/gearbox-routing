@@ -203,6 +203,12 @@ def test_min_tier_row_survives_guard_and_renderer(tmp_path):
     assert "linchpin" in target.read_text(encoding="utf-8")
 
 
+def test_missing_consumers_table_fails_the_guard(tmp_path):
+    proc = _verify(tmp_path, "--core", edit=("\nconsumers:\n", "\nrenamed:\n"))
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert "consumers" in proc.stderr
+
+
 def test_unknown_min_tier_fails_the_guard(tmp_path):
     proc = _verify(tmp_path, "--core", edit=(FLOORED_ROW[0], FLOORED_ROW[1].replace(
         "min_tier: frontier_reasoner", "min_tier: frontier")))

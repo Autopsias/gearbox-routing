@@ -193,6 +193,21 @@ def test_skips_worktrees_backups_and_venv_ci_while_keeping_claude_configs(tmp_pa
         assert skipped not in modules
 
 
+def test_a_listed_fixture_file_that_does_not_exist_covers_nothing(tmp_path):
+    fixtures = tmp_path / "evals" / "fixtures"
+    (fixtures / "case1").mkdir(parents=True)
+    (fixtures / "case1" / "input.txt").write_text("x", encoding="utf-8")
+    (tmp_path / "SKILL.md").write_text("---\nname: s\ndescription: s\n---\n", encoding="utf-8")
+    (tmp_path / "evals" / "evals.json").write_text(
+        '{"evals": [{"files": ["evals/fixtures/case1/gone.txt"]}]}', encoding="utf-8"
+    )
+    out = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), str(tmp_path), "--format", "json"],
+        capture_output=True, text=True, check=True,
+    )
+    assert json.loads(out.stdout)["evals_and_tests"]["manual_eval_fixture_dirs"] == []
+
+
 def test_evals_json_referenced_fixtures_are_manual_eval_not_unreferenced(tmp_path):
     # Copy of the real jev-fit-scan fixtures. evals.json is written here because the
     # exported one lists no `files` until the next harness export.

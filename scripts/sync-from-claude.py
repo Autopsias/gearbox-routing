@@ -101,7 +101,8 @@ Usage:
                        [--private-commit SHA] [--allow-missing-scanner]
                        [--scan-only]
 
-Exit codes: 0 = synced + both scan layers green. 1 = scan layer found a hit
+Exit codes: 0 = synced + both scan layers green, or OVERALL: INCOMPLETE when
+--allow-missing-scanner skipped the secret scan (not publishable). 1 = scan layer found a hit
 (secrets or blocked pattern) — always fails closed. 2 = structural/tooling
 failure (bad manifest, manifest inside repo, missing source path, scanner
 absent without --allow-missing-scanner).
@@ -564,9 +565,11 @@ def _run(argv: list[str] | None, unrecorded: list[Path]) -> int:
 
     tree_hash = git_head(repo_dir) or "UNKNOWN"
     overall_green = secrets_green and patterns_green and outgoing_green
+    skipped = scanner.startswith("NONE")  # a skipped scan is not a pass
+    verdict = "RED" if not overall_green else "INCOMPLETE" if skipped else "GREEN"
 
     if provenance and overall_green:
-        if scanner.startswith("NONE"):
+        if skipped:
             print("No provenance ledger row: the secret scan was skipped, so this export "
                   "is not publishable.", file=sys.stderr)
         else:
@@ -588,7 +591,7 @@ def _run(argv: list[str] | None, unrecorded: list[Path]) -> int:
         "",
         f"--- Layer 1: secrets ({scanner} {scanner_ver}) ---",
         secrets_output.strip(),
-        f"LAYER 1 STATUS: {'GREEN' if secrets_green else 'RED'}",
+        f"LAYER 1 STATUS: {'SKIPPED' if skipped else 'GREEN' if secrets_green else 'RED'}",
         "",
         "--- Layer 2: blocked-pattern grep + published-provenance shape ---",
         patterns_output.strip(),
@@ -598,7 +601,7 @@ def _run(argv: list[str] | None, unrecorded: list[Path]) -> int:
         outgoing_output.strip(),
         f"LAYER 2b STATUS: {'GREEN' if outgoing_green else 'RED'} ({outgoing_hits} hit(s))",
         "",
-        f"OVERALL: {'GREEN' if overall_green else 'RED'}",
+        f"OVERALL: {verdict}",
     ]
     report_text = "\n".join(report_lines) + "\n"
     print(report_text)
@@ -608,7 +611,7 @@ def _run(argv: list[str] | None, unrecorded: list[Path]) -> int:
 
     if args.scan_status_out:
         status = {
-            "status": "green" if overall_green else "red",
+            "status": verdict.lower(),
             "blocked_pattern_hits": hit_count,
             "outgoing_object_hits": outgoing_hits,
             "outgoing_objects_scanned": args.scan_push_input,

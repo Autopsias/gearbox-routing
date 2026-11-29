@@ -317,6 +317,9 @@ a_start = ssot_text.find("\nagents:\n")
 if a_start == -1:
     print("FATAL: could not locate `agents:` block in SSOT", file=sys.stderr)
     sys.exit(2)
+if "\nconsumers:\n" not in ssot_text:
+    print("FATAL: could not locate `consumers:` block in SSOT", file=sys.stderr)
+    sys.exit(2)
 a_end = find_next_top_level_key(ssot_text, a_start + len("\nagents:\n"))
 agents_block = ssot_text[a_start:a_end]
 agent_rx = re.compile(r"^\s*([\w-]+):\s*\{\s*tier:\s*([\w-]+),\s*effort:\s*(\w+)\s*\}", re.M)

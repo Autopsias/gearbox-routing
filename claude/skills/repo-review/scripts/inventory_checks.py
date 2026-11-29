@@ -370,7 +370,7 @@ def _evals_json_refs(root: Path, fixture_dir: str) -> set[str]:
         data = json.loads(read_text_safe(evals_dir / "evals.json") or "")
         return {
             rel_path(evals_dir.parent / f, root)
-            for case in data["evals"] for f in case.get("files", []) if isinstance(f, str)
+            for case in data["evals"] for f in case.get("files", []) if isinstance(f, str) and (evals_dir.parent / f).exists()  # a stale path covers nothing
         }
     except (ValueError, KeyError, TypeError, AttributeError):
         return set()

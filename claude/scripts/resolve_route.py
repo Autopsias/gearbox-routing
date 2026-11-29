@@ -422,12 +422,12 @@ def _escalation_walk(profile: _Profile, current: dict, min_tier: Optional[str] =
     floor = _effective_floor(profile, profile.degrade["floor"] if profile.degrade else None, min_tier)
 
     # 1) walk the CURRENT tier's effort_ladder past the current rung — unless the
-    # current model sits below the task class's min_tier (aliased ids count as
-    # their highest tier).
+    # current model sits below the effective floor (aliased ids count as their
+    # highest tier).
     rungs = profile.escalation["effort_ladder"].get(cur_tier, [])
-    if min_tier and max(
+    if floor and max(
         profile.tier_rank(t) for t, m in profile.models.items() if m == cur_model
-    ) < profile.tier_rank(min_tier):
+    ) < profile.tier_rank(floor):
         rungs = []
     if cur_effort in rungs:
         idx = rungs.index(cur_effort)

@@ -332,6 +332,11 @@ class TestMinTierFloor(_TempSsot):
         got = rr.escalate("x", "p", {"model_id": "m-c", "native_effort": "low"}, ssot_path=path)
         self.assertNotEqual(got["model_id"], "m-c")
 
+    def test_escalation_does_not_climb_effort_below_provider_floor(self):
+        path = self.ssot(_ssot(None, "floor: workhorse"))
+        got = rr.escalate("x", "p", {"model_id": "m-c", "native_effort": "low"}, ssot_path=path)
+        self.assertNotEqual(got["model_id"], "m-c")
+
     def test_unknown_min_tier_raises(self):
         path = self.ssot(_ssot("frontier"))
         with self.assertRaises(rr.RouteResolverError):
