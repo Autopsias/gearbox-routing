@@ -11,6 +11,7 @@ Run: scripts/pytest-m hooks/test_verify_state_guard.py -q
 import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -104,6 +105,13 @@ def test_an_agent_write_elsewhere_passes():
 ])
 def test_an_agent_fixture_write_under_tmp_passes(path):
     assert run("Write", {"file_path": path, "content": "{}"}).returncode == 0
+
+
+def test_a_live_plan_under_tmp_is_still_guarded():
+    with tempfile.TemporaryDirectory(dir="/tmp") as plan:
+        Path(plan, "manifest.json").write_text("{}")
+        path = f"{plan}/_verify_state/s01.findings.ndjson"
+        assert run("Write", {"file_path": path, "content": "{}"}).returncode == 2
 
 
 def test_tmp_traversal_or_symlink_escape_is_still_refused(tmp_path):
