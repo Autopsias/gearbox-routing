@@ -417,6 +417,8 @@ def append_provenance_ledger(record: dict, manifest_path: Path) -> Path:
     the policy that produced it in one place.
     """
     ledger = manifest_path.resolve().parent / PROVENANCE_LEDGER_NAME
+    if ledger.resolve().is_relative_to(record["exported_into"]):
+        raise fatal(f"provenance ledger {ledger} resolves inside the export repo; refusing to write it")
     try:
         with open(ledger, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(record) + "\n")
@@ -438,6 +440,17 @@ def append_provenance_ledger(record: dict, manifest_path: Path) -> Path:
 # ---------------------------------------------------------------------------
 
 def main(argv: list[str] | None = None) -> int:
+    unrecorded: list[Path] = []  # a stamp written this run that has no ledger row yet
+    try:
+        return _run(argv, unrecorded)
+    finally:
+        # Any failed or unrecorded export must stay red under --scan-only / pre-push.
+        for stamp in unrecorded:
+            with open(stamp, "a", encoding="utf-8") as fh:
+                fh.write("unrecorded_export: no ledger row, re-run the full sync\n")
+
+
+def _run(argv: list[str] | None, unrecorded: list[Path]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--manifest", required=True, help="path to the REAL manifest.json (must be OUTSIDE repo-dir)")
     ap.add_argument(
@@ -514,6 +527,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         scrub_tree(harness_dir, scrub_rules)
         provenance = write_provenance_stamp(harness_dir, source_dir, args.private_commit)
+        unrecorded.append(harness_dir / "SYNCED-FROM")
         print(f"== synced {len(copied)} entries into {harness_dir} ==")
         print(f"   harness/SYNCED-FROM stamps export date + pipeline_version {PIPELINE_VERSION} only")
         # docs/CATALOG.md is generated from harness/; a synced skill description makes it
@@ -547,6 +561,21 @@ def main(argv: list[str] | None = None) -> int:
     tree_hash = git_head(repo_dir) or "UNKNOWN"
     overall_green = secrets_green and patterns_green and outgoing_green
 
+    if provenance and overall_green:
+        if scanner.startswith("NONE"):
+            print("No provenance ledger row: the secret scan was skipped, so this export "
+                  "is not publishable.", file=sys.stderr)
+        else:
+            try:
+                ledger_path = append_provenance_ledger(provenance, manifest_path)
+            except SyncError as e:
+                print(f"FATAL: {e}", file=sys.stderr)
+                return 2
+            unrecorded.clear()
+            # Console only — the SHA is deliberately absent from the exported tree.
+            print(f"   source revision {provenance['source_revision']} "
+                  f"(pushed: {provenance['source_revision_is_pushed']}) recorded in {ledger_path}")
+
     report_lines = [
         "=== sync-from-claude.py scan report ===",
         f"repo_dir: {repo_dir}",
@@ -572,16 +601,6 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.scan_report_out:
         Path(args.scan_report_out).write_text(report_text, encoding="utf-8")
-
-    if provenance and overall_green:
-        try:
-            ledger_path = append_provenance_ledger(provenance, manifest_path)
-        except SyncError as e:
-            print(f"FATAL: {e}", file=sys.stderr)
-            return 2
-        # Console only — the SHA is deliberately absent from the exported tree.
-        print(f"   source revision {provenance['source_revision']} "
-              f"(pushed: {provenance['source_revision_is_pushed']}) recorded in {ledger_path}")
 
     if args.scan_status_out:
         status = {

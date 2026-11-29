@@ -56,7 +56,8 @@ does, and the scan blocks its return.
 
 Join the two on the timestamp: the ledger's `exported_at` is byte-identical to
 the one in `harness/SYNCED-FROM`. A row is appended only after every scan is
-green; after a red run, fix the cause and re-run the full sync. To answer
+green; after a red or unrecorded run the stamp is marked `unrecorded_export`, so
+`--scan-only` and pre-push stay red until the full sync is re-run. To answer
 "which source revision produced the export in commit X?", read X's
 `SYNCED-FROM`, then grep the ledger for that timestamp.
 

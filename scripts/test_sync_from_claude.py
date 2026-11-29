@@ -246,6 +246,7 @@ def _export(tmp_path):
 
 @pytest.mark.parametrize("fail,rc", [
     (None, 0), ("secrets", 1), ("stamp-key", 1), ("outgoing", 1), ("catalog", 2), ("ledger", 2),
+    ("ledger-in-repo", 2), ("no-scanner", 0),
 ])
 def test_stamp_is_scanned_and_ledger_appends_only_after_green(tmp_path, monkeypatch, capsys, fail, rc):
     repo, argv, ledger = _export(tmp_path)
@@ -255,7 +256,8 @@ def test_stamp_is_scanned_and_ledger_appends_only_after_green(tmp_path, monkeypa
     def secrets(repo_dir, allow_missing):  # the external scanner is the system edge
         seen.append(stamp.read_bytes())
         assert not ledger.is_file(), "ledger written before the scans finished"
-        return fail != "secrets", "stub", "0", "", 0
+        name = "NONE(allow-missing-scanner)" if fail == "no-scanner" else "stub"
+        return fail != "secrets", name, "0", "", 0
 
     monkeypatch.setattr(sync, "run_secret_scan", secrets)
     if fail == "stamp-key":
@@ -269,16 +271,25 @@ def test_stamp_is_scanned_and_ledger_appends_only_after_green(tmp_path, monkeypa
         (repo / "scripts" / "build_catalog.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
     if fail == "ledger":
         ledger.mkdir()  # cannot be opened for append
+    if fail == "ledger-in-repo":
+        ledger.symlink_to(repo / "leaked.jsonl")
+    report = tmp_path / "report.txt"
+    argv += ["--scan-report-out", str(report)]
 
     assert sync.main(argv) == rc
     out = capsys.readouterr()
     if fail == "catalog":
         assert not seen
     else:
-        assert seen == [stamp.read_bytes()]  # scanned bytes are the published bytes
+        assert len(seen) == 1 and stamp.read_bytes().startswith(seen[0])
+    if fail and fail.startswith("ledger"):
+        assert not report.exists() and not (repo / "leaked.jsonl").exists()
     if fail == "stamp-key":
         assert "LAYER 2 STATUS: RED" in out.out and "'source_revision'" in out.out
+    # Only a recorded export keeps the scanned bytes and passes a later --scan-only.
+    assert (sync.check_provenance_stamp(repo) == []) == (fail is None)
     if fail is None:
+        assert seen == [stamp.read_bytes()]  # scanned bytes are the published bytes
         record = json.loads(ledger.read_text(encoding="utf-8"))
         assert f"exported_at: {record['exported_at']}" in stamp.read_text(encoding="utf-8")
     else:
