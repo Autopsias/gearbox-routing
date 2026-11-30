@@ -301,7 +301,14 @@ generated files.
    the first of the three headings, stripped).
 2. Write `spec.json` back: `json.dump(..., indent=2, ensure_ascii=False)` +
    trailing newline (preserve the existing shape).
-3. **Verify the round-trip.** Rebuild to a **temp** directory — never the live
+3. **Stamp `hardening` metadata and rebuild `PLAN.html`:** run `--rebuild` with
+   `--stamp-hardening` so `spec.json` carries the canonical `spec_sha256` and
+   `PLAN.html` renders the top-of-page readiness banner:
+   ```bash
+   python3 ~/.claude/skills/plan-builder/scripts/build_plan.py <plan-dir>/spec.json <plan-dir> --rebuild \
+     --stamp-hardening '{"timestamp":"<ISO8601>","mode":"codex","hardenings_applied":<n>,"blockers_remaining":<n>,"verify_outcome":"<outcome>","recommend_exit_now":<true|false>}'
+   ```
+4. **Verify the round-trip.** Rebuild to a **temp** directory — never the live
    plan dir:
    ```bash
    python3 ~/.claude/skills/plan-builder/scripts/build_plan.py <plan-dir>/spec.json /tmp/<x>

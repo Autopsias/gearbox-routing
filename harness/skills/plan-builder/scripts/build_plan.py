@@ -22,6 +22,7 @@ See ../references/schemas.md for the spec schema.
 
 import build_canary
 import explainer as expl
+import hardening_banner as hb
 import plan_limits as pl
 import route_at_dispatch_build as rad
 import spec_warnings as sw
@@ -1904,6 +1905,7 @@ def validate_spec(spec):
     _validate_dispatch_graph(spec["sessions"])
     _validate_infographic_and_hooks(spec)
     expl.validate_explainer(spec)
+    hb.validate_hardening(spec)
     return True
 
 
@@ -2609,7 +2611,7 @@ def gen_manifest(spec, plan_schema_version=None):
             }
             for it in spec["items"]
         ],
-        "sessions": sessions, **rad.spec_coverage.top(spec),
+        "sessions": sessions, **rad.spec_coverage.top(spec), **hb.manifest_hardening(spec),
     }
     # Scope boundary + fog register. Structured so plan-harden's
     # decision-debt lint and the closing acceptance review read them from the
@@ -3147,11 +3149,10 @@ def render_html(spec, plan_dir):
     open_decisions, out_of_scope = gen_scope_section(spec)
 
     template = template.replace("<!-- INSERT_SESSION_STRIP -->", session_strip)
+    template = template.replace("<!-- INSERT_HARDENING_BANNER -->", hb.render_hardening_banner(spec, plan_dir=plan_dir))
     template = template.replace("<!-- INSERT_PLAN_ACHIEVEMENT -->", plan_achievement)
     template = template.replace("<!-- INSERT_EXPLAINER -->", expl.render_explainer_section(spec))
-    template = template.replace(
-        "<!-- INSERT_DECISION_HOTSPOTS -->", open_decisions + decision_hotspots
-    )
+    template = template.replace("<!-- INSERT_DECISION_HOTSPOTS -->", open_decisions + decision_hotspots)
     template = template.replace("<!-- INSERT_OUT_OF_SCOPE -->", out_of_scope)
     template = template.replace("<!-- INSERT_CATEGORY_FILTER_CHIPS -->", cat_chips)
     template = template.replace("<!-- INSERT_SESSIONS -->", sessions_html)
@@ -3175,47 +3176,39 @@ def _extract_inline_script(html_text):
     return max(blocks, key=len) if blocks else None
 
 
+def _find_eslint_binary():
+    """Return a local eslint executable path (PATH or ancestor node_modules/.bin), else None."""
+    found = shutil.which("eslint")
+    if found:
+        return found
+    for base in (Path.cwd(), SCRIPT_DIR):
+        for d in (base, *base.parents):
+            cand = d / "node_modules" / ".bin" / "eslint"
+            if cand.is_file() and os.access(cand, os.X_OK):
+                return str(cand)
+    return None
+
+
 def _eslint_dashboard_errors(script):
     """Run ESLint ``no-undef`` over ``script``; return its severity-2 messages.
 
     Returns ``None`` (after a stderr warning) when eslint is unavailable, times
     out, or prints unparseable output — skipped, not passed.
     """
-    # MEASURED: `time npx --no-install eslint --version` x3 on this
-    # machine = 94.3 s, 13.5 s, 4.0 s. Despite --no-install, npx can reach the
-    # npm registry, so a slow network stalls a plan build for minutes (a build
-    # took ~6 min). Warm runs take seconds; the probe cap sits
-    # above the 13.5 s case and below the 94 s stall. The lint call is the same
-    # npx start-up plus a lint of one inline script, so it gets double.
-    probe_timeout_s = 30
+    eslint_bin = _find_eslint_binary()
+    if eslint_bin is None:
+        print(
+            "WARNING: dashboard JS validation skipped — eslint not installed locally "
+            "(run `npm i -g eslint` to enable the guard).",
+            file=sys.stderr,
+        )
+        return
+
     lint_timeout_s = 60
-
-    try:
-        probe = subprocess.run(
-            ["npx", "--no-install", "eslint", "--version"],
-            capture_output=True,
-            text=True,
-            timeout=probe_timeout_s,
-        )
-    except subprocess.TimeoutExpired:
-        print(
-            "WARNING: dashboard JS validation skipped — eslint not available via "
-            f"`npx --no-install eslint` (probe timed out after {probe_timeout_s}s).",
-            file=sys.stderr,
-        )
-        return
-    if probe.returncode != 0:
-        print(
-            "WARNING: dashboard JS validation skipped — eslint not available via "
-            "`npx --no-install eslint` (run `npm i -g eslint` to enable the guard).",
-            file=sys.stderr,
-        )
-        return
-
     try:
         proc = subprocess.run(
             [
-                "npx", "--no-install", "eslint",
+                eslint_bin,
                 "--no-config-lookup",
                 "--config", str(DASHBOARD_ESLINT_CONFIG),
                 "--stdin", "--stdin-filename", "dashboard.js",
@@ -3284,9 +3277,9 @@ def validate_dashboard_js(html_text):
     if os.environ.get("PLAN_EXECUTE_SKIP_BROWSER_CHECKS") == "1":
         return
 
-    if shutil.which("node") is None or shutil.which("npx") is None:
+    if shutil.which("node") is None:
         print(
-            "WARNING: dashboard JS validation skipped — node/npx not on PATH. "
+            "WARNING: dashboard JS validation skipped — node not on PATH. "
             "Install Node.js to enable the no-undef guard against broken dashboards.",
             file=sys.stderr,
         )
@@ -3351,6 +3344,22 @@ def carry_over_recorded_state(prior_html, html_text, plan_html, preserve_state):
             "cannot be carried forward. Restore plan-execute and re-run."
         )
     return _article_block.carry_over_state(prior_html, html_text)
+
+
+def _write_session_bundles(sessions_dir, spec, plan_dir, items_by_id, phases_by_id, stamp, reg_root):
+    """Write sessions/<sid>.{prompt,context}.md and prune stale files from removed/split sessions."""
+    sessions_dir.mkdir(exist_ok=True)
+    active = set()
+    for s in spec["sessions"]:
+        sid = s["id"]
+        active.update((f"{sid}.prompt.md", f"{sid}.context.md"))
+        write_clean_text(resolve_inside(sessions_dir, f"{sid}.prompt.md"), gen_session_prompt_md(
+            s, plan_dir.name, items_by_id, post_session=resolve_post_session(s, phases_by_id),
+            verify=resolve_verify(s, phases_by_id), plan_schema_version=stamp, project_root=reg_root))
+        write_clean_text(resolve_inside(sessions_dir, f"{sid}.context.md"), gen_session_context_md(s, items_by_id))
+    for stale in sessions_dir.iterdir():
+        if stale.is_file() and stale.name.endswith((".prompt.md", ".context.md")) and stale.name not in active:
+            stale.unlink()
 
 
 def build(spec, out_path, project_root=None, preserve_state=False):
@@ -3429,17 +3438,8 @@ def build(spec, out_path, project_root=None, preserve_state=False):
     if not rs_path.exists() or not preserve_state:
         write_clean_text(rs_path, json.dumps(init_run_state(), indent=2))
 
-    # 5. sessions/*.prompt.md + *.context.md
-    sessions_dir = plan_dir / "sessions"
-    sessions_dir.mkdir(exist_ok=True)
-    for s in spec["sessions"]:
-        sid = s["id"]
-        resolved_ps = resolve_post_session(s, phases_by_id)
-        resolved_vb = resolve_verify(s, phases_by_id)
-        write_clean_text(resolve_inside(sessions_dir, f"{sid}.prompt.md"), gen_session_prompt_md(
-            s, plan_dir.name, items_by_id, post_session=resolved_ps, verify=resolved_vb,
-            plan_schema_version=stamp, project_root=reg_root))
-        write_clean_text(resolve_inside(sessions_dir, f"{sid}.context.md"), gen_session_context_md(s, items_by_id))
+    # 5. sessions/*.prompt.md + *.context.md (prune stale files from removed/split sessions on rebuild)
+    _write_session_bundles(plan_dir / "sessions", spec, plan_dir, items_by_id, phases_by_id, stamp, reg_root)
 
     # 6. _closeouts/ directory placeholder
     (plan_dir / "_closeouts").mkdir(exist_ok=True)
@@ -3580,6 +3580,12 @@ def main():
         help="Print every shipping action declared across all sessions/phases "
         "(the destructive surface) WITHOUT writing any files.",
     )
+    parser.add_argument(
+        "--stamp-hardening",
+        metavar="JSON",
+        help="Stamp a validated top-level `hardening` object (with canonical spec_sha256) "
+        "into <spec.json> before building, so PLAN.html renders the readiness banner.",
+    )
     args = parser.parse_args()
 
     spec_path = Path(args.spec)
@@ -3590,6 +3596,8 @@ def main():
     # the printed counts below describe the plan that was actually built (build()
     # applies it again — it is idempotent).
     spec = with_integration_sessions(spec)
+    if args.stamp_hardening:
+        spec["hardening"] = hb.stamp_spec_hardening(spec_path, args.stamp_hardening, spec)
 
     if args.output:
         out_path = Path(args.output)

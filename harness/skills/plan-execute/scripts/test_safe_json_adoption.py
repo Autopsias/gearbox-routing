@@ -137,6 +137,7 @@ OTHER_ALLOWLIST = {
     "scripts/govrun_status.py": R_SUB,
     "skills/plan-builder/scripts/build_canary.py": R_CONFIG,
     "skills/plan-builder/scripts/build_plan.py": R_SPEC,
+    "skills/plan-builder/scripts/hardening_banner.py": R_SPEC,
     "skills/plan-builder/scripts/parallel_shaping_fixtures.py": R_CONFIG,
     "skills/plan-builder/scripts/project_registries.py": R_CONFIG,
     "skills/plan-builder/scripts/schema_check_harness.py": R_CONFIG,
