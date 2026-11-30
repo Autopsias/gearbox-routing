@@ -643,14 +643,14 @@ def _run_all_checks():
     # ---------------------------------------------------------------------------
 
 def test_dashboard_js_guard_skips_on_eslint_timeout(monkeypatch, tmp_path, capsys):
-    """A hung eslint probe must warn and skip, not stall or fail the build."""
+    """A hung eslint invocation must warn and skip, not stall or fail the build."""
     monkeypatch.delenv("PLAN_EXECUTE_SKIP_BROWSER_CHECKS", raising=False)
-    monkeypatch.setattr(build_plan.shutil, "which", lambda _name: "/usr/bin/fake")
+    monkeypatch.setattr(build_plan.shutil, "which", lambda _name: "/usr/bin/fake-eslint")
 
     real_run = subprocess.run
 
     def _hang(cmd, **kw):
-        if cmd[0] != "npx":
+        if cmd[0] != "/usr/bin/fake-eslint":
             return real_run(cmd, **kw)
         assert kw.get("timeout"), "eslint subprocess has no timeout"
         raise subprocess.TimeoutExpired(cmd, kw["timeout"])
@@ -660,6 +660,41 @@ def test_dashboard_js_guard_skips_on_eslint_timeout(monkeypatch, tmp_path, capsy
     build_plan.build(copy.deepcopy(BASE), out)
     assert (out / "PLAN.html").exists()
     assert "timed out after" in capsys.readouterr().err
+
+
+def test_dashboard_js_guard_skips_fast_without_npx_when_eslint_absent(monkeypatch, tmp_path, capsys):
+    """Missing eslint must skip without calling npx (which hits the npm registry even with --no-install)."""
+    monkeypatch.delenv("PLAN_EXECUTE_SKIP_BROWSER_CHECKS", raising=False)
+    monkeypatch.setattr(build_plan.shutil, "which", lambda name: "/usr/bin/node" if name == "node" else None)
+    monkeypatch.setattr(build_plan, "_find_eslint_binary", lambda: None)
+
+    real_run = subprocess.run
+
+    def _forbid_npx(cmd, **kw):
+        if cmd[0] == "npx" or "eslint" in str(cmd[0]):
+            raise AssertionError(f"must not spawn npx/eslint when eslint is absent: {cmd}")
+        return real_run(cmd, **kw)
+
+    monkeypatch.setattr(build_plan.subprocess, "run", _forbid_npx)
+    out = tmp_path / "plan"
+    build_plan.build(copy.deepcopy(BASE), out)
+    assert (out / "PLAN.html").exists()
+    assert "not installed locally" in capsys.readouterr().err
+
+
+def test_rebuild_prunes_removed_session_files(tmp_path):
+    """Rebuilding after renaming or removing a session deletes its orphan prompt/context files."""
+    out = tmp_path / "plan"
+    spec1 = copy.deepcopy(BASE)
+    last_id = spec1["sessions"][-1]["id"]
+    build_plan.build(spec1, out)
+    assert (out / "sessions" / f"{last_id}.prompt.md").exists()
+    spec2 = copy.deepcopy(BASE)
+    spec2["sessions"][-1]["id"] = f"{last_id}a"
+    build_plan.build(spec2, out)
+    assert (out / "sessions" / f"{last_id}a.prompt.md").exists()
+    assert not (out / "sessions" / f"{last_id}.prompt.md").exists()
+    assert not (out / "sessions" / f"{last_id}.context.md").exists()
 
 
 def run_core_checks():

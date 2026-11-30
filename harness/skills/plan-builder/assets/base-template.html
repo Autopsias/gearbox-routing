@@ -1397,6 +1397,90 @@
     article.is-folded header.item-head { flex-wrap: nowrap; }
     article.is-folded header.item-head .pill { flex: none; margin-left: auto; }
   }
+
+  /* === HARDENING READINESS BANNER — top-of-page signal before execution === */
+  .hardening-banner {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 10px 18px;
+    padding: 16px 22px; margin-bottom: 18px;
+    border-radius: var(--r-lg);
+    border: 1px solid var(--border);
+    border-left-width: 5px;
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
+    font-size: 15px; line-height: 1.45;
+  }
+  .hardening-banner[data-hardening-state="ready"] {
+    background: var(--done-bg);
+    border-color: var(--done);
+  }
+  .hardening-banner[data-hardening-state="stale"] {
+    background: var(--doing-bg);
+    border-color: var(--doing);
+  }
+  .hardening-banner[data-hardening-state="blocked"] {
+    background: var(--blocked-bg);
+    border-color: var(--blocked);
+  }
+  .hardening-banner[data-hardening-state="unhardened"] {
+    background: var(--surface-2);
+    border-color: var(--border-strong);
+    border-left-color: var(--terra);
+  }
+  .hardening-badge {
+    display: inline-flex; align-items: center; gap: 7px; flex: none;
+    padding: 5px 12px; border-radius: var(--r-pill);
+    font-family: var(--font-mono); font-size: 12px; font-weight: 700;
+    letter-spacing: 0.06em; text-transform: uppercase;
+    white-space: nowrap;
+  }
+  .hardening-banner[data-hardening-state="ready"] .hardening-badge {
+    background: var(--done); color: #FFFFFF;
+  }
+  .hardening-banner[data-hardening-state="stale"] .hardening-badge {
+    background: var(--doing); color: #1B1814;
+  }
+  .hardening-banner[data-hardening-state="blocked"] .hardening-badge {
+    background: var(--blocked); color: #FFFFFF;
+  }
+  .hardening-banner[data-hardening-state="unhardened"] .hardening-badge {
+    background: var(--terra-soft); color: var(--terra-dark);
+    border: 1px solid var(--terra);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .hardening-banner[data-hardening-state="ready"] .hardening-badge,
+    :root:not([data-theme="light"]) .hardening-banner[data-hardening-state="blocked"] .hardening-badge {
+      color: #14110D;
+    }
+    :root:not([data-theme="light"]) .hardening-banner[data-hardening-state="unhardened"] .hardening-badge {
+      color: var(--terra);
+    }
+  }
+  :root[data-theme="dark"] .hardening-banner[data-hardening-state="ready"] .hardening-badge,
+  :root[data-theme="dark"] .hardening-banner[data-hardening-state="blocked"] .hardening-badge {
+    color: #14110D;
+  }
+  :root[data-theme="dark"] .hardening-banner[data-hardening-state="unhardened"] .hardening-badge {
+    color: var(--terra);
+  }
+  .hardening-body {
+    flex: 1 1 320px; min-width: 0;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .hardening-headline {
+    font-weight: 600; color: var(--text); font-size: 15.5px;
+  }
+  .hardening-meta {
+    font-size: 13.5px; color: var(--text-muted);
+  }
+  .hardening-meta code {
+    font-family: var(--font-mono); font-size: 12.5px;
+    background: var(--surface); padding: 1px 6px; border-radius: 4px;
+    border: 1px solid var(--hairline);
+  }
+  @media (max-width: 640px) {
+    .hardening-banner { padding: 14px 16px; gap: 8px 12px; }
+    .hardening-badge { white-space: normal; }
+  }
 </style>
 </head>
 <body>
@@ -1419,6 +1503,7 @@
 
 <main>
 
+<!-- INSERT_HARDENING_BANNER -->
 
 <!-- STATUS CARD — the page's one answer: how far, what runs next. Auto-rendered. -->
 <section class="up-next" id="up-next" data-role="auto-render" aria-label="Plan status">

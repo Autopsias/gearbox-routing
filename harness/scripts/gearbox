@@ -56,21 +56,28 @@ trap cleanup EXIT
 
 # Coarse advisory lock. Two concurrent deploys interleaving a rebase and a push is
 # the one way this script can lose a commit. ponytail: mkdir is the lock primitive
-# this box has (no flock(1)); stale reclaim after 600s, same shape as githooks/pre-commit,
-# and at once when the pid file names a process that no longer runs (a killed session).
+# this box has (no flock(1)). A waiter waits while the holder runs (a deploy on a slow
+# network takes minutes; 2026-11-29: four tries over 25 minutes all gave up after 10 s).
+# It reclaims the lock only when the holder is gone, or when the lock names no process
+# and is older than 600 s. Age alone never takes the lock from a running holder.
+# shortcut: a dead holder whose pid was reused blocks until the wait ends; remove $LOCK by hand then.
 take_lock() {
-  local tries=0
+  local waited=0 max="${GEARBOX_LOCK_WAIT_S:-1800}" holder age
   while ! mkdir "$LOCK" 2>/dev/null; do
-    local age=$(( $(date +%s) - $(stat -c %Y "$LOCK" 2>/dev/null || stat -f %m "$LOCK" 2>/dev/null || echo 0) ))
-    if [ "$age" -gt 600 ]; then warn "reclaiming stale $LOCK (age ${age}s)"; rm -rf "$LOCK"; continue; fi
-    # An empty pid file is a run between mkdir and its echo: not dead.
-    local holder; holder=$(cat "$LOCK/pid" 2>/dev/null)
-    if [ -n "$holder" ] && ! ps -p "$holder" >/dev/null 2>&1; then
-      warn "reclaiming $LOCK from pid $holder, which no longer runs"; rm -rf "$LOCK"; continue
+    # An empty or absent pid file is a run between mkdir and its echo: not dead.
+    holder=$(cat "$LOCK/pid" 2>/dev/null || true)
+    if [ -n "$holder" ]; then
+      if ! ps -p "$holder" >/dev/null 2>&1; then
+        warn "reclaiming $LOCK from pid $holder, which no longer runs"; rm -rf "$LOCK"; continue
+      fi
+    else
+      age=$(( $(date +%s) - $(stat -c %Y "$LOCK" 2>/dev/null || stat -f %m "$LOCK" 2>/dev/null || date +%s) ))
+      if [ "$age" -gt 600 ]; then warn "reclaiming stale $LOCK (age ${age}s)"; rm -rf "$LOCK"; continue; fi
     fi
-    tries=$((tries + 1))
-    [ "$tries" -ge 10 ] && die 1 "another gearbox run holds $LOCK — retry when it finishes"
+    [ "$waited" -ge "$max" ] && die 1 "another gearbox run holds $LOCK (waited ${waited}s) — retry when it finishes"
+    [ $((waited % 60)) -eq 0 ] && warn "waiting for another gearbox run (pid ${holder:-unknown}) to release $LOCK"
     sleep 1
+    waited=$((waited + 1))
   done
   echo $$ > "$LOCK/pid"
   LOCK_HELD=1

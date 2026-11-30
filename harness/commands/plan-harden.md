@@ -601,7 +601,13 @@ If `PLAN_FILE` lives in a **plan-builder plan directory** (a sibling `spec.json`
 
 1. For each edited session, set `spec.json` session `prompt` = the current prompt-file body between `## Work` and the first of `## Verification gates` / `## Post-session actions` / `## Closeout` (stripped).
 2. Write `spec.json` back (preserve JSON shape: `json.dump(..., indent=2, ensure_ascii=False)` + trailing newline).
-3. **Verify the round-trip:** rebuild to a NEW temp dir INSIDE the project's `_plans/` folder
+3. **Stamp `hardening` metadata and rebuild `PLAN.html`:** run the final `--rebuild` with `--stamp-hardening`, which computes the canonical `spec_sha256` (so later edits to `spec.json` flag the banner as stale), persists `spec["hardening"]`, and renders the top-of-page readiness banner (`Hardened · Ready to execute` / `Hardened · Blocked`):
+   ```bash
+   python3 ~/.claude/skills/plan-builder/scripts/build_plan.py <plan-dir>/spec.json <plan-dir> --rebuild \
+     --stamp-hardening '{"timestamp":"<ISO8601>","mode":"<full|quick>","hardenings_applied":<n>,"blockers_remaining":<n>,"verify_outcome":"<approved@rN|converged@rN|deadlock@rN|n/a>","recommend_exit_now":<true|false>}'
+   ```
+   (Add `--preserve-state` if the plan already has non-TODO sessions.)
+4. **Verify the round-trip:** rebuild to a NEW temp dir INSIDE the project's `_plans/` folder
    (`build_plan.py spec.json <repo>/_plans/zz-rt-<slug>-<ts>`), remove that dir after the diff, and diff
    [2026-11-21: a build under `/tmp` cannot find the project's `.claude/eval-gates.json` and exits 1
    on any project-only gate; never fix that with `--register-in`, which also writes the project's

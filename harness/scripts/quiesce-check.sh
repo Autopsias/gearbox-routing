@@ -48,7 +48,7 @@ SID="${CLAUDE_CODE_SESSION_ID:-__none__}"
 WINDOW="${QUIESCE_WINDOW:-60}"          # seconds for the churn sample
 MODE="${QUIESCE_MODE:-narrow}"          # narrow | strict
 # D3 runtime surface. Keep in lockstep with [live-state] in scripts/deploy.pathspec.
-RUNTIME_RE="${QUIESCE_RUNTIME_RE:-^(projects/[^/]+/memory/|_plans/|evals/routing/(MISROUTES\.md|results/))}"
+RUNTIME_RE="${QUIESCE_RUNTIME_RE:-^(projects/[^/]+/memory/|_plans/|evals/routing/(MISROUTES\.md|results/|outcomes\.ndjson|\.last-aggregated|adoptions\.ndjson|rejections\.ndjson)|evals/shadow/results/|improve-ledger\.json|improve-learnings\.md)}"
 TOLERATE_FILE="${QUIESCE_TOLERATE_FILE:-/dev/null}"
 FF_FILE="${QUIESCE_FF_FILE:-}"
 FAIL=0
@@ -152,9 +152,9 @@ probe() {
 for p in sys.stdin.buffer.read().split(b"\0"):
     if p and os.path.lexists(p):
         sys.stdout.buffer.write(b"%d %s\n" % (int(os.lstat(p).st_mtime), p))' ) \
-    | awk -v re="$RUNTIME_RE" -v mode="$MODE" '
+    | awk -v tf="$TOLERATE_FILE" -v re="$RUNTIME_RE" -v mode="$MODE" "$TOL_PRELUDE"'
         { p = substr($0, index($0, " ") + 1)
-          if (mode == "narrow" && p ~ re) next
+          if (mode == "narrow" && (p ~ re || (p in tol))) next
           c++
           if ($1+0 > m+0) { m = $1; l = $0 } }
         END { if (c) print l }'

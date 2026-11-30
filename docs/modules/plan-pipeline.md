@@ -18,7 +18,7 @@ The full explanation, with a diagram, is in [the plan framework](../PLAN-FRAMEWO
 1. `/plan-builder` interviews you and writes a plan folder, `_plans/<slug>-<date>/`, in your project: a `PLAN.html` dashboard, a `manifest.json` and one prompt per session.
 2. `/plan-execute <plan folder>` sends each ready session to a subagent at the model and effort that the plan asks for, checks the result, and stops at each human checkpoint.
 3. When every session is done, `land` merges the plan into your default branch, but only after you approve it with `land-ack`. `finish` then pushes the plan record and reads CI.
-4. `/plan-harden` (optional) stress-tests a plan before you run it: research, a grilling round, a two-model review and a premortem.
+4. `/plan-harden` (optional) stress-tests a plan before you run it: research, a grilling round, a two-model review and a premortem. On its final rebuild it stamps `hardening` metadata (including a canonical `spec_sha256`) into `spec.json` via `build_plan.py --stamp-hardening`, so `PLAN.html` shows a 4-state readiness banner (`ready`, `stale`, `blocked`, or `unhardened`) at the top of the page.
 
 ## What you get
 

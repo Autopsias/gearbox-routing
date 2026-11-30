@@ -159,6 +159,15 @@ The Aurora edition introduces **dual-layer authoring**: each item and session ca
   - **`analogy`** (object, optional) — `text` plus **required** `breaks` (where the analogy stops being true). A half-analogy without `breaks` is refused — one unqualified analogy is the main way explainers plant lasting wrong ideas.
   - **`terms`** (array, optional) — `{name, definition}` pairs. Keep to ~3: define a term only where the reader cannot follow the chain without it.
   - **`recap`** (string, optional) — one-line recap of the whole chain; closes the section and ends the all-steps-done "Where we are" text.
+- **`hardening`** (object, optional; 2026-11-29 — stamped by `/plan-harden` via `build_plan.py --stamp-hardening`) — drives the top-of-page readiness banner in `PLAN.html` (`<section id="hardening-banner" data-hardening-state="...">`) and is copied into `manifest.json`. Shape:
+  - **`timestamp`** (string, required) — ISO-8601 UTC timestamp of the hardening run.
+  - **`blockers_remaining`** (non-negative int, required) — count of unresolved 🔴 plan-killers.
+  - **`recommend_exit_now`** (bool, required) — `true` only when `blockers_remaining == 0` (refused if `true` with `blockers_remaining > 0`).
+  - **`mode`** (string, optional) — `"full" | "quick" | "codex"`.
+  - **`hardenings_applied`** (non-negative int, optional) — count of applied hardenings.
+  - **`verify_outcome`** (string, optional) — e.g. `"approved@r2"`, `"converged@r2"`, `"deadlock@r3"`.
+  - **`spec_sha256`** (64-char hex string, optional) — canonical SHA-256 of `spec.json` excluding `"hardening"`. When `spec.json` is edited after hardening, the mismatch flips the banner from `ready` (green) to `stale` (amber).
+  - *Fallback:* When `spec.json` omits `hardening`, `build_plan.py` checks for a sibling `PLAN-HARDEN-SUMMARY.md` and parses its `Hand-off envelope` (`blockers_remaining` + `recommend_exit_now`) so older hardened plans still render their status on `--rebuild`. If neither exists, the banner renders `unhardened` ("Not yet hardened").
 
 ### Items — the dual-layer surface
 

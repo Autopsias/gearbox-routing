@@ -6,6 +6,19 @@ All notable changes to the Gearbox routing policy and framework. Format follows
 
 ## [Unreleased]
 
+### Changed (harness sync of 2026-11-30)
+- **`PLAN.html` hardening readiness banner (`plan-builder` + `plan-harden`).**
+  Every built or rebuilt `PLAN.html` now renders a 4-state readiness banner at
+  the top of `<main>` above the status card: green (`Hardened · Ready to
+  execute`), amber (`Hardened · Edited since hardening`, detected via canonical
+  `spec_sha256`), red (`Hardened · Blocked`), or neutral (`Not yet hardened`).
+  `build_plan.py --stamp-hardening '<json>'` stamps the `hardening` metadata
+  into `spec.json` and copies it into `manifest.json`; older plans without the
+  field fall back to parsing sibling `PLAN-HARDEN-SUMMARY.md`.
+- Updated `harness/commands/plan-harden.md`, `harness/skills/plan-harden/codex/SKILL.md`,
+  and `harness/skills/plan-builder/references/schemas.md` to stamp hardening
+  metadata on the final rebuild.
+
 ### Changed (harness sync of 2026-11-29)
 - Dropped three dead surfaces from the export: `harness/hooks/gearbox-drift-warn.sh`
   (expired), `harness/hooks/skill-eval-hook.ts` (not wired) and
