@@ -94,6 +94,8 @@ def check(plan_dir, timeout=20):
                 # --use-mock-keychain: under an empty HOME (CI), macOS
                 # otherwise shows a "Keychain Not Found" desktop dialog.
                 chrome, "--headless=new", "--disable-gpu", "--use-mock-keychain",
+                "--disable-extensions", "--no-first-run",
+                "--disable-background-networking", "--disable-sync",
                 "--dump-dom",
                 "--virtual-time-budget=4000", url,
             ],

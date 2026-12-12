@@ -168,3 +168,7 @@ inventory dump:
 End by asking which numbered items the user wants to act on next (e.g., fix the **Fix now**
 items, draft missing evals, prune over-scaffolding, or turn the recommendations into a
 multi-session plan). Do not start editing until the user chooses.
+
+If the user requests more than three fixes, separate documentation and cleanup from changes to CI, hooks, operations or runtime behavior.
+Do the same for any request that mixes those groups. Before editing, offer direct fixes or a plan with `/plan-builder`.
+For a mixed request, recommend separate pull requests so readers can review each risk independently. Wait for the user's choice.

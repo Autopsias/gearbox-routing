@@ -1,5 +1,17 @@
 # --adopt branch: brownfield onboarding
 
+## Contents
+
+- Step 1: Vendor the checkers (the sync step)
+- Step 2: Snapshot current state
+- Step 3: Generate the three baselines (the grandfather step)
+- Step 4: Wire the pre-commit hooks (staged files only)
+- Step 5: Commit the CI backstop
+- Step 6: Write the bypass and merge rules where sessions read them
+- Step 7: The standing merge-time rule (what step 6 documented)
+- Step 8: Optional threshold config
+- Step 9: Explain the ratchet wiring (output, verbatim intent)
+
 Read this ONLY when `$ARGUMENTS` contains `--adopt`. This flag onboards an EXISTING
 repo onto the quality framework and exits — it does not analyze, fix, or dispatch.
 

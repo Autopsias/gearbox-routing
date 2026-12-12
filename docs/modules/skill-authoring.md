@@ -21,11 +21,19 @@ reviews one. `/codex-skill-sync` copies your Claude Code skills into
 ## Install
 
 ```bash
-mkdir -p ~/.claude/skills
+mkdir -p ~/.claude/skills ~/.claude/scripts
+cp harness/scripts/codex_parity.py harness/scripts/pyres ~/.claude/scripts/
 cp -R harness/skills/write-a-skill ~/.claude/skills/
 cp -R harness/skills/mods ~/.claude/skills/                 # optional
 cp -R harness/skills/codex-skill-sync ~/.claude/skills/     # optional, Codex users only
 ```
+
+The optional `sync_clients.py` targets a Git-managed Claude home. It expects
+Antigravity instructions linked to Claude and a GLM profile that imports the Claude
+instructions and links its rules. Independent installations use the routing updater.
+Preview with `python3 ~/.claude/skills/codex-skill-sync/scripts/sync_clients.py`.
+Keep `--apply` off until you review the report. The [routing updater](../INSTALL.md)
+works separately and leaves optional modules alone.
 
 ## Check it works
 

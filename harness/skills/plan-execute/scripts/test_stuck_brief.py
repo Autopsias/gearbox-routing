@@ -350,6 +350,8 @@ def test_allow_two_identical_review_findings_still_arm(plan, tmp_path):
     brief = fb.split("## STUCK PROTOCOL", 1)[1]
     assert "aggregate_outcomes.py" in brief and "no type check" in brief
     assert "for a deliberate choice" not in brief
+    # 2026-12-03: a REVIEW stuck pass asks for the design choice, not a web search.
+    assert "design choice" in brief and "Perplexity" not in brief, brief
     assert len(_events(plan, "stuck_protocol_armed")) == 1
     # ...and the expensive consumer agrees: this is a rung the ladder may buy.
     assert sp.armed(_stuck_rec(plan))

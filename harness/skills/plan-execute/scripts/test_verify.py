@@ -261,6 +261,34 @@ def test_a_fix_round_runs_review_gates_first_and_a_first_pass_keeps_declared_ord
     assert out["action"] == "run-argv" and out["gate"] == "gate:rv_argv", out
 
 
+@pytest.mark.parametrize("extra,finding,adversarial_first", [
+    ({"peer_triggers": ["security_sensitive"]}, "Class: the profile starts from allow-default", True),
+    ({"peer_triggers": ["security_sensitive"]}, "plain finding", False),                      # control: no Class:
+    ({}, "Class: the profile starts from allow-default", False),                              # control: not security_sensitive
+])
+def test_first_fix_round_of_a_security_sensitive_class_finding_runs_adversarial_first(
+        tmp_path, extra, finding, adversarial_first):
+    """2026-12-03: after the first failed review names a "Class:" in a security_sensitive session,
+    the adversarial-review gate runs ahead of the next medium round. Controls: no Class: line, and
+    a session that is not security_sensitive, keep the plain reviews-first order."""
+    rev = {"kind": "argv", "argv": ["sh", "-c", f"echo '{finding}' >&2; exit 1", "x/llm_review_gate.py"]}
+    gates = {"llm-review-medium": rev, "adversarial-review": GATE_SKILL["rev"]}
+    order = ["llm-review-medium", "adversarial-review"]
+    plan_dir = make_plan(tmp_path, [_verify_sess(order, max_rework=2, **extra)], gates=gates)
+    _begin_doing(plan_dir, "s01")
+    write_closeout(plan_dir, "s01")
+    vfy.verify_begin(plan_dir, "s01")
+    # Pass 1 hears every reviewer (verify_hold): the medium failure is held while the
+    # adversarial gate runs; recording it closes the pass as ONE rework.
+    assert vfy.verify_run_argv(plan_dir, "s01", "gate:llm-review-medium")["action"] != "rework"
+    assert vfy.verify_record(plan_dir, "s01", "gate:adversarial-review", "done")["action"] == "rework"
+    write_closeout(plan_dir, "s01")
+    vfy.verify_begin(plan_dir, "s01")
+    st = json.loads((plan_dir / "_verify_state" / "s01.json").read_text())
+    want = ["gate:adversarial-review", "gate:llm-review-medium"] if adversarial_first else order
+    assert st["gates"] == [n if n.startswith("gate:") else f"gate:{n}" for n in want], st["gates"]
+
+
 def test_an_UNDECLARED_exit_2_is_still_a_plain_failure(tmp_path):
     """The control: only a gate that DECLARES its indeterminate exit gets the
     no-charge path. An arbitrary script's exit 2 means whatever it means."""
@@ -371,7 +399,9 @@ def test_a_NONZERO_exit_is_never_reported_as_exited_zero(tmp_path):
     ("ALL MET", "x\nUNMET: 2\n", False),
     (r"/^ok$/m", "noise\nok\n", True),
     (r"/^ok$/m", "not ok at all", False),
-    ("", "anything", True),                       # absent EXPECT never fails a gate
+    ("", "anything", False),                      # a present but empty EXPECT proves nothing -> loud
+    ("   ", "anything", False),                   # whitespace-only is empty too
+    (None, "anything", True),                     # no expect key: the gate passes on its exit code
     (None, "", True),
     ("/(/", "anything", False),                   # uncompilable -> loud
     ("/x/q", "x", False),                         # unknown flag -> loud, not ignored
@@ -712,32 +742,35 @@ def test_a_rebuild_leaves_an_UNCHANGED_manifest_byte_for_byte(tmp_path):
     assert mio.session_by_id(mio.load_manifest(plan_dir))["s01"]["title"] == "renamed"
 
 
-def test_a_bare_gate_name_is_refused_by_name_and_exits_nonzero(tmp_path, capsys):
-    """The false-green measured. Gate names carry a `gate:` prefix, so
-    `--gate ind` names nothing -- but `cmd_verify_run` printed `action: "error"`
+def test_an_unknown_gate_name_is_refused_by_name_and_exits_nonzero(tmp_path, capsys):
+    """The false-green measured: `cmd_verify_run` printed `action: "error"`
     and exited 0, so an orchestrator reading the exit code advanced past a gate
     that had never run. The old message ("not an argv-kind gate") also sent the
-    session hunting for a kind mismatch that did not exist."""
+    session hunting for a kind mismatch that did not exist. Since 2026-12-03 a bare
+    name that matches exactly one `gate:<name>` runs that gate (an orchestrator was
+    refused twice in one session for leaving the prefix off); a name that matches
+    nothing either way is still refused."""
     plan_dir = make_plan(tmp_path, [_verify_sess(["ind"], max_rework=1)], gates=GATE_IND)
     write_closeout(plan_dir, "s01")
     _begin_doing(plan_dir, "s01")
     vfy.verify_begin(plan_dir, "s01")
 
-    out = vfy.verify_run_argv(plan_dir, "s01", "ind")       # the bare name
+    out = vfy.verify_run_argv(plan_dir, "s01", "nope")      # matches no gate
     assert out["action"] == "error", out
     assert "names no gate" in out["message"], out
     assert "gate:ind" in out["message"], out   # names what IS known
 
     with pytest.raises(SystemExit) as exc:                  # the exit code, not the payload
-        run.cmd_verify_run(plan_dir, "s01", "ind")
+        run.cmd_verify_run(plan_dir, "s01", "nope")
     assert exc.value.code == 1
 
     st = json.loads((plan_dir / "_verify_state" / "s01.json").read_text())
     assert st["gate_status"]["gate:ind"] == "pending"       # the refusal ran nothing
 
-    # KNOWN NEGATIVE: the correct name still passes and still exits 0.
-    out2 = vfy.verify_run_argv(plan_dir, "s01", "gate:ind")
+    # The bare name now resolves to its one prefixed gate, and runs it.
+    out2 = vfy.verify_run_argv(plan_dir, "s01", "ind")
     assert out2["action"] != "error", out2
+    assert out2.get("gate", "gate:ind") == "gate:ind", out2
 
 
 def test_verify_record_refuses_an_argv_gate_and_an_unknown_gate(tmp_path):

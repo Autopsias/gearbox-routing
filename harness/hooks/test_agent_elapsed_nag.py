@@ -9,6 +9,7 @@ ever asserts silence would pass on a hook that does nothing at all.
 Run: python3 hooks/test_agent_elapsed_nag.py
 """
 
+import contextlib
 import importlib.util
 import io
 import json
@@ -60,13 +61,36 @@ def bg_age(root, minutes):
         json.dump(d, fh)
 
 
-def test_background_bash():
+@contextlib.contextmanager
+def _temp_nag_root():
+    old = os.environ.get("CLAUDE_AGENT_NAG_ROOT")
     with tempfile.TemporaryDirectory() as root:
         os.environ["CLAUDE_AGENT_NAG_ROOT"] = root
+        try:
+            yield root
+        finally:
+            if old is None:
+                os.environ.pop("CLAUDE_AGENT_NAG_ROOT", None)
+            else:
+                os.environ["CLAUDE_AGENT_NAG_ROOT"] = old
+
+
+def test_a_long_background_limit_arms_the_reminder_again():
+    with _temp_nag_root():
+        def start(tid, **ti):
+            return nag.run("pre", {"session_id": "long", "tool_name": "Bash", "tool_use_id": tid,
+                                   "tool_input": {"command": "x", "run_in_background": True, **ti}})
+        assert start("t1")
+        assert start("t2", timeout=1799999) is None
+        assert "CronCreate" in (start("t3", timeout=1800000) or "")
+
+
+def test_background_bash():
+    with _temp_nag_root() as root:
         sid = "bg-session"
 
-        def mk(**ti):
-            return {"session_id": sid, "tool_name": "Bash", "tool_use_id": "t1", "tool_input": ti}
+        def mk(tid="t1", **ti):
+            return {"session_id": sid, "tool_name": "Bash", "tool_use_id": tid, "tool_input": ti}
 
         other = {"session_id": sid, "tool_name": "Read", "tool_input": {}}
         # foreground Bash (flag absent or false) never arms or tracks
@@ -76,7 +100,7 @@ def test_background_bash():
         # start returns the wake-up context
         text = nag.run("pre", mk(command="sleep 9999", run_in_background=True))
         assert text and "CronCreate" in text and "30 minutes" in text
-        assert nag.run("pre", mk(command="sleep 1", run_in_background=True)) is None, \
+        assert nag.run("pre", mk("t2", command="sleep 1", run_in_background=True)) is None, \
             "the arm-a-timer text repeated in one session"
         nag.run("stopbg", {"session_id": sid, "background_tasks": [{"status": "running", "command": "sleep 9999"}]})
         assert nag.run("pre", other) is None, "spoke at 0 minutes"
@@ -162,10 +186,32 @@ def test_background_bash():
                 sys.stdin, sys.stdout, sys.argv = old_in, old_out, old_argv
 
 
-def main():
-    test_background_bash()
+def test_a_workflow_start_arms_the_reminder():
+    with _temp_nag_root():
+        got = nag.run("pre", {"session_id": "wf", "tool_name": "Workflow", "tool_input": {"script": "x"}})
+        assert got == nag.arm_timer()
+
+
+def test_empty_transcript_keeps_the_entry():
+    """An empty transcript cannot be memory-mapped; the entry must stay (fail open), not raise."""
     with tempfile.TemporaryDirectory() as root:
-        os.environ["CLAUDE_AGENT_NAG_ROOT"] = root
+        empty = os.path.join(root, "empty.jsonl")
+        open(empty, "w").close()
+        bg = {"e4": {"t": 1.0, "cmd": "long job", "bucket": 0}}
+        assert nag._drop_ended(bg, empty) == bg
+        with open(empty, "w", encoding="utf-8") as fh:
+            fh.write("<tool-use-id>e4</tool-use-id>\n")
+        assert nag._drop_ended(bg, empty) == {}, "known positive: a finished notice drops the entry"
+
+
+def test_nag_tests_restore_env_var():
+    before = os.environ.get("CLAUDE_AGENT_NAG_ROOT")
+    test_background_bash()
+    assert os.environ.get("CLAUDE_AGENT_NAG_ROOT") == before
+
+
+def test_main_session_dispatch_reminders():
+    with _temp_nag_root() as root:
         bash = {"session_id": SESSION, "tool_name": "Bash"}
         agent = {"session_id": SESSION, "tool_name": "Agent",
                  "tool_input": {"run_in_background": False}}
@@ -226,6 +272,128 @@ def main():
         # A bad payload must never raise.
         assert emitted("pre", {}) == ""
 
+
+def test_subagent_pre_does_not_consume_dispatch_reminder():
+    with _temp_nag_root() as root:
+        sid = "sub-dispatch-bucket"
+        nag.run("pre", {"session_id": sid, "tool_name": "Agent",
+                        "tool_input": {"run_in_background": False}})
+        path = os.path.join(root, sid + ".json")
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+        d["starts"] = [t - 31 * 60 for t in d["starts"]]
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(d, fh)
+
+        # Sub-agent tool call stays silent and must not consume the 30-minute bucket.
+        sub_call = {"session_id": sid, "agent_id": "agent-1", "tool_name": "Read", "tool_input": {}}
+        assert nag.run("pre", sub_call) is None
+
+        # Next main-session tool call still receives the 30-minute dispatch reminder.
+        main_call = {"session_id": sid, "tool_name": "Read", "tool_input": {}}
+        text = nag.run("pre", main_call)
+        assert text and "31 minutes" in text, f"subagent consumed dispatch reminder: {text!r}"
+
+
+def test_subagent_pre_does_not_consume_background_command_reminder():
+    with _temp_nag_root() as root:
+        sid = "sub-bg-bucket"
+        nag.run("pre", {"session_id": sid, "tool_name": "Bash", "tool_use_id": "bg1",
+                        "tool_input": {"command": "pytest -q", "run_in_background": True}})
+        path = os.path.join(root, sid + ".bash.json")
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+        d["bg1"]["t"] -= 31 * 60
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(d, fh)
+
+        # Sub-agent tool call stays silent and must not consume the per-entry bucket.
+        sub_call = {"session_id": sid, "agent_id": "agent-1", "tool_name": "Read", "tool_input": {}}
+        assert nag.run("pre", sub_call) is None
+
+        # Next main-session tool call still receives the 30-minute background command reminder.
+        main_call = {"session_id": sid, "tool_name": "Read", "tool_input": {}}
+        text = nag.run("pre", main_call)
+        assert text and "31 minutes" in text and "pytest -q" in text, \
+            f"subagent consumed background reminder: {text!r}"
+
+
+def test_subagent_pre_does_not_consume_agent_first_time_marker():
+    with _temp_nag_root() as root:
+        sid = "sub-first-time-agent"
+        # Sub-agent background Agent dispatch: records start, emits nothing, leaves 'agent' marker unused.
+        sub_agent = {"session_id": sid, "agent_id": "agent-1", "tool_name": "Agent",
+                     "tool_input": {"run_in_background": True}}
+        assert nag.run("pre", sub_agent) is None
+        starts, _ = nag.load(os.path.join(root, sid + ".json"))
+        assert len(starts) == 1, "subagent dispatch start was not recorded"
+
+        # Next main-session background Agent dispatch still gets the one-time arm-a-timer text.
+        main_agent = {"session_id": sid, "tool_name": "Agent", "tool_input": {"run_in_background": True}}
+        text = nag.run("pre", main_agent)
+        assert text and "CronCreate" in text, f"subagent consumed agent first_time marker: {text!r}"
+
+
+def test_subagent_pre_does_not_consume_bash_first_time_marker():
+    with _temp_nag_root() as root:
+        sid = "sub-first-time-bash"
+        # Sub-agent background Bash start: records entry, emits nothing, leaves 'bash' marker unused.
+        sub_bash = {"session_id": sid, "agent_id": "agent-1", "tool_name": "Bash", "tool_use_id": "sb1",
+                    "tool_input": {"command": "make test", "run_in_background": True}}
+        assert nag.run("pre", sub_bash) is None
+        stored = nag.bg_load(os.path.join(root, sid + ".bash.json"))
+        assert "sb1" in stored and stored["sb1"]["bucket"] == 0, \
+            "subagent background Bash entry was not recorded"
+
+        # Next main-session background Bash start still gets the one-time arm-a-timer text.
+        main_bash = {"session_id": sid, "tool_name": "Bash", "tool_use_id": "mb1",
+                     "tool_input": {"command": "make build", "run_in_background": True}}
+        text = nag.run("pre", main_bash)
+        assert text and "CronCreate" in text, f"subagent consumed bash first_time marker: {text!r}"
+
+
+def test_subagent_stop_with_agent_id_still_pops_start():
+    with _temp_nag_root() as root:
+        sid = "sub-stop-pop"
+        nag.run("pre", {"session_id": sid, "tool_name": "Agent",
+                        "tool_input": {"run_in_background": False}})
+        nag.run("pre", {"session_id": sid, "tool_name": "Agent",
+                        "tool_input": {"run_in_background": False}})
+        assert len(nag.load(os.path.join(root, sid + ".json"))[0]) == 2
+        assert nag.run("stop", {"session_id": sid, "agent_id": "agent-1"}) is None
+        assert len(nag.load(os.path.join(root, sid + ".json"))[0]) == 1
+
+
+def test_subagent_background_start_persists_when_replacing_expired_entry():
+    with _temp_nag_root() as root:
+        sid = "sub-replace-expired"
+        path = os.path.join(root, sid + ".bash.json")
+        # Seed one expired entry (> 24h old) and pre-arm the bash first_time marker.
+        nag.bg_save(path, {"old-expired": {"t": 1.0, "cmd": "stale job", "bucket": 1}})
+        nag.first_time(sid, "bash")
+
+        sub_bash = {"session_id": sid, "agent_id": "agent-1", "tool_name": "Bash",
+                    "tool_use_id": "new-live",
+                    "tool_input": {"command": "sleep 60", "run_in_background": True}}
+        assert nag.run("pre", sub_bash) is None
+        stored = nag.bg_load(path)
+        assert "old-expired" not in stored, "expired entry remained in ledger"
+        assert "new-live" in stored and stored["new-live"]["bucket"] == 0, \
+            f"new entry was lost when replacing expired entry: {stored!r}"
+
+
+def main():
+    test_background_bash()
+    test_a_long_background_limit_arms_the_reminder_again()
+    test_empty_transcript_keeps_the_entry()
+    test_nag_tests_restore_env_var()
+    test_main_session_dispatch_reminders()
+    test_subagent_pre_does_not_consume_dispatch_reminder()
+    test_subagent_pre_does_not_consume_background_command_reminder()
+    test_subagent_pre_does_not_consume_agent_first_time_marker()
+    test_subagent_pre_does_not_consume_bash_first_time_marker()
+    test_subagent_stop_with_agent_id_still_pops_start()
+    test_subagent_background_start_persists_when_replacing_expired_entry()
     print("agent-elapsed-nag self-check: all assertions passed")
 
 

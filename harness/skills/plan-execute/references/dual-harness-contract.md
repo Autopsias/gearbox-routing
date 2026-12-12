@@ -1207,56 +1207,18 @@ declaration.
 operations over `.plan-worktrees/<group>/<sid>`. Cleanup is still explicit and
 last, after integration gates and shipping.
 
-### 9.4 What this session found NOT yet landed, named rather than invented
+### 9.4 Shared contracts
 
-Two things this session's own task brief named as port targets do not exist
-anywhere in this repository as of 2026-08-12 (session `plan-framework-upgrade-
-2026-08-12` sessions S08/S10/S11, `PLAN.html` status `TODO` at the time this
-amendment was written) — checked by grep, not assumed:
-
-- **The stuck protocol in generated prompts** (RS-03, session S11) and
-  **decision-brief validation on BLOCKED closeouts** (RS-04, session S11,
-  including the closeout `decision_brief` field). `build_plan.py`'s own
-  `PLAN_SCHEMA_VERSION` docstring names it prospectively as *"S11's
-  `decision_brief`"* — i.e. the authors of the schema-version history already
-  knew it wasn't built yet. **Forward statement, so a later session does not have
-  to redesign the plumbing:** when `decision_brief` ships, it needs no new
-  Codex-side relay mechanism. § 3.2 step 4 already relays the **entire** closeout
-  JSON blob, verbatim, through the `-o` last-message file to `run.py apply` —
-  `decision_brief` would arrive as one more key inside that same blob, exactly as
-  `plan_impact` does today (§ D3, shipped, before `decision_brief` was
-  even proposed). The only real work at that point is Claude-side/shared-script
-  (parsing and presenting the field in `run.py`/`SKILL.md` prose), not a
-  dispatch-transport change.
-- **The review-gate policy additions** (RV-01 LLM review gate binding, RV-02
-  review policy by task class + ultra at plan close, session S10). No
-  implementation, and therefore no name, exists yet for either — there is nothing
-  concrete to bind a Codex-side reference to.
-
-Both are recorded, with reasons, in
-`skills/plan-execute/codex/codex-out-of-scope.md`, checked by
-`skills/plan-execute/codex/check_port_coverage.sh` against every subcommand/field
-this section documents. **Parallelization-lint re-derivation** (PL-04, session
-S08) is a third TODO item at the same repo state; it needs no separate contract
-amendment because `plan-harden/codex/SKILL.md` § "4.0b" already points at the
-SHARED `parallelization-lint.md` file S08 will edit in place — the Codex port
-picks up S08's changes automatically once they land, with no port-side edit,
-*provided* S08 keeps that lint's rules in the shared file rather than forking a
-Claude-only variant. Also named in `codex-out-of-scope.md`, so a re-run of the
-coverage check after S08/S10/S11 land will correctly demand a real port instead of
-silently continuing to accept the declaration.
+Both clients use the same parallelization lint, stuck protocol and blocked
+closeout validation. Relay the entire closeout, including `decision_brief`.
+The plan builder selects review gates with the task-class table in `schemas.md`.
+Actual review coverage depends on the available tools and permitted providers.
 
 ### 9.5 Verification
 
-`skills/plan-execute/codex/check_port_coverage.sh` greps every name in this
-section (plus RP-04's containment checks and PL-02/PL-03, which introduced no new
-operator-facing name of their own — they hardened existing plumbing) across
-`skills/*/codex/`, and cross-checks § 9.4's declared gaps against
-`codex-out-of-scope.md`. It exits non-zero on any name that is neither found nor
-declared — proved both directions in this session's evidence
-(`_plans/example-upgrade-plan-2026-08-12/_evidence/s12/port-coverage.md`): the
-real run exits 0 over all thirteen required names and five declared gaps; a
-`--plant` run adding one deliberately-unported name exits 1.
+`skills/plan-execute/codex/check_port_coverage.sh` checks required names in
+the port sources. Use `--plant` with a missing name as a negative control.
+Run the checkpoint, receipt, project verification and hook tests for behavior.
 
 ## 10. Route at dispatch (plan schema v8) — the openai side
 

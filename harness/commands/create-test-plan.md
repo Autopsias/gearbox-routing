@@ -69,7 +69,7 @@ else
   # Create in first available parent
   if [[ -z "$PLANS_DIR" ]]; then
     for dir in "workspace/testing/plans" "test-plans" "testing/plans"; do
-      PARENT_DIR=$(dirname "$dir")
+      if [[ "$dir" == */* ]]; then PARENT_DIR="${dir%/*}"; else PARENT_DIR="."; fi
       if [[ -d "$PARENT_DIR" ]] || mkdir -p "$PARENT_DIR" 2>/dev/null; then
         mkdir -p "$dir" 2>/dev/null && PLANS_DIR="$dir" && break
       fi

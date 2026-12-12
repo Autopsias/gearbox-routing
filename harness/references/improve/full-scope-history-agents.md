@@ -1,5 +1,13 @@
 # Full-scope history agents + cross-session mechanics
 
+## Contents
+
+- History Scan Agent (general-purpose, background — full scope only)
+- Prior-Improve Cross-Check Agent (general-purpose, background — full scope only)
+- Question-class check — every scope
+- Phase 4b: Progressive Evolution (Pattern Promotion) — full scope only
+- Phase 5 presentation: Audit of Prior `/improve` Runs — full scope only
+
 Read this when scope = "Historical + current conversation" (the full-sweep path).
 When scope = "Current conversation only", only the section "Question-class check — every
 scope" below applies: all of its steps 2 to 7, including the `--members` answer check and

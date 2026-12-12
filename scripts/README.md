@@ -1,8 +1,9 @@
 # scripts/
 
-Repo-maintenance scripts. Distinct from `claude/scripts/`, which ships as part
-of the routing framework itself — these are tools the maintainer runs against their own
-machine, never something an adopter's `install.sh` run touches.
+Run `python3 scripts/update.py` to preview updates to installed routing profiles.
+See [the installation guide](../docs/INSTALL.md) for the apply command and its limits.
+
+The other scripts maintain the repository and its export.
 
 | Script | Purpose |
 |---|---|

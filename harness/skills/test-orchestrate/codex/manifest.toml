@@ -1,0 +1,3 @@
+name = "test-orchestrate"
+render = ["SKILL.md"]
+shadows = ["~/.agents/skills/test-orchestrate"]

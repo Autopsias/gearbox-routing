@@ -407,3 +407,140 @@ def test_policy_survives_the_real_builder(tmp_path):
     assert capstone["dispatch"]["depends_on_policy"] == "completed_or_terminal"
     ready = [s["id"] for s in dsp.ready_sessions(manifest, {"s01": "BLOCKED", "s99": "TODO"})]
     assert ready == ["s99"]
+
+
+# ==========================================================================
+# mark-done — record a session the orchestrator ran BY HAND
+# ==========================================================================
+import types  # noqa: E402
+
+import mark_done as mkd  # noqa: E402
+import verify_paths as _vpaths  # noqa: E402
+
+SHA = "abc1234def"
+
+
+def _md_args(sid="s01", *, commit=SHA, note=None, status="DONE", force=False, reason=None):
+    return types.SimpleNamespace(session=sid, commit=commit, note=note, status=status,
+                                 force=force, reason=reason)
+
+
+def _card_note(plan_dir):
+    """The session's note exactly as PLAN.html holds it, read back from disk."""
+    return (Path(plan_dir) / "PLAN.html").read_text()
+
+
+def _owe_verify_gate(plan_dir, sid):
+    _vpaths._save_state(plan_dir, sid, {"session_id": sid, "gates": ["g"],
+                                        "gate_status": {"g": "pending"}})
+
+
+# ALLOW: the headline path, from TODO and from DOING. The page, the event log
+# and the status-change rows all agree, and DOING really comes first.
+@pytest.mark.parametrize("start", ["TODO", "DOING"])
+@pytest.mark.parametrize("target", ["DONE", "WONTFIX"])
+def test_mark_done_records_hand_run_session(plan, capsys, start, target):
+    if start == "DOING":
+        ab.apply_mutation(Path(plan) / "PLAN.html", "s01", status="DOING", note="x")
+    mkd.run_cmd(plan, _md_args(note="ran by hand", status=target))
+    out = _json_out(capsys)
+    assert out["marked"] is True and out["status"] == target and out["from"] == start
+    assert _status(plan, "s01") == target
+    assert SHA in _card_note(plan) and "ran by hand" in _card_note(plan)
+    ev = _events(plan, "mark_done")
+    assert len(ev) == 1 and ev[0]["commit"] == SHA and ev[0]["forced_past"] == []
+    pairs = [(e["from"], e["to"]) for e in _events(plan, "status_changed") if e["article"] == "s01"]
+    assert pairs[-1] == ("DOING", target)
+    assert out["structural_gate"]["status"] != "failed"
+
+
+# ALLOW: idempotent, like ack-checkpoint. A retried command changes nothing.
+def test_mark_done_twice_is_a_no_op(plan, capsys):
+    mkd.run_cmd(plan, _md_args())
+    capsys.readouterr()
+    before = _card_note(plan)
+    mkd.run_cmd(plan, _md_args())
+    assert _json_out(capsys)["already"] is True
+    assert _card_note(plan) == before and len(_events(plan, "mark_done")) == 1
+
+
+# PLANT: every owed gate is refused, and the page is left untouched.
+@pytest.mark.parametrize("owed", ["verify_gate", "human_checkpoint", "manifest_checkpoint"])
+def test_plant_mark_done_refused_when_gate_owed(plan, capsys, owed):
+    if owed == "verify_gate":
+        _owe_verify_gate(plan, "s01")
+        expect, start = "has not passed", "TODO"
+    elif owed == "human_checkpoint":
+        run.cmd_checkpoint(plan, "s01")
+        capsys.readouterr()
+        expect, start = "AWAITS_REVIEW", "AWAITS_REVIEW"
+    else:
+        manifest = json.loads((Path(plan) / "manifest.json").read_text())
+        for s in manifest["sessions"]:
+            if s["id"] == "s01":
+                s.setdefault("dispatch", {})["requires_human_checkpoint"] = True
+        (Path(plan) / "manifest.json").write_text(json.dumps(manifest))
+        expect, start = "requires a human checkpoint", "TODO"
+    with pytest.raises(SystemExit) as exc:
+        mkd.run_cmd(plan, _md_args())
+    assert expect in str(exc.value) and "--force" in str(exc.value)
+    assert _status(plan, "s01") == start
+    assert not _events(plan, "mark_done")
+
+
+# ALLOW (same gates): --force with a reason goes past them, and the bypass is
+# written where a reader of the page and of the log will both see it.
+def test_mark_done_force_records_bypass(plan, capsys):
+    _owe_verify_gate(plan, "s01")
+    mkd.run_cmd(plan, _md_args(force=True, reason="gate tool was down; read diff by hand"))
+    out = _json_out(capsys)
+    assert out["forced_past"] and _status(plan, "s01") == "DONE"
+    assert "FORCED past" in _card_note(plan) and "gate tool was down" in _card_note(plan)
+    assert _events(plan, "mark_done")[0]["reason"] == "gate tool was down; read diff by hand"
+
+
+# PLANT: bad input is refused before anything is written.
+@pytest.mark.parametrize("kwargs,expect", [
+    ({"force": True}, "--force needs --reason"),
+    ({"reason": "why"}, "only goes with --force"),
+    ({"commit": "not-a-sha"}, "not a hex commit id"),
+    ({"status": "BLOCKED"}, "DONE or WONTFIX"),
+    ({"sid": "s99"}, "unknown session"),
+])
+def test_plant_mark_done_refuses_bad_input(plan, kwargs, expect):
+    with pytest.raises(SystemExit) as exc:
+        mkd.run_cmd(plan, _md_args(**kwargs))
+    assert expect in str(exc.value)
+    assert _status(plan, "s01") == "TODO"
+
+
+# PLANT: a finished session is not flipped to the other end; and a halted plan
+# is not mutated at all.
+def test_plant_mark_done_refuses_done_to_wontfix_and_halted(plan, capsys):
+    mkd.run_cmd(plan, _md_args())
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as exc:
+        mkd.run_cmd(plan, _md_args(status="WONTFIX"))
+    assert "already DONE" in str(exc.value)
+    rsi.set_halt(plan, "test halt", "s02")
+    with pytest.raises(SystemExit) as exc:
+        mkd.run_cmd(plan, _md_args("s02"))
+    assert "HALTED" in str(exc.value) and _status(plan, "s02") == "TODO"
+
+
+# PLANT: a commit id that is well-formed but absent from the repo is refused.
+def test_plant_mark_done_refuses_unknown_commit_in_git_repo(plan):
+    import subprocess
+    subprocess.run(["git", "init", "-q", str(Path(plan).parents[1])], check=True)
+    with pytest.raises(SystemExit) as exc:
+        mkd.run_cmd(plan, _md_args(commit="deadbee"))
+    assert "does not exist" in str(exc.value) and _status(plan, "s01") == "TODO"
+
+
+# The CLI is registered and its parser carries the new flags (a wiring check
+# through the real argv path, not just the function).
+def test_mark_done_cli_wiring(plan, capsys, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["run.py", "mark-done", str(plan), "--session", "s01",
+                                       "--commit", SHA, "--note", "cli"])
+    run.main()
+    assert _json_out(capsys)["status"] == "DONE" and "cli" in _card_note(plan)

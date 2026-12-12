@@ -1,0 +1,31 @@
+# Saved as test_hooks.py. Report: proof_fixtures/pytest_hooks.xml, made in this file's folder with `pytest -p no:cacheprovider -q -c /dev/null --rootdir . --confcutdir . --junitxml=out.xml test_hooks.py -p no:unittest --tb=short` (pytest 9.1.1; the runner appends -p no:unittest --tb=short)
+import pytest
+from conftest import helper
+
+
+@pytest.mark.parametrize("s", [1], ids=["defect"])
+def test_before(s):
+    raise RuntimeError("the body never runs")
+
+
+def test_after():
+    raise RuntimeError("the body raises this, a hook turns it into an AssertionError")
+
+
+def test_pyfunc():
+    pass
+
+
+def test_body_assert():
+    assert 1 == 2
+
+
+def test_helper_elsewhere():
+    helper()
+
+
+def test_chain_in_body():
+    try:
+        {}["k"]
+    except KeyError as e:
+        raise AssertionError("from the body") from e

@@ -1,0 +1,7 @@
+// Source of proof_fixtures/node_suite_body.xml: node --test --test-reporter=junit --test-reporter-destination=node_suite_body.xml node_suite_body.test.mjs (node 22.23.4)
+// An assert in a describe() body: written as a case, but node counts it as a suite, not a failed test.
+import { describe, test } from 'node:test';
+import assert from 'node:assert';
+describe('rules', () => { assert.equal(1, 2); });
+test('real', () => { assert.equal(1, 2); });
+test('ctl', () => {});

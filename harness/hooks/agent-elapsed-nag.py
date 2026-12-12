@@ -12,7 +12,7 @@ here. Exiting 0 with no output is an ordinary allow, so this hook stays silent
 unless it has something to say and never needs to emit a decision of its own.
 
 Wiring (both events point at this one file):
-  PreToolUse   -> agent-elapsed-nag.py pre
+  PreToolUse   -> agent-elapsed-nag.py pre   (Agent, Task, Workflow)
   SubagentStop -> agent-elapsed-nag.py stop
   Stop         -> agent-elapsed-nag.py stopbg   (reconciles background Bash tasks)
 
@@ -34,13 +34,15 @@ Self-check: hooks/test_agent_elapsed_nag.py
 
 import fcntl
 import json
+import mmap
 import os
 import sys
 import time
 
 BUCKET_SECONDS = 1800  # 30 minutes, per the CLAUDE.md rule this enforces
 STATE_ROOT = os.path.join(os.path.expanduser("~"), ".gearbox-state", "agent-nag")
-DISPATCH_TOOLS = {"Agent", "Task"}
+# shortcut: a Workflow counts as one dispatch, so its first SubagentStop clears it; the armed wake-up still fires.
+DISPATCH_TOOLS = {"Agent", "Task", "Workflow"}
 
 
 def state_path(session_id):
@@ -175,18 +177,21 @@ def _drop_ended(bg, transcript_path):
     """Drop entries whose finished notice is in the transcript. A command that ends mid-turn
     stays listed until the next Stop; its <task-notification> carries the tool-use id, which
     is the entry key. 2026-11-20: 4 reminders (53 to 274 minutes) named commands that had ended."""
+    # Search the file's bytes through a memory map. The old fh.read() decoded the whole transcript
+    # (up to 230 MB measured, ~1 s warm, more under memory pressure) while holding the
+    # exclusive lock that every parallel tool call of the session waits on, so under load those
+    # calls passed the hook timeout and were refused ("the hook did not finish").
     try:
-        with open(transcript_path, encoding="utf-8", errors="replace") as fh:
-            text = fh.read()
-    except (OSError, TypeError):
+        with open(transcript_path, "rb") as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+            return {k: v for k, v in bg.items() if mm.find(f"<tool-use-id>{k}</tool-use-id>".encode()) < 0}
+    except (OSError, TypeError, ValueError):  # ValueError: empty file cannot be mapped
         return bg
-    return {k: v for k, v in bg.items() if f"<tool-use-id>{k}</tool-use-id>" not in text}
 
 
 def _run_bg_locked(mode, ev, path):
     bg = bg_load(path)
+    before = json.dumps(bg, sort_keys=True)
     now = time.time()
-    n = len(bg)
     bg = {k: v for k, v in bg.items()
           if isinstance(v, dict) and isinstance(v.get("t"), (int, float)) and now - v["t"] < BG_MAX_AGE}
     tasks = ev.get("background_tasks")
@@ -195,12 +200,17 @@ def _run_bg_locked(mode, ev, path):
         # string the Stop snapshot reports (capped at 1000 chars); upgrade if ids appear.
         bg = _keep_running(bg, tasks)
     text = None
+    is_subagent = mode == "pre" and bool(ev.get("agent_id"))
     if mode == "pre":
         ti = ev.get("tool_input") or {}
         if ev.get("tool_name") == "Bash" and ti.get("run_in_background") is True:
             bg[str(ev.get("tool_use_id") or now)] = {"t": now, "cmd": str(ti.get("command") or ""), "bucket": 0}
-            text = bg_arm_timer() if first_time(ev.get("session_id"), "bash") else None
-        elif bg:
+            if not is_subagent:
+                first = first_time(ev.get("session_id"), "bash")
+                limit = ti.get("timeout")  # ms; a command with a long limit can stay silent that long
+                long = isinstance(limit, (int, float)) and limit >= BUCKET_SECONDS * 1000
+                text = bg_arm_timer() if first or long else None
+        elif bg and not is_subagent:
             k, v = min(bg.items(), key=lambda kv: kv[1]["t"])
             current = int((now - v["t"]) // BUCKET_SECONDS)
             if current >= 1 and current > v.get("bucket", 0):
@@ -208,7 +218,7 @@ def _run_bg_locked(mode, ev, path):
                 if k in bg:
                     v["bucket"] = current
                     text = bg_reminder(v, int((now - v["t"]) // 60))
-    if text or len(bg) != n or mode == "stopbg":
+    if text or json.dumps(bg, sort_keys=True) != before or mode == "stopbg":
         bg_save(path, bg)
     return text
 
@@ -231,15 +241,17 @@ def run(mode, ev):
             save(path, starts, bucket if starts else 0)
         return None
 
+    is_subagent = mode == "pre" and bool(ev.get("agent_id"))
+
     if ev.get("tool_name") in DISPATCH_TOOLS:
         starts.append(now)
         save(path, starts, bucket)
         # Agents run in the background unless the call says otherwise.
-        if (ev.get("tool_input") or {}).get("run_in_background", True) is not False:
+        if not is_subagent and (ev.get("tool_input") or {}).get("run_in_background", True) is not False:
             return arm_timer() if first_time(ev.get("session_id"), "agent") else None
         return None
 
-    if not starts:
+    if is_subagent or not starts:
         return None
     elapsed = now - min(starts)
     current = int(elapsed // BUCKET_SECONDS)

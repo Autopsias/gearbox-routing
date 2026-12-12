@@ -25,9 +25,10 @@ import plan_worktree as pw
 import safe_json as sj
 import worktree as wt
 
-# ONE list of what the orchestrator itself writes inside the plan folder of the main
-# checkout, each with where the code writes it. Everything else in the plan folder
-# (`_decisions/`, `_evidence/`) is a session deliverable and IS judged when declared.
+# ONE list of what belongs in the outer plan folder of the main checkout (never in the
+# worktree's frozen `_plans/` copy), each with where the code writes it. `_decisions/`
+# stays judged when declared; `_evidence/` is explicitly directed to the outer plan_dir
+# by `begin` and carried at `finish` by the record commit.
 PLAN_RECORD = {
     "PLAN.html": "run.py:232 PLAN_HTML",
     "run_state.json": "run_state_io.py:73",
@@ -41,6 +42,7 @@ PLAN_RECORD = {
     "_plan_worktree.json": "plan_worktree.py:58",
     "_plan_worktree.json.bak": "ship_state_io durable_write_json backup of the line above",
     "_closeouts": "plan_mutate.py:117",
+    "_evidence": "begin isolation contract (outer plan_dir _evidence/, carried at finish)",
     "_verify_state": "run.py:3644",
     "_shipping_state": "ship_state_io.py:126",
     "_shipping_locks": "ship_locks.py:98",
@@ -48,13 +50,16 @@ PLAN_RECORD = {
     "LAND_NOTICE.txt": "plan_record.py:27 RUNTIME_LOCAL",
     ".land-run.lock": "lease_guard.py:247",
     "_codex": "apply_guards.py missing_dispatch_receipt docstring (shared plan _codex/)",
+    "_auto_clock.json": "auto_policy.py active wall-clock ledger (checked by auto_rework.py:59)",
+    "_auto_clock.json.lock": "auto_policy_state.py:44 flock sidecar for _auto_clock.json",
+    "run_state.json.lock": "auto_policy_state.py:44 flock sidecar for run_state.json",
 }
 
 
 def dispatched_at(plan_dir, session_id):
     """Epoch of the session's newest `dispatch_started` (run_state_io.log_event writes `ts`), or None."""
     try:
-        lines = (Path(plan_dir) / "run.ndjson").read_text().splitlines()
+        lines = (Path(plan_dir) / "run.ndjson").read_text().split("\n")
     except OSError:
         return None
     ts = None

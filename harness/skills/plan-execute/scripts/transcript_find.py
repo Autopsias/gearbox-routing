@@ -60,7 +60,7 @@ def _is_dispatch_agent(path):
 def _window(plan_dir, session_id, as_of=None):
     """(start, end) epochs of the session's last dispatch before `as_of`; end is
     None when no later dispatch exists. None when there was no such dispatch."""
-    starts = [sj.load_dict(ln) for ln in (Path(plan_dir) / "run.ndjson").read_text().splitlines()]
+    starts = [sj.load_dict(ln) for ln in (Path(plan_dir) / "run.ndjson").read_text().split("\n")]
     starts = [r for r in starts if r and r.get("event") == "dispatch_started"
               and (as_of is None or _ts(r["ts"]) <= as_of)]
     mine = [i for i, r in enumerate(starts) if session_id in sj.get_list(r, "session_ids", [])]
@@ -71,16 +71,43 @@ def _window(plan_dir, session_id, as_of=None):
     return since, (min(later) if later else None)
 
 
-def by_agent(agent_id):
-    """The Agent-tool or Workflow-member transcript of this agent id, or None. Never raises."""
-    name = f"agent-{glob.escape(agent_id)}.jsonl"
+def under_projects_root(path):
+    """True when `path` resolves inside `projects_root()`. Never raises."""
+    if not path:
+        return False
     try:
-        for pattern in _GLOBS:
-            for path in projects_root().glob(pattern.replace("agent-*.jsonl", name)):
-                return path
+        root = projects_root().resolve()
+        return Path(path).resolve().is_relative_to(root)
     except (OSError, ValueError):
-        pass
-    return None
+        return False
+
+
+def by_agent(agent_id):
+    """The single distinct resolved Agent-tool or Workflow-member transcript of
+    `agent_id` under `projects_root()`, or None when missing, ambiguous, or
+    outside the root. Never raises."""
+    if not isinstance(agent_id, str):
+        return None
+    aid = agent_id.strip()
+    if not aid or aid.lower() == "none" or "/" in aid or "\\" in aid or aid in (".", ".."):
+        return None
+    name = f"agent-{glob.escape(aid)}.jsonl"
+    try:
+        base = projects_root()
+        root = base.resolve()
+        hits = {}
+        for pattern in _GLOBS:
+            for path in base.glob(pattern.replace("agent-*.jsonl", name)):
+                try:
+                    resolved = path.resolve(strict=True)
+                except (OSError, ValueError):
+                    continue
+                if not resolved.is_relative_to(root) or not resolved.is_file():
+                    continue
+                hits.setdefault(resolved, path)
+        return next(iter(hits.values())) if len(hits) == 1 else None
+    except (OSError, ValueError):
+        return None
 
 
 def find(plan_dir, session_id, until_iso=None):

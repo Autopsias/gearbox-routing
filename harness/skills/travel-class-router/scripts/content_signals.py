@@ -72,60 +72,118 @@ RECIPIENT_HINT = re.compile(r"\b(to:|cc:|recipient|send to|forward to|external|d
 NUMBER = re.compile(r"(?<![\w.])\d{1,3}(?:[,.]\d{3})*(?:\.\d+)?\s?%?")
 
 
-def extract_text(path: str) -> tuple[str, list[str], int]:
-    """Return (text, warnings, formula_count). Local only."""
+_BINARY_EXTS = {
+    ".xlsx", ".xlsm", ".xls", ".xlsb",
+    ".docx", ".doc", ".pptx", ".ppt",
+    ".pdf", ".zip", ".odt", ".ods", ".odp",
+}
+
+
+def _extract_openpyxl(path: str) -> tuple[list[str], int, str | None]:
+    """Read xlsx/xlsm via openpyxl. Returns (text_parts, formula_count, error_or_None)."""
+    parts: list[str] = []
+    formula_count = 0
+    wb = None
+    try:
+        import openpyxl  # type: ignore
+        wb = openpyxl.load_workbook(path, data_only=False, read_only=True)
+        for ws in wb.worksheets:
+            for row in ws.iter_rows():
+                for cell in row:
+                    v = cell.value
+                    if v is None:
+                        continue
+                    if isinstance(v, str):
+                        if v.startswith("="):
+                            formula_count += 1
+                        parts.append(v)
+                    else:
+                        parts.append(str(v))
+        return parts, formula_count, None
+    except Exception as exc:  # noqa: BLE001
+        return parts, formula_count, str(exc)
+    finally:
+        if wb is not None:
+            try:
+                wb.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _extract_markitdown(path: str) -> tuple[str | None, str | None]:
+    """Try markitdown CLI. Returns (stdout_or_None, warning_or_None)."""
+    try:
+        import subprocess
+        out = subprocess.run(["markitdown", path], capture_output=True, text=True, timeout=120)
+        if out.returncode == 0 and out.stdout.strip():
+            return out.stdout, None
+        return None, "markitdown produced no output"
+    except Exception as exc:  # noqa: BLE001
+        return None, f"markitdown unavailable/failed ({exc})"
+
+
+def _extract_raw_text(path: str, ext: str) -> tuple[str | None, str | None]:
+    """Plain-text fallback. Refuses binary/office containers and NUL-byte files."""
+    if ext in _BINARY_EXTS:
+        return None, f"refused raw text decode for binary/office extension {ext}"
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read()
+    except Exception as exc:  # noqa: BLE001
+        return None, f"could not read file: {exc}"
+    if b"\x00" in raw:
+        return None, "refused raw text decode for binary file (contains NUL bytes)"
+    return raw.decode("utf-8", errors="ignore"), "fell back to raw text decode (structure-blind)"
+
+
+def _extract(path: str) -> tuple[str, list[str], int, bool]:
+    """Return (text, warnings, formula_count, incomplete). Local only."""
     warnings: list[str] = []
     ext = os.path.splitext(path)[1].lower()
     formula_count = 0
     text_parts: list[str] = []
+    incomplete = False
 
     if ext in (".xlsx", ".xlsm"):
-        try:
-            import openpyxl  # type: ignore
-            wb = openpyxl.load_workbook(path, data_only=False, read_only=True)
-            for ws in wb.worksheets:
-                for row in ws.iter_rows():
-                    for cell in row:
-                        v = cell.value
-                        if v is None:
-                            continue
-                        if isinstance(v, str):
-                            if v.startswith("="):
-                                formula_count += 1
-                            text_parts.append(v)
-                        else:
-                            text_parts.append(str(v))
-            wb.close()
-        except Exception as exc:  # noqa: BLE001
-            warnings.append(f"openpyxl unavailable/failed ({exc}); trying markitdown")
-
-    if not text_parts:
-        # generic path: markitdown if present, else best-effort text decode
-        try:
-            import subprocess
-            out = subprocess.run(["markitdown", path], capture_output=True, text=True, timeout=120)
-            if out.returncode == 0 and out.stdout.strip():
-                text_parts.append(out.stdout)
+        text_parts, formula_count, err = _extract_openpyxl(path)
+        if err is not None:
+            warnings.append(f"openpyxl unavailable/failed ({err}); trying markitdown")
+            md_text, md_warn = _extract_markitdown(path)
+            if md_text is not None:
+                text_parts = [md_text]
             else:
-                warnings.append("markitdown produced no output")
-        except Exception:
-            try:
-                with open(path, "rb") as fh:
-                    raw = fh.read()
-                text_parts.append(raw.decode("utf-8", errors="ignore"))
-                warnings.append("fell back to raw text decode (structure-blind)")
-            except Exception as exc:  # noqa: BLE001
-                warnings.append(f"could not read file: {exc}")
+                if md_warn:
+                    warnings.append(md_warn)
+                if text_parts:
+                    incomplete = True
+    else:
+        md_text, md_warn = _extract_markitdown(path)
+        if md_text is not None:
+            text_parts.append(md_text)
+        else:
+            if md_warn:
+                warnings.append(md_warn)
+            raw_text, raw_warn = _extract_raw_text(path, ext)
+            if raw_warn:
+                warnings.append(raw_warn)
+            if raw_text is not None:
+                text_parts.append(raw_text)
 
     text = "\n".join(text_parts)
     # also count '=' lead formulas in any extracted text (e.g. csv/markdown of a sheet)
     if formula_count == 0 and text:
         formula_count = len(re.findall(r"(?:^|[\t,|])\s*=\w", text))
+    return text, warnings, formula_count, incomplete
+
+
+def extract_text(path: str) -> tuple[str, list[str], int]:
+    """Return (text, warnings, formula_count). Local only."""
+    text, warnings, formula_count, _incomplete = _extract(path)
     return text, warnings, formula_count
 
 
 def scan(path: str, declared: str = "internal", internal_domain: str | None = None) -> dict:
-    text, warnings, formula_count = extract_text(path)
+    text, warnings, formula_count, incomplete = _extract(path)
     scanned = bool(text.strip()) or formula_count > 0
 
     signals: dict[str, dict] = {}
@@ -166,13 +224,19 @@ def scan(path: str, declared: str = "internal", internal_domain: str | None = No
     if not scanned:
         # SKILL.md: an unreadable file defaults UP to at least Travels, never Internal
         add("unreadable", "travels", "could not extract content; " + ("; ".join(warnings) or "no text"))
+    elif incomplete:
+        add("incomplete-scan", "travels", "partial read; " + ("; ".join(warnings) or "read error"))
+
+    declared_known = declared in CLASS_ORDER
+    if not declared_known:
+        add("unknown-declared-class", "travels", f"unrecognized declared class {declared!r}; defaulting up")
 
     content_min = "internal"
     for s in signals.values():
         content_min = _max_class(content_min, s["min_class"])
 
     effective = _max_class(declared, content_min)
-    escalated = _rank(effective) > _rank(declared)
+    escalated = (not declared_known) or (_rank(effective) > _rank(declared))
 
     return {
         "file": os.path.basename(path),

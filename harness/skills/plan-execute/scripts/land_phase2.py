@@ -84,7 +84,7 @@ def budget(plan_dir, st):
     try:
         for rec in st.get("gates") or []:
             g = shp.resolve_gate(plan_dir, rec["gate_id"], None)
-            if vp.is_review_gate(g) or g.get("phase2") == "carry":
+            if vp.is_review_gate(g):
                 continue
             wall = rec.get("wall_s")
             total += wall if isinstance(wall, (int, float)) else float(g.get("timeout", 1200))
@@ -97,14 +97,15 @@ def streak_ok(st, gid, now=None):
     """§18.10 — (True, None) when a carry gate may be copied once more, else
     (False, "carry-streak" | "carry-stale"). No recorded real pass is stale."""
     rec = (st.get("carry_streaks") or {}).get(gid) or {}
-    if int(rec.get("streak") or 0) >= CARRY_STREAK_MAX:
+    streak = int(rec.get("streak") or 0)
+    if streak < 0 or streak >= CARRY_STREAK_MAX:
         return False, "carry-streak"
     try:
         ran = datetime.fromisoformat(str(rec["last_run_pass_at"]).replace("Z", "+00:00"))
         age = ((now or datetime.now(UTC)) - ran).total_seconds()
     except (KeyError, ValueError, TypeError):
         return False, "carry-stale"
-    return (True, None) if age <= CARRY_STALE_S else (False, "carry-stale")
+    return (True, None) if 0 <= age <= CARRY_STALE_S else (False, "carry-stale")
 
 
 def _remote_url(ctx):
@@ -264,7 +265,7 @@ def _carry_view(plan_dir, st, w):
         carried = list(st["carried_gates"])
         return last.get("moved_paths") or [], carried, sorted(set(ids) - set(carried))
     try:
-        carried = [g for g in ids if _klass(plan_dir, g) != "fast"]
+        carried = [g for g in ids if _klass(plan_dir, g) == "review"]
     except Exception:  # noqa: BLE001 — unresolvable now: report it as re-run
         carried = []
     return last.get("moved_paths") or [], carried, sorted(set(ids) - set(carried))

@@ -287,6 +287,21 @@ def _intervention_rows(ivs):
         for iv, e in ivs.items()) or "<tr><td colspan='7'>no interventions</td></tr>"
 
 
+def _subagent_section(sub):
+    if not sub:
+        return ""
+    return (
+        "<h3>Subagent compactions</h3>"
+        "<table><thead><tr><th>Unique agents</th><th>Blocks</th><th>Allows</th>"
+        "<th>Compacted</th><th>Hook errors</th><th>Measurement unavailable</th>"
+        "<th>Unrecognized</th></tr></thead><tbody><tr>"
+        f"<td>{_esc(sub.get('unique_agents', 0))}</td><td>{_esc(sub.get('pre_compact_blocks', 0))}</td>"
+        f"<td>{_esc(sub.get('pre_compact_allows', 0))}</td><td>{_esc(sub.get('compacted', 0))}</td>"
+        f"<td>{_esc(sub.get('hook_errors', 0))}</td><td>{_esc(sub.get('measurement_unavailable', 0))}</td>"
+        f"<td>{_esc(sub.get('unrecognized_decisions', 0))}</td></tr></tbody></table>"
+    )
+
+
 def _compaction_section(comp, heading=True):
     """The compaction did-it-help block. Renders 'no records' rather
     than a blank or a crash on an empty ledger, and says the instrument was blind
@@ -370,6 +385,7 @@ compaction records only — the rows carrying ctx_before AND ctx_after, so the t
 always describe the same compactions and can be compared directly. A record carrying one side alone (on live data: manual compactions write an
 after with no before) is excluded from both columns and counted as one-sided in the cell.</p>
 {adh_section}
+{_subagent_section(comp.get("subagents"))}
 <h2>Decision card (at most {MAX_DECISION_OPTIONS} options)</h2>
 {cards}"""
 

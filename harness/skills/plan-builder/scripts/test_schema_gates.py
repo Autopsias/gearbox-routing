@@ -457,7 +457,7 @@ def _check_research_status_claims():
             with _patched_probe(False):
                 build_plan.build(s, out)
             html = (out / "PLAN.html").read_text()
-            assert "no research tooling available (verified at build time)" in html, \
+            assert "no research tools found in the checked configuration" in html, \
                 "the verified-unavailable block did not render"
             ok("RS-06: an 'unavailable' item renders the build-time-verified prior-art block")
         except AssertionError as e:
@@ -533,7 +533,8 @@ def _check_covers_spec_ref_matrix():
     with tempfile.TemporaryDirectory() as d:
         sp = Path(d) / "SPEC.md"
         sp.write_text("## Requirements\n- R1: a\n- R2: b\n- R4: WITHDRAWN 2026-11-01 — x [L1]\n"
-                      "## Plans\n- P1: t — covers: R1, R2 — status: thin\n")
+                      "## Plans\n- P1: t — covers: R1, R2 — status: thin\n"
+                      "  - Detail: \"P9 and R9: as I said — covers: R9 — status: thin\" [L2]\n")
         def run(spec_ref, covers):
             s: dict = copy.deepcopy(_minimal_prebump_spec)
             if covers is not None:
@@ -654,3 +655,144 @@ def test_a_wrong_blocking_rule_is_still_refused(rule):
         build_plan._validate_verify_block({"gates": ["llm-review-medium"], "blocking_rule": rule}, "s.verify")
     with pytest.raises(ValueError, match="blocking_rule"):
         build_plan._validate_verify_block({"blocking_rule": rule}, "s.verify")
+
+
+def _make_epic_spec_fixture(tmp_path, spec_text, epic_text=None):
+    sp = tmp_path / "SPEC.md"
+    sp.write_text(spec_text)
+    if epic_text is not None:
+        ep = tmp_path / "docs" / "spec" / "prd-epic-intake.md"
+        ep.parent.mkdir(parents=True, exist_ok=True)
+        ep.write_text(epic_text)
+    return sp
+
+
+def _epic_plan(spec_path, covers):
+    s = copy.deepcopy(_minimal_prebump_spec)
+    s["spec_ref"] = {"path": str(spec_path), "plan": "P1"}
+    items = s["items"]
+    assert isinstance(items, list)
+    items[0]["covers"] = covers
+    build_plan.validate_spec(s)
+    return build_plan.rad.spec_coverage.warnings(s)
+
+
+def test_linked_epic_id_with_spec_row_and_epic_definition_has_zero_warnings(tmp_path):
+    sp = _make_epic_spec_fixture(
+        tmp_path,
+        "## Requirements\n"
+        "- E01-FR-1: Intake rejects locked PDFs — shown by: upload test — canonical: docs/spec/prd-epic-intake.md#requirements [L4]\n"
+        "## Plans\n"
+        "- P1: Intake core — covers: E01-FR-1 — status: thin\n",
+        "## Requirements\n"
+        "- E01-FR-1: Intake rejects locked PDFs — shown by: upload test [L4]\n",
+    )
+    assert _epic_plan(sp, ["E01-FR-1"]) == []
+
+
+def test_warns_when_epic_id_is_defined_only_in_linked_epic_without_spec_row(tmp_path):
+    sp = _make_epic_spec_fixture(
+        tmp_path,
+        "## Requirements\n"
+        "- R1: Base — shown by: check [L1]\n"
+        "## Plans\n"
+        "- P1: Intake core — covers: R1 — status: thin\n",
+        "## Requirements\n"
+        "- E01-FR-1: Intake rejects locked PDFs — shown by: upload test [L4]\n",
+    )
+    w = _epic_plan(sp, ["R1", "E01-FR-1"])
+    assert any("E01-FR-1" in msg and "does not define" in msg for msg in w), w
+
+
+def test_warns_when_linked_epic_definition_is_missing(tmp_path):
+    sp = _make_epic_spec_fixture(
+        tmp_path,
+        "## Requirements\n"
+        "- E01-FR-1: Intake rejects locked PDFs — shown by: upload test — canonical: docs/spec/prd-epic-intake.md#requirements [L4]\n"
+        "## Plans\n"
+        "- P1: Intake core — covers: E01-FR-1 — status: thin\n",
+        "## Requirements\n"
+        "- E01-FR-2: Different requirement — shown by: other test [L5]\n",
+    )
+    w = _epic_plan(sp, ["E01-FR-1"])
+    assert any("E01-FR-1" in msg and "linked epic" in msg and "does not define" in msg for msg in w), w
+
+
+def test_warns_on_unknown_sibling_epic_id(tmp_path):
+    sp = _make_epic_spec_fixture(
+        tmp_path,
+        "## Requirements\n"
+        "- E01-FR-1: Intake rejects locked PDFs — shown by: upload test — canonical: docs/spec/prd-epic-intake.md#requirements [L4]\n"
+        "## Plans\n"
+        "- P1: Intake core — covers: E01-FR-1 — status: thin\n",
+        "## Requirements\n"
+        "- E01-FR-1: Intake rejects locked PDFs — shown by: upload test [L4]\n",
+    )
+    w = _epic_plan(sp, ["E01-FR-1", "E01-FR-99"])
+    assert any("E01-FR-99" in msg and "does not define" in msg for msg in w), w
+
+
+def test_warns_when_epic_canonical_link_points_to_spec_md_itself(tmp_path):
+    sp = _make_epic_spec_fixture(
+        tmp_path,
+        "## Requirements\n- E01-FR-1: Intake rejects locked PDFs — shown by: upload test — canonical: SPEC.md#requirements [L4]\n"
+        "## Plans\n- P1: Intake core — covers: E01-FR-1 — status: thin\n",
+    )
+    w = _epic_plan(sp, ["E01-FR-1"])
+    assert any("E01-FR-1" in msg and "SPEC.md" in msg and "itself" in msg for msg in w), w
+
+
+def test_warns_when_standalone_fr_registration_lacks_canonical_epic_link(tmp_path):
+    sp = _make_epic_spec_fixture(
+        tmp_path,
+        "## Requirements\n- FR-1: Intake rejects locked PDFs — shown by: upload test [L4]\n"
+        "## Plans\n- P1: Intake core — covers: FR-1 — status: thin\n",
+    )
+    w = _epic_plan(sp, ["FR-1"])
+    assert any("FR-1" in msg and "no canonical epic link" in msg for msg in w), w
+
+
+def test_warns_when_epic_id_lacks_canonical_epic_link(tmp_path):
+    sp = _make_epic_spec_fixture(
+        tmp_path,
+        "## Requirements\n- E01-FR-1: Intake rejects locked PDFs — shown by: upload test [L4]\n"
+        "## Plans\n- P1: Intake core — covers: E01-FR-1 — status: thin\n",
+    )
+    w = _epic_plan(sp, ["E01-FR-1"])
+    assert any("E01-FR-1" in msg and "no canonical epic link" in msg for msg in w), w
+
+
+def test_warns_when_linked_epic_bullet_has_no_requirement_text(tmp_path):
+    sp = _make_epic_spec_fixture(
+        tmp_path,
+        "## Requirements\n- E01-FR-1: Intake rejects locked PDFs — shown by: upload test — canonical: docs/spec/prd-epic-intake.md#requirements [L4]\n"
+        "## Plans\n- P1: Intake core — covers: E01-FR-1 — status: thin\n",
+        "## Requirements\n- **E01-FR-1**:\n",
+    )
+    w = _epic_plan(sp, ["E01-FR-1"])
+    assert any("E01-FR-1" in msg and "linked epic" in msg and "does not define" in msg for msg in w), w
+
+
+def test_warns_when_linked_epic_table_row_has_no_requirement_text(tmp_path):
+    sp = _make_epic_spec_fixture(
+        tmp_path,
+        "## Requirements\n- E01-FR-1: Intake rejects locked PDFs — shown by: upload test — canonical: docs/spec/prd-epic-intake.md#requirements [L4]\n"
+        "## Plans\n- P1: Intake core — covers: E01-FR-1 — status: thin\n",
+        "## Requirements\n| E01-FR-1 | |\n",
+    )
+    w = _epic_plan(sp, ["E01-FR-1"])
+    assert any("E01-FR-1" in msg and "linked epic" in msg and "does not define" in msg for msg in w), w
+
+
+@pytest.mark.parametrize("gates,should_warn", [
+    (["cross-family-review-medium", "cross-family-review-high"], True),
+    (["llm-review-low", "llm-review-medium"], True),
+    (["llm-review-low", "cross-family-review-medium"], False),
+    (["cross-family-review-medium"], False),
+])
+def test_warns_when_session_stacks_review_tiers(gates, should_warn, capsys):
+    s: dict = copy.deepcopy(_minimal_prebump_spec)
+    s["sessions"][0]["verify"] = {"gates": gates, "blocking_rule": "1. broken test"}
+    build_plan.validate_spec(s)  # non-blocking: must not raise
+    err = capsys.readouterr().err
+    assert ("stack multiple review tiers" in err) is should_warn, err

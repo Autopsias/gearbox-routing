@@ -144,3 +144,41 @@ def test_resolve_bare_invocation_raises_when_no_index(tmp_path, monkeypatch):
         assert False, "expected SystemExit"
     except SystemExit as e:
         assert "_plans_index.md" in str(e)
+
+
+def test_verify_run_and_record_accept_step_alias():
+    """verify-begin returns both 'gate' and 'step'; verify-run and verify-record
+    accept --step as an alias for --gate."""
+    import argparse
+
+    import run_parsers as rp
+
+    p = argparse.ArgumentParser()
+    sub = p.add_subparsers(dest="cmd", required=True)
+    rp._add_verify_parsers(sub)
+
+    for flag in ("--gate", "--step"):
+        ns = p.parse_args(["verify-run", "--session", "s01", flag, "gate:code-review-gate"])
+        assert ns.gate == "gate:code-review-gate"
+        ns2 = p.parse_args(
+            ["verify-record", "--session", "s01", flag, "gate:llm", "--status", "done"]
+        )
+        assert ns2.gate == "gate:llm"
+
+
+def test_verify_record_accepts_note_flag():
+    """verify-record accepts --note as an inline verdict summary."""
+    import argparse
+
+    import run_parsers as rp
+
+    p = argparse.ArgumentParser()
+    sub = p.add_subparsers(dest="cmd", required=True)
+    rp._add_verify_parsers(sub)
+
+    ns = p.parse_args(
+        ["verify-record", "--session", "s05", "--gate", "gate:adversarial-review",
+         "--status", "done", "--note", "Dual-model review passed."]
+    )
+    assert ns.note == "Dual-model review passed."
+    assert ns.result_file is None

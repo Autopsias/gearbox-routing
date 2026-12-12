@@ -1,9 +1,10 @@
 ---
 name: codex-skill-sync
 description: |-
-  Mirror the canonical Claude skills, agents, commands and enabled-plugin skills into
+  Mirrors canonical Claude skills, commands and enabled-plugin skills into
   ~/.agents/skills so Codex loads the same set. Use when a skill was added, edited or
-  removed on the Claude side and Codex should see it, or when the user says "sync my
+  removed on the Claude side and Codex should see it, for Gearbox updates across
+  Claude, Codex, Antigravity and Claude/GLM, or when the user says "sync my
   Codex skills", "does Codex have that skill", "update the Codex mirror", "why is
   Codex running an old version of this skill", or asks whether Codex and Claude are
   in step. Not for authoring a new skill (write-a-skill) and not for the
@@ -22,20 +23,31 @@ Gearbox-owned Codex ports. Use the commands directly for diagnosis or an immedia
 manual refresh:
 
 ```bash
-"$(~/.claude/scripts/pyres yaml)" ~/.claude/skills/codex-skill-sync/scripts/sync_from_claude.py          # report only
-"$(~/.claude/scripts/pyres yaml)" ~/.claude/skills/codex-skill-sync/scripts/sync_from_claude.py --apply  # write
+~/.claude/scripts/pyres yaml | xargs -I{} env {} ~/.claude/skills/codex-skill-sync/scripts/sync_from_claude.py          # report only
+~/.claude/scripts/pyres yaml | xargs -I{} env {} ~/.claude/skills/codex-skill-sync/scripts/sync_from_claude.py --apply  # write
 ```
 
 Always read the dry run before applying. The script is idempotent: a second run with
 nothing changed reports zero writes, so any non-zero number is real drift.
+
+## Check all four clients
+
+- [ ] Run `~/.claude/scripts/gearbox clients`. Read missing, stale and disabled names.
+- [ ] For a source change, use `~/.claude/scripts/gearbox deploy` after the merge.
+- [ ] For pending Antigravity or GLM copies only, use `~/.claude/scripts/gearbox clients --apply`.
+  Keep local conflicts intact. Check the printed backup folder before any recovery.
+- [ ] Repeat the check. Open `/skills` in Antigravity and check the specific workflow.
+  Refresh that menu with `/skills reload`. Verify GLM in the separate Claude profile.
+
+Antigravity can discover a project shortcut before a personal skill. Check the selected
+source. A Codex-only name in a shared shortcut can leave an apparently available skill unusable.
 
 ## What it mirrors
 
 | Source | Into |
 |---|---|
 | `~/.claude/skills/*/SKILL.md` | `~/.agents/skills/<name>/` |
-| `~/.claude/agents/*.md` | same |
-| `~/.claude/commands/*.md` (BMAD prefixes stripped) | same |
+| `~/.claude/commands/*.md` (except `bmad-*` project commands) | same |
 | skills of every **enabled** plugin in `installed_plugins.json` | same |
 
 Supporting `references/`, `assets/` and `scripts/` directories travel with the skill,
@@ -46,9 +58,9 @@ so a mirrored skill can open the files it cites.
 1. **A Gearbox Codex port wins.** Any name `~/.codex/skills` already owns is skipped.
    Those are hand-authored ports, and that tree is a deploy target this script must
    never write to.
-2. **A skill Claude symlinks back to is skipped.** Seven live in `~/.agents` and are
-   linked into `~/.claude`; for those the arrow runs the other way, and writing one
-   edits the Claude side through the link.
+2. **A skill Claude symlinks back to is skipped.** Eleven live in `~/.agents` (or
+   `~/.local/share/ego/ego-skills`) and are linked into `~/.claude`; for those the arrow runs
+   the other way, and writing one edits the Claude side through the link.
 3. **Nothing is overwritten if content would be lost.** A mirror is replaced only when
    the incoming text accounts for every line it already has. Otherwise the script
    reports it and moves on.
@@ -64,30 +76,33 @@ so a mirrored skill can open the files it cites.
 
 - **new / updated** — written (or would be, on a dry run).
 - **removed** — a generated mirror no longer has a mirrorable Claude source.
-- **skipped** — rules 1, 2, and the eight `tier-*` agents, which pin a Claude
-  model+effort pair that Codex expresses as `-c model_reasoning_effort=`.
-- **protected** — held back by rule 3. Each is a deliberate **Codex edition**: the
-  mirror says something true of Codex the Claude source does not say. The roster and
-  the reason per skill are in `references/held-back-skills.md`.
+- **skipped** — a dedicated port or a link back to its source. Agent definitions and
+  project-specific BMAD commands are outside the sync.
+- **protected** — an existing edition or unmatched local instructions. Each entry names
+  both files and counts distinct source instructions absent from the mirror and supporting
+  files that differ or are missing. Review differences against `references/held-back-skills.md`.
 
-To adopt canon for one of them after reading its diff, add the name to `CANON_WINS`
-in the script. Do not edit the mirror by hand — the next sync overwrites it.
+Preserve client-specific behavior in a tracked port before retiring a local edition.
+Do not edit a generated mirror by hand.
 
 ## Gotchas
 
 Every one of these was observed, not imagined.
 
-- **Writing through a symlink edited the Claude canon.** Seven skills
-  (`tdd`, `diagnose`, `write-a-skill`, `grill-me`, `grill-with-docs`,
-  `improve-codebase-architecture`, `setup-matt-pocock-skills`) are installed in
-  `~/.agents` and symlinked *into* `~/.claude/skills`. Mirroring them wrapped the
+- **2026-12-12 — a local ship-tail copy still stopped after green checks.** The
+  dedicated port now reads the deployed workflow and its current references.
+  The renderer moves the old folder intact to `~/.agents/skills-disabled/`.
+- **Writing through a symlink edited the Claude canon.** Eleven skills (`tdd`, `diagnose`,
+  `write-a-skill`, `grill-me`, `grill-with-docs`, `improve-codebase-architecture`,
+  `setup-matt-pocock-skills`, `orca-cli`, `orca-computer-use`, `orchestration`, plus
+  `ego-browser`) are installed externally and symlinked *into* `~/.claude/skills`. Mirroring them wrapped the
   Claude-side file. Rule 2 exists because of this. Symptom: the sync never settles,
   reporting the same handful of skills as changed on every run.
 - **Hand-rolled YAML frontmatter broke 65 skills in one pass.**
   Descriptions carry colons, quotes and `>`. The script emits frontmatter through
   PyYAML for that reason. An unparseable skill is an absent skill, so validate after
   any change to `render()`:
-  `"$(~/.claude/scripts/pyres yaml)" -c "import yaml,pathlib; [yaml.safe_load(p.read_text().split('---')[1]) for p in pathlib.Path.home().glob('.agents/skills/*/SKILL.md')]"`
+  `~/.claude/scripts/pyres yaml | xargs -I{} env {} -c "import yaml,pathlib; [yaml.safe_load(p.read_text().split('---')[1]) for p in pathlib.Path.home().glob('.agents/skills/*/SKILL.md')]"`
 - **Codex truncates descriptions to roughly the first eight words.** It
   warns when it does. Put the verb and the object in the opening sentence, and prune
   skills you do not use: fewer skills means longer visible descriptions.

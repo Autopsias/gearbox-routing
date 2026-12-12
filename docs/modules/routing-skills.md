@@ -57,6 +57,7 @@ session.
 ```bash
 mkdir -p ~/.claude/skills ~/.claude/hooks
 cp -R harness/skills/routing-retro harness/skills/routing-update ~/.claude/skills/
+cp harness/hooks/model_nudge_lib.py harness/hooks/model_nudge_table.json harness/hooks/shared_file.py ~/.claude/hooks/
 cp harness/hooks/dispatch-audit.py ~/.claude/hooks/ && chmod +x ~/.claude/hooks/dispatch-audit.py
 ```
 
@@ -67,7 +68,7 @@ hook never blocks a dispatch. `./install-module routing-skills` adds this to
 `~/.claude/settings.json` for you. By hand: merge this into the `hooks` block.
 
 ```json
-{"hooks": {"PreToolUse": [{"matcher": "Agent", "hooks": [{"type": "command", "command": "~/.claude/hooks/dispatch-audit.py"}]}]}}
+{"hooks": {"PreToolUse": [{"matcher": "Agent", "hooks": [{"type": "command", "command": "p=\"$HOME/.claude/hooks/dispatch-audit.py\"; [ -f \"$p\" ] || exit 0; { printf '%s %s %s start\\n' \"$(date +%s)\" \"${p##*/}\" $$ >> \"$HOME/.gearbox-state/hook-timing.log\"; } 2>/dev/null; \"$p\"; s=$?; { printf '%s %s %s end %s\\n' \"$(date +%s)\" \"${p##*/}\" $$ $s >> \"$HOME/.gearbox-state/hook-timing.log\"; } 2>/dev/null; exit $s", "timeout": 10}]}]}}
 ```
 
 ## Check it works

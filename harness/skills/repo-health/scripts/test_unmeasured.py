@@ -586,3 +586,29 @@ def test_a_binary_present_but_not_executable_is_also_a_result(tmp_path):
     rc, out = common.run([str(fake), "--version"], tmp_path)
     assert rc == 127, f"expected a result, got rc={rc}: {out}"
     assert "could not run on this machine" in out
+
+
+@pytest.mark.parametrize("raw", [
+    '{"scripts":{"test":"jest"},}',
+    '<<<<<<< HEAD\n{"scripts": {"test": "jest"}}\n=======\n>>>>>>> main\n',
+    "[]",
+    "",
+])
+def test_unparseable_package_json_keeps_test_suite_pending(tmp_path, raw):
+    """A present-but-unparseable package.json marks package.json unread so the
+    blocking test.suite check stays pending rather than reading as `na`."""
+    import probes
+    repo = make_repo(tmp_path, "badpkg", {"package.json": raw, "a.js": "export const x = 1;\n"})
+    unread = []
+    assert probes.suite_command(repo, {"py": []}, unread, ["package.json", "a.js"]) == ""
+    assert "package.json" in unread
+    rows = {r["id"]: r for r in probes.suite_probes(
+        repo,
+        {"py": [], "js": ["a.js"], "manifests": ["package.json"], "hooks": [], "docs": [], "sh": []},
+        ["package.json", "a.js"],
+    )}
+    assert rows["test.suite"]["status"] == "pending", rows["test.suite"]
+    assert rows["test.suite"].get("unread") == ["package.json"]
+    collect_unread = []
+    assert probes.collect_command(repo, "npm test", collect_unread, ["package.json", "a.js"]) == ("", "no collect form")
+    assert "package.json" in collect_unread

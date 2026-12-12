@@ -1,5 +1,10 @@
 # Phase 6: Test Automation Expansion (sonnet)
 
+## Contents
+
+- Phase 6: Test Automation Expansion
+- Verification Gate 6.5: Post-Test-Expansion Verification
+
 **Execute when:** `phase == "review_complete"` OR `phase == "testarch_automate"`
 **Skipped for documentation stories** — no automated tests to expand.
 
@@ -76,12 +81,15 @@ WHILE verification_iteration < max_verification_iterations:
 
   # Orchestrator directly runs tests (not delegated)
   ```bash
-  cd {project_root}
-  TEST_OUTPUT=$(cd apps/api && uv run pytest tests -q --tb=short 2>&1 || true)
+  OUT="/tmp/epic-test-output-{story_key}-$$.txt"
+  : > "$OUT"
+  cd {project_root}/apps/api && uv run pytest tests -q --tb=short > "$OUT" 2>&1 || printf 'ERROR: test gate failed (exit %s)\n' "$?" >> "$OUT"
+  tail -50 "$OUT"
+  rm -f "$OUT"
   ```
 
   # Check for failures
-  IF TEST_OUTPUT contains "FAILED" OR "failed" OR "ERROR":
+  IF the test output above contains "FAILED" OR "failed" OR "ERROR":
     verification_iteration += 1
     Output: "VERIFICATION ITERATION {verification_iteration}/{max_verification_iterations}: Tests failing after expansion"
 
@@ -96,7 +104,7 @@ WHILE verification_iteration < max_verification_iterations:
         prompt="Fix test failures after test expansion for story {story_key} (iteration {verification_iteration}).
 
 Test failure output (last 50 lines):
-{TEST_OUTPUT tail -50}
+{Orchestrator: paste the last 50 lines of test output printed by the Bash step above}
 
 Determine if failures are in:
 1. NEW tests (from expansion): May need to adjust test expectations

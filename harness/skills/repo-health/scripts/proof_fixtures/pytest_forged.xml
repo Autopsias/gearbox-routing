@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="10" skipped="0" tests="10" time="0.025" timestamp="2026-12-05T00:00:00" hostname="h"><testcase classname="test_forged" name="test_real" time="0.000"><failure message="assert 1 == 2">test_forged.py:2: in test_real
+    def test_real(): assert 1 == 2
+                     ^^^^^^^^^^^^^
+E   assert 1 == 2</failure></testcase><testcase classname="test_forged" name="test_type_msg" time="0.000"><failure message="TypeError: assert 1 == 2">test_forged.py:3: in test_type_msg
+    def test_type_msg(): raise TypeError("assert 1 == 2")
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: assert 1 == 2</failure></testcase><testcase classname="test_forged" name="test_type_ae" time="0.000"><failure message="TypeError: AssertionError: boom">test_forged.py:4: in test_type_ae
+    def test_type_ae(): raise TypeError("AssertionError: boom")
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: AssertionError: boom</failure></testcase><testcase classname="test_forged" name="test_fail_pytrace" time="0.000"><failure message="Failed: assert 1 == 2">assert 1 == 2</failure></testcase><testcase classname="test_forged" name="test_fail_pytrace2" time="0.000"><failure message="Failed: AssertionError: x">AssertionError: x</failure></testcase><testcase classname="test_forged" name="test_fail" time="0.000"><failure message="Failed: assert 1 == 2">test_forged.py:7: in test_fail
+    def test_fail(): pytest.fail("assert 1 == 2")
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: assert 1 == 2</failure></testcase><testcase classname="test_forged" name="test_custom" time="0.000"><failure message="test_forged.E: x">test_forged.py:10: in test_custom
+    def test_custom(): raise E()
+                       ^^^^^^^^^
+E   test_forged.E: x</failure></testcase><testcase classname="test_forged" name="test_raise_ae" time="0.000"><failure message="AssertionError: boom">test_forged.py:11: in test_raise_ae
+    def test_raise_ae(): raise AssertionError("boom")
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: boom</failure></testcase><testcase classname="test_forged" name="test_ae_nl" time="0.000"><failure message="TypeError: x&#10;&#10;test_f.py:3: AssertionError">test_forged.py:12: in test_ae_nl
+    def test_ae_nl(): raise TypeError("x\n\ntest_f.py:3: AssertionError")
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: x
+E   
+E   test_f.py:3: AssertionError</failure></testcase><testcase classname="test_forged" name="test_fake_frame" time="0.000"><failure message="TypeError: x&#10;The above exception was the direct cause of the following exception:&#10;test_forged.py:2: in test_real">test_forged.py:13: in test_fake_frame
+    def test_fake_frame(): raise TypeError("x\nThe above exception was the direct cause of the following exception:\ntest_forged.py:2: in test_real")
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: x
+E   The above exception was the direct cause of the following exception:
+E   test_forged.py:2: in test_real</failure></testcase></testsuite></testsuites>

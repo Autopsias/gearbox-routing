@@ -1,9 +1,10 @@
-"""Keep a land's gate results across a main move that touched only files no gate reads.
+"""Keep a land's REVIEW passes across a main move that touched only files no gate reads.
 
 `apply_or_reuse` replaces the single `land_carry.decide`/`apply` call in `step_gate`.
 Whatever `decide` would carry (a runtime-only harvest, which keeps the ack) is left to
 it. Otherwise, when main moved ONLY in docs and record files, the previous candidate's
-gate results are copied to the new key and the gates are not run again.
+review passes are copied to the new key and those reviews are not run again. A test gate
+(ci-check, full-suite-gate, any non-review gate) is never copied: it runs on every new tree (LND-03).
 
 Reused only when ALL hold:
   * every check of `land_carry` passes except the two that classify the move
@@ -14,11 +15,12 @@ Reused only when ALL hold:
     `manifest.json` (tests read the real `_plans/*/spec.json`); none is under `skills/ hooks/ rules/ agents/
     scripts/ commands/`, none is a `CLAUDE.md` or `settings*.json`, and none is on
     `land_carry`'s force-reset list (`conftest.py`, `Makefile`, `requirements*.txt` ...);
-  * every gate of the new set holds a settled pass stamped with the previous key.
+  * every gate of the new set holds a settled pass stamped with the previous key (only the
+    review passes among them are copied).
 
 The ack binding is NOT touched: the candidate's shas change, so the ack goes to
 `invalidated_from` exactly as on a reset, and `step_ack` asks again. What carries over
-is the gate results, and so the digest.
+is the review passes, and so the digest.
 """
 
 from fnmatch import fnmatch
@@ -26,6 +28,7 @@ from fnmatch import fnmatch
 import land_carry as lcy
 import land_main_tests as lmt
 import run_state_io as rsi
+import verify_pass as vp
 from land_state import now, save
 
 precheck = lmt.precheck
@@ -48,18 +51,19 @@ def reads_no_gate(path):
 
 
 def _kept(st, gates, old_key):
-    """{table: {gate_id: record}} of the settled passes stamped `old_key`, or None when any
-    gate of the new set lacks one."""
+    """{table: {gate_id: record}} of the REVIEW passes stamped `old_key`, or None when any gate
+    of the new set lacks a settled pass under that key, or no review pass is left to copy."""
     kept = {field: {} for field, _ in _TABLES}
-    for gid, _ in gates:
+    for gid, g in gates:
         for field, settled in _TABLES:
             rec = (st.get(field) or {}).get(gid)
             if isinstance(rec, dict) and rec.get("gate_key") == old_key and rec.get("outcome") == settled:
-                kept[field][gid] = rec
+                if vp.is_review_gate(g):    # LND-03: a test gate's pass is never copied
+                    kept[field][gid] = rec
                 break
         else:
             return None
-    return kept
+    return kept if any(kept.values()) else None
 
 
 def _files(plan_dir, ctx, st, b, n):
@@ -111,4 +115,4 @@ def apply_or_reuse(plan_dir, ctx, st, gates, key, set_key):
 def note(st):
     """The brief line for a candidate whose gate results were reused, else None."""
     r = st.get("regate_reuse")
-    return f"gates reused: main moved only in {len(r['files'])} docs/record files" if r else None
+    return f"review passes reused: main moved only in {len(r['files'])} docs/record files" if r else None

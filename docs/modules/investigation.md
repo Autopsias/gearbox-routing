@@ -24,6 +24,20 @@ cp -R harness/skills/blindspot harness/skills/diagnose ~/.claude/skills/
 cp harness/agents/digdeep.md ~/.claude/agents/     # only for /diagnose --deep
 ```
 
+### Optional domain checks
+
+`/ontology` records a project’s domain rules. `/state-machine-audit` checks
+which states the code uses and compares them with the rules. Use Python 3.11 or later.
+This module does not enable a write hook or change a project contract on installation.
+
+```bash optional
+mkdir -p ~/.claude/lib ~/.claude/docs ~/.claude/scripts
+cp -R harness/skills/ontology harness/skills/state-machine-audit ~/.claude/skills/
+cp -R harness/lib/ontology ~/.claude/lib/
+cp harness/docs/domain-contract-schema.md ~/.claude/docs/
+cp harness/scripts/ontology_cli.py harness/scripts/ontology_discover.py ~/.claude/scripts/
+```
+
 ## Check it works
 
 In a git repo, type `/blindspot src/` (any folder). You get a report with
@@ -35,6 +49,8 @@ labelled findings that name files and commits.
 rm -r ~/.claude/skills/blindspot ~/.claude/skills/diagnose
 rm ~/.claude/agents/digdeep.md
 ```
+
+If you installed the optional checks, keep the shared library while another module uses it.
 
 ## Cautions
 

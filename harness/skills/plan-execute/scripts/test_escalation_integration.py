@@ -175,6 +175,26 @@ GATE_FAIL = {"redx": {"kind": "argv", "argv": [
     "sh", "-c", 'echo "ValueError: redx could not reach the fixture host" >&2; exit 1']}}
 
 
+def test_a_class_finding_puts_root_cause_first_in_the_feedback(tmp_path):
+    """A reviewer finding that starts "Class:" makes the rework feedback ask for the design
+    choice behind the class before any instance is patched (2026-12-03 root-cause-first)."""
+    gate = {"redx": {"kind": "argv", "argv": [
+        "sh", "-c", 'echo "ValueError: Class: the profile starts from allow-default" >&2; exit 1']}}
+    sess = {**SESS, "verify": {"gates": ["redx"], "on_fail": "rework", "max_rework": 3}}
+    plan_dir = make_plan(tmp_path, [sess], gates=gate)
+    _stamp(plan_dir, esca.ESCALATION_MIN_SCHEMA)
+    import closeout_pipeline as cp
+    cp.persist(plan_dir, "s01", {"session": "s01", "result": "DONE",
+                                 "items_completed": ["it-1"], "items_blocked": [],
+                                 "notes": {}, "human_checkpoint_reason": None})
+    ab.apply_mutation(plan_dir / "PLAN.html", "s01", status="DOING", note=None)
+    vfy.verify_begin(plan_dir, "s01")
+    assert vfy.verify_run_argv(plan_dir, "s01", "gate:redx")["action"] == "rework"
+    fb = (plan_dir / "_verify_state" / "s01.feedback.md").read_text()
+    assert "## Root cause first" in fb
+    assert "Name the one design choice" in fb
+
+
 def test_rework_loop_climbs_after_the_stuck_protocol_arms(tmp_path, capsys):
     """The whole ladder position, driven by real gate failures rather than by
     hand-written state: attempt 1 fails -> same rung; the 2nd same-signature
@@ -208,6 +228,7 @@ def test_rework_loop_climbs_after_the_stuck_protocol_arms(tmp_path, capsys):
     assert "STUCK PROTOCOL — ARMED" in fb
     assert "runs ABOVE the authored tier" in fb
     assert "opus@high" in fb
+    assert "Root cause first" not in fb, "no finding names a Class: so no section"
 
     # ...and `begin` actually dispatches on that rung.
     ab.apply_mutation(plan_dir / "PLAN.html", "s01", status="TODO", note=None)

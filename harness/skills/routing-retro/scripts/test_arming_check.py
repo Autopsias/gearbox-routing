@@ -338,3 +338,19 @@ def test_unusable_scan_refuses_rather_than_reporting_a_different_population(
 
     assert ac.main(["--scan", str(good)]) == 0
     assert ac.main([]) == 0
+
+
+def test_subagent_decisions_do_not_arm_main_ledger_criteria(tmp_path):
+    """Subagent rows (truthy agent_id) live in the same decisions.ndjson ledger
+    but must never count toward main-session compaction_ledger arming floors."""
+    root, scan = _known_positive(tmp_path)
+    sids = [f"s{i:02d}" for i in range(16)]
+    _write(root / "decisions.ndjson",
+           [{"ts": AFTER, "session": sid, "event": "pre-compact", "source": "live",
+             "policy_version": 1, "reason": "subagent_deferred", "decision": "block",
+             "agent_id": "a1"}
+            for sid in sids for _ in range(3)])
+    rep = ac.check(scan=scan, root=str(root), outcomes_path=_outcomes(tmp_path))
+    assert _armed(rep).isdisjoint({1, 2, 7, 9})
+    detail = next(c["detail"] for c in rep["criteria"] if c["criterion"] == 1)
+    assert "0/40" in detail

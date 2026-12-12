@@ -25,7 +25,12 @@ Deep interview procedures, authoring rules, and posture guidance for `/plan-buil
 
 *(2026-11-20)* If the work is larger than one plan, stop and send the owner to `/spec-builder` first; do not stretch one plan over it.
 
-If a `SPEC.md` exists for this work, read the entry of this plan (its plan line, `P<n>`) and the requirements it covers, and draft the items and their `covers` from them. Write `spec_ref` (`path` and `plan`) and each item's `covers` into the plan spec by default; if you draft from a `SPEC.md` without `spec_ref`, state why in one line of the spec. Reason: `spec_ref` is optional and warn-only, so without this default the coverage warning and the write-back never run. If the owner points to an existing PRD in a repository, read its requirements the same way and keep their ids as the `covers` ids.
+If a `SPEC.md` exists for this work, read the entry of this plan (its plan line, `P<n>`, and any `Detail:` lines indented under it, which are the owner's own words for this plan) and the requirements it covers, and draft the items and their `covers` from them. A detail that no item takes up is named to the owner. Write `spec_ref` (`path` and `plan`) and each item's `covers` into the plan spec by default; if you draft from a `SPEC.md` without `spec_ref`, state why in one line of the spec. Reason: `spec_ref` is optional and warn-only, so without this default the coverage warning and the write-back never run. If the owner points to an existing PRD in a repository, read its requirements the same way and keep their ids as the `covers` ids.
+
+When optional epic PRDs (`docs/spec/prd-epic-*.md`) exist alongside `SPEC.md`, read every epic PRD linked from the plan's requirements:
+- **Requirements -> `covers`:** carry the exact registered epic IDs (`E0X-FR-N` when parent-linked, `FR-N` when standalone) from `SPEC.md ## Requirements` and the linked `prd-epic-*.md` into item `covers`. Both the `SPEC.md` row (with its canonical epic link and `[L<n>]` citation) and the linked epic definition are required for zero coverage warnings.
+- **Failure modes -> `verify` gates:** turn rows from `## Failure modes, rules and edge cases` (and any `## Seams` outage fallbacks) into concrete session `verify` checks and invariant tests so failure paths are tested, not deferred.
+- **AI eval thresholds -> acceptance criteria:** pull settled ship thresholds, rollback triggers, and refusal/timeout fallbacks from `## Product and AI specifics` into plan-level acceptance criteria and session verify checks (never invent thresholds left as `open` or `E0X-OQ-N`).
 
 ## Repo profile cache
 
@@ -41,11 +46,17 @@ python3 ~/.claude/scripts/repo-profile-cache.py get
 
 ## Narrative and Explainer
 
+### Owner request — verbatim capture (optional)
+
+*(Optional top-level `owner_request`; no `plan_schema_version` bump.)* During the interview, check whether the owner provided an approved opening request or brief. When approved owner text exists, record it verbatim in top-level `owner_request` so `build_plan.py` emits it (alongside `infographic.narrative` and `out_of_scope`) in every `sessions/<sid>.context.md` under `## Plan goal & owner words (verbatim)` — with closeout/fence markers scrubbed, up to 4000 chars inline, a `../spec.json` pointer whenever modified, and explicit precedence for later owner-approved decisions (`open_questions` resolutions, `out_of_scope`, session rules). When no approved owner text exists, **explicitly omit** `owner_request` rather than synthesizing or paraphrasing one. After editing top-level `owner_request`, `infographic.narrative`, or `out_of_scope`, run `build_plan.py --rebuild` (with `--preserve-state` on executed plans) to regenerate `sessions/*.context.md`.
+
 ### Narrative — the goal beyond the goal
 
 *(Optional field, always asked; 2026-10-18, Rieseberg-derived.)* Ask: *"when this plan succeeds, what happens next, and what would show, after it lands, that it paid off?"*
 
 Record the answer in `narrative` (1–2 sentences: WHY this plan exists and what it should change once done); it renders inside the Plan Achievement section. Measured: 3 of 52 plans filled it, so plans recorded what they build and never what for — one built part (the cross-session findings digest) was removed 2026-10-13 when a later re-measure showed it changed nothing, and no plan step could have caught that. The after-landing measurement from this answer becomes one of the plan-level acceptance criteria.
+
+- **Ambition check on the same axis *(2026-12-05, TRIAL due 2027-01-05)*:** on optimization, cleanup, or hardening plans only, name the tame ceiling the ask implicitly settles for and test whether one of four levers on the same axis beats an incremental tweak — (1) 10x–100x metric leap, (2) radical subtraction (50%+ deleted while preserving behavior), (3) total systematization (sweep the whole bug/surface class), or (4) invariant proof/counterexample — paired with a hard invariant and an honest floor, with zero unrelated scope added. Record the rejected tame ceiling and chosen lever (or `kept incremental: <why>`) in `infographic.narrative` or an item `alternatives` entry so the 2027-01-05 audit can observe shifts without schema changes.
 
 ### Explainer — "The plan, explained"
 
@@ -96,6 +107,10 @@ Exception: a wide mechanical refactor (rename a shared symbol, retype a column) 
 
 Full field reference: `schemas.md` → "Parallel groups"; frozen contract: `../../plan-execute/references/parallel-group-contract.md`.
 
+### Log events — who writes, who reads
+
+Ask: **"which sessions write a log event, and which sessions read it?"** Ask it whenever two sessions' `touches` share a log, ledger or `run_state` module. Record the answer in each session's `log_events`, and give the reader a `roundtrip_test` (`schemas.md` → "Log events a session writes or reads").
+
 ## Open decisions, embedded programs, and grammar scopes
 
 ### Open decisions — the fog test
@@ -135,7 +150,7 @@ Ask per slice:
 Ask whenever the plan might be run from Codex: *"does any session write outside the repo, need live network, or shell out to another agent/CLI?"*
 
 A `codex exec` dispatch runs `--sandbox workspace-write`, which is measured to deny all three. Without a `dispatch.codex_shell` declaration, a `--harness codex` run dispatches the session and fails it after paying for it:
-- Artifacts outside the repo → `writable_roots: ["~/.gearbox-state"]`
+- Artifacts outside the repo → `writable_roots: ["~/.gearbox-state/<own-subfolder>"]` (a folder of its own; never `~/.gearbox-state` itself, which holds the uv environments and makes the session unroutable)
 - Live API / price / clone work → `network: true`
 - Session that itself invokes `codex exec` / `claude -p` / a vendor CLI → `sandbox: "danger-full-access"`, which is legal ONLY on a session a human already gates (`guards_irreversible`, `requires_human_checkpoint`, `linchpin`) because it hands that session an unsandboxed shell.
 
@@ -151,6 +166,7 @@ Ask *"how do we KNOW each session is really done?"* For any session whose `deliv
 - **Bug-fix sessions:** a session whose deliverable is a bug fix always sets `require_evidence: true`, and its prompt tells the session to name two evidence paths: the failing reproduction captured BEFORE the edit, and the passing run after it (measured: 0 of 11 fix-like sessions across 51 plans carried any evidence requirement).
 - **Safety mechanisms:** a session that builds a safety mechanism (a gate, a fail-closed check, a state machine, an allow/deny rule) writes its invariant tests in that same session — a property or matrix test across every input combination, named in the prompt and listed in `verify.gates`. Name each invariant in the session's prompt.
 - **Owner invariants for land review:** ask the owner for the plan's goal and its invariants during the interview, and write them, numbered, into the acceptance-review session's prompt (`schemas.md` § "Closing acceptance review") — the land review's blocking rule cites that list word for word (`../../plan-execute/references/verify-gates.md` § "Land review stop rules"). Measured (`cloudflare-security-vendor`): without this, land review found missing cases one per round for five rounds.
+- **Honest-floor exits (strict gates & numeric targets):** bind every strict gate or numeric target to an explicit honest-floor runtime exit when reality blocks the happy path, distinguishing two outcomes: (1) for checkable numeric targets or gates where an honest-bad/ceiling outcome is explicitly approved, the `argv` gate script itself must accept a verified wall-proof or honest-status artifact and exit 0 (never a silent bypass; for LLM review gates, encode the boundary in `verify.blocking_rule`); (2) for an unmet hard invariant or mandatory fail-closed gate (e.g., safety-refusal wall, red test/routing gate), a truthful stop never passes as `DONE` — the worker must close `BLOCKED` with `owner_call` and the wall-proof evidence rather than widening destructive edits or fabricating numbers.
 
 ### LLM review level by task class (s10 RV-02)
 
@@ -159,7 +175,7 @@ Propose an LLM review level per ship-ready session from its `task_class`:
 - `agentic_build` → `llm-review-medium`
 - `deep_reasoning` / `linchpin` → `llm-review-high`
 
-**Propose, never silently auto-fill:** say which level you would add and why (the task class), and let the author confirm, drop it, or move a level. For a session whose `model` is a Claude token, propose `cross-family-review-<level>` at that same level instead of `llm-review-<level>` (Codex reviewing Claude-built code), subject to the plan-builds-its-own-gate, restricted-repo, and no-working-Codex exceptions (`schemas.md`). Only on sessions that actually ship code — a research/spike/decision session gets none. It stacks with `adversarial-review` where `peer_triggers` are declared and is distinct from `code-review-gate` (deterministic test/lint gate). Full table + rationale: `schemas.md` → "LLM review level by task class".
+**Propose, never silently auto-fill:** say which level you would add and why (the task class), and let the author confirm, drop it, or move a level. For a session whose `model` is a Claude token, propose `cross-family-review-<level>` at that same level instead of `llm-review-<level>` (Codex reviewing Claude-built code), subject to the plan-builds-its-own-gate, restricted-repo, and no-working-Codex exceptions (`schemas.md`). Only on sessions that actually ship code — a research/spike/decision session gets none, and read-only `acceptance_review: true` sessions must omit `llm-review-*`/`cross-family-review-*` (`build_plan.py` refuses them; use `verify.checks`, `verify.locked`, and `land`'s whole-branch review). It stacks with `adversarial-review` where `peer_triggers` are declared and is distinct from `code-review-gate` (deterministic test/lint gate). Full table + rationale: `schemas.md` → "LLM review level by task class".
 
 ## Plan-level acceptance criteria and closing review
 

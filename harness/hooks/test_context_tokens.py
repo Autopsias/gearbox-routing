@@ -194,3 +194,103 @@ def test_a_non_finite_token_count_does_not_escape_as_an_exception(ct, tmp_path, 
         500 + (len(line) + 1) // ct.BYTES_PER_TOKEN, 200_000, "read",
     )
 
+
+@pytest.mark.parametrize("usage", [
+    {"input_tokens": 910_000, "output_tokens": -500_000, "contextWindow": 1_000_000},
+    {"input_tokens": -10, "output_tokens": 100, "contextWindow": 1_000_000},
+    {"input_tokens": 265_000.5, "contextWindow": 1_000_000},
+    {"input_tokens": True, "contextWindow": 1_000_000},
+    {"input_tokens": 265_000, "contextWindow": 1_000_000.5},
+    {"input_tokens": 265_000, "contextWindow": True},
+    {"input_tokens": 265_000, "contextWindow": -200_000},
+])
+def test_negative_fractional_or_bool_measurements_fail_open(ct, tmp_path, usage):
+    """Negative output_tokens or fractional/bool counts/windows must be rejected."""
+    line = json.dumps({"type": "assistant", "message": {"role": "assistant", "model": "claude-opus-5[1m]", "usage": usage}})
+    path = kit.write_transcript(str(tmp_path / "bad.jsonl"), [line])
+    assert ct.context_tokens(path)[0] is None
+    assert ct.context_tokens(path)[2].startswith("measurement_unavailable:")
+    detail = ct.context_tokens_detail(path)
+    assert detail[:4] == (None, None, None, None)
+    assert detail[4].startswith("measurement_unavailable:")
+
+
+def test_fractional_or_bool_override_window_is_ignored(ct, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    os.makedirs(str(tmp_path / ".gearbox-state" / "compaction"), exist_ok=True)
+    with open(str(tmp_path / ".gearbox-state" / "compaction" / "model-windows.json"), "w") as fh:
+        json.dump({"claude-frac": 1_000_000.5, "claude-bool": True, "claude-neg": -200_000}, fh)
+    assert ct.window_for_model("claude-frac") is None
+    assert ct.window_for_model("claude-bool") is None
+    assert ct.window_for_model("claude-neg") is None
+
+
+@pytest.mark.parametrize("bad_usage,expected_reason", [
+    ({"input_tokens": 910_000, "output_tokens": -500_000, "contextWindow": 1_000_000}, "measurement_unavailable:invalid_usage"),
+    ({"input_tokens": 265_000, "contextWindow": 1_000_000.5}, "measurement_unavailable:invalid_context_window"),
+    ({"input_tokens": True, "contextWindow": 1_000_000}, "measurement_unavailable:invalid_usage"),
+    ("corrupt", "measurement_unavailable:invalid_usage"),
+])
+def test_detail_aborts_on_newer_invalid_assistant_record(ct, tmp_path, bad_usage, expected_reason):
+    """A newer assistant record with invalid usage/window must abort, never fall back to older 265k."""
+    older = kit.assistant_line(265_000, window=1_000_000)
+    newer = json.dumps({"type": "assistant", "message": {"role": "assistant", "model": "claude-opus-5[1m]", "usage": bad_usage}})
+    path = kit.write_transcript(str(tmp_path / "newer_bad.jsonl"), [older, newer])
+    assert ct.context_tokens_detail(path) == (None, None, None, None, expected_reason)
+
+
+def test_detail_skips_streaming_assistant_stub_without_usage(ct, tmp_path):
+    """A streaming assistant stub with no usage block still falls back to the prior valid record."""
+    older = kit.assistant_line(265_000, window=1_000_000)
+    stub = json.dumps({"type": "assistant", "message": {"role": "assistant", "stop_reason": None, "content": []}})
+    path = kit.write_transcript(str(tmp_path / "stub.jsonl"), [older, stub])
+    ctx_est, obs_in, win, origin, src = ct.context_tokens_detail(path)
+    assert src == "read" and obs_in == 265_000 and win == 1_000_000 and origin == "transcript"
+    assert ctx_est == 265_000 + (len(stub) + 1) // ct.BYTES_PER_TOKEN
+
+
+@pytest.mark.parametrize("completed_record", [
+    {"type": "assistant", "message": {"role": "assistant", "stop_reason": "end_turn", "usage": None}},
+    {"type": "assistant", "message": {"role": "assistant", "stop_reason": "end_turn", "content": []}},
+    {"type": "assistant", "message": {"role": "assistant", "stop_reason": "tool_use", "usage": {}}},
+    {"type": "assistant", "stop_reason": "end_turn", "message": {"role": "assistant", "content": []}},
+])
+def test_detail_aborts_on_completed_assistant_without_valid_usage(ct, tmp_path, completed_record):
+    """A completed assistant turn with null/missing/empty usage must abort, never fall back to 265k."""
+    older = kit.assistant_line(265_000, window=1_000_000)
+    path = kit.write_transcript(str(tmp_path / "done_no_usage.jsonl"), [older, json.dumps(completed_record)])
+    assert ct.context_tokens_detail(path) == (None, None, None, None, "measurement_unavailable:invalid_usage")
+
+
+@pytest.mark.parametrize("tail_records", [
+    [{"type": "system", "subtype": "compact_boundary", "content": "Conversation compacted"}],
+    [{"type": "user", "isCompactSummary": True, "message": {"role": "user", "content": "Summary"}}],
+    [
+        {"type": "system", "subtype": "compact_boundary", "content": "Conversation compacted"},
+        {"type": "user", "isCompactSummary": True, "message": {"role": "user", "content": "Summary"}},
+    ],
+    [{"type": "summary", "summary": "Compacted conversation"}],
+    [
+        {"type": "system", "subtype": "compact_boundary", "content": "Conversation compacted"},
+        {"type": "assistant", "message": {"role": "assistant", "stop_reason": None, "content": []}},
+    ],
+])
+def test_detail_stops_at_compaction_boundary_and_summary(ct, tmp_path, tail_records):
+    """context_tokens_detail must never cross a compaction boundary or summary to reuse pre-compact usage."""
+    older = kit.assistant_line(265_000, window=1_000_000)
+    lines = [older] + [json.dumps(r) for r in tail_records]
+    path = kit.write_transcript(str(tmp_path / "post_compact.jsonl"), lines)
+    assert ct.context_tokens_detail(path) == (None, None, None, None, "measurement_unavailable:post_compact_no_usage")
+
+
+def test_detail_reads_post_compaction_assistant_usage(ct, tmp_path):
+    """A valid assistant usage record after a compaction boundary is returned normally."""
+    lines = [
+        kit.assistant_line(265_000, window=1_000_000),
+        json.dumps({"type": "system", "subtype": "compact_boundary", "content": "Conversation compacted"}),
+        json.dumps({"type": "user", "isCompactSummary": True, "message": {"role": "user", "content": "Summary"}}),
+        kit.assistant_line(42_000, window=1_000_000),
+    ]
+    path = kit.write_transcript(str(tmp_path / "after_compact.jsonl"), lines)
+    assert ct.context_tokens_detail(path) == (42_000, 42_000, 1_000_000, "transcript", "read")
+

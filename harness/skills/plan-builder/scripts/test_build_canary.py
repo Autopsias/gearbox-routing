@@ -93,3 +93,13 @@ def test_the_off_switch_writes_and_picks_nothing(monkeypatch):
 def test_the_real_ledger_reader_answers():
     bc._ledger.cache_clear()
     assert isinstance(bc._ledger(), dict)
+
+
+def test_land_blocking_rule_is_carried_into_the_manifest_only_when_set():
+    """The plan's land_blocking_rule reaches manifest.json, where plan-execute's land review reads it."""
+    for rule, want in (("1. only an introduced fault blocks", "1. only an introduced fault blocks"),
+                       ("   ", None), (None, None), (["not", "a string"], None)):
+        spec = copy.deepcopy(_V8)
+        if rule is not None:
+            spec["land_blocking_rule"] = rule
+        assert bp.gen_manifest(spec).get("land_blocking_rule") == want

@@ -44,5 +44,5 @@ phases:
 gate_fix: { agent: epic-test-fixer, model: opus,   effort: medium }   # S07: sonnet->opus (same rationale as phase 4; opus gate-fix all epics, operator-elected 2026-06-09)
 
 # (The `orchestrator:` + `orchestrator_phase_model:` blocks were removed with the Ralph runner —
-#  see the header. Money-path emphasis = the `ultrathink` nudge on phases 3/5/8; run the in-session
-#  --auto orchestrator in a sharp session for money-path epics 2/4/6/7 if you want extra orchestrator depth.)
+#  see the header. High-risk emphasis = the `ultrathink` nudge on phases 3/5/8; run the in-session
+#  --auto orchestrator in a sharp session for high-risk epics if you want extra orchestrator depth.)

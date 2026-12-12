@@ -16,7 +16,7 @@ between decisions one-by-one. For each question, provide your recommended answer
 
 Ask the questions one at a time.
 
-If a question can be answered by exploring the codebase, explore the codebase instead.
+If a question can be answered by exploring the codebase, explore the codebase instead. Before asking the owner a decision question, also check the project's recorded rulings (`~/.claude/projects/*/memory/MEMORY.md` and linked ruling files — read any matching ruling file to the end so the latest dated ruling wins, never `head` alone), `<repo>/docs/adr/`, and `docs/worth-adopting/ledger/overrides/`: if already settled on the record, cite the ruling and ask only what remains uncovered.
 
 ## After the session — adversarial review (default, shared)
 

@@ -99,7 +99,9 @@ known. Add every finding that survives step 5; change its state when its fix mer
 ## What a real page needs that Stageshow does not cover
 
 - Contrast measured, not judged by eye: 4.5:1 for body text, 3:1 for large text and for the
-  edges of controls (WCAG 2.2 AA). Read the computed colours in the browser.
+  edges of controls (WCAG 2.2 AA). The jury capture measures it: read `report.json` `a11y`
+  (axe, one view only; `skipped` or a `contrastNeedsReview` count means NOT MEASURED, so read the
+  frame pixels).
 - A visible focus ring on every control. A tap target of at least 44px on a phone, never
   under 24px (WCAG 2.2, 2.5.8).
 - Real states: empty, loading, error, very long names, the first visit and the hundredth.

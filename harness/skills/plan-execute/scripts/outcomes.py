@@ -118,7 +118,7 @@ def record_id(project, plan, session, generation, attempt, resolution):
 # --------------------------------------------------------------------------
 def _events(plan_dir, event_type, session_id):
     try:
-        lines = (Path(plan_dir) / "run.ndjson").read_text().splitlines()
+        lines = (Path(plan_dir) / "run.ndjson").read_text().split("\n")
     except OSError:
         return []
     out = []
@@ -293,11 +293,18 @@ def _fresh_receipt(plan_dir, session_id, generation):
 
 
 def _receipt(plan_dir, session_id, generation, backend):
-    """The fresh receipt, else one read off the transcript `transcript_find`
-    locates — the orchestrator's `record-receipt` call is easy to forget."""
+    """The fresh receipt (enriched if incomplete), else one read off the transcript
+    `transcript_find` locates — the orchestrator's `record-receipt` call is easy to forget."""
     receipt = _fresh_receipt(plan_dir, session_id, generation)
-    if receipt or backend != "claude":
+    if receipt:
+        if backend == "claude":
+            import receipt_cmd  # noqa: PLC0415 — receipt_cmd imports outcomes
+
+            return receipt_cmd.enrich_fresh_receipt(
+                plan_dir, session_id, receipt, generation, _dispatch_ordinal(plan_dir, session_id))
         return receipt
+    if backend != "claude":
+        return None
     path = transcript_find.find(plan_dir, session_id)
     if path is None:
         return None
@@ -411,32 +418,33 @@ def _write_full(fh, payload):
 def _append_dedup(path, rec):
     """Append `rec` unless a line with the same record_id already exists.
 
-    Holds ONE exclusive flock across the whole read-check-write so two
-    concurrent appenders can never interleave a partial line or double-write a
-    replayed resolution. Binary mode + an explicit short-write loop: a str-mode
-    file's `write()` return value is characters, not bytes, and cannot be looped
-    on correctly for a partial write — `fcntl.flock` guarantees exclusivity
-    (POSIX advisory lock), not that a single `write()` syscall lands whole."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.touch(exist_ok=True)
+    Acquires ONE exclusive flock on the stable sibling `<ledger>.lock` BEFORE
+    opening the data file, and holds it through dedup, append, flush, and fsync."""
+    path = Path(path).resolve()
+    parent = path.parent.resolve()
+    parent.mkdir(parents=True, exist_ok=True)
+    lock_path = Path(str(path) + ".lock")
+    if not lock_path.resolve().is_relative_to(parent):
+        raise ValueError(f"lock path escapes ledger directory: {lock_path}")
     payload = (json.dumps(rec, ensure_ascii=False) + "\n").encode("utf-8")
-    with open(path, "a+b") as fh:
-        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+    with open(lock_path, "a+b") as lock_fh:
+        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
         try:
-            fh.seek(0)
-            for existing in fh:
-                existing = existing.strip()
-                if not existing:
-                    continue
-                # a torn/short line from a crash, or a non-object line, is not this record
-                if sj.get_str(sj.load_dict(existing), "record_id") == rec["record_id"]:
-                    return {"written": False, "duplicate": True}
-            fh.seek(0, os.SEEK_END)
-            _write_full(fh, payload)
-            fh.flush()
-            os.fsync(fh.fileno())
+            with open(path, "a+b") as fh:
+                fh.seek(0)
+                for existing in fh:
+                    existing = existing.strip()
+                    if not existing:
+                        continue
+                    # a torn/short line from a crash, or a non-object line, is not this record
+                    if sj.get_str(sj.load_dict(existing), "record_id") == rec["record_id"]:
+                        return {"written": False, "duplicate": True}
+                fh.seek(0, os.SEEK_END)
+                _write_full(fh, payload)
+                fh.flush()
+                os.fsync(fh.fileno())
         finally:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
     return {"written": True, "duplicate": False}
 
 

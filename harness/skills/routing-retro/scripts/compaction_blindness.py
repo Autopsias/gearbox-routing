@@ -39,10 +39,19 @@ BLINDNESS_HOLES = (
      "activation record is missing or unparseable (when this is NONZERO, "
      "three of the counters above were not measured at all and their zeros "
      "mean nothing)"),
+    ("subagent_hook_error_records",
+     "subagent compaction record(s) written by the fail-open crash path "
+     "(reason hook-error) — the subagent hook CRASHED"),
+    ("subagent_measurement_unavailable_records",
+     "subagent compaction record(s) whose reason was measurement_unavailable "
+     "(the subagent hook could not read context and allowed by default)"),
+    ("subagent_unrecognized_decision_records",
+     "subagent compaction record(s) carried a decision value this reader "
+     "does not recognize (writer/reader vocabulary drift)"),
 )
 
 
-def _blindness(observed, unobserved, hooks_ts):
+def _blindness(observed, unobserved, hooks_ts, subagents=None):
     """MOVE 2b — the instrument's own blindness as a first-class row. A healthy
     allow rate over a hook that silently stopped measuring looks identical to
     success, and that is the defect this whole plan was built to remove.
@@ -105,6 +114,7 @@ def _blindness(observed, unobserved, hooks_ts):
                 headless += 1
             else:
                 missing += 1
+    sub = subagents or {}
     out = {
         "measurement_unavailable_records": unavailable,
         "hook_error_records": hook_errors,
@@ -120,6 +130,9 @@ def _blindness(observed, unobserved, hooks_ts):
         "headless_sdk_sessions_out_of_scope": headless,
         "sessions_with_lines_but_no_heartbeat": spoke_but_unobserved,
         "sessions_unclassifiable_no_activation": unclassifiable,
+        "subagent_hook_error_records": sub.get("hook_errors") or 0,
+        "subagent_measurement_unavailable_records": sub.get("measurement_unavailable") or 0,
+        "subagent_unrecognized_decision_records": sub.get("unrecognized_decisions") or 0,
     }
     # The flag, the verdict line and the banner all read THIS list.
     out["holes"] = [{"key": key, "count": out[key], "what": what}

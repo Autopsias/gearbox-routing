@@ -12,8 +12,10 @@ verify.py back.
 import json
 import re
 import sys as _sys
+from pathlib import Path
 
 import article_block as ab
+import auto_rework as arw
 import escalation as esca
 import halt_clears
 import manifest_io as mio
@@ -23,7 +25,7 @@ import run_state_io as rsi
 import safe_json as sj
 import stuck_protocol as sp
 import untrusted_block as ub
-from verify_pass import GATE_PASSED
+from verify_pass import GATE_ACCEPTED, GATE_PASSED
 from verify_paths import (GATE_FAILED, _feedback_path, _html, _save_state,
                           verify_state_path)
 
@@ -210,13 +212,40 @@ def _indeterminate(plan_dir, session_id, state, gate, excerpt):
                      "reviewer by hand, then `verify-begin --session %s --resume`." % session_id)}
 
 
-def _gate_failed(plan_dir, session_id, state, gate, excerpt):
+_CLASS_LINE = re.compile(r"\bClass:", re.I)
+
+
+def _root_cause_first(excerpt):
+    """The "Root cause first" section of the feedback, or "" when no finding names a class.
+
+    A reviewer finding whose summary starts "Class:" names a whole family of defects. A
+    fix-only brief patches one instance and the next round finds the next one: 4 medium
+    rounds on a-correctness-goal-for-repo-health s01, where round 1 had already
+    named the cause (the sandbox profile started from allow-default). So the builder is asked
+    to name and change the design choice first. No "Class:" in the output, no section.
+    """
+    if not _CLASS_LINE.search(excerpt or ""):
+        return ""
+    return (
+        "\n## Root cause first\n\n"
+        "Before you patch any instance, do this for every finding above whose summary "
+        "starts \"Class:\":\n"
+        "1. Name the one design choice that lets the whole class happen (not the line the "
+        "reviewer pointed at).\n"
+        "2. Change that design choice, so the class cannot recur.\n"
+        "3. Only then fix the instances the change does not already remove.\n"
+        "Say in your closeout notes which design choice you changed for each class.\n")
+
+
+def _gate_failed(plan_dir, session_id, state, gate, excerpt, *, gates=None, args=None, telemetry_recorded=False):
     """Record a failed gate, then take exactly one of two branches.
 
     Split into _reworked / _halted when this function moved out of verify.py:
     a new file gets no grandfathering, so the 114-line original had to become
     what it always was — a prelude and two mutually exclusive outcomes.
     """
+    if not telemetry_recorded:
+        arw.record_gate_telemetry(plan_dir, session_id, state, gate, excerpt, 1, passed=False)
     state["gate_status"][gate] = GATE_FAILED
     state["failures"][gate] = excerpt
     fb = _feedback_path(plan_dir, session_id)
@@ -235,10 +264,12 @@ def _gate_failed(plan_dir, session_id, state, gate, excerpt):
     # prior attempt's transcript. Keeping the rung note in THIS file (rather than
     # anywhere upstream) makes that guarantee mechanical: there is one file, and it
     # is the only thing the re-dispatch gains.
+    root_first = _root_cause_first(excerpt)
     fb.write_text(
         f"# Verification feedback — {session_id} (attempt {attempt})\n\n"
         f"Gate `{gate}` FAILED. Fix the cause, then this session re-runs and "
         f"re-verifies.\n\n## Gate output (redacted, tail)\n\n{ub.gate_block(excerpt)}\n"
+        + root_first
         + (sp.research_prompt(stuck) if stuck["triggered"] else "")
     )
     if stuck["triggered"]:
@@ -246,21 +277,40 @@ def _gate_failed(plan_dir, session_id, state, gate, excerpt):
                       gate=gate, signature=stuck["sig"], error_class=stuck["class"],
                       consecutive=stuck["consecutive"])
 
+    auto_res = arw.evaluate_auto_failure(
+        plan_dir, session_id, state, gate, excerpt, fb, gates=gates, args=args,
+    )
+    if auto_res is not None:
+        action, info = auto_res
+        if action == "halt":
+            return _halted(plan_dir, session_id, state, gate, excerpt, fb, stuck,
+                           reason_override=info["reason"])
+        if action == "accept_open":   # rn-02: mark accepted; the NEXT gate of this pass runs
+            import verify as _vfy  # noqa: PLC0415 -- lazy: verify.py imports this module
+            state["gate_status"].update(dict.fromkeys(info["gates"], GATE_ACCEPTED))
+            _save_state(plan_dir, session_id, state)
+            return {**_vfy._advance(plan_dir, session_id, gates, state, dry_run=False, args=args), "accepted_open": info}
+        return _reworked(plan_dir, session_id, state, gate, fb, stuck,
+                         max_rework_override=info["max_rework"],
+                         consolidation=(action == "consolidate"))
     if state.get("on_fail", "rework") == "rework" and state["rework_count"] < state["max_rework"]:
         return _reworked(plan_dir, session_id, state, gate, fb, stuck)
     return _halted(plan_dir, session_id, state, gate, excerpt, fb, stuck)
 
 
-def _reworked(plan_dir, session_id, state, gate, fb, stuck):
+def _reworked(plan_dir, session_id, state, gate, fb, stuck, *, max_rework_override=None, consolidation=False):
     """Budget remains: spend one rework, and tell the re-dispatch what changed."""
     state["rework_count"] += 1
     state["outcome"] = "rework"
     _save_state(plan_dir, session_id, state)
+    max_rw = max_rework_override if max_rework_override is not None else state["max_rework"]
     ab.apply_mutation(_html(plan_dir), session_id, status="PARTIAL",
-                      note=f"verify rework {state['rework_count']}/{state['max_rework']}: "
+                      note=f"verify rework {state['rework_count']}/{max_rw}: "
                            f"gate {gate} failed")
+    rsi.release_lock(plan_dir)
     rsi.log_event(plan_dir, "verify_rework", session_ids=[session_id], gate=gate,
-                  attempt=state["rework_count"], max_rework=state["max_rework"])
+                  attempt=state["rework_count"], max_rework=max_rw,
+                  **({"consolidation": True} if consolidation else {}))
     # TEL-01 — one record per resolution moment: a rework is recorded here,
     # not just at the eventual pass/halt, so attempts-per-success is
     # computable from the ledger alone.
@@ -287,7 +337,7 @@ def _reworked(plan_dir, session_id, state, gate, fb, stuck):
         # does not cost you the bigger model), so a later attempt can HOLD this
         # rung rather than rise to it — and "runs one rung UP" would then be
         # prose that is also false.
-        fb.write_text(fb.read_text() + (
+        fb.write_text(fb.read_text() + (  # single-writer: per-session verify feedback file
             f"\n## Escalation — this attempt runs ABOVE the authored tier\n\n"
             f"{_authored_sentence(nxt)} Because the same root cause "
             f"has now failed repeatedly, the standing ladder raises it to "
@@ -298,19 +348,22 @@ def _reworked(plan_dir, session_id, state, gate, fb, stuck):
             "changes before the model does.\n"
         ))
     return {"action": "rework", "session": session_id, "gate": gate,
-            "attempt": state["rework_count"], "max_rework": state["max_rework"],
+            "attempt": state["rework_count"], "max_rework": max_rw,
             "feedback_file": str(fb),
+            **({"consolidation": True} if consolidation else {}),
             **({"escalation_next": nxt} if nxt else {}),
             **({"stuck_protocol": stuck} if stuck["triggered"] else {})}
 
 
 
-def _halted(plan_dir, session_id, state, gate, excerpt, fb, stuck):
+def _halted(plan_dir, session_id, state, gate, excerpt, fb, stuck, *, reason_override=None):
     """No budget left (or on_fail: halt): stop and say where the climb stopped."""
     state["outcome"] = "halted"
     _save_state(plan_dir, session_id, state)
-    reason = (f"verify gate {gate} failed; on_fail={state.get('on_fail')}, "
-              f"rework {state['rework_count']}/{state['max_rework']} exhausted")
+    reason = reason_override or (
+        f"verify gate {gate} failed; on_fail={state.get('on_fail')}, "
+        f"rework {state['rework_count']}/{state['max_rework']} exhausted"
+    )
     # The gate prints one `convergence:` line per review (llm_review_ledger). When
     # the LAST attempt's findings were all in code untouched since the previous
     # one, the agent did not regress -- the reviewer sampled. A halt worded as
@@ -339,6 +392,7 @@ def _halted(plan_dir, session_id, state, gate, excerpt, fb, stuck):
         reason += f". {ladder}"
     ab.apply_mutation(_html(plan_dir), session_id, status="BLOCKED", note=reason)
     rsi.set_halt(plan_dir, f"{session_id}: {reason}", session_id)
+    rsi.release_lock(plan_dir)
     rsi.log_event(plan_dir, "verify_failed", session_ids=[session_id], gate=gate,
                   excerpt=excerpt[:200])
     # TEL-01 — rework exhausted (or on_fail: halt fired on the first failure);
@@ -375,4 +429,71 @@ def settle_blocked_closeout(plan_dir, session_id, closeout):
     _save_state(plan_dir, session_id, state)
     rsi.log_event(plan_dir, "verify_closed_by_blocked_closeout",
                   session_ids=[session_id], rework_count=state.get("rework_count", 0))
+    return True
+
+
+def _last_verify_event(plan_dir, session_id):
+    """Newest `verify_*` event name for `session_id` in run.ndjson, or None."""
+    import findings_digest as fd  # noqa: PLC0415
+
+    last = None
+    for rec in fd._ndjson_objects(Path(plan_dir) / "run.ndjson"):
+        ev = str(rec.get("event") or "")
+        if ev.startswith("verify_") and session_id in (rec.get("session_ids") or []):
+            last = ev
+    return last
+
+
+def _is_empty_surface_unsettled(plan_dir, session_id, state):
+    """True ONLY when `state` is an unsettled empty-surface stop with no real finding."""
+    if state is None or state.get("outcome") in (GATE_PASSED, "halted"):
+        return False
+    if (state.get("outcome") == "rework"
+            or state.get("failures")
+            or any(v not in ("pending", GATE_PASSED)
+                   for v in (state.get("gate_status") or {}).values())
+            or state.get("transport_indeterminate")
+            or state.get("on_box_review")
+            or halt_clears.open_unaccepted(plan_dir, session_id)):
+        return False
+    return bool(state.get("empty_surface")) or (
+        state.get("outcome") == "blocked"
+        and _last_verify_event(plan_dir, session_id) == "verify_empty_surface"
+    )
+
+
+def settle_empty_surface(plan_dir, session_id, reason):
+    """Settle an unsettled empty-surface verify state for `mark-done --force`.
+
+    Only settles a state whose review halted on an empty surface with zero
+    findings (never a real finding, rework, transport failure, or on-box park).
+    Records the reason in the state file, run.ndjson, and _changelog.ndjson.
+    """
+    path = verify_state_path(plan_dir, session_id)
+    if not path.exists():
+        return False
+    try:
+        state = sj.as_dict(json.loads(path.read_text()))
+    except (OSError, ValueError):
+        return False
+    if not _is_empty_surface_unsettled(plan_dir, session_id, state):
+        return False
+    clean_reason = (reason or "").strip()
+    state["outcome"] = "halted"
+    state["empty_surface"] = True
+    state["settled_by"] = "mark-done --force"
+    state["settled_reason"] = clean_reason
+    _save_state(plan_dir, session_id, state)
+    rsi.log_event(plan_dir, "verify_settled_empty_surface",
+                  session_ids=[session_id], reason=clean_reason,
+                  rework_count=state.get("rework_count", 0))
+    import plan_mutate as pm  # noqa: PLC0415
+
+    pm.record_change(
+        plan_dir,
+        op="settle-empty-surface",
+        session=session_id,
+        summary=f"mark-done --force settled empty-surface verify state: {clean_reason}",
+        sessions_touched=[session_id],
+    )
     return True

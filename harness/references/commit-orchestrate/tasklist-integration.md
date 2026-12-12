@@ -24,7 +24,7 @@ TaskUpdate(taskId=task_id_lint, addBlockedBy=[task_id_analysis])
 
 TaskCreate(
   subject="Type Check",
-  description="Run type-error-fixer for type validation",
+  description="Run general-purpose (model: sonnet, type errors) for type validation",
   activeForm="Checking types"
 ) -> task_id_types
 TaskUpdate(taskId=task_id_types, addBlockedBy=[task_id_analysis])
@@ -38,7 +38,7 @@ TaskUpdate(taskId=task_id_security, addBlockedBy=[task_id_analysis])
 
 TaskCreate(
   subject="Test Validation",
-  description="Run unit-test-fixer for test validation",
+  description="Run general-purpose (model: sonnet, unit/API/database/E2E tests) for test validation",
   activeForm="Validating tests"
 ) -> task_id_tests
 TaskUpdate(taskId=task_id_tests, addBlockedBy=[task_id_analysis])

@@ -176,14 +176,27 @@ Details: [`PROVIDERS.md`](PROVIDERS.md).
 
 ### Update to a newer Gearbox
 
-1. Run `git pull` in your clone.
-2. Run `install.sh` again with the same flags.
+Run `python3 scripts/update.py` to list the profiles that the installer recorded.
+This preview does not fetch files or change your installations.
+The updater recognizes Claude Code (`~/.claude`), Codex (`~/.codex`),
+Antigravity (`~/.gemini/config`) and Claude Code with GLM (`~/.claude-glm`).
+It skips homes without the Gearbox install ledger.
 
-The installer keeps your installed policy file (exit `2`, nothing written)
-when its version is higher than the shipped one, or the same version without
-`EXAMPLE` markers. An older installed file is replaced, even one you edited;
-it is backed up first. Add `--force` only if you want the shipped file in the
-first case.
+Run this command to fetch the latest release from `origin/master` and update all listed profiles.
+
+```bash
+python3 scripts/update.py --apply --i-understand-this-mutates-live-home
+```
+
+The command requires a clean `master` branch that can advance without a merge commit.
+Add `--offline` to use the current files without fetching. Each update keeps your
+policy and provider. The installer backs up changed files, updates the routing
+scripts, skills and instruction block, then checks the result.
+If a profile fails, the command stops. Earlier profiles keep their updates.
+
+For custom locations, run `install.sh` with the original target and platform.
+Use `--profile` with the installed policy and `--provider` with its active provider
+to retain the policy. Separately installed harness modules use their module cards.
 
 ### Remove
 

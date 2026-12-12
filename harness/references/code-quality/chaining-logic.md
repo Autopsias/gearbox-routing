@@ -1,5 +1,12 @@
 # Chaining Logic, Loop Modes & Ralph Loop
 
+## Contents
+
+- Ralph Loop Mode Detection (Fresh Context), STEP 1.25
+- Rule-Level Mode Detection (Phase Granularity), STEP 1.26
+- Ralph Loop Mode (default fallback or --ralph), STEP 4-RALPH
+- Chain Invocation (unless --no-chain), STEP 8
+
 Auto-chain invocation, Ralph loop mode (fresh context), rule-level mode, and iterative self-correction.
 
 ---
@@ -29,34 +36,39 @@ IF "--fix-single-rule" in "$ARGUMENTS":
   ```bash
   echo "=== Analyzing Quality Violations ==="
 
+  CQ_OUT_DIR="/tmp/cq-${PWD##*/}-$$"
+  mkdir -p "$CQ_OUT_DIR"
+
   # Check for file size violations
-  FILE_SIZE_OUT=""
+  : > "$CQ_OUT_DIR/file-size.txt"
   if [ -f ~/.claude/scripts/quality/check_file_sizes.py ]; then
       if command -v uv &> /dev/null; then
-          FILE_SIZE_OUT=$(uv run python ~/.claude/scripts/quality/check_file_sizes.py --project "$PWD" 2>&1 || true)
+          uv run --no-project python ~/.claude/scripts/quality/check_file_sizes.py --project "$PWD" > "$CQ_OUT_DIR/file-size.txt" 2>&1 || true
       else
-          FILE_SIZE_OUT=$(python3 ~/.claude/scripts/quality/check_file_sizes.py --project "$PWD" 2>&1 || true)
+          python3 ~/.claude/scripts/quality/check_file_sizes.py --project "$PWD" > "$CQ_OUT_DIR/file-size.txt" 2>&1 || true
       fi
   fi
-  HAS_FILE_SIZE=$(echo "$FILE_SIZE_OUT" | grep -cE "BLOCKING|violation" || echo "0")
+  grep -cE "BLOCKING|violation" "$CQ_OUT_DIR/file-size.txt" > "$CQ_OUT_DIR/cnt.txt" || printf '0\n' > "$CQ_OUT_DIR/cnt.txt"; IFS= read -r HAS_FILE_SIZE < "$CQ_OUT_DIR/cnt.txt"
 
   # Check for function length violations
-  FUNC_LEN_OUT=""
+  : > "$CQ_OUT_DIR/func-len.txt"
   if [ -f ~/.claude/scripts/quality/check_function_lengths.py ]; then
-      FUNC_LEN_OUT=$(python3 ~/.claude/scripts/quality/check_function_lengths.py --project "$PWD" 2>&1 || true)
+      python3 ~/.claude/scripts/quality/check_function_lengths.py --project "$PWD" > "$CQ_OUT_DIR/func-len.txt" 2>&1 || true
   fi
-  HAS_FUNC_LEN=$(echo "$FUNC_LEN_OUT" | grep -cE "BLOCKING|violation" || echo "0")
+  grep -cE "BLOCKING|violation" "$CQ_OUT_DIR/func-len.txt" > "$CQ_OUT_DIR/cnt.txt" || printf '0\n' > "$CQ_OUT_DIR/cnt.txt"; IFS= read -r HAS_FUNC_LEN < "$CQ_OUT_DIR/cnt.txt"
 
   # Check for complexity violations via ruff C901 (there is no separate checker script;
   # ruff is the enforcement tool — see analysis-rules.md "Complexity Check")
   HAS_COMPLEXITY=0
-  COMPLEX_OUT=""
+  : > "$CQ_OUT_DIR/complex.txt"
   if command -v ruff &> /dev/null; then
-      COMPLEX_OUT=$(ruff check --select C901 --config 'lint.mccabe.max-complexity=12' "$PWD" 2>&1 || true)
-      HAS_COMPLEXITY=$(echo "$COMPLEX_OUT" | grep -c "C901" || echo "0")
+      ruff check --select C901 --config 'lint.mccabe.max-complexity=12' "$PWD" > "$CQ_OUT_DIR/complex.txt" 2>&1 || true
+      grep -c "C901" "$CQ_OUT_DIR/complex.txt" > "$CQ_OUT_DIR/cnt.txt" || printf '0\n' > "$CQ_OUT_DIR/cnt.txt"; IFS= read -r HAS_COMPLEXITY < "$CQ_OUT_DIR/cnt.txt"
   else
       echo "⚠️ ruff not found - skipping complexity check"
   fi
+  rm -f "$CQ_OUT_DIR/cnt.txt"
+  echo "CQ_OUT_DIR=$CQ_OUT_DIR"
   ```
 
   # Execute ONLY the first detected category (priority order: complexity -> function-length -> file-size)
@@ -71,17 +83,23 @@ IF "--fix-single-rule" in "$ARGUMENTS":
     Write code-quality-batch-state.json
 
     Task(
-      subagent_type="code-quality-analyzer",
+      subagent_type="general-purpose",
       model="sonnet",
       description="Fix complexity violations",
       prompt="Fix high-complexity functions in the codebase.
 
 Quality check output:
-{COMPLEX_OUT | head -50}
+{Orchestrator: read first 50 lines of $CQ_OUT_DIR/complex.txt via: head -50 "$CQ_OUT_DIR/complex.txt"}
 
-Target: Cyclomatic complexity < 12 per function
+Quality thresholds:
+- Cyclomatic complexity: target <= 10, max 12 (ruff C901; >15 blocking)
+- File size: <= 500 LOC (production), <= 800 LOC (tests)
+- Function length: <= 100 lines
 
-Split complex functions, extract helper methods, simplify conditional logic.
+Workflow:
+1. Run existing tests first to establish a GREEN baseline.
+2. Split complex functions, extract helper methods, and simplify conditional logic using Edit/Write/MultiEdit.
+3. Re-run tests and ruff C901, then verify edits with `git diff --name-only`.
 
 MANDATORY OUTPUT FORMAT - Return ONLY JSON:
 {
@@ -109,7 +127,7 @@ MANDATORY OUTPUT FORMAT - Return ONLY JSON:
     Output: "=== [RULE: FUNCTION-LENGTH] Fixing long functions ==="
 
     # Get list of files with function length violations
-    VIOLATION_FILES=$(echo "$FUNC_LEN_OUT" | grep -E "BLOCKING" | grep -oE "[a-zA-Z0-9_/]+\.py" | sort -u | head -3)
+    grep -E "BLOCKING" "$CQ_OUT_DIR/func-len.txt" | grep -oE "[a-zA-Z0-9_/]+\.py" | sort -u | head -3 > "$CQ_OUT_DIR/viol-files.txt"
 
     # DEFENSIVE: Update ralph_state BEFORE Task call
     Update batch state:
@@ -125,10 +143,10 @@ MANDATORY OUTPUT FORMAT - Return ONLY JSON:
       prompt="Refactor long functions in these files:
 
 Files with violations:
-$VIOLATION_FILES
+{Orchestrator: read $CQ_OUT_DIR/viol-files.txt into this prompt}
 
 Quality check output:
-{FUNC_LEN_OUT | head -50}
+{Orchestrator: read first 50 lines of $CQ_OUT_DIR/func-len.txt via: head -50 "$CQ_OUT_DIR/func-len.txt"}
 
 Target: Functions < 100 lines
 
@@ -168,7 +186,7 @@ MANDATORY OUTPUT FORMAT - Return ONLY JSON:
     Output: "=== [RULE: FILE-SIZE] Fixing oversized files ==="
 
     # Get list of files with file size violations
-    VIOLATION_FILES=$(echo "$FILE_SIZE_OUT" | grep -E "BLOCKING" | grep -oE "[a-zA-Z0-9_/]+\.py" | sort -u | head -3)
+    grep -E "BLOCKING" "$CQ_OUT_DIR/file-size.txt" | grep -oE "[a-zA-Z0-9_/]+\.py" | sort -u | head -3 > "$CQ_OUT_DIR/viol-files.txt"
 
     # DEFENSIVE: Update ralph_state BEFORE Task call
     Update batch state:
@@ -184,10 +202,10 @@ MANDATORY OUTPUT FORMAT - Return ONLY JSON:
       prompt="Refactor oversized files:
 
 Files with violations:
-$VIOLATION_FILES
+{Orchestrator: read $CQ_OUT_DIR/viol-files.txt into this prompt}
 
 Quality check output:
-{FILE_SIZE_OUT | head -50}
+{Orchestrator: read first 50 lines of $CQ_OUT_DIR/file-size.txt via: head -50 "$CQ_OUT_DIR/file-size.txt"}
 
 Target: Production files < 500 LOC, Test files < 800 LOC
 
@@ -320,7 +338,9 @@ if [[ "$ARGUMENTS" != *"--no-chain"* ]]; then
     # Check depth to prevent infinite loops
     DEPTH=${SLASH_DEPTH:-0}
     if [ $DEPTH -lt 3 ]; then
-        export SLASH_DEPTH=$((DEPTH + 1))
+        SLASH_DEPTH="$DEPTH"
+        (( SLASH_DEPTH += 1 ))
+        export SLASH_DEPTH
         Skill(skill="commit-orchestrate", args="--message 'refactor: reduce file sizes'")
     fi
 fi

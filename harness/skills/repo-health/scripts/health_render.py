@@ -242,7 +242,7 @@ def load_history(repo, card):
     # take the whole render down with a JSONDecodeError. Each line is parsed and
     # type-checked in one step; anything that is not an object is dropped, and the
     # keys are read with .get() because a line can be short as well as unparseable.
-    hist = [h for h in (parse_json(ln) for ln in f.read_text().splitlines() if ln.strip())
+    hist = [h for h in (parse_json(ln) for ln in f.read_text().split("\n") if ln.strip())
             if h is not None]
     # re-render of the same run: drop its old entry, it gets re-appended
     return [h for h in hist
@@ -291,7 +291,8 @@ def render(repo):
             .replace("<!-- INSERT_HISTORY_STRIP -->",
                      history_html(history, card, verdict, score_n, stale)))
     out = health_dir(repo) / "HEALTH.html"
-    out.write_text(page if page.endswith("\n") else page + "\n")
+    page = "\n".join(ln.rstrip() for ln in page.splitlines()) + "\n"
+    out.write_text(page)  # single-writer: generated HEALTH.html dashboard rewritten by render()
     # `stale` rides WITH the score, never beside it: the page said this run
     # describes a tree nobody has, and a history line that drops that sentence
     # replots the number as a clean measurement on every later render.

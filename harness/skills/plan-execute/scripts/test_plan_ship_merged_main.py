@@ -96,3 +96,41 @@ def test_a_missing_default_branch_raises_instead_of_reading_as_clean(iso):
     _plan_commits(tree, f"_plans/{SLUG}/PLAN.html", "<html>swept</html>\n")
     with pytest.raises(WorktreeError, match="merge-base"):
         pship.plans_paths(tree, iso["state"]["base_ref"], default="no-such-branch")
+
+
+def test_pr_lane_record_commit_is_allowed_while_normal_commit_is_refused(iso):
+    tree, base = iso["tree"], iso["state"]["base_ref"]
+    rel = f"_plans/{SLUG}/PLAN.html"
+    _touch(tree, rel, "<html>recorded</html>\n")
+    git(["add", "-f", "--", rel], tree, check=True)
+    git(["commit", "-q", "-m", f"plan({SLUG}): record"], tree, check=True)
+    assert pship.plans_paths(tree, base, default="main", slug=SLUG) == []
+    assert pship.plans_paths(tree, base, default="main") == []
+    pship._assert_no_plans_paths(tree, base, default="main", slug=SLUG)
+    _touch(tree, "src/repair.py", "R = 1\n")
+    assert pship.commit(tree, "fix(demo): repair", iso["plan_dir"])["status"] == "committed"
+
+    # A normal commit touching _plans/<slug>/PLAN.html is still refused.
+    _plan_commits(tree, rel, "<html>swept</html>\n")
+    assert pship.plans_paths(tree, base, default="main", slug=SLUG) == [rel]
+    with pytest.raises(WorktreeError, match=rel):
+        pship._assert_no_plans_paths(tree, base, default="main", slug=SLUG)
+
+
+def test_cmd_ship_run_exits_nonzero_on_failed(monkeypatch, tmp_path):
+    import run as plan_run  # noqa: PLC0415
+
+    emitted = []
+    monkeypatch.setattr(plan_run, "_out", lambda res, plan_dir=None: emitted.append(res))
+
+    monkeypatch.setattr(plan_run.shp, "ship_run_argv",
+                        lambda *a, **kw: {"action": "failed", "step": "commit"})
+    with pytest.raises(SystemExit) as exc:
+        plan_run.cmd_ship_run(tmp_path, "s01", "commit")
+    assert exc.value.code == 1
+    assert emitted[-1]["action"] == "failed"
+
+    monkeypatch.setattr(plan_run.shp, "ship_run_argv",
+                        lambda *a, **kw: {"action": "done", "step": "commit"})
+    plan_run.cmd_ship_run(tmp_path, "s01", "commit")
+    assert emitted[-1]["action"] == "done"

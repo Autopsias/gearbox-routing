@@ -31,6 +31,13 @@ def mod_const(name):
     return getattr(load(), name)
 
 
+def _silence_extra(mod, tmp):
+    absent = str(tmp / "absent")
+    mod.DECAY_RESULTS_DIR = absent
+    mod.HARNESS_REVIEW_DIR = absent
+    mod.ALWAYS_LOADED_ROOT = absent
+
+
 def run_with(tmp, ledger_bytes, stamp):
     mod = load()
     ledger = tmp / "outcomes.ndjson"
@@ -40,6 +47,7 @@ def run_with(tmp, ledger_bytes, stamp):
     mod.LEDGER = str(ledger)
     mod.STAMP = str(stamp_path)
     mod.REVIEW_STAMP = mod.REVIEW_NOTES = str(tmp / "absent")  # review reminder silent here
+    _silence_extra(mod, tmp)
     buf = io.StringIO()
     with redirect_stdout(buf):
         mod.main()
@@ -53,6 +61,7 @@ def run_review(tmp, stamp_age_days, notes_exist):
     mod.LEDGER = mod.STAMP = str(tmp / "absent-ledger")
     mod.REVIEW_STAMP = str(tmp / "review-stamp")
     mod.REVIEW_NOTES = str(tmp / "notes.md")
+    _silence_extra(mod, tmp)
     for p in (mod.REVIEW_STAMP, mod.REVIEW_NOTES):
         if os.path.exists(p):
             os.remove(p)
@@ -66,6 +75,57 @@ def run_review(tmp, stamp_age_days, notes_exist):
     with redirect_stdout(buf):
         mod.main()
     return buf.getvalue().strip()
+
+
+def check_decay_and_cleanup():
+    """Plant/allow-control checks for decay (>90d), harness cleanup (>90d), and byte budget (>25,200 B)."""
+    import datetime
+    today = datetime.date(2026, 12, 6)
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        mod = load()
+        mod.LEDGER = mod.STAMP = mod.REVIEW_STAMP = mod.REVIEW_NOTES = str(tmp / "absent")
+        decay_dir, harness_dir, al_root = tmp / "decay", tmp / "harness", tmp / "al"
+        (al_root / "rules").mkdir(parents=True)
+        (al_root / "output-styles").mkdir(parents=True)
+        mod.DECAY_RESULTS_DIR = str(decay_dir)
+        mod.HARNESS_REVIEW_DIR = str(harness_dir)
+        mod.ALWAYS_LOADED_ROOT = str(al_root)
+
+        def run_dc():
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                mod.decay_and_cleanup_reminder(today=today)
+                mod._flush()
+            return buf.getvalue().strip()
+
+        old_rr = decay_dir / "2026-08-12" / "RETIRED-RULES.md"
+        old_rr.parent.mkdir(parents=True)
+        old_rr.write_text("# retired\n")
+        assert "last instruction-decay pass: 116 days ago" in run_dc()
+
+        fresh_rr = decay_dir / "2026-09-08" / "RETIRED-RULES.md"
+        fresh_rr.parent.mkdir(parents=True)
+        fresh_rr.write_text("# retired\n")
+        assert run_dc() == "", "90d-or-newer decay pass must stay silent"
+
+        old_pkt = harness_dir / "2026-09-06" / "packet" / "YOUR-AI-SETUP.html"
+        old_pkt.parent.mkdir(parents=True)
+        old_pkt.write_text("<html/>")
+        assert "last harness cleanup review: 91 days ago" in run_dc()
+        fresh_pkt = harness_dir / "2026-09-07" / "packet" / "YOUR-AI-SETUP.html"
+        fresh_pkt.parent.mkdir(parents=True)
+        fresh_pkt.write_text("<html/>")
+        assert run_dc() == "", "90d harness review must stay silent"
+
+        (al_root / "CLAUDE.md").write_bytes(b"a" * 20000)
+        (al_root / "rules" / "global.md").write_bytes(b"b" * 3200)
+        (al_root / "rules" / "scoped.md").write_bytes(b"---\npaths: src/**\n---\n" + b"s" * 9000)
+        (al_root / "output-styles" / "user.md").write_bytes(b"c" * 2000)
+        assert run_dc() == "", "25,200 B with path-scoped rule excluded must stay silent"
+
+        (al_root / "output-styles" / "user.md").write_bytes(b"c" * 2001)
+        assert "always-loaded instructions at 25201/28000 B (90%)" in run_dc()
 
 
 def main():
@@ -117,6 +177,7 @@ def main():
         out = run_with(tmp, 1000, {"offset": 1000, "mean_record_size": 50})
         assert out == "", f"expected silence at zero growth, got: {out!r}"
 
+    check_decay_and_cleanup()
     print("routing-cadence-check: all checks passed")
 
 

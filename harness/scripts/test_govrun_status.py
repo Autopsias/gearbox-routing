@@ -1,8 +1,8 @@
-"""`govrun --status` — the report that has to be able to say something is wrong.
+"""`govrun --status`, and the wait record and acquired marker that feed it.
 
 Split out of test_govrun.py when that file passed the 800-line
-test ratchet. It is a clean seam: everything here drives `scripts/govrun_status.py`
-and nothing here spawns a governed job for its own sake.
+test ratchet. The wait-record and marker tests at the end live here for the same
+reason: test_govrun.py has no room for them.
 
 WHY THIS REPORT MATTERS MORE THAN IT LOOKS. The PreToolUse hook FAILS OPEN by
 design — a crashing guard must not brick every Bash call on the machine — so
@@ -19,10 +19,23 @@ part of this export.
 The fixtures and helpers are in conftest.py, shared with test_govrun.py.
 """
 import json
+import os
+import subprocess
+import sys
+import time
 
 import pytest
 
-from conftest import BUDGET, govrun, wait_for_exec
+from conftest import (
+    BUDGET,
+    EXIT_QUEUE_TIMEOUT,
+    GOVRUN,
+    govrun,
+    lock_is_free,
+    wait_for_exec,
+)
+
+EXIT_MARKER_FAILED = 73
 
 
 # --- --status ---------------------------------------------------------------
@@ -125,3 +138,275 @@ def test_status_runs_the_hook_and_reports_what_it_actually_decides(
     assert "| AGREE" in result.stdout, result.stdout
     assert "enforcement: DISARMED" in result.stdout, result.stdout
     assert "was NOT refused" in result.stdout, result.stdout
+
+
+def test_status_reads_nested_ledger_without_network(state, tmp_path):
+    """Two active attempts under a non-default state dir, plus exit-75 counts.
+    A `gh` stub that leaves a marker proves --status made no network call."""
+    from datetime import datetime, timedelta, timezone
+    marker = tmp_path / "gh-called"
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    gh = bindir / "gh"
+    gh.write_text(f"#!/bin/sh\ntouch {marker}\nexit 1\n")
+    gh.chmod(0o755)
+    now = datetime.now(timezone.utc)
+    iso = lambda d: (now + d).isoformat()  # noqa: E731
+    ledger = state / "cirun" / "o__r"
+    for key, attempt, status, extra in [
+            ("k1", "1", "dispatched", {"url": "https://example.test/runs/11"}),
+            ("k2", "7", "running", {"url": "https://example.test/runs/22"}),
+            ("k3", "1", "unavailable", {"reason": "public_dirty"}),
+            ("k4", "1", "unavailable", {"reason": "network"}),
+            ("k5", "1", "passed", {})]:
+        d = ledger / key
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{attempt}.json").write_text(json.dumps({
+            "key": key, "attempt": attempt, "repo": "o__r", "branch": "main",
+            "status": status, "pid": 1, "pid_start": "never",
+            "created": iso(timedelta(minutes=-5)), "deadline": iso(timedelta(minutes=15)),
+            **extra}))
+    out = govrun(state, "--status", env={"PATH": f"{bindir}:{os.environ['PATH']}"})
+    assert out.returncode == 0, out.stderr
+    assert "remote runs: 2 active" in out.stdout
+    assert "https://example.test/runs/11" in out.stdout
+    assert "https://example.test/runs/22" in out.stdout
+    assert "session alive=no" in out.stdout
+    assert "cirun exit-75 in the last 24 h: 2 (network=1 public_dirty=1)" in out.stdout
+    assert not marker.exists()
+
+
+# --- wait record, acquired marker, run deadline -----------------------------
+
+@pytest.fixture
+def fake_holder(state):
+    """A real child holding a lockf lock on one of govrun's lock files until
+    the returned function is called."""
+    started = []
+
+    def hold(name):
+        code = ("import fcntl,os,sys;"
+                "fd=os.open(sys.argv[1],os.O_RDWR|os.O_CREAT,0o644);"
+                "fcntl.lockf(fd,fcntl.LOCK_EX);print('held',flush=True);sys.stdin.read()")
+        proc = subprocess.Popen([sys.executable, "-c", code, str(state / f"{name}.lock")],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        started.append(proc)
+        assert proc.stdout is not None
+        assert proc.stdout.readline().strip() == "held"
+        return lambda: proc.communicate(timeout=10)
+
+    yield hold
+    for proc in started:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+@pytest.fixture
+def start(state):
+    """Launch govrun with any options; every job is dead afterwards."""
+    started = []
+
+    def launch(*argv, env=None):
+        environ = dict(os.environ, GOVRUN_STATE_DIR=str(state))
+        environ.pop("GOVRUN_SLOTS", None)
+        environ.pop("CLAUDE_CODE_SESSION_ID", None)
+        environ.update(env or {})
+        proc = subprocess.Popen([sys.executable, str(GOVRUN), *argv], env=environ,
+                                stderr=subprocess.DEVNULL)
+        started.append(proc)
+        return proc
+
+    yield launch
+    for proc in started:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def waits(state):
+    return [json.loads(x) for x in (state / "waits.ndjson").read_text().splitlines()]
+
+
+def until(check, what, timeout=20.0):
+    deadline = time.monotonic() + timeout
+    while not check():
+        assert time.monotonic() < deadline, f"never saw: {what}"
+        time.sleep(0.02)
+
+
+def queued_in(state, queue):
+    until(lambda: list((state / f"queue-{queue}").glob("*.ticket")), f"a {queue} ticket")
+
+
+def test_an_immediate_slot_is_recorded_with_no_wait_and_a_big_record_rotates(state):
+    old = "x" * (5 * 1024 * 1024 + 1)
+    (state / "waits.ndjson").write_text(old)
+    result = govrun(state, "--class", "ci", "--", "true")
+    assert result.returncode == 0, result.stderr
+    assert (state / "waits.ndjson.1").read_text() == old
+    [line] = waits(state)
+    assert line["outcome"] == "admitted" and line["slot"] == "shared"
+    assert line["class"] == "ci" and line["queued_seconds"] < 1
+    assert {"started_ns", "argv_hash", "repo", "branch", "session_id", "deadline"} <= set(line)
+
+
+def test_a_real_wait_is_recorded(state, jobs, fake_holder):
+    release = fake_holder("shared")
+    job = jobs(state, ["true"], max_wait=0)
+    queued_in(state, "slot")
+    time.sleep(1)
+    release()
+    assert job.wait(timeout=30) == 0
+    [line] = waits(state)
+    assert line["outcome"] == "admitted" and line["queued_seconds"] >= 0.9
+
+
+def test_a_queue_timeout_exits_75_and_is_recorded(state, fake_holder):
+    fake_holder("shared")
+    result = govrun(state, "--max-wait", "1", "--", "true")
+    assert result.returncode == EXIT_QUEUE_TIMEOUT, result.stderr
+    [line] = waits(state)
+    assert line["outcome"] == "queue_timeout" and line["slot"] is None
+    assert line["queued_seconds"] >= 1 and line["deadline"] is None
+
+
+def test_the_command_sees_the_marker_when_it_starts(state, tmp_path):
+    marker = tmp_path / "acquired.json"
+    before = time.time()
+    result = govrun(state, "--", "sh", "-c",
+                    'cat "$1"; echo; echo "${GOVRUN_ACQUIRED_FILE-unset}"', "sh",
+                    str(marker), env={"GOVRUN_ACQUIRED_FILE": str(marker)})
+    assert result.returncode == 0, result.stderr
+    seen, var = result.stdout.splitlines()
+    assert set(json.loads(seen)) == {"acquired_at", "queued_seconds"}
+    assert before <= json.loads(seen)["acquired_at"] <= time.time()
+    assert var == "unset"
+
+
+@pytest.mark.parametrize("args", [["--cores", "2"], []], ids=["cores-job", "slot-job"])
+def test_the_marker_is_written_only_after_the_cores_wait(state, tmp_path, start,
+                                                        fake_holder, args):
+    marker = tmp_path / "acquired.json"
+    release = fake_holder("core-0")
+    job = start(*args, "--max-wait", "0", "--", "true",
+                env={"GOVRUN_ACQUIRED_FILE": str(marker),
+                     "GOVRUN_CORE_BUDGET": "2" if args else str(BUDGET)})
+    queued_in(state, "cores")
+    time.sleep(1)
+    assert not marker.exists()
+    if not args:
+        assert not lock_is_free(state / "shared.lock")  # slot held, still no marker
+    released = time.time()
+    release()
+    assert job.wait(timeout=30) == 0
+    seen = json.loads(marker.read_text())
+    assert seen["acquired_at"] >= released and seen["queued_seconds"] >= 0.9
+
+
+def test_a_nested_govrun_leaves_the_first_marker_unchanged(state, tmp_path):
+    marker, first = tmp_path / "acquired.json", tmp_path / "first.json"
+    result = govrun(state, "--cores", "1", "--", "sh", "-c",
+                    'cp "$1" "$2"; exec "$3" "$4" --cores 1 -- true', "sh",
+                    str(marker), str(first), sys.executable, str(GOVRUN),
+                    env={"GOVRUN_ACQUIRED_FILE": str(marker)})
+    assert result.returncode == 0, result.stderr
+    assert len(waits(state)) == 2  # the nested govrun really ran
+    assert marker.read_text() == first.read_text()
+
+
+@pytest.mark.parametrize("path", ["no-dir/m.json", ""], ids=["no-dir", "empty"])
+@pytest.mark.parametrize("log_works", [True, False])
+def test_an_unwritable_marker_exits_73_before_exec_and_frees_the_slot(
+        state, tmp_path, monkeypatch, log_works, path):
+    monkeypatch.chdir(tmp_path)  # an empty path puts the temporary file in the cwd
+    if not log_works:
+        (state / "hook-errors.log").mkdir()
+    ran = tmp_path / "ran"
+    result = govrun(state, "--", "touch", str(ran),
+                    env={"GOVRUN_ACQUIRED_FILE": path and str(tmp_path / path)})
+    assert result.returncode == EXIT_MARKER_FAILED, result.stderr
+    assert not ran.exists()
+    assert lock_is_free(state / "shared.lock")
+    if log_works:
+        assert "GOVRUN_ACQUIRED_FILE" in (state / "hook-errors.log").read_text()
+
+
+@pytest.mark.parametrize("log_works", [True, False])
+def test_an_unwritable_wait_record_still_runs_the_job(state, log_works):
+    (state / "waits.ndjson").mkdir()
+    if not log_works:
+        (state / "hook-errors.log").mkdir()
+    result = govrun(state, "--", "echo", "RAN")
+    assert result.returncode == 0, result.stderr
+    assert "RAN" in result.stdout
+    if log_works:
+        assert "wait record" in (state / "hook-errors.log").read_text()
+
+
+@pytest.mark.parametrize("lock,queue", [("shared", "slot"), ("core-0", "cores")],
+                         ids=["queued-for-slot", "waiting-for-cores"])
+def test_a_job_waiting_longer_than_max_run_is_not_reaped(state, tmp_path, start,
+                                                        fake_holder, lock, queue):
+    """The run deadline starts at full admission. The last half is the known
+    positive: the same reaper does end the same job once it has RUN too long."""
+    marker = tmp_path / "acquired.json"
+    release = fake_holder(lock)
+    grace = {"GOVRUN_KILL_GRACE": "3"}
+    job = start("--max-run", "3", "--max-wait", "0", "--", "sleep", "60",
+                env={"CLAUDE_CODE_SESSION_ID": "wait-test",
+                     "GOVRUN_ACQUIRED_FILE": str(marker),
+                     "GOVRUN_CORE_BUDGET": str(BUDGET)})
+    queued_in(state, queue)
+    record = state / "jobs" / f"{job.pid}.json"
+    time.sleep(3.5)  # longer than --max-run, counted from inside the queue
+    assert govrun(state, "--reap", env=grace).returncode == 0
+    assert job.poll() is None, "reaped while it was still waiting"
+    assert json.loads(record.read_text())["deadline"] is None
+    release()
+    until(marker.exists, "the marker")
+    acquired = json.loads(marker.read_text())["acquired_at"]
+    assert json.loads(record.read_text())["deadline"] == pytest.approx(acquired + 3)
+    time.sleep(max(0.0, acquired + 3.2 - time.time()))
+    assert "rule overdue" in govrun(state, "--reap", env=grace).stdout
+    assert job.wait(timeout=10) != 0
+
+
+def test_twenty_jobs_at_once_give_twenty_valid_lines(state, start):
+    started = [start("--cores", "1", "--max-wait", "0", "--", "true",
+                     env={"GOVRUN_CORE_BUDGET": "20"}) for _ in range(20)]
+    assert [p.wait(timeout=60) for p in started] == [0] * 20
+    lines = waits(state)
+    assert len({x["pid"] for x in lines}) == len(lines) == 20
+
+
+def test_a_torn_line_does_not_swallow_the_next_record(state):
+    record = state / "waits.ndjson"
+    record.write_text('{"pid": 1, "queued_sec')
+    for _ in range(2):
+        assert govrun(state, "--", "true").returncode == 0
+    torn, *whole = record.read_text().splitlines()
+    assert torn == '{"pid": 1, "queued_sec'
+    assert [json.loads(x)["outcome"] for x in whole] == ["admitted"] * 2
+
+
+def test_status_summarises_waits_and_survives_a_damaged_record(state, tmp_path):
+    env = _hook_env(tmp_path)
+
+    def line():
+        out = govrun(state, "--status", env=env)
+        assert out.returncode == 0 and "Traceback" not in out.stderr, out.stderr
+        return next(x for x in out.stdout.splitlines() if x.startswith("waits "))
+
+    assert line() == "waits (last 24 h): no wait record"
+    record = state / "waits.ndjson"
+    record.write_bytes(b'\xff\x00{torn\n[1]\n{"queued_seconds": "x"}\n' + b"[" * 100000)
+    assert line() == "waits (last 24 h): no wait record"
+    now = time.time_ns()
+    rows = [{"started_ns": now - 100 * 10**9, "queued_seconds": s, "outcome": "admitted"}
+            for s in range(1, 10)]
+    rows.append(dict(rows[0], queued_seconds=50, outcome="queue_timeout"))
+    rows.append(dict(rows[0], started_ns=now - 90000 * 10**9, queued_seconds=999))
+    record.write_text("{torn\n" + "".join(json.dumps(r) + "\n" for r in rows))
+    assert line() == ("waits (last 24 h): jobs=10 queued median=5.5s p90=9.0s "
+                      "max=50.0s queue_timeouts=1")

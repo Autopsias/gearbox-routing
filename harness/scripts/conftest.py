@@ -29,6 +29,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import agent_janitor as aj  # noqa: E402
+from govrun_overflow import LOCAL_ENV  # noqa: E402
 
 HOUR = 3600
 TEST_SLUG = f"-agent-janitor-test-{os.getpid()}"
@@ -175,7 +176,9 @@ def jobs():
         argv += ["--"] + payload
         environ = dict(os.environ, GOVRUN_STATE_DIR=str(state))
         environ.pop("GOVRUN_SLOTS", None)
-        environ.pop("PYTEST_ADDOPTS", None)  # govrun reads it; never inherit ours
+        for v in LOCAL_ENV:  # govrun reads them (they keep a run local); never inherit ours
+            environ.pop(v, None)
+        environ.pop("CLAUDE_CODE_SESSION_ID", None)  # else same-argv test jobs supersede each other
         environ.update(env or {})
         proc = subprocess.Popen(argv, env=environ, text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -201,7 +204,9 @@ def govrun(state, *args, env=None, cwd=None):
     """
     environ = dict(os.environ, GOVRUN_STATE_DIR=str(state))
     environ.pop("GOVRUN_SLOTS", None)
-    environ.pop("PYTEST_ADDOPTS", None)  # govrun reads it; never inherit ours
+    for v in LOCAL_ENV:  # govrun reads them (they keep a run local); never inherit ours
+        environ.pop(v, None)
+    environ.pop("CLAUDE_CODE_SESSION_ID", None)  # else same-argv test jobs supersede each other
     environ.update(env or {})
     return subprocess.run([sys.executable, str(GOVRUN), *args], env=environ,
                           cwd=cwd, capture_output=True, text=True, timeout=60)

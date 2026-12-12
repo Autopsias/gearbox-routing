@@ -53,8 +53,10 @@ failure or a genuinely new decision discovered mid-apply comes back to the opera
   but any pre-existing dirt ON a routing surface must be resolved or explicitly deferred
   by the operator before applying.
 - Classify the trigger:
-  - **binary bump** → the research step is `evals/routing/harness/preflight.sh --live`
-    (effort-canary), not web research. See `references/research-protocol.md` §Binary-bump.
+  - **binary bump** → the research step is a Core-36 multi-level run via
+    `python3 evals/historical/run_ladder.py run --run-name <name> --phase core36_anthropic --repeats 1 --core36 evals/historical/core36.json --provider anthropic --model sonnet --levels low medium high`
+    (for gateway providers `bedrock`/`openrouter`/`orca`, `run_ladder.py probe-model`), not web research.
+    See `references/research-protocol.md` §Binary-bump.
   - **new model / pricing / deprecation / tier-semantics change** → full research fan-out
     (step 2).
   - **retro evidence** (invoked with a `/routing-retro` report as input) → skip web
@@ -142,11 +144,20 @@ is only for retro-sourced proposal adopt/rollback decisions.
 
 ### 6. Post-apply
 
-- **Eval re-run scope** — from the runbook's re-run triggers table: binary bump → canary
-  already run; price-only change → re-run `report.py` $/outcome math at minimum; new
-  model GA / task_classes semantics change → recommend the full calibration eval
-  (evl-01..evl-08 pattern). Recommend, with the runbook row cited; the operator decides
-  spend.
+- **Eval re-run scope** — from the runbook's re-run triggers table: binary bump → effort
+  probe already run; price-only change → re-price existing Core-36 results against updated
+  `prices:` at minimum; new model GA / task_classes semantics change → recommend the
+  Core-36 calibration eval (`python3 evals/historical/run_ladder.py run --run-name <name> --phase <phase> --repeats 1 --core36 evals/historical/core36.json --provider <provider> --model <model> --levels <levels>`, where `<phase>` is `core36_<provider>` or `core36_gemini` for `agy`).
+  Recommend, with the runbook row cited; the operator decides spend.
+- **Re-try failed plan sessions** (new model GA or generation change only) — list retired
+  sessions whose retire reason names a failed review, a gate budget or a model
+  limit: `grep -oE 'session .s[0-9]+[a-z]?. was retired [^ ]+ [^"\\]*(review|rounds|gate budget|model)[^"\\]*' ~/your-private-harness/_plans/*/spec.json ~/DeveloperFolder/*/_plans/*/spec.json | sort -u`
+  (12 lines; read each, keep only the ones the agent failed).
+  Offer up to 3 as re-dispatch candidates on the new model, each with a sharper prompt and the
+  original check; the operator decides spend. Trial from 2026-12-10
+  (`docs/worth-adopting/2026-12-10-addy-osmani-ambition-bottleneck.md`): keep this bullet if 2
+  or more pass their original check without owner help, else delete it; book that check with
+  `/followups` on the day this step runs.
 - **Nudge the retro**: "run `/routing-retro` after ~1 week of sessions on the new mapping" —
   the update changes the table; the retro is what proves the table works.
 - **Owner-gate check** (runbook §"Peer-gate-miss promotion"): while you're the reviewer

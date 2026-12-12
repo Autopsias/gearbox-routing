@@ -5,6 +5,7 @@ fixture. Split from ``test_finish.py`` to keep each file under 500 lines.
 """
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -14,6 +15,7 @@ SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 
 import finish_record as fr  # noqa: E402
+import finish_temp as ft  # noqa: E402
 from _land_fixture import local_main, origin_main  # noqa: E402
 import test_finish as tf  # noqa: E402
 from test_finish import _arm, _base, _dirty_record  # noqa: E402
@@ -31,6 +33,22 @@ def _push(fx, msg):
 def _record(fx, apply=True):
     return fr.record(fx["plan"], _arm(fx), origin_main(fx), apply=apply,
                      lease_ok=lambda: True)[0]
+
+
+def test_a_temp_checkout_that_times_out_leaves_no_locked_tree(fx, monkeypatch):
+    def killed(args, cwd, **kw):
+        if args[:2] != ["worktree", "add"]:
+            return git(args, cwd, **kw)
+        assert kw["timeout"] == ft.ADD_TIMEOUT_S
+        git(args, cwd, check=True)
+        git(["worktree", "lock", "--reason", "initializing", args[3]], cwd, check=True)
+        raise subprocess.TimeoutExpired(args, kw["timeout"])
+
+    monkeypatch.setattr(ft, "git", killed)
+    with pytest.raises(subprocess.TimeoutExpired):
+        ft.temp_tree(fx["root"], "plan-a", origin_main(fx))
+    assert "__finish-" not in git(["worktree", "list"], fx["root"])[1]
+    assert not list((fx["root"] / ".plan-worktrees").glob("*__finish-*"))
 
 
 def test_a_tracked_plan_symlink_is_never_written_through(fx, ci, tmp_path):

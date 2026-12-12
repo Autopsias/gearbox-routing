@@ -4,6 +4,14 @@
 
 # Mikado Method Details
 
+## Contents
+
+- PHASE 2: Incremental Migration (Mikado Loop)
+- PHASE 3: Update Test Imports (If Needed)
+- PHASE 4: Cleanup
+- PHASE 5: Verify Threshold Reduction (CRITICAL)
+- Mikado Loop Sub-Tasks (TaskList Integration)
+
 ## PHASE 2: Incremental Migration (Mikado Loop)
 
 **For each logical grouping (CRUD, validation, utils, etc.):**

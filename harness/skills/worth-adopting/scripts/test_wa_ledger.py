@@ -18,11 +18,11 @@ def row(date, source, decision="none needed", result="none needed", verdicts="DR
 
 
 def make(tmp_path):
-    """A ledger in the mixed layout the real file had: a row below the overrides."""
-    text = "\n".join([
-        "# Sources already judged", "",
-        "| Date | Source | Author | URL | Verdicts | Largest item | Report | Owner's decision | Result |",
-        "|---|---|---|---|---|---|---|---|---|",
+    """A ledger folder: one file per row, one file per override under overrides/."""
+    d = tmp_path / "ledger"
+    (d / "overrides").mkdir(parents=True, exist_ok=True)
+    (d / "README.md").write_text("# Sources already judged\n", encoding="utf-8")   # not a row: skipped
+    for n, line in enumerate([
         row("2026-09-01", "closed one", "built 2026-09-02", "due 2026-09-10: count. Ran 2026-09-10: 3 of 4, closed"),
         row("2026-09-02", "past due", "built 2026-09-03", "due 2026-09-20: count it " + LONG),
         row("2026-09-03", "pipes", verdicts="ADOPT 1 (a | b) · DROP 2"),
@@ -31,14 +31,22 @@ def make(tmp_path):
         row("2026-09-04", "retro of 2026-09-01", "approved", "no measurement defined"),
         row("2026-09-05", "still open", "built 2026-09-06", "open"),
         row("2026-09-05", "undecided", "open", "none needed"),
-        "", ledger.HEADING, "", "Format: one line each.", "",
-        '- 2026-09-06 · A · the run said: x · the owner said: "y" · absorbed 2026-09-07',
-        '- 2026-09-08 · B · the run said: x · the owner said: "z"',
-        row("2026-09-09", "stray row"),
-    ]) + "\n"
-    p = tmp_path / "LEDGER.md"
-    p.write_text(text, encoding="utf-8")
-    return str(p)
+        row("2026-09-09", "later row"),
+    ]):
+        (d / ("%s-%02d.md" % (line[2:12], n))).write_text(line + "\n", encoding="utf-8")
+    (d / "overrides" / "2026-09-06-a.md").write_text(
+        '- 2026-09-06 · A · the run said: x · the owner said: "y" · absorbed 2026-09-07\n', encoding="utf-8")
+    (d / "overrides" / "2026-09-08-b.md").write_text(
+        '- 2026-09-08 · B · the run said: x · the owner said: "z"\n', encoding="utf-8")
+    return str(d)
+
+
+def body(folder):
+    """Every file of the ledger folder, joined, to check what a write changed."""
+    out = []
+    for root, _, names in sorted(os.walk(folder)):
+        out += [open(os.path.join(root, n), encoding="utf-8").read() for n in sorted(names)]
+    return "".join(out)
 
 
 def run(path, *args, stdin=""):
@@ -81,7 +89,7 @@ def test_overrides_hide_absorbed_lines(tmp_path):
         run(p, "absorb", " A ", "edit 1")                                # A is absorbed already: no open match
     run(p, "absorb", " B ", "edit 1", "--today", "2026-09-20")
     assert "no override" in run(p, "overrides")
-    assert 'the owner said: "z" · absorbed 2026-09-20 (edit 1)' in open(p, encoding="utf-8").read()
+    assert 'the owner said: "z" · absorbed 2026-09-20 (edit 1)' in body(p)
 
 
 def test_row_refuses_an_ambiguous_match(tmp_path):
@@ -91,115 +99,193 @@ def test_row_refuses_an_ambiguous_match(tmp_path):
     assert run(make(tmp_path), "row", "2026-09-01", "--field", "source").strip() == "source: closed one"
 
 
-def test_writes_land_in_the_right_place(tmp_path):
+def test_writes_land_in_their_own_files(tmp_path):
     p = make(tmp_path)
-    run(p, "add-row", stdin=row("2026-09-10", "new row") + "\n")
+    run(p, "add-row", stdin=row("2026-09-10", "New row!") + "\n")
     run(p, "add-override", '- 2026-09-11 · C · the run said: x · the owner said: "w"')
     run(p, "note", "still open", "Checked 2026-09-12: done, closed.")
-    lines = open(p, encoding="utf-8").read().split("\n")
-    head = lines.index(ledger.HEADING)
-    assert lines.index(row("2026-09-10", "new row")) < head            # in the table, not at the file end
-    assert lines.index(row("2026-09-09", "stray row")) < lines.index(row("2026-09-10", "new row"))  # stray moved first
-    assert lines.index('- 2026-09-11 · C · the run said: x · the owner said: "w"') > head
+    assert open(os.path.join(p, "2026-09-10-new-row.md"), encoding="utf-8").read() == row("2026-09-10", "New row!") + "\n"
+    assert "the owner said: \"w\"" in open(os.path.join(p, "overrides", "2026-09-11-c.md"), encoding="utf-8").read()
+    run(p, "add-row", stdin=row("2026-09-10", "new row", verdicts="DROP 2"))   # same name, other row: -2
+    assert os.path.exists(os.path.join(p, "2026-09-10-new-row-2.md"))
     still = run(p, "open", "--today", "2026-11-17")
     assert "still open" not in still and "undecided" in still          # a result note closes a result, not a decision
     run(p, "note", "undecided", "planned (plan x)", "--field", "decision")
     assert "undecided" not in run(p, "open", "--today", "2026-11-17")
-    assert "| planned (plan x) | none needed |" in open(p, encoding="utf-8").read()   # "open" replaced, result kept
+    assert "| planned (plan x) | none needed |" in body(p)   # "open" replaced, result kept
     run(p, "note", "undecided", "built 2026-09-21", "--field", "decision")
-    assert "| planned (plan x) · built 2026-09-21 |" in open(p, encoding="utf-8").read()   # two notes stay apart
+    assert "| planned (plan x) · built 2026-09-21 |" in body(p)   # two notes stay apart
+
+
+def test_row_file_takes_the_report_name():
+    c = ledger.cells(row("2026-09-10", "A Long Title").replace("`r.md`", "`docs/worth-adopting/2026-09-10-short.md`"))
+    assert ledger.row_base(c) == "2026-09-10-short"
+    assert ledger.row_base(ledger.cells(row("2026-09-10", "A Long Title"))) == "2026-09-10-a-long-title"
 
 
 def test_add_row_works_on_a_ledger_with_no_row_yet(tmp_path):
-    p = tmp_path / "LEDGER.md"
-    p.write_text("# T\n\n| Date | S |\n|---|---|\n\n%s\n\nFormat: x\n" % ledger.HEADING, encoding="utf-8")
-    run(str(p), "add-row", stdin=row("2026-09-10", "first row"))
-    lines = p.read_text(encoding="utf-8").split("\n")
-    assert lines[4] == row("2026-09-10", "first row")                   # right below the separator
+    p = str(tmp_path / "ledger")                                       # the folder does not exist yet
+    run(p, "add-row", stdin=row("2026-09-10", "first row"))
+    assert run(p, "row", "first row", "--field", "source").strip() == "source: first row"
 
 
-@pytest.mark.parametrize("bad", ["not a row", "| 2026-09-10 | too | few | cells |", "| a |\n| b |"])
+def test_reads_refuse_a_missing_folder_and_a_broken_row_file(tmp_path):
+    with pytest.raises(SystemExit):
+        run(str(tmp_path / "nowhere"), "find", ".")
+    p = make(tmp_path)
+    open(os.path.join(p, "2026-09-12-conflict.md"), "w", encoding="utf-8").write("<<<<<<< HEAD\n" + row("2026-09-12", "x"))
+    with pytest.raises(SystemExit):
+        run(p, "find", ".")
+
+
+@pytest.mark.parametrize("bad", ["not a row", "| 2026-09-10 | too | few | cells |", "| a |\n| b |",
+                                 row("2026-09-10", "no verdict", verdicts="0 / 2 / 0 / 20"),
+                                 row("2026-09-10", "repo name", verdicts="your-private-harness")])
 def test_add_row_refuses_a_bad_row(tmp_path, bad):
     p = make(tmp_path)
-    before = open(p, encoding="utf-8").read()
+    before = body(p)
     with pytest.raises((SystemExit, ValueError)):
         run(p, "add-row", stdin=bad)
-    assert open(p, encoding="utf-8").read() == before
-
-
-def test_normalize_moves_stray_rows_only_with_write(tmp_path):
-    p = make(tmp_path)
-    before = open(p, encoding="utf-8").read()
-    assert "1 table rows" in run(p, "normalize") and open(p, encoding="utf-8").read() == before
-    run(p, "normalize", "--write")
-    lines = open(p, encoding="utf-8").read().split("\n")
-    assert lines.index(row("2026-09-09", "stray row")) < lines.index(ledger.HEADING)
-    assert sum(1 for line in lines if ledger.ROW.match(line)) == 9      # no row lost or doubled
-    assert "0 table rows" in run(p, "normalize")
+    assert body(p) == before
 
 
 def test_retro_due_counts_rows_and_live_overrides(tmp_path):
     out = run(make(tmp_path), "retro-due")
     assert "rows after the last retro: 3" in out and "not absorbed: 1" in out and "Enough" not in out
+    listed = run(make(tmp_path), "retro-due", "--list")
+    assert "still open" in listed and "undecided" in listed and "closed one" not in listed
 
 
-FILLED = "## Above the target\n\n- example-project: the same check — TRIAL\n\n## Drop challenge\n\n- none: no DROP\n\n## Principles\n\n- none: the source argues no principle\n"
+COVERED = "\n## Read coverage\n\n| Part | Files read | Files unread |\n|---|---|---|\n| repo-a | 12 | 0 |\n"
+FILLED = "## Above the target\n\n- example-project: the same check — TRIAL\n\n## Drop challenge\n\n- none: no DROP\n\n## Principles\n\n- none: the source argues no principle\n" + COVERED
 
 
-@pytest.mark.parametrize("report,source,ok", [
-    (FILLED, "a source", True),
-    (None, "a source", False),                                          # no report file yet
-    (FILLED.replace("## Principles", "## Other"), "a source", False),   # section missing
-    (FILLED.replace("- example-project: the same check — TRIAL", "- <where else the idea applies>"), "a source", False),
-    (FILLED.replace("- example-project: the same check — TRIAL", ""), "a source", False),   # empty section
-    (FILLED.replace("## Drop challenge", "## Other"), "a source", False),   # drop challenge missing
-    (None, "retro", True),                                              # a retro row has no report to check
+@pytest.mark.parametrize("report,source,ok,verdicts", [
+    (FILLED, "a source", True, "DROP 1"),
+    (FILLED.replace(COVERED, ""), "a source", False, "DROP 1"),                       # no read-coverage table
+    (FILLED.replace("| 12 | 0 |", "| 2 | README.md, ref.md |"), "a source", False, "DROP 1"),   # files unread
+    (FILLED.replace("| 12 | 0 |", "| 2 | README.md, ref.md |"), "a source", True, "provisional: DROP 1"),
+    (FILLED.replace("| repo-a | 12 | 0 |", "| <repo> | <n> | <0> |"), "a source", False, "DROP 1"),  # template row
+    (None, "a source", False, "DROP 1"),                                          # no report file yet
+    (FILLED.replace("## Principles", "## Other"), "a source", False, "DROP 1"),   # section missing
+    (FILLED.replace("- example-project: the same check — TRIAL", "- <where else the idea applies>"), "a source", False, "DROP 1"),
+    (FILLED.replace("- example-project: the same check — TRIAL", ""), "a source", False, "DROP 1"),   # empty section
+    (FILLED.replace("## Drop challenge", "## Other"), "a source", False, "DROP 1"),   # drop challenge missing
+    (None, "retro", True, "DROP 1"),                                              # a retro row has no report to check
 ])
 @pytest.mark.parametrize("ticks", [True, False])                       # a plain path is checked too
-def test_add_row_refuses_a_report_that_skips_the_big_picture(tmp_path, report, source, ok, ticks):
+def test_add_row_refuses_a_report_that_skips_the_big_picture(tmp_path, report, source, ok, verdicts, ticks):
     d = tmp_path / "docs" / "worth-adopting"
     d.mkdir(parents=True)
-    p = str(d / "LEDGER.md")
-    open(p, "w", encoding="utf-8").write(open(make(tmp_path), encoding="utf-8").read())
+    p = str(d / "ledger")
+    shutil.copytree(make(tmp_path), p)
     if report is not None:
         (d / "r.md").write_text(report, encoding="utf-8")
-    new = row("2026-09-10", source).replace("`r.md`", "`docs/worth-adopting/r.md`" if ticks else "docs/worth-adopting/r.md")
+    new = row("2026-09-10", source, verdicts=verdicts).replace("`r.md`", "`docs/worth-adopting/r.md`" if ticks else "docs/worth-adopting/r.md")
     if ok:
         run(p, "add-row", stdin=new)
-        assert new in open(p, encoding="utf-8").read()
+        assert new in body(p)
     else:
-        before = open(p, encoding="utf-8").read()
+        before = body(p)
         with pytest.raises(SystemExit):
             run(p, "add-row", stdin=new)
-        assert open(p, encoding="utf-8").read() == before
+        assert body(p) == before
 
 
-LIVE_LEDGER = os.path.join(os.path.dirname(__file__), "..", "..", "..", "docs", "worth-adopting", "LEDGER.md")
+LIVE_LEDGER = os.path.join(os.path.dirname(__file__), "..", "..", "..", "docs", "worth-adopting", "ledger")
 # The public export carries this test but not the ledger.
 needs_ledger = pytest.mark.skipif(not os.path.exists(LIVE_LEDGER), reason="no live ledger in this checkout")
 
 
 @needs_ledger
 def test_live_ledger_has_no_duplicate_date_source_rows():
-    lines = ledger.load(LIVE_LEDGER)
-    data = [ledger.cells(ln) for ln in lines if ln.startswith("| 202")]
+    pairs = ledger.rows(LIVE_LEDGER)
+    data = [ledger.cells(ln) for _, ln in pairs]
     keys = collections.Counter((c["date"], c["source"], c["author"], c["url"]) for c in data)
 
     assert data
     assert [key for key, n in keys.items() if n > 1] == []
-    assert "run 2026-11-11/12" in ledger.match_one(lines, "2026-11-10")[1]
+    assert [c["date"] for c in data if not ledger.VERDICT_WORD.search(c["verdicts"])] == []
+    assert "run 2026-11-11/12" in ledger.match_one(pairs, "2026-11-10")[1]
+    assert all(os.path.basename(path).startswith(c["date"] + "-") for (path, _), c in zip(pairs, data))
 
 
 @needs_ledger
 def test_note_updates_2026_11_10_on_live_ledger_copy(tmp_path):
-    p = str(tmp_path / "LEDGER.md")
-    shutil.copyfile(LIVE_LEDGER, p)
-    before = ledger.load(p)
-    i, line = ledger.match_one(before, "2026-11-10")
+    p = str(tmp_path / "ledger")
+    shutil.copytree(LIVE_LEDGER, p)
+    before = dict(ledger.rows(p))
+    path, line = ledger.match_one(list(before.items()), "2026-11-10")
 
     run(p, "note", "2026-11-10", "dry-run-probe")  # a non-zero exit would raise SystemExit
 
-    after = ledger.load(p)
-    assert after[:i] + after[i + 1:] == before[:i] + before[i + 1:]
-    old, new = ledger.cells(line), ledger.cells(after[i])
+    after = dict(ledger.rows(p))
+    assert {k: v for k, v in after.items() if k != path} == {k: v for k, v in before.items() if k != path}
+    old, new = ledger.cells(line), ledger.cells(after[path])
     assert new == {**old, "result": old["result"] + " · dry-run-probe"}
+
+
+def test_match_one_takes_the_date_and_source_form_it_lists():
+    # the "N rows match" listing prints "date | source"; that text must select the row
+    row = "| %s | %s | someone | https://example.test/%s | v | n | r | open | open |"
+    lines = [row % ("2026-11-17", "How the team thinks (post)", "a"),
+             row % ("2026-11-17", "Another post", "b")]
+
+    pairs = list(enumerate(lines))
+    assert ledger.match_one(pairs, "2026-11-17 | How the team")[1] == lines[0]
+    assert ledger.match_one(pairs, "another post")[1] == lines[1]
+    with pytest.raises(SystemExit):
+        ledger.match_one(pairs, "2026-11-17")
+
+
+def test_add_row_refuses_duplicate_date_source_author_url(tmp_path):
+    p = make(tmp_path)
+    dup = row("2026-09-05", "Beta tool", verdicts="DROP 1")
+    run(p, "add-row", stdin=dup)
+    before = body(p)
+    with pytest.raises(SystemExit):
+        run(p, "add-row", stdin=dup)
+    assert body(p) == before
+    # a different date for the same source is allowed
+    run(p, "add-row", stdin=row("2026-09-06", "Beta tool", verdicts="DROP 1"))
+    assert "2026-09-06 | Beta tool" in body(p)
+
+
+def test_note_refuses_duplicate_checked_or_closed_unless_forced(tmp_path):
+    p = make(tmp_path)
+    # First Checked note on an open/due row succeeds
+    run(p, "note", "past due", "Checked 2026-12-09: still waiting on trial.")
+    before = body(p)
+    # Second Checked note with the same date is refused (exit 2) and leaves the file unchanged
+    with pytest.raises(SystemExit) as exc:
+        run(p, "note", "past due", "Checked 2026-12-09: duplicate check.")
+    assert exc.value.code == 2 and body(p) == before
+    # Checked note on an already-closed row is refused even on a different date
+    with pytest.raises(SystemExit) as exc2:
+        run(p, "note", "closed one", "Checked 2026-12-10: late check.")
+    assert exc2.value.code == 2 and body(p) == before
+    # --force overrides both guards; non-Checked and --field decision notes stay unaffected
+    run(p, "note", "past due", "Checked 2026-12-09: forced update, closed.", "--force")
+    run(p, "note", "past due", "Checked 2026-12-10: post-close correction.", "--force")
+    run(p, "note", "closed one", "extra context note")
+    run(p, "note", "undecided", "Checked 2026-12-09: decision note", "--field", "decision")
+    text = body(p)
+    assert "forced update, closed. · Checked 2026-12-10: post-close correction." in text
+    assert "extra context note" in text and "Checked 2026-12-09: decision note" in text
+
+
+def test_note_reads_stdin_and_preserves_shell_metacharacters(tmp_path):
+    p = make(tmp_path)
+    raw = "Checked 2026-12-09: `feedback.md`, $HOME, *glob*.\nSecond line; closed.\n"
+    run(p, "note", "still open", "-", stdin=raw)
+    got = run(p, "row", "still open", "--field", "result").strip()
+    assert got == "result: Checked 2026-12-09: `feedback.md`, $HOME, *glob*. Second line; closed."
+    assert "| still open |" not in run(p, "open", "--today", "2026-12-09")
+
+    run(p, "note", "undecided", "-", "--field", "decision", stdin="planned (`plan-x`)\n")
+    assert run(p, "row", "undecided", "--field", "decision").strip() == "decision: planned (`plan-x`)"
+
+    before = body(p)
+    with pytest.raises(SystemExit):
+        run(p, "note", "still open", "-", stdin="   \n\t  ")
+    assert body(p) == before

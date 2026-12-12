@@ -125,6 +125,25 @@ def test_codex_no_worktree_prompt_carries_the_checkpoint_answer(tmp_path):
     assert text.endswith("original prompt body\n")
 
 
+def test_claude_funnel_says_scoped_tests_only_for_a_full_suite_gate(tmp_path):
+    plan_dir = tmp_path / "plan"
+    plan_dir.mkdir()
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "eval-gates.json").write_text(json.dumps({
+        "full": {"kind": "argv", "argv": ["python", "-m", "pytest", "-q", "tests"]},
+        "scoped": {"kind": "argv", "argv": ["python", "-m", "pytest", "-q", "tests/test_a.py"]},
+    }))
+
+    def funnel(*gates):
+        return ps.dispatch_preamble_with_digest(
+            plan_dir, {"id": "s01", "verify": {"gates": list(gates)}}, "s01", None)
+
+    assert ps.SCOPED_TESTS_LINE in funnel("quality-ratchet", "full")
+    assert ps.SCOPED_TESTS_LINE in funnel("pytest-brain-main")  # id not in registry
+    assert ps.SCOPED_TESTS_LINE not in funnel("scoped", "quality-ratchet")
+    assert ps.SCOPED_TESTS_LINE not in funnel()
+
+
 def test_claude_funnel_carries_the_checkpoint_answer(tmp_path):
     plan_dir = tmp_path / "plan"
     plan_dir.mkdir()

@@ -18,8 +18,8 @@ function harvest uses, so there is no second path list here.
 
 On a carry only SETTLED records of REVIEW gates (a `pass`) and accepted on-box
 answers (`verified-on-box`) are kept, re-stamped with the new key. Every test
-gate re-runs on the new tree: tests read live-state files (`_plans/*/spec.json`),
-so a harvest can turn one red.
+gate re-runs on the new tree, on every route and in an open phase-2 window (LND-03):
+tests read live-state files (`_plans/*/spec.json`), so a harvest can turn one red.
 
 "Old" always means the BASIS candidate, the one `decide` compared: a record is
 kept only when it is stamped with the basis's key (`_basis_key`), and the ack is
@@ -38,7 +38,6 @@ from pathlib import Path
 import land_gate_split as lgs
 import run_state_io as rsi
 import safe_json as sj
-import verify_pass as vp
 import shipping as shp
 from land_state import now, save
 from worktree import git
@@ -314,22 +313,14 @@ def _basis_key(b):
     return ":".join(b[k] for k in _KEY_PARTS)
 
 
-def _keep(rec, gid, gates, settled, old_key, key, phase2_open=False):
+def _keep(rec, gid, gates, settled, old_key, key):
     """The record copied to the new `key` (GAT-01: by copy, the gate is never invoked), or None.
-    A record settled under any key but the basis candidate's is stale: drop it."""
+    A record settled under any key but the basis candidate's is stale: drop it. Only a review
+    pass is copied: `land_gate_split.carry` never copies a test gate (LND-03)."""
     if isinstance(rec, dict) and rec.get("gate_key") == old_key and gid in gates \
             and rec.get("outcome") == settled:
-        return lgs.carry(rec, gates[gid], key, old_key, phase2_open=phase2_open)
+        return lgs.carry(rec, gates[gid], key, old_key)
     return None
-
-
-def _phase2_open(st):
-    """§18.3/§18.11: a non-review gate carries only in phase 2 with the setting `on`."""
-    try:
-        import land_phase2  # noqa: PLC0415
-        return land_phase2.mode() == "on" and land_phase2.is_open(st)
-    except Exception:  # noqa: BLE001 — a fault never opens phase 2
-        return False
 
 
 def apply(plan_dir, ctx, st, gates, key, verdict):
@@ -340,16 +331,13 @@ def apply(plan_dir, ctx, st, gates, key, verdict):
         verdict = {**verdict, "decision": "reset", "reason": verdict["reason"] or "legacy-state"}
     old_key = st.get("gate_key") if legacy else _basis_key(old_basis)
     from_main = None if legacy else old_basis["main_head"]
-    kept, ack, p2, would = {}, st.get("ack"), _phase2_open(st), set()
+    kept, ack = {}, st.get("ack")
     if verdict["decision"] == "carry":
         for field, settled in (("skill_gates", "pass"), ("argv_gates", "pass"),
                                ("on_box_gates", _SETTLED_ONBOX)):
             recs = st.get(field) or {}
             kept[field] = {gid: new for gid, rec in recs.items()
-                           if (new := _keep(rec, gid, by_id, settled, old_key, key, p2))}
-            # read before st.update replaces the records: what `on` in phase 2 would carry
-            would |= {gid for gid, rec in recs.items()
-                      if _keep(rec, gid, by_id, settled, old_key, key, True)}
+                           if (new := _keep(rec, gid, by_id, settled, old_key, key))}
         if ack and all(ack.get(k) == old_basis[k] for k in _ACK_PARTS):
             ack.update({"plan_head": st.get("plan_head"), "main_head": st.get("expected"),
                         "merge_sha": st.get("merge_sha")})
@@ -371,30 +359,28 @@ def apply(plan_dir, ctx, st, gates, key, verdict):
         st.pop("moved_since_ack", None)
     extra = {k: verdict[k] for k in ("route", "moved_paths", "shadow") if k in verdict}
     carried = sorted({g for recs in kept.values() for g in recs})
-    if verdict["decision"] == "carry" and _mode() == "shadow":   # log what `on` would carry
-        extra["shadow_carried"] = sorted(would - set(carried))
-    # GAT-01: the record of the split, read by the land brief and by `finish`. `ci_only_gates`
-    # holds the carried gates CI is the only check of: a review gate is never CI-checked.
-    ci_only = [g for g in carried if lgs.phase2(by_id[g]) == "carry" and not vp.is_review_gate(by_id[g])]
+    # GAT-01: the record of the split, read by the land brief and by `finish`. No `ci_only_gates`:
+    # only review passes carry (LND-03), so CI is never the only check of a carried gate.
     # ONE save: a crash between two saves would leave a new gate_key beside a stale carried record.
     st.update({"gate_key": key, **kept,
                "last_carry": {"decision": verdict["decision"], "reason": verdict["reason"],
                               **extra},
-               "carried_gates": carried, "ci_only_gates": ci_only,
+               "carried_gates": carried,
                "ran_gates": sorted(set(by_id) - set(carried)),
                "carried_from_main": from_main if carried else None})
     if verdict.get("basis"):
         st["carry_basis"] = verdict["basis"]
     else:
         st.pop("carry_basis", None)
+    import land_phase2 as lp2  # noqa: PLC0415 — lp2 imports this module
     if verdict["decision"] == "reset":   # §18.1: a reset ends phase 2 (marker first) and goes on as phase 1,
         # before the save and the log write: a failed log write must not skip the close
-        import land_phase2 as lp2  # noqa: PLC0415 — lp2 imports this module
         if lp2.is_open(st):
             lp2.leave(plan_dir, ctx, st, "reset", verdict["reason"])
     save(plan_dir, ctx, st)
     rsi.log_event(plan_dir, "land_carry", session_ids=[], slug=ctx["slug"],
                   decision=verdict["decision"], reason=verdict["reason"],
+                  switch_mode=lp2.mode(),
                   from_key=old_key, to_key=key, classes=verdict["classes"],
                   from_main=from_main, to_main=st.get("expected"),
                   carried=carried, rerun=sorted(set(by_id) - set(carried)),

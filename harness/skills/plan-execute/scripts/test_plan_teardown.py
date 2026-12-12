@@ -19,7 +19,11 @@ preserved and reported), per this repo's testing convention.
     pytest plan-execute/scripts/test_plan_teardown.py -q
 """
 
+import fcntl
+import json
+import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -31,6 +35,8 @@ import land_state as lst  # noqa: E402
 import plan_scope as ps  # noqa: E402
 import plan_teardown as pt  # noqa: E402
 import run_state_io as rsi  # noqa: E402
+import uv_envs as uve  # noqa: E402
+import uv_prune as uvp  # noqa: E402
 from _land_fixture import ack_only  # noqa: E402
 from _land_fixture import build_repo, isolate, origin_main, run_cli, work  # noqa: E402
 from worktree import git  # noqa: E402
@@ -185,10 +191,33 @@ def test_retire_plan_preserves_and_reports_a_dirty_worktree(fx):
     assert git(["rev-parse", "--verify", "--quiet", iso["branch"]], fx["root"])[0] == 0
 
 
-def test_retire_plan_on_a_never_isolated_plan_records_the_mark(fx):
-    res = pt.retire_plan(str(fx["plans"]["plan-a"]), reason="old")
+def test_retire_plan_refuses_a_plan_whose_pr_merged(fx):
+    """A plan whose PR merged is finished work; retire-plan (abandon) refuses it and names
+    land-verify. Seen 2026-12-09: retire was offered as the only way to close a merged plan."""
+    iso = isolate(fx, "plan-a")
+    ctx = lst.context(str(iso["plan_dir"]))
+    lst.save(str(iso["plan_dir"]), ctx, {"state": "parked", "park": {"kind": "pr-merged-unexpected"},
+                                          "pr_url": "https://github.com/acme/app/pull/7"})
+    rc, out = run_cli("retire-plan", iso["plan_dir"], "--reason", "done elsewhere")
+    assert (rc, out["status"]) == (1, "refused"), out
+    assert "land-verify" in out["fix"] and "pull/7" in out["reason"]
+    assert iso["tree"].is_dir()    # nothing was torn down
+
+
+@pytest.mark.parametrize("uv", [False, True])
+def test_retire_plan_on_a_never_isolated_plan_records_the_mark(fx, request, uv):
+    """With ``uv``: the plan was retired before its first gate, so only the Claude worker
+    folder exists (plan_scope makes it at dispatch). Retire still removes it."""
+    plan = fx["plans"]["plan-a"]
+    base = request.getfixturevalue("uvroot") and _envs(plan, gate=False) if uv else None
+    res = pt.retire_plan(str(plan), reason="old")
     assert res["status"] == "retired"
-    assert rsi.load_state(fx["plans"]["plan-a"])["retired"]["reason"] == "old"
+    rec = rsi.load_state(plan)["retired"]
+    assert rec["reason"] == "old"
+    if uv:
+        assert base is not None
+        assert rec["uv_cleanup"] == "done" and rec["uv_cleanup_detail"]["removed"][0] == base.name, rec
+        assert not base.exists() and (base.parent / "locks" / f"{uve.plan_hash(plan)}.retired").is_file()
 
 
 # --------------------------------------------------------------------- LND-02.5
@@ -411,3 +440,288 @@ def test_retired_isolated_plan_with_unfinished_land_is_done_not_active(tmp_path)
     assert reg.classify_plan(iso["plan_dir"])["lifecycle"] == "active"   # KNOWN POSITIVE: unretired
     pt.retire_plan(iso["plan_dir"])
     assert reg.classify_plan(iso["plan_dir"])["lifecycle"] == "done"
+
+
+# --------------------------------------------------------------------------
+# Teardown removes the plan's external uv environments (contract §5, s03)
+# --------------------------------------------------------------------------
+@pytest.fixture
+def uvroot(tmp_path, monkeypatch):
+    """conftest puts the uv root under the temp folder, which uv_root() refuses; these
+    tests check the cleanup, so no folder counts as temp here."""
+    monkeypatch.setattr(uve, "temp_roots", lambda: ())
+    return tmp_path / "uv-venvs"
+
+
+def _envs(plan_dir, sid="s01", wr=None, gate=True):
+    """A session's uv folders and owner.json, as setup leaves them; returns the base."""
+    uve.ensure_worker_uv_roots(plan_dir, sid, wr)
+    if gate:
+        uve.ensure_gate_uv_roots(plan_dir, sid, wr)
+    return uve.uv_venv_base(plan_dir, sid, wr)
+
+
+def _lock_files(root):
+    return {p.name: p.stat().st_ino for p in (root / "locks").glob("*.lock")}
+
+
+def _hold(root, name, op):
+    fd = os.open(root / "locks" / name, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, op)
+    return fd
+
+
+def test_teardown_removes_only_this_plans_marked_uv_folders(tmp_path, uvroot):
+    """A landed plan loses every folder whose owner.json names it (one keyed by a Codex
+    worktree path too) and its gate cache. Another plan's folders and cache, an unmarked
+    folder, the root, the locks folder and every lock file stay; the tombstone is written."""
+    fx = build_repo(tmp_path, ("plan-a", "plan-b"))
+    iso, other = isolate(fx, "plan-a"), fx["plans"]["plan-b"]
+    codex_wt = tmp_path / "codex-worktree"
+    codex_wt.mkdir()
+    mine = [_envs(iso["plan_dir"], "s01"), _envs(iso["plan_dir"], "s02", wr=codex_wt)]
+    theirs = _envs(other, "s01")
+    unmarked = uvroot / "0123456789abcdef"
+    unmarked.mkdir()
+    locks_before = _lock_files(uvroot)
+    ctx = lst.context(iso["plan_dir"])
+    cleanup = pt.step_cleanup(iso["plan_dir"], ctx, {"landed_sha": work(iso["tree"], "f.py", "F = 1\n")})
+    assert cleanup["uv_cleanup"] == "done", cleanup
+    assert sorted(cleanup["uv_cleanup_detail"]["removed"]) == sorted(
+        [b.name for b in mine] + [f"gate-cache/{uve.plan_hash(iso['plan_dir'])}"])
+    assert not any(b.exists() for b in mine)
+    assert not (uvroot / "gate-cache" / uve.plan_hash(iso["plan_dir"])).exists()
+    assert (theirs / "owner.json").is_file() and (uvroot / "gate-cache" / uve.plan_hash(other)).is_dir()
+    assert unmarked.is_dir() and (uvroot / "locks").is_dir()
+    assert {k: v for k, v in _lock_files(uvroot).items() if k in locks_before} == locks_before
+    assert (uvroot / "locks" / f"{uve.plan_hash(iso['plan_dir'])}.retired").is_file()
+    assert lst.load(iso["plan_dir"], ctx)["cleanup"]["uv_cleanup"] == "done"
+
+
+def test_a_busy_plan_lock_leaves_the_tombstone_and_the_retry_removes_later(fx, uvroot, capsys):
+    """Another session's gate holds the plan lock SHARED: teardown never waits. It writes
+    the tombstone (setups now refuse), records uv_cleanup pending with the retry command,
+    and keeps the folder; `--prune-plan-uv` removes it once the lock is free."""
+    plan = fx["plans"]["plan-a"]
+    base = _envs(plan)
+    fd = _hold(uvroot, f"{uve.plan_hash(plan)}.lock", fcntl.LOCK_SH)
+    try:
+        pt.retire_plan(str(plan))
+    finally:
+        os.close(fd)
+    rec = rsi.load_state(plan)["retired"]
+    assert rec["uv_cleanup"] == "pending" and "--prune-plan-uv" in rec["uv_cleanup_detail"]["retry"], rec
+    assert (base / "owner.json").is_file() and "--prune-plan-uv" in capsys.readouterr().err
+    with pytest.raises(uve.LockRefused, match="remove the tombstone"):
+        uve.ensure_worker_uv_roots(plan, "s01")
+    assert pt.main(["--prune-plan-uv", str(plan)]) == 0
+    assert not base.exists() and rsi.load_state(plan)["retired"]["uv_cleanup"] == "done"
+
+
+def test_prune_plan_uv_refuses_a_plan_that_has_not_ended(fx, uvroot, capsys):
+    """An active plan: no tombstone is written and nothing is removed."""
+    plan = fx["plans"]["plan-a"]
+    base = _envs(plan)
+    assert pt.main(["--prune-plan-uv", str(plan)]) == 2
+    assert json.loads(capsys.readouterr().out)["uv_cleanup"] == "refused"
+    assert (base / "owner.json").is_file()
+    assert not (uvroot / "locks" / f"{uve.plan_hash(plan)}.retired").exists()
+
+
+@pytest.mark.parametrize("where", ["run_state", "plan_worktree"])
+@pytest.mark.parametrize("value", ["false", True, {}, {"reason": "old"}, {"schema": 1}, {"x": 1}, "real"])
+def test_prune_plan_uv_trusts_only_a_retirement_record_it_can_merge_into(fx, uvroot, capsys, where, value):
+    """Only a record retire_plan wrote is a recorded end. The string "false", True, {} or a
+    partial dict ({"schema": 1}, {"x": 1}, a reason alone): refused, nothing written. "real":
+    the record the REAL retire_plan writes (its cleanup left pending by a busy plan lock)."""
+    plan = fx["plans"]["plan-a"]
+    if where == "plan_worktree":
+        isolate(fx, "plan-a")
+    base = _envs(plan)
+    if value == "real":
+        fd = _hold(uvroot, f"{uve.plan_hash(plan)}.lock", fcntl.LOCK_SH)
+        try:
+            pt.retire_plan(str(plan))
+        finally:
+            os.close(fd)
+        store = pt.pwt.load_state(plan) if where == "plan_worktree" else rsi.load_state(plan)
+        assert store["retired"]["uv_cleanup"] == "pending", store
+        capsys.readouterr()
+    elif where == "plan_worktree":
+        pt.pwt._save(plan, {**pt.pwt.load_state(plan), "retired": value})
+    else:
+        rsi.save_state(plan, {**rsi.load_state(plan), "retired": value})
+    ok = value == "real"
+    assert pt.main(["--prune-plan-uv", str(plan)]) == (0 if ok else 2)
+    out = json.loads(capsys.readouterr().out)
+    assert out["uv_cleanup"] == ("done" if ok else "refused"), out
+    assert base.exists() is not ok
+    assert (uvroot / "locks" / f"{uve.plan_hash(plan)}.retired").exists() is ok
+    if not ok:   # refused: the record is left exactly as it was
+        store = pt.pwt.load_state(plan) if where == "plan_worktree" else rsi.load_state(plan)
+        assert store["retired"] == value, store
+
+
+@pytest.mark.parametrize("made_for", ["another-folder-same-name", "this-folder"])
+def test_prune_plan_uv_refuses_a_landed_record_made_for_another_folder(fx, uvroot, tmp_path, made_for):
+    """Land records carry no plan folder today; one that does must name this folder."""
+    plan = fx["plans"]["plan-a"]
+    isolate(fx, "plan-a")
+    ctx = lst.context(plan)
+    other = tmp_path / "elsewhere" / plan.name
+    other.mkdir(parents=True)
+    lst.save(plan, ctx, {"state": "landed", "plan_dir": str(other if made_for != "this-folder" else plan)})
+    base = _envs(plan)
+    ok = made_for == "this-folder"
+    assert pt.main(["--prune-plan-uv", str(plan)]) == (0 if ok else 2)
+    assert base.exists() is not ok
+    assert (uvroot / "locks" / f"{uve.plan_hash(plan)}.retired").exists() is ok
+
+
+@pytest.mark.parametrize("attack", ["key", "null", "not-json", "list", "marker-link", "child-link"])
+def test_a_folder_that_fails_the_marker_checks_is_kept(fx, uvroot, tmp_path, attack):
+    """A marker whose key does not recompute (another session), a null field, a marker that
+    is not valid JSON or is a JSON list, a marker that is a symlink, or a key folder swapped for a symlink to a real marked folder: kept and
+    logged, and the link target is untouched. The plan's honest folder goes (positive)."""
+    plan = fx["plans"]["plan-a"]
+    bad, good = _envs(plan, "s01"), _envs(plan, "s02")
+    marker = bad / "owner.json"
+    rec = json.loads(marker.read_text())
+    target = bad
+    if attack in ("key", "null"):
+        marker.write_text(json.dumps({**rec, **({"session_id": "s02"} if attack == "key" else {"write_root": None})}))
+    elif attack in ("not-json", "list"):
+        marker.write_text("{not json" if attack == "not-json" else json.dumps([rec]))
+    elif attack == "marker-link":
+        (tmp_path / "real.json").write_text(marker.read_text())
+        marker.unlink()
+        marker.symlink_to(tmp_path / "real.json")
+    else:
+        target = tmp_path / "elsewhere"
+        bad.rename(target)
+        bad.symlink_to(target)
+    pt.retire_plan(str(plan))
+    out = rsi.load_state(plan)["retired"]
+    assert out["uv_cleanup"] == "done", out
+    assert out["uv_cleanup_detail"]["removed"] == [good.name, f"gate-cache/{uve.plan_hash(plan)}"]
+    assert [k["folder"] for k in out["uv_cleanup_detail"]["kept"]] == [bad.name]
+    assert os.path.lexists(bad) and (target / "worker").is_dir() and not good.exists()
+
+
+@pytest.mark.parametrize("crash", ["after-rename", "owner-gone", "copy-kept"])
+def test_an_interrupted_removal_is_finished_by_the_retry(fx, uvroot, monkeypatch, crash):
+    """rmtree stops after the rename (and, for owner-gone, after it removed owner.json).
+    The retry validates `.<key>.deleting` against the marker copy saved in locks/ and
+    removes it. copy-kept: the retry itself stops again after validating against the copy;
+    the copy stays intact for the next retry, which then finishes."""
+    import shutil
+    plan = fx["plans"]["plan-a"]
+    base = _envs(plan)
+    copy = uvroot / "locks" / f"{base.name}.deleting.json"
+    real = shutil.rmtree
+
+    def stop(path, *a, dir_fd=None, **k):
+        if crash != "after-rename":
+            os.unlink(f"{path}/owner.json", dir_fd=dir_fd) if os.path.lexists(
+                f"{uvroot}/{path}/owner.json") else None
+        raise OSError("injected stop")
+    setattr(stop, "avoids_symlink_attacks", True)
+    monkeypatch.setattr(uvp.shutil, "rmtree", stop)
+    pt.retire_plan(str(plan))
+    gone = uvroot / f".{base.name}.deleting"
+    saved = copy.read_text()
+    assert rsi.load_state(plan)["retired"]["uv_cleanup"] == "incomplete" and gone.is_dir() and not base.exists()
+    assert (gone / "owner.json").exists() is (crash == "after-rename")
+    if crash == "copy-kept":
+        assert pt.main(["--prune-plan-uv", str(plan)]) == 1
+        assert copy.read_text() == saved and not (gone / "owner.json").exists()
+    monkeypatch.setattr(uvp.shutil, "rmtree", real)
+    assert pt.main(["--prune-plan-uv", str(plan)]) == 0
+    assert not gone.exists() and not copy.exists()
+    assert rsi.load_state(plan)["retired"]["uv_cleanup"] == "done"
+
+
+# The prune reads the later of mtime and ctime, and ctime cannot be set back: a test that
+# needs an idle folder builds it now and runs the prune with the clock 40 days ahead.
+LATER = time.time() + 40 * 86400
+
+
+def _aged_unmarked(root, folder="0123456789abcdef", days=10, fresh=False):
+    """A key folder with no owner.json whose files' mtimes are ``days`` old (their ctime is
+    now). ``fresh``: x.py's mtime is LATER, so it is new to a prune run at LATER."""
+    d = root / folder
+    (d / "worker" / "lib").mkdir(parents=True, exist_ok=True)
+    (d / "worker" / "lib" / "x.py").write_text("x = 1\n")
+    old = time.time() - days * 86400
+    for p in sorted(d.rglob("*"), reverse=True) + [d]:
+        os.utime(p, (old, old), follow_symlinks=False)
+    if fresh:
+        os.utime(d / "worker" / "lib" / "x.py", (LATER, LATER))
+    return d
+
+
+@pytest.mark.parametrize("case", ["dry-run", "recent", "key-lock", "open-file", "apply"])
+def test_prune_unmarked_removes_only_idle_unmarked_folders(uvroot, case):
+    """Dry run removes nothing. --apply skips a folder with a recent file, a held key lock
+    (setup holds it while it writes a marker) or an open file (lsof), and removes an idle
+    one; a marked folder is never listed; the root and the lock file stay."""
+    (uvroot / "locks").mkdir(parents=True, mode=0o700)
+    d = _aged_unmarked(uvroot, fresh=(case == "recent"))
+    marked = _aged_unmarked(uvroot, folder="fedcba9876543210")
+    (marked / "owner.json").write_text("{}")
+    held = None
+    if case == "key-lock":
+        held = _hold(uvroot, f"{d.name}.lock", fcntl.LOCK_EX)
+    elif case == "open-file":   # ANOTHER process (the prune ignores its own descriptors)
+        import subprocess
+        with open(d / "worker" / "lib" / "x.py") as f:
+            child = subprocess.Popen(["sleep", "60"], stdin=f)
+    try:
+        out = uvp.prune_unmarked(apply=(case != "dry-run"), now=LATER)
+    finally:
+        if case == "open-file":
+            child.kill()
+            child.wait()
+        elif held is not None:
+            os.close(held)
+    rows = {Path(r["folder"]).name: r for r in out["folders"]}
+    assert list(rows) == [d.name] and rows[d.name]["size_bytes"] > 0
+    assert rows[d.name]["old_enough"] is (case != "recent")
+    assert d.exists() is (case != "apply") and marked.is_dir() and uvroot.is_dir(), rows
+    if case == "apply":
+        assert rows[d.name]["result"] == "removed" and (uvroot / "locks" / f"{d.name}.lock").is_file()
+    else:
+        want = {"key-lock": "kept: a setup or gate run holds this uv folder", "open-file": "kept: lsof"}
+        assert rows[d.name].get("result", "").startswith(want.get(case, "")), rows
+        assert ("result" in rows[d.name]) is (case in want)
+
+
+@pytest.mark.parametrize("first", ["prune", "setup"])
+def test_setup_and_unmarked_prune_never_both_proceed_on_one_folder(fx, uvroot, monkeypatch, first):
+    """Both hold the folder's key lock: setup while it checks for and writes owner.json,
+    the prune through its re-check and rename. Whichever comes second is refused."""
+    plan = fx["plans"]["plan-a"]
+    base = uve.uv_venv_base(plan, "s01")
+    (uvroot / "locks").mkdir(parents=True, mode=0o700)
+    _aged_unmarked(uvroot, folder=base.name)
+    seen = {}
+    if first == "prune":
+        def idle_then_setup(path):
+            try:
+                uve.ensure_worker_uv_roots(plan, "s01")
+            except uve.LockRefused as e:
+                seen["setup"] = str(e)
+            return True
+        monkeypatch.setattr(uvp, "_idle", idle_then_setup)
+        row = uvp.prune_unmarked(apply=True, now=LATER)["folders"][0]
+        assert row["result"] == "removed" and "busy" in seen["setup"] and not base.exists()
+    else:
+        real = uve._write_owner
+
+        def prune_then_write(*a):
+            seen["row"] = uvp.prune_unmarked(apply=True, now=LATER)["folders"][0]
+            return real(*a)
+        monkeypatch.setattr(uve, "_write_owner", prune_then_write)
+        uve.ensure_worker_uv_roots(plan, "s01")
+        assert seen["row"]["result"].startswith("kept") and "busy" in seen["row"]["result"]
+        assert (base / "owner.json").is_file()

@@ -1,0 +1,6 @@
+# Codex render manifest (dual-harness-contract.md § 6.2/6.3). Consumed by
+# `gearbox deploy`'s render step, NOT by codex itself. See the plan-execute
+# sibling for the field semantics.
+name = "plan-builder"
+render = ["SKILL.md"]
+shadows = ["~/.agents/skills/plan-builder"]

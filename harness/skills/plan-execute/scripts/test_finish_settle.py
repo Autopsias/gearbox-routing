@@ -64,7 +64,7 @@ def test_two_polls_of_one_generation_never_let_the_older_overwrite(fx, ci, monke
     assert _state(fx)["ci"]["verdict"] == "red"
 
 
-def test_a_busy_lease_at_the_resume_write_parks_and_the_cli_exits_nonzero(fx, ci, monkeypatch):
+def test_a_busy_repo_lease_at_the_resume_write_does_not_block_ci_save(fx, ci, monkeypatch):
     _arm(fx)
     _dirty_record(fx)
     _kill_ci(monkeypatch)
@@ -72,49 +72,34 @@ def test_a_busy_lease_at_the_resume_write_parks_and_the_cli_exits_nonzero(fx, ci
         finish.finish(fx["plan"], timeout_s=0)
     ctx = finish.context(fx["plan"])
     finish._save(ctx, {**_state(fx), "ci": {"verdict": "green"}})   # nothing left to poll
-    other = fx["plans"]["other"]                  # another plan holds the shared lease
+    other = fx["plans"]["other"]                  # another plan holds the repo-wide git: lease
     sl.acquire_ship_lock(other, ctx["resource"], guarded_timeout=60)
     try:
         rc, out = run_cli("finish", fx["plan"], "--no-wait")
     finally:
         sl.release_ship_lock(other, ctx["resource"])
-    assert rc == 1 and out["action"] == "finish-parked", out
-    assert out["park_reason"] == "ci-save-busy" and out["preflight"]["park_reason"] is None
-    assert "only the CI result was not saved" in out["brief"].splitlines()[0], out["brief"]
-    assert "lease was busy" in out["brief"] and f"held by the run of {other}" in out["brief"]
-    assert "git steps (record, leftovers, checkout) had already run" in out["brief"]
-    assert f"run.py finish {fx['plan']} --no-wait" in out["brief"], out["brief"]
-    assert not _state(fx).get("finished_at")
-    assert finish.finish(fx["plan"], timeout_s=0)["action"] == "finished"   # retryable
-    assert _state(fx)["finished_at"]
+    assert rc == 0 and out["action"] == "finished", out
+    assert out["park_reason"] is None and out["preflight"]["park_reason"] is None
+    assert _state(fx).get("finished_at")
 
 
-def test_a_late_busy_lease_parks_after_the_git_steps_and_the_rerun_skips_them(fx, ci, monkeypatch):
+def test_a_busy_repo_lease_during_ci_poll_does_not_block_saving_the_ci_result(fx, ci, monkeypatch):
     calls, _ = ci
     _arm(fx)
     _dirty_record(fx)
-    real, seen = sl.acquire_ship_lock, []
-
-    def busy_on_the_save(*a, **kw):       # the steps' lease is free; the save's is not
-        seen.append(a)
-        if len(seen) > 1:
-            raise finish.rsi.LockError("held by another plan")
-        return real(*a, **kw)
-    monkeypatch.setattr(sl, "acquire_ship_lock", busy_on_the_save)
-    out = finish.finish(fx["plan"], timeout_s=0)
-    monkeypatch.setattr(sl, "acquire_ship_lock", real)
-    assert out["action"] == "finish-parked" and out["park_reason"] == "ci-save-busy"
+    ctx = finish.context(fx["plan"])
+    other = fx["plans"]["other"]
+    # another plan grabs the repo-wide git: lease while this plan is polling CI
+    _during_poll(monkeypatch, lambda: sl.acquire_ship_lock(other, ctx["resource"], guarded_timeout=60))
+    try:
+        out = finish.finish(fx["plan"], timeout_s=0)
+    finally:
+        sl.release_ship_lock(other, ctx["resource"])
+    assert out["action"] == "finished" and out["park_reason"] is None, out
     assert out["preflight"]["park_reason"] is None
-    assert out["record"]["status"] == "pushed" and "had already run" in out["brief"]
-    assert "held by another run" in out["brief"] and "--no-wait" in out["brief"]
+    assert out["record"]["status"] == "pushed" and len(calls) == 1
     st = _state(fx)
-    assert st["steps_done_at"] and not st.get("finished_at") and "ci" not in st
-    pushed = origin_main(fx)
-    again = finish.finish(fx["plan"], timeout_s=0)
-    assert again["action"] == "finished" and again["record"]["status"] == "pushed"
-    assert origin_main(fx) == pushed                         # the git steps did not run again
-    assert len(calls) == 2 and calls[1]["sha"] == st["ci_sha"]   # only CI was looked at again
-    assert _state(fx)["finished_at"] and "only CI was looked at again" in again["brief"]
+    assert st["steps_done_at"] and st["finished_at"] and st["ci"]["verdict"] == "green"
 
 
 # --------------------------------------------------------------------- FIN-16

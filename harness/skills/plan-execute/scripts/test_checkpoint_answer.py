@@ -100,6 +100,15 @@ def test_bare_resume_refuses_then_passes_after_an_answer(parked, capsys):
     assert out["action"] == "dispatch" and (parked / FILE).read_bytes() == before
 
 
+def test_an_empty_answer_file_is_refused_even_after_an_answer_exists(parked, capsys):
+    _resume(parked, capsys, file=_answer_file(parked, "yes"))
+    before = (parked / FILE).read_bytes()
+    with pytest.raises(SystemExit):
+        run.cmd_plan(str(parked), True, None, False, "claude", ("", False))
+    capsys.readouterr()
+    assert (parked / FILE).read_bytes() == before
+
+
 # (c)  # noqa: ERA001 — test-case label letter matching the spec, not code
 def test_no_answer_appends_given_false_and_says_not_agreement(parked, capsys):
     _resume(parked, capsys, no_answer=True)

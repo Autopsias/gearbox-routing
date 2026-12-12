@@ -32,6 +32,15 @@ from pathlib import Path
 
 from card import card_lock, health_dir, load_card, save_card
 from common import parse_json, run
+from external_results import (
+    LockBusyError,
+    _atomic_write_text,
+    common_git_dir,
+    repo_lock,
+    resolve_card_commit,
+    resolve_commit,
+    state_lock,
+)
 
 CAP_ENV, DEFAULT_CAP_S = "REPO_HEALTH_SECRETS_CAP_S", 900
 BIN_ENV = "REPO_HEALTH_GITLEAKS"
@@ -83,6 +92,10 @@ def scan_command(repo, marker, head="HEAD"):
     cmd = shlex.split(os.environ.get(BIN_ENV, "gitleaks")) + ["git", ".", "--no-banner", "--redact"]
     if marker and run(["git", "merge-base", "--is-ancestor", marker, head], repo)[0] == 0:
         return cmd + ["--log-opts", f"{marker}..{head}"], "ranged"
+    if head != "HEAD":
+        rc, cur = run(["git", "rev-parse", "HEAD"], repo)[:2]
+        if rc == 0 and cur.strip() and cur.strip() != head:
+            return cmd + ["--log-opts", head], "full"
     return cmd, "full"
 
 
@@ -104,13 +117,18 @@ def execute(cmd, repo, cap):
         return None
 
 
-def scan(repo, cap=None):
+def scan(repo, cap=None, commit=None):
     """(status, detail, scanned_commit). scanned_commit is "" unless the scan completed."""
     cap = cap or cap_seconds()
-    rc, out = run(["git", "rev-parse", "HEAD"], repo)[:2]
-    head = out.strip()
-    if rc != 0 or not head:
-        return "pending", "not scanned: git rev-parse HEAD failed (not a git repository?)", ""
+    if commit is not None:
+        head = resolve_commit(repo, commit, allow_head=True)
+        if not head:
+            return "pending", f"not scanned: invalid commit {commit!r}", ""
+    else:
+        rc, out = run(["git", "rev-parse", "HEAD"], repo)[:2]
+        head = out.strip()
+        if rc != 0 or not head:
+            return "pending", "not scanned: git rev-parse HEAD failed (not a git repository?)", ""
     cmd, mode = scan_command(repo, last_marker(repo), head)
     rc = execute(cmd, repo, cap)
     if rc is None:
@@ -124,18 +142,54 @@ def scan(repo, cap=None):
     return "pending", f"gitleaks {mode} scan failed with exit {rc}", ""
 
 
-def record(repo, set_result):
+def _resolve_target_commit(repo, commit):
+    if commit is not None:
+        return resolve_commit(repo, commit, allow_head=True)
+    try:
+        card = load_card(repo)
+    except (OSError, ValueError):
+        return None
+    return resolve_card_commit(repo, card) or None
+
+
+def record(repo, set_result, *, commit=None, wait_lock=False):
     """Scan, record the check, and carry the marker in the card for `render`.
 
     set_result must be the UNLOCKED writer: this holds card_lock across both
     writes. Its status line goes to stderr, so stdout is the one JSON line."""
-    status, detail, scanned = scan(repo)
+    target = _resolve_target_commit(repo, commit)
+    if commit is not None and not target:
+        print(json.dumps({"status": "pending", "detail": f"not scanned: invalid commit {commit!r}"}))
+        return
+    scan_commit = target or resolve_commit(repo, "HEAD", allow_head=True)
+    lock_cm = (
+        repo_lock(repo, "secrets", wait=wait_lock, deadline_s=cap_seconds(), holder="scan-secrets")
+        if common_git_dir(repo) is not None
+        else contextlib.nullcontext()
+    )
+    try:
+        with lock_cm:
+            status, detail, scanned = scan(repo, commit=scan_commit or None)
+    except LockBusyError as e:
+        print(json.dumps({"status": "pending", "detail": str(e)}))
+        return
     with card_lock(repo), contextlib.redirect_stdout(sys.stderr):
-        set_result(repo, "sec.secrets-history", status, detail)
-        if scanned:
-            card = load_card(repo)
-            card["secrets_scanned"] = scanned
-            save_card(repo, card)
-            if lf := local_marker_file(repo):
-                lf.write_text(scanned + "\n")
-    print(json.dumps({"status": status, "detail": detail}))
+        card = load_card(repo)
+        card_sha = resolve_card_commit(repo, card)
+        if not card_sha or not scan_commit or card_sha != scan_commit:
+            written = False
+        else:
+            set_result(repo, "sec.secrets-history", status, detail)
+            if scanned:
+                card = load_card(repo)
+                card["secrets_scanned"] = scanned
+                save_card(repo, card)
+                if lf := local_marker_file(repo):
+                    with state_lock(lf.with_suffix(".lock"), lf):
+                        _atomic_write_text(lf, scanned + "\n")
+            written = True
+    out = {"status": status, "detail": detail}
+    if not written:
+        out["card_updated"] = False
+        out["reason"] = "other commit"
+    print(json.dumps(out))

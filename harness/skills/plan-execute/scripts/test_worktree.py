@@ -404,3 +404,20 @@ def test_a_second_round_conflict_resets_to_that_rounds_start_not_base_ref(group)
     note = gs.merge_recovery(res, "s03")
     assert f"reset --hard {round_two[:12]}" in note
     assert res["base_ref"][:12] not in note
+
+
+def test_merge_group_skips_containment_when_all_members_already_merged(group):
+    """Once every member tip is already merged, uncommitted edits in the merge
+    root belong to the integration session's rework, not stray member writes."""
+    root, plan_dir, m = group["root"], group["plan_dir"], group["manifest"]
+    for sid, name in (("s01", "alpha"), ("s02", "beta")):
+        (Path(group["paths"][sid]) / "src" / f"{name}.py").write_text(f"{name.upper()} = 2\n")
+        wt.commit_member(plan_dir, m, sid, "m")
+    assert wt.merge_group(plan_dir, m, "g", integration_session="s03")["status"] == "merged"
+    # Integration session edits a member-declared file during rework without committing yet.
+    (root / "src" / "alpha.py").write_text("ALPHA = 'integration rework'\n")
+    res = wt.merge_group(plan_dir, m, "g", integration_session="s03")
+    assert res["status"] == "merged"
+    assert res["merged"] == []
+    assert res["containment"] == {"stray": [], "clean": True}
+    assert res["merge_root"] == str(root)

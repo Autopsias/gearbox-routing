@@ -1,5 +1,18 @@
 # Applying approved changes — per-finding-type recipes
 
+## Contents
+
+- Hook conversions
+- Rule extractions
+- Rule deletions
+- Rule demotions into a skill
+- Memory deletions
+- Memory file merges
+- Skill extractions
+- Feedback-type findings
+- Content Misplacement findings
+- Skill Description rewrites
+
 Phase 6 of `/improve` groups the approved findings by file and edits them. Most
 findings are a plain edit to an existing file and need nothing from this page. The
 finding types below each need a specific sequence, because each one touches a second

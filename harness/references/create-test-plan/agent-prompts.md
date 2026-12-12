@@ -1,3 +1,8 @@
+## Contents
+
+- Step 5: Agent Prompt Generation
+- Step 6: Test Plan File Generation (template, including the agent prompts)
+
 ### Step 5: Agent Prompt Generation
 
 **Specialized Agent Instructions:**
@@ -14,7 +19,7 @@ Create comprehensive test plan file:
 ```markdown
 # Test Plan: ${functionalityMatch}
 
-**Created**: $(date)
+**Created**: <YYYY-MM-DD>
 **Target**: ${functionalityMatch}
 **Context**: [Summary of analyzed documentation]
 

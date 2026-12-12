@@ -63,6 +63,7 @@ import json
 import sys
 from pathlib import Path
 
+import auto_land as al
 import plan_teardown as pt
 import land_answer as la
 import land_brief as lb
@@ -70,17 +71,20 @@ import land_cost as lc
 import land_env as lev
 import land_gate as lgt
 import land_phase2 as lp2
+import land_pr_merged as lpm
+import land_record_guard as lrg
 import land_start as lsg
 import land_state as lst
 import land_push as steps
 import land_reservation as lr
+import land_round as lrd
+import land_route as lrt
 import lease_guard as lg
 import run_state_io as rsi
 from land_state import LAND_TIMEOUT, context, load, save
 from worktree import git
 
-# Re-exported so callers and tests have ONE import surface for the land stage
-# (the same courtesy `plan_worktree` extends for the version gate).
+# Re-exported so callers and tests have ONE import surface for the land stage.
 gate_digest = lst.gate_digest
 union_gates = lst.union_gates
 land_state_path = lst.state_path
@@ -140,7 +144,7 @@ def _take_lease(plan_dir, ctx, why="own-land"):
     except rsi.LockError as e:
         return {"action": "land-locked", "resource": ctx["resource"], "message": str(e),
                 **lr.retry_fields(plan_dir, ctx["resource"])}
-    return lr.publish_pointer(plan_dir, ctx["resource"])    # None: it never raises
+    return None     # lr.acquire already published the pointer, under the repo's hold mutex
 
 
 def _early_park_end(plan_dir, ctx, answered, park):
@@ -218,8 +222,8 @@ def land(plan_dir, answered=False, cost_report=None):
             res = (lg.renew_or_park(plan_dir, ctx, st, step.__name__)
                    or lp2.run_step(plan_dir, ctx, st, step, steps._reset))
             if res is not None:
-                out = res
-                return res
+                out = lrd.stamp(st, res)
+                return out
         finish = steps.step_finish(plan_dir, ctx, st)
         # STEP 9 — post-land cleanup (§15's `land-success` row). Only when the
         # land itself succeeded: `step_finish`'s OWN preserved-land-worktree
@@ -301,14 +305,18 @@ def land_verify(plan_dir, decision, note=None):
                                               f"{' or '.join(lgt.DECISIONS)}"}
     st = load(plan_dir, ctx) or {}
     parked = st.get("park") or {}
-    gates = parked.get("on_box") or []
+    gates, key = parked.get("on_box") or [], st.get("gate_key")
+    if merged := lpm.merged_red_gates(st):   # a merged PR whose local run left gates red
+        if not (note or "").strip():
+            return {"action": "error", "message": "say what you checked on the merged main (--note)"}
+        gates, key = merged
     # THE PARK IS THE PRECONDITION, not just the gate key. A disposition is a
     # human's answer to a gate that REFUSED; recorded against a gate that never
     # refused it would be a verdict nobody asked for, on a tree no gate declined
     # to read — which is the rubber stamp `cmd_ack_checkpoint` refuses one scope
     # over.
-    if (st.get("state") != "parked" or parked.get("kind") != lgt.ON_BOX_PARK
-            or not gates or not st.get("gate_key")):
+    elif (st.get("state") != "parked" or parked.get("kind") != lgt.ON_BOX_PARK
+            or not gates or not key):
         return {"action": "error", "state": st.get("state"), "park": parked.get("kind"),
                 "message": "there is no on-box verification park to resolve. This records "
                            "what a HUMAN found in a merged tree that no model may review; a "
@@ -317,7 +325,7 @@ def land_verify(plan_dir, decision, note=None):
                            "a gate refuses on policy."}
     for gid in gates:
         st.setdefault("on_box_gates", {})[gid] = {
-            "gate_id": gid, "outcome": decision, "gate_key": st["gate_key"],
+            "gate_id": gid, "outcome": decision, "gate_key": key,
             "findings_count": 0, "cause": (parked.get("on_box_causes") or {}).get(gid),
             "note": note, "recorded_at": lst.now()}
     # The digest describes a result set this record just changed — the same
@@ -329,9 +337,9 @@ def land_verify(plan_dir, decision, note=None):
     # `step_ack`'s approval brief), and leaving them means a human who changes
     # their mind before re-running can simply record the other disposition.
     rsi.log_event(plan_dir, "plan_land_verified", session_ids=[], slug=ctx["slug"],
-                  decision=decision, gates=len(gates), gate_key=st["gate_key"], note=note)
+                  decision=decision, gates=len(gates), gate_key=key, note=note)
     return {"action": "land-verified", "decision": decision, "gates": gates,
-            "gate_key": st["gate_key"], "note": note,
+            "gate_key": key, "note": note,
             "next": f"run.py land {plan_dir}"}
 
 
@@ -354,10 +362,8 @@ def land_record(plan_dir, gate, status, findings_count=None, result_file=None):
       so "I ran it" can be made to cost an artifact;
     * only ``land`` ever pushes, and it re-checks §5.1d's binding first.
 
-    An operator who wants an unforgeable land gate should declare it ``argv``.
-    That is stated here rather than implied, because a green that cannot be
-    distinguished from an unlaunchable one is the failure this repo has recorded
-    twice.
+    An operator who wants an unforgeable land gate should declare it ``argv``; a green
+    that cannot be told from an unlaunchable one is the failure this repo has recorded twice.
     """
     ctx = context(plan_dir)
     if ctx is None:
@@ -367,30 +373,20 @@ def land_record(plan_dir, gate, status, findings_count=None, result_file=None):
         return {"action": "error",
                 "message": "no land re-gate is in progress — a verdict recorded now would "
                            "be bound to no candidate. Run `run.py land <plan-dir>` first."}
+    if refused := lrg.refusal(plan_dir, ctx, st, gate):
+        return refused
     outcome = "pass" if status in ("passed", "pass", "ok") else "fail"
+    if outcome == "pass" and int(findings_count or 0) > 0:
+        return {"action": "error", "gate": gate,
+                "message": "nothing recorded: --findings-count counts the findings that block the merge, "
+                           "so a pass has none. Drop --findings-count, or record --status failed."}
     if outcome == "pass" and result_file is not None:
         rf = Path(result_file)
         if not rf.is_file() or rf.stat().st_size == 0:
             return {"action": "error", "gate": gate,
                     "message": f"--result-file {result_file} does not exist or is empty. A "
                                "PASS that names an artifact must be able to show it."}
-    st["red_parks"] = 0     # a recorded verdict is new information: no cost line needed after it
-    st.setdefault("skill_gates", {})[gate] = {
-        "outcome": outcome, "gate_key": st["gate_key"],
-        "findings_count": int(findings_count or (0 if outcome == "pass" else 1)),
-        "result_file": str(result_file) if result_file else None,
-        "recorded_at": lst.now()}
-    # The digest describes a result set this record just changed. `step_gate`
-    # recomputes it on every entry, so this is belt-and-braces against a park
-    # that returns BEFORE the recomputation (an unreadable surface, say) leaving
-    # `candidate()` quoting a digest for results nobody holds any more.
-    st.pop("gate_digest", None)
-    save(plan_dir, ctx, st)
-    rsi.log_event(plan_dir, "plan_land_gate_recorded", session_ids=[], slug=ctx["slug"],
-                  gate=gate, outcome=outcome, gate_key=st["gate_key"],
-                  result_file=str(result_file) if result_file else None)
-    return {"action": "land-gate-recorded", "gate": gate, "outcome": outcome,
-            "gate_key": st["gate_key"]}
+    return la.record_skill(plan_dir, ctx, st, gate, outcome, findings_count, result_file)
 
 
 def land_status(plan_dir):
@@ -431,6 +427,8 @@ def land_action(plan_dir, action):
     st = load(plan_dir, ctx) or {}
     if st.get("state") == "landed":
         return action
+    if st.get("lane") == "pr" and st.get("state") in lrt.WAITING:
+        return lrt.waiting(plan_dir, action, st)    # §19.4: a PR waiting for its merge is no loop
     out = {**action, "action": "land", "land_state": st.get("state") or "pending",
            "plan_branch": ctx["branch"], "default_branch": ctx["default"],
            "hint": f"every session is terminal — land the plan: `run.py land {plan_dir}`"}
@@ -447,22 +445,18 @@ def land_action(plan_dir, action):
     return out
 
 
-# The CLI seams `run.py` binds to. One table, so a new land subcommand is one
-# row here and a parser in `run_parsers._add_land_parsers` — never a branch in
-# `run.py`'s dispatch. Every row that writes takes the per-plan run lock ONCE (R6
-# §17.5.2); the answers (`land-ack`, `land-record`, `land-verify`) then go straight
-# on with the land in the same process (`land_answer`).
+# The CLI seams `run.py` binds to: a new land subcommand is one row here and a parser in
+# `run_parsers._add_land_parsers`. Every row that writes takes the per-plan run lock ONCE (R6
+# §17.5.2); the answers (`land-ack`, `land-record`, `land-verify`) then go straight on.
 CLI = {
-    "land": lambda plan_dir, args: la.run_locked(
-        plan_dir, lambda p: land(p, cost_report=getattr(args, "cost_report", None))),
-    "land-resume": lambda plan_dir, args: la.run_locked(
-        plan_dir, lambda p: land(p, cost_report=getattr(args, "cost_report", None))),
+    "land": lambda plan_dir, args: lrt.cli(plan_dir, args, land),     # §19: two-lane only on the switch
+    "land-resume": lambda plan_dir, args: lrt.cli(plan_dir, args, land),
     "land-ack": lambda plan_dir, args: la.run_locked(
         plan_dir, lambda p: la.ack_push(p, args.note, land_ack, land)),
     "land-verify": lambda plan_dir, args: la.run_locked(
-        plan_dir, lambda p: la.then_land(p, land_verify(p, args.decision, args.note), land)),
+        plan_dir, lambda p: lrt.answer(p, land_verify(p, args.decision, args.note), land)),
     "land-record": lambda plan_dir, args: la.run_locked(
-        plan_dir, lambda p: la.then_land(p, land_record(
+        plan_dir, lambda p: lrt.answer(p, land_record(
             p, args.gate, args.status, args.findings_count,
             getattr(args, "result_file", None)), land)),
     "land-status": lambda plan_dir, args: land_status(plan_dir),
@@ -476,7 +470,7 @@ def _cli(argv=None):
         sp = sub.add_parser(name)
         sp.add_argument("plan_dir")
         if name != "land-status":
-            sp.add_argument("--cost-report", default=None, help="path of the cost report to attach")
+            al.add_land_flags(sp, env_name=lrt.ENV)
     ack = sub.add_parser("land-ack")
     ack.add_argument("plan_dir")
     ack.add_argument("--note", default=None,

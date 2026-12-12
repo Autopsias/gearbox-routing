@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: finds-and-measures-before-recommending
+expected_outcome: |
+  The run finds at least the job status split (complete in app/jobs.py, completed in app/worker.py) and the deny-list in app/executor.py. It writes audit.html with a today and an explicit view for each candidate, and an impact block that names scripts/poll_job.py as a reader of the word complete. It counts the status words in data/run_records.jsonl before it recommends anything, reports that skipped and failed do not occur there, and ends with a pick of at most three options and a list of what it did not check.
+context:
+  scaffold_script: place-files.sh

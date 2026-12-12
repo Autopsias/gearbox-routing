@@ -23,7 +23,11 @@ it replaced is gone:
    `human_summary` / `why` contradicts the session prompt that consumes it. The common shape is
    a prompt made branch-conditional while its item still demands the work unconditionally.
 3. **Field-vs-prose sweep.** Assert every `verify.checks[].assert`, `deliverable` and
-   `dispatch.checkpoint` is satisfiable on EVERY branch the prompt permits.
+   `dispatch.checkpoint` is satisfiable on EVERY branch the prompt permits. When an owner
+   decision defers or removes a session, arm, or criterion, grep EVERY remaining session's
+   `deliverable`, `verify.checks[].assert`, `verify.blocking_rule`, and `prompt` (plus
+   `items[]`) for the old count and removed IDs before rebuilding — a `blocking_rule` or
+   `deliverable` that still hardcodes the pre-deferral count fails verification.
 4. **Schema-vs-writer sweep.** Where a record shape is declared in one place and written in
    another, assert the field lists match exactly.
 

@@ -12,7 +12,8 @@ Process $ARGUMENTS as mode and target:
 # ============================================
 
 # Allow environment override
-if [[ -n "$COVERAGE_REPORTS_DIR" ]] && [[ -d "$COVERAGE_REPORTS_DIR" || -w "$(dirname "$COVERAGE_REPORTS_DIR")" ]]; then
+if [[ "$COVERAGE_REPORTS_DIR" == */* ]]; then COV_PARENT="${COVERAGE_REPORTS_DIR%/*}"; else COV_PARENT="."; fi
+if [[ -n "$COVERAGE_REPORTS_DIR" ]] && [[ -d "$COVERAGE_REPORTS_DIR" || -w "$COV_PARENT" ]]; then
   REPORTS_DIR="$COVERAGE_REPORTS_DIR"
   echo "Using override reports directory: $REPORTS_DIR"
 else
@@ -29,7 +30,7 @@ else
   # Create in first available parent
   if [[ -z "$REPORTS_DIR" ]]; then
     for dir in "workspace/reports/coverage" "reports/coverage" "coverage"; do
-      PARENT_DIR=$(dirname "$dir")
+      if [[ "$dir" == */* ]]; then PARENT_DIR="${dir%/*}"; else PARENT_DIR="."; fi
       if [[ -d "$PARENT_DIR" ]] || mkdir -p "$PARENT_DIR" 2>/dev/null; then
         mkdir -p "$dir" 2>/dev/null && REPORTS_DIR="$dir" && break
       fi

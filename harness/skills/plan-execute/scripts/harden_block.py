@@ -15,7 +15,7 @@ def without(html):
 
 def carry(prior_html, html):
     m = BLOCK.search(prior_html)
-    if not m or "</main>" not in html:
+    if not m or "</main>" not in html or BLOCK.search(html):  # the builder already wrote it
         return html
     block = m.group(0) if m.group(0).endswith("\n") else m.group(0) + "\n"
     return html.replace("</main>", block + "</main>", 1)

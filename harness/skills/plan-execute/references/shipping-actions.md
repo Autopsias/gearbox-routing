@@ -88,6 +88,7 @@ is ONE adapter edit + a probe update, not a hunt through `run.py`.
 `post_session_started{session_id, declared_steps}` · `post_session_completed{durations_ms}` ·
 `post_session_skipped{reason}` · `post_session_deferred{reason}` ·
 `post_session_failed{failed_step, stderr_excerpt:REDACTED, resumable}` ·
+`post_session_gate_undecided{step, cause, resumable}` (a `queue_wait_max` gate stopped before a verdict; `verify-gates.md`) ·
 `shipping_lock_acquired/released{resource}` · `shipping_badge_failed`.
 
 ## Shipping recovery

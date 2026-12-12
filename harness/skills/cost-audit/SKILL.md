@@ -27,8 +27,12 @@ time; never report numbers from this file or from memory.
 python3 ~/.claude/skills/cost-audit/scripts/cache_effort_baseline.py 14
 ```
 
-Three blocks come back: spend by chain and model (with hit rate and average context per
-request), main-conversation cache rewrites by cause, and the effort mix per request. The dollar figures are API-equivalent: on a subscription
+Four blocks come back: spend by chain and model (with hit rate and average context per
+request), main-conversation cache rewrites by cause, the effort mix per request, and
+`=== REGRETTABLE SPEND ===` (avoidable cache-write premium on `model_switch`, `effort_change`,
+and `unexplained_under_5m` main-chain rewrites; full cost of turns immediately following a
+`tool_result` with `is_error: true` in the same chain; and the deduplicated combined USD and
+share of total window spend). The dollar figures are API-equivalent: on a subscription
 they are usage-limit weight, not an invoice. Rates come per served model id from the
 `model_prices:` block of `model-routing.yaml`; a model with no row there is skipped and named
 on a `NOT PRICED` line — add the row before you read the totals (a hardcoded table once
@@ -60,12 +64,13 @@ doubled, is a finding; a $/day change alone is not, because volume moves it.
 | `idle_over_1h` large | Nothing | Expected; resume-from-summary handles the big ones |
 | `unexplained_under_5m` growing | Read the cause live | Statusline shows `Cache:N% warm,miss:<cause>`; `/usage` shows the same |
 | Subagent expiries | Nothing global | A 1-hour subagent TTL costs more in writes than it saves; fix the long quiet command instead |
+| `REGRETTABLE SPEND` share high | Session discipline / tool reliability | Split into `avoidable_cache_rewrites` (mid-session switches or unexplained misses; `idle_over_1h` and initial writes are excluded) and `tool_error_turns` (turns right after a failed tool call); fix whichever dominates |
 
 Routing SSOT values come from `~/.claude/model-routing.yaml`; do not restate them here.
 
 ## 4. Report
 
-One rendered page (Artifact) with the three blocks as tables and the baseline delta, then a
+One rendered page (Artifact) with the four blocks as tables and the baseline delta, then a
 decision card of at most three options; the house shape is in
 `~/.claude/references/shared/decision-card-html.md`. Save any adopted change back into
 the baseline memory note with the date.

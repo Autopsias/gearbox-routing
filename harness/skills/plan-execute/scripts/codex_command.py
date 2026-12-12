@@ -19,6 +19,7 @@ import findings_digest as fd
 import parallel_contract as pc
 import plan_scope as ps
 import safe_json as sj
+import uv_envs as uve
 import worktree as wt
 from ssot_policy import UnroutableCodexSession, _session_barred
 from verify_paths import _feedback_path
@@ -39,7 +40,38 @@ _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _CODEX_CORE_ENV = ("PATH", "HOME", "TMPDIR")
 
 
-def _codex_shell_grant(session):
+def _locked_worker_roots(session, plan_dir, write_root):
+    """Worker-only `[worker_env_root, worker_cache]` for a locked session, or `[]`."""
+    if plan_dir is None:
+        return []
+    sid = session.get("id") or ""
+    try:
+        if not uve.is_locked(plan_dir, sid, session):
+            return []
+        uve.uv_venv_path(plan_dir, sid, write_root=write_root, role="worker")
+        return [str(d) for d in uve.ensure_worker_uv_roots(plan_dir, sid, write_root)]
+    except (uve.LockRefused, ValueError) as e:
+        raise UnroutableCodexSession(str(e)) from e
+
+
+def _refuse_uv_root_grant(roots):
+    """UnroutableCodexSession when a declared writable root equals, contains or sits
+    inside the uv root: it would hand the worker the gate's environment."""
+    if not roots:
+        return
+    try:
+        uv = uve.uv_root()[1]
+    except uve.LockRefused as e:
+        raise UnroutableCodexSession(str(e)) from e
+    for r in roots:
+        if uve.overlaps(r, uv):
+            raise UnroutableCodexSession(
+                f"dispatch.codex_shell.writable_roots entry {r} reaches the uv root {uv}, "
+                "which holds the gate's environments. Grant a narrower folder instead (for "
+                "example ~/.gearbox-state/<subfolder>), never a folder that holds the uv root")
+
+
+def _codex_shell_grant(session, plan_dir=None, write_root=None):
     """Normalise a session's declared `dispatch.codex_shell` into the capability
     grant its `codex exec` dispatch needs — or `None` for today's default.
 
@@ -68,7 +100,7 @@ def _codex_shell_grant(session):
     identical to the current no-grant form (asserted by
     test_codex_shell_default_is_byte_identical)."""
     shell = ((session.get("dispatch") or {}).get("codex_shell")) or {}
-    if not isinstance(shell, dict) or not shell:
+    if not isinstance(shell, dict):
         return None
     mode = (shell.get("sandbox") or "workspace-write").strip()
     roots = [
@@ -76,6 +108,7 @@ def _codex_shell_grant(session):
         for r in (shell.get("writable_roots") or [])
         if str(r).strip()
     ]
+    _refuse_uv_root_grant(roots)
     network = bool(shell.get("network"))
     raw_env = shell.get("env_include") or []
     if not isinstance(raw_env, list) or any(
@@ -97,6 +130,12 @@ def _codex_shell_grant(session):
             f"dispatch.codex_shell.sandbox {mode!r} is not a codex sandbox mode this "
             "runner emits — use 'workspace-write' (the default) or 'danger-full-access'"
         )
+    seen = {str(Path(r).resolve()) for r in roots}
+    for u in _locked_worker_roots(session, plan_dir, write_root):
+        key = str(Path(u).resolve())
+        if key not in seen:
+            roots.append(u)
+            seen.add(key)
     if not roots and not network and not env_include:
         return None
     return {"sandbox": mode, "writable_roots": roots, "network": network,
@@ -217,8 +256,17 @@ def _refuse_restricted_text(texts, opted_in):
             )
 
 
+def _uv_note_block(plan_dir, sid):
+    """The worker's uv notice block for a non-isolated locked Codex prompt, or `""`."""
+    try:
+        note = uve.uv_preamble_note(plan_dir, sid)
+    except uve.LockRefused as e:
+        raise UnroutableCodexSession(str(e)) from e
+    return f"{note}\n\n---\n\n" if note else ""
+
+
 def _codex_worktree_files(plan_dir, session, prompt_file, worktree_path, stamp,
-                          opted_in=False):
+                          opted_in=False, *, replacement=None):
     """Return the prompt path, runtime directory and worktree metadata.
 
     A Codex dispatch runs with ``workspace-write`` rooted at the checkout it is
@@ -233,7 +281,7 @@ def _codex_worktree_files(plan_dir, session, prompt_file, worktree_path, stamp,
     dispatched process genuinely starts in the worktree.
     """
     sid = session["id"]
-    source_prompt = Path(prompt_file).read_text()
+    source_prompt = replacement or Path(prompt_file).read_text()
     digest = fd.digest(plan_dir, sid)
     feedback = _feedback_path(plan_dir, sid)
     feedback_text = feedback.read_text() if feedback.is_file() else ""
@@ -250,19 +298,27 @@ def _codex_worktree_files(plan_dir, session, prompt_file, worktree_path, stamp,
     if not worktree_path:
         runtime_dir = Path(plan_dir) / "_codex"
         runtime_dir.mkdir(exist_ok=True)
-        if not feedback_text and not digest:
+        import locked_checks as lc
+
+        notes = _uv_note_block(plan_dir, sid) + lc.locked_paths_note(plan_dir, sid, session)
+        if not any((feedback_text, digest, notes, replacement)):
             return str(prompt_file), runtime_dir, {}
         prompt_copy = sj.resolve_inside(runtime_dir, f"{sid}.{stamp}.prompt.md")
-        prompt_copy.write_text(digest + source_prompt)
+        prompt_copy.write_text(digest + notes + source_prompt)  # single-writer: per-stamp copy
         return str(prompt_copy), runtime_dir, {}
 
     group = wt.group_of(session)
     member = wt.member_path(plan_dir, sid)
     if member and not (wt.load_state(plan_dir, group) or {}).get("base_ref"):
         raise wt.WorktreeError(f"no pinned worktree state for isolated Codex session {sid}")
-    preamble = ps.dispatch_preamble(plan_dir, session, sid, member)
-    if not preamble:
-        raise wt.WorktreeError(f"no pinned worktree state for isolated Codex session {sid}")
+    if not member:
+        ps.require_live(plan_dir)
+        if not ps.plan_worktree(plan_dir):
+            raise wt.WorktreeError(f"no pinned worktree state for isolated Codex session {sid}")
+    try:
+        preamble = ps.dispatch_preamble(plan_dir, session, sid, member)
+    except uve.LockRefused as e:
+        raise UnroutableCodexSession(str(e)) from e
     worktree = Path(worktree_path)
     runtime_dir = worktree / wt.WORKTREE_DIRNAME / "codex"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -276,7 +332,7 @@ def _codex_worktree_files(plan_dir, session, prompt_file, worktree_path, stamp,
     return str(prompt_copy), runtime_dir, meta
 
 
-def _codex_no_worktree_prompt(plan_dir, sid, prompt_file, stamp, opted_in=False):
+def _codex_no_worktree_prompt(plan_dir, sid, prompt_file, stamp, opted_in=False, *, replacement=None):
     """The prompt path for the SECOND Codex funnel's own no-worktree branch
     (`_resolve_codex_session_spec` in run.py, when a session has no worktree) —
     the one path that never calls `_codex_worktree_files` at all. Mirrors that
@@ -286,12 +342,15 @@ def _codex_no_worktree_prompt(plan_dir, sid, prompt_file, stamp, opted_in=False)
     this funnel never did, and that gap is out of scope here."""
     digest = fd.digest(plan_dir, sid)
     _refuse_restricted_text({"checkpoint answer": digest}, opted_in)
-    if not digest:
+    import locked_checks as lc
+
+    notes = _uv_note_block(plan_dir, sid) + lc.locked_paths_note(plan_dir, sid, {})
+    if not any((digest, notes, replacement)):
         return str(prompt_file)
     runtime_dir = Path(plan_dir) / "_codex"
     runtime_dir.mkdir(exist_ok=True)
     prompt_copy = sj.resolve_inside(runtime_dir, f"{sid}.{stamp}.prompt.md")
-    prompt_copy.write_text(digest + Path(prompt_file).read_text())
+    prompt_copy.write_text(digest + notes + (replacement or Path(prompt_file).read_text()))  # single-writer: per-stamp copy
     return str(prompt_copy)
 
 

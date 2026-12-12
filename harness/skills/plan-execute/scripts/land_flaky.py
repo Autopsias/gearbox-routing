@@ -62,6 +62,8 @@ def names(gid, ids, text):
 
 
 def _of(rec):
+    if rec.get("failed_tests"):     # a red AWS run (remote_gate): its full id list, files relative to the repo root
+        return [(i, f) for i, f in rec["failed_tests"]]
     text = _text(rec)
     return names(rec["gate_id"], tests(text), text)
 
@@ -128,12 +130,13 @@ def hold(st, gid, named, cwd=None, accepts=None):
             e.update(at)
 
 
-def record(plan_dir, ctx, st, rec):
-    """Every failing land-tree run, recorded and saved the moment it happens."""
+def record(plan_dir, ctx, st, rec, saved=None):
+    """Every failing land-tree run, recorded and saved the moment it happens. ``saved``
+    is the land state to write when ``st`` is a lane's view of it (land_pr)."""
     if rec["outcome"] == "fail":
-        hold(st, rec["gate_id"], _of(rec), rec.get("cwd"),
+        hold(st, rec["gate_id"], _of(rec), None if rec.get("failed_tests") else rec.get("cwd"),
              _accepts(plan_dir) if rec.get("review") else None)
-        save(plan_dir, ctx, st)
+        save(plan_dir, ctx, st if saved is None else saved)
 
 
 def _flake(st, gid, name):
@@ -243,10 +246,11 @@ def unrepaired(ctx, st):
             for n, _ in names(f["gate"], f["tests"], f["excerpt"])]
 
 
-def flake_hold(plan_dir, ctx, st):
+def flake_hold(plan_dir, ctx, st, saved=None):
     """Called after a green verdict: judge every record (module docstring), then a
     ``gate-flaky`` park while any hold is unresolved, else None. A diff git cannot
-    answer counts as the same tree (fail closed)."""
+    answer counts as the same tree (fail closed). ``saved`` as in ``record``."""
+    saved = st if saved is None else saved
     _per_gate(st)
     for t, e in list((st.get("named_failures") or {}).items()):
         if not changed(ctx, st, e)[0]:
@@ -262,11 +266,11 @@ def flake_hold(plan_dir, ctx, st):
             _flake(st, e["gate"], e["name"])
         elif not e.get("flaky") or (own and (e["file"] is None or e["file"] in own)):
             del held[t]
-    save(plan_dir, ctx, st)
+    save(plan_dir, ctx, saved)
     if not held:
         return None
     pairs = sorted((e["gate"], e["name"]) for e in held.values())
-    return park(plan_dir, ctx, st, "gate-flaky",
+    return park(plan_dir, ctx, saved, "gate-flaky",
                 brief(plan_dir, st, "the gates are green, but a check this plan changed "
                       "failed on an earlier land and nothing changed it since", pairs),
                 failed=sorted({g for g, _ in pairs}), tests=sorted(labels(pairs)),

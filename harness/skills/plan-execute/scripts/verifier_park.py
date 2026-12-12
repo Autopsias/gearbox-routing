@@ -386,12 +386,12 @@ def pending_gate(plan_dir, session_id):
     `first_pending` is the same predicate `verify._advance` steers on, so "a gate
     is still owed" means exactly what it means to the verify pass itself.
     """
-    from verify_pass import first_pending  # noqa: PLC0415
+    from verify_pass import first_unsettled  # noqa: PLC0415
 
     state = _verify_state(plan_dir, session_id)
     if not state.get("gates") or not isinstance(state.get("gate_status"), dict):
         return None
-    return first_pending(state)
+    return first_unsettled(plan_dir, state)
 
 
 def _verify_state(plan_dir, session_id):

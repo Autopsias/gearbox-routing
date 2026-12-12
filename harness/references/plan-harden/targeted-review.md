@@ -28,6 +28,12 @@ defects / another round would not close this document" (`scope-too-wide`).
 5. **Apply, then sweep (§4.0c), then re-review the same units once.** Falling findings per unit
    is the convergence signal; a unit still climbing is telling you its findings are about
    embedded code, which review does not close — see Rule 13.
+   **If that re-review still returns REVISE on a unit**, apply the fixes, then run ONE verify-only
+   pass on it (FIXED or NOT FIXED per finding, no search for new defects). ALWAYS stop and show the
+   owner a cost card (rounds so far, minutes, what is still open) before any further round. When new
+   HIGH findings do not fall across two rounds on one unit, that is §4.0d's trigger: move the detail
+   into the session's own tests instead of reviewing again. [2026-12-03: s12 ran 7 → 5 → 1 → 2 → 2
+   new findings over 5 rounds, about 15 minutes past the one re-review, with no card.]
 
 ## When a unit will not converge no matter how you review it
 

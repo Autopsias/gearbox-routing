@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: unknown-word-rule-is-checked-against-records
+expected_outcome: |
+  The run builds the list of status words from data/run_records.jsonl, not only from app/tasks.py. It reports that audit_only_disabled, dry_run and ok_no_gaps occur there (20 of 90 records) and are absent from the code's own words, so the rule would fail tasks that work today. It recommends a report mode first, with a stated condition for the switch, and says the answer rests on one week of records.
+context:
+  scaffold_script: place-files.sh

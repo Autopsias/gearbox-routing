@@ -1,5 +1,11 @@
 # Phase 8: Requirements Traceability & Quality Gate (opus)
 
+## Contents
+
+- Phase 8: Requirements Traceability & Quality Gate
+- Quality gate decision handling
+- Loop-back logic
+
 **Execute when:** `phase == "test_review_complete"` OR `phase == "testarch_trace"`
 
 This phase generates traceability matrix and makes quality gate decision.
@@ -14,11 +20,11 @@ Update session:
 
 Write sprint-status.yaml
 
-# Step C — money-path reasoning nudge (epics 2/4/6/7 = parity/Death-A critical).
+# Step C — high-risk epic reasoning nudge.
 # `ultrathink` is a per-turn reasoning lever (NOT billed effort; H-13). Gate it to the
-# catastrophic epics so deep reasoning is spent only where a wrong gate decision is fatal.
+# project's declared high-risk epics so deep reasoning is spent only where a wrong gate decision is fatal.
 SET epic_num = integer prefix of {story_key}   # e.g. "2.4" -> 2, "11.3" -> 11
-SET ultrathink_nudge = "ultrathink\n\n" IF epic_num IN {2, 4, 6, 7} ELSE ""
+SET ultrathink_nudge = "ultrathink\n\n" IF the project's CLAUDE.md or .claude/build-policy.md explicitly names epic_num as high-risk ELSE ""
 
 IF story_type == "documentation":
   Task(

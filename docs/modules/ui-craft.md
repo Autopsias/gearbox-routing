@@ -14,6 +14,7 @@ blind reviewers (a Claude subagent and Codex) judge screenshots in rounds.
 
 ## What you get
 
+- `harness/agents/ui-craft-reviewer.md` reviews the design.
 - `harness/skills/ui-craft/SKILL.md` — the modes: BUILD, REVIEW, DIRECTION (is the structure right), DEMO (mock-ups) and UPSTREAM (take a new Stageshow release).
 - `harness/skills/ui-craft/references/` — how to review real pages, the direction review, and the upstream steps.
 - `harness/skills/ui-craft/scripts/` — `fetch_vendor.sh` (downloads Stageshow), `stage.sh` (an npm work copy outside your repos), `shoot.mjs` (screenshots and a site crawl), `check_refs.py`, `mark.py` and `codex_review.sh`.
@@ -27,6 +28,8 @@ repo under its own terms.
 
 ```bash
 mkdir -p ~/.claude/skills
+mkdir -p ~/.claude/agents
+cp harness/agents/ui-craft-reviewer.md ~/.claude/agents/
 cp -R harness/skills/ui-craft ~/.claude/skills/
 ```
 
@@ -52,6 +55,7 @@ with findings.
 ## Remove
 
 ```bash
+rm ~/.claude/agents/ui-craft-reviewer.md
 rm -r ~/.claude/skills/ui-craft
 rm -rf ~/.cache/ui-craft    # the npm work copy, if stage.sh built one
 ```

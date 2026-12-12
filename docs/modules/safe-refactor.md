@@ -32,7 +32,7 @@ Optional hook (add `--with-optional`). `./install-module safe-refactor` adds thi
 {
   "hooks": {
     "PreToolUse": [
-      {"matcher": "Write", "hooks": [{"type": "command", "command": "p=\"$HOME/.claude/hooks/safe-refactor-advisory.sh\"; [ -f \"$p\" ] || exit 0; exec bash \"$p\""}]}
+      {"matcher": "Write", "hooks": [{"type": "command", "command": "p=\"$HOME/.claude/hooks/safe-refactor-advisory.sh\"; [ -f \"$p\" ] || exit 0; in=$(cat) || { echo \"safe-refactor-advisory: the check itself failed (could not read the call) - refusing this Write.\" >&2; exit 2; }; { printf '%s %s %s start\\n' \"$(date +%s)\" \"${p##*/}\" $$ >> \"$HOME/.gearbox-state/hook-timing.log\"; } 2>/dev/null; printf '%s' \"$in\" | bash \"$p\"; s=$?; { printf '%s %s %s end %s\\n' \"$(date +%s)\" \"${p##*/}\" $$ $s >> \"$HOME/.gearbox-state/hook-timing.log\"; } 2>/dev/null; [ $s -eq 0 ] && exit 0; [ $s -eq 2 ] && exit 2; echo \"safe-refactor-advisory: $p exited $s without a decision - refusing this Write. Fix or remove $p.\" >&2; exit 2", "timeout": 30, "onFailure": "block"}]}
     ]
   }
 }

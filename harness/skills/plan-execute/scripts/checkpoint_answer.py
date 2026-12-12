@@ -88,12 +88,12 @@ def handle(plan_dir, manifest, statuses, action, resume, answer, kind_of):
     answer_file, no_answer = answer or (None, False)
     sid = qualifying_session(plan_dir, manifest, statuses, action, kind_of) if resume else None
     if sid is None:
-        return {"checkpoint_answer_note": IGNORED} if (answer_file or no_answer) else {}
-    if not (answer_file or no_answer):
+        return {"checkpoint_answer_note": IGNORED} if (answer_file is not None or no_answer) else {}
+    if not (answer_file is not None or no_answer):  # an empty path is a bad argument, not "no answer"
         if fd.live_answer(plan_dir, sid):
             return {}
         raise SystemExit(REFUSE_BARE.format(sid=sid, path=Path(plan_dir) / "_decisions" / f"{sid}.md"))
-    text = _read_answer(answer_file) if answer_file else None
+    text = _read_answer(answer_file) if answer_file is not None else None
     stamp = fd.current_checkpoint(plan_dir, sid)["ts"]
     _append(plan_dir, {"at": rsi._now(), "session": sid, "answers_checkpoint": stamp,
                        "given": text is not None, "answer": text})

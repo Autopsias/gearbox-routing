@@ -147,7 +147,7 @@ Source IDs (Raw + control) and each assumption's **owner / date / status / sourc
 
 ## Router handoff
 
-The travel-class router (`commands/travel-class-router.md`) classifies a file and gates it; now that the doctor produces a **verdict**, the router → `workbook-doctor` handoff is live: the router invokes WD-01 → WD-02 → WD-03 (passing the run's `--travel-class` so §4.3 signoff is enforced for Board/Regulatory), and reads back the `readiness` verdict + `must_own` list. (Router → `trust-review`, the two-context loop, lands at S06.)
+The travel-class router (`skills/travel-class-router/SKILL.md`) classifies a file and gates it; now that the doctor produces a **verdict**, the router → `workbook-doctor` handoff is live: the router invokes WD-01 → WD-02 → WD-03 (passing the run's `--travel-class` so §4.3 signoff is enforced for Board/Regulatory), and reads back the `readiness` verdict + `must_own` list. (Router → `trust-review`, the two-context loop, lands at S06.)
 
 ---
 

@@ -169,3 +169,42 @@ def test_the_hook_retry_also_survives_a_gitignored_plans_dir(iso_plans_ignored):
     assert result["status"] == "committed"
     assert "formatted" in (tree / "src" / "b.py").read_text()
     assert not any(f.startswith("_plans/") for f in result["files"])
+
+
+def test_auto_mode_commit_allows_deleting_other_plan_dir_while_excluding_own_slug(tmp_path):
+    """Under --auto, archiving/deleting another `_plans/<other>/` directory commits cleanly
+    while the active plan's own `_plans/<slug>/` frozen copy stays excluded."""
+    import auto_policy as ap
+
+    origin = tmp_path / "origin.git"
+    origin.mkdir()
+    subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+    root = tmp_path / "proj"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "a.py").write_text("A = 1\n")
+    plan_dir = root / "_plans" / SLUG
+    plan_dir.mkdir(parents=True)
+    (plan_dir / "PLAN.html").write_text("<html>base</html>\n")
+    (plan_dir / "manifest.json").write_text(json.dumps({"plan_schema_version": 7, "sessions": []}))
+    other_dir = root / "_plans" / "old-closed-plan"
+    other_dir.mkdir(parents=True)
+    (other_dir / "PLAN.html").write_text("<html>old</html>\n")
+    _init(root)
+    git(["add", "-A"], root, check=True)
+    git(["commit", "-q", "-m", "base"], root, check=True)
+    git(["remote", "add", "origin", str(origin)], root, check=True)
+    git(["push", "-q", "-u", "origin", "main"], root, check=True)
+
+    state = pwt.ensure_plan_worktree(plan_dir, project_root=root)
+    tree = Path(state["path"])
+    ap.set_auto_mode(plan_dir, True)
+
+    # Delete the OTHER plan's directory and dirty our OWN frozen copy.
+    (tree / "_plans" / "old-closed-plan" / "PLAN.html").unlink()
+    (tree / "_plans" / SLUG / "PLAN.html").write_text("<html>STALE</html>\n")
+
+    result = pship.commit(tree, "chore: archive old plan", plan_dir)
+    assert result["status"] == "committed"
+    assert result["files"] == ["_plans/old-closed-plan/PLAN.html"]
+    assert pship.plans_paths(tree, state["base_ref"], slug=SLUG) == []
+    assert f"_plans/{SLUG}/PLAN.html" in git(["status", "--porcelain"], tree, check=True)[1]

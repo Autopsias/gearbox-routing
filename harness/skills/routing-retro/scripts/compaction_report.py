@@ -28,6 +28,7 @@ from compaction_ledger import (
     load_heartbeats,
     load_policy_types,
     paths,
+    subagent_decision_counts,
 )
 
 
@@ -220,8 +221,17 @@ def build(scan, root=None, settings_path=None, plans_glob=None,
     policy_types = load_policy_types(p["policy_dir"])
     version = current_policy_version(p["version"])
 
+    main_decisions = [d for d in decisions if not d.get("agent_id")]
+    subagent_decisions = [
+        d for d in decisions
+        if d.get("agent_id")
+        and d.get("source") != "probe"
+        and (version is None or d.get("policy_version") == version)
+    ]
+    subagents = subagent_decision_counts(subagent_decisions)
+
     rows = cr.index_sessions(scan, heartbeats, policy_types)
-    filtered = cr.attach_decisions(rows, decisions, version)
+    filtered = cr.attach_decisions(rows, main_decisions, version)
 
     retro_typed = _retro_type(rows, scan)
 
@@ -243,7 +253,7 @@ def build(scan, root=None, settings_path=None, plans_glob=None,
     out_iv = _intervention_entries(observed, cohorts, peers, dispatches, closeouts, coactive)
 
     hooks_ts = cr.parse_ts(cohorts["hooks"]["activation_ts"])
-    blindness = _blindness(observed, unobserved, hooks_ts)
+    blindness = _blindness(observed, unobserved, hooks_ts, subagents=subagents)
     window = _autocompact_window(settings_path) if settings_path else None
     hooks = out_iv["hooks"]
     prediction = _prediction(window, hooks["verdict"], hooks["before"], hooks["after"])
@@ -276,6 +286,7 @@ def build(scan, root=None, settings_path=None, plans_glob=None,
         "excluded_unknown_sessions": len(unobserved),
         "retro_typed_sessions": retro_typed,
         "type_table": _type_table(observed),
+        "subagents": subagents,
         "blindness": blindness,
         "interventions": out_iv,
         "prediction": prediction,

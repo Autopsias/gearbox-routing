@@ -205,7 +205,7 @@ def json_tail(text):
     breaking. `_out` emits `json.dumps(..., indent=2)`, so the payload starts at
     the first line that is exactly `{`.
     """
-    lines = text.splitlines()
+    lines = text.split("\n")
     for i, ln in enumerate(lines):
         if ln.rstrip() == "{":
             try:

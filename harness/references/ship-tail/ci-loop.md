@@ -3,8 +3,8 @@
 This is the algorithm the ship-tail STEP 5 runs after the PR STAGE pushes. It
 watches CI to green and, on red, triggers `/ci-orchestrate` and re-pushes —
 looping until green or a bounded ceiling. **It never uses `gh pr merge --auto`.** On green it runs
-`~/.claude/scripts/merge_when_green.py`, which merges only when every check is green. Deploy and
-release stay an explicit request.
+`~/.claude/scripts/merge_when_green.py`, which merges only when every check is green.
+Deploy merged Gearbox changes immediately. App deployments and releases require an explicit request.
 
 ## Contents
 
@@ -71,25 +71,25 @@ Mutual exclusion: once `CI_PATH` is set, it is frozen for the whole run.
 
 ```bash
 detect_ci_path() {
-  # returns: "gh" | "runner-log" | "none"
+  # sets CI_PATH to: "gh" | "runner-log" | "none"
   local attempt
   for attempt in 1 2; do            # retry-once-before-fallback
     if gh auth status >/dev/null 2>&1 \
        && curl -sS -m 5 -o /dev/null https://api.github.com 2>/dev/null \
        && gh repo view --json nameWithOwner >/dev/null 2>&1; then
       # CAPABILITY proven so far; identity is checked per-cycle in 5.2.
-      echo "gh"; return 0
+      CI_PATH="gh"; return 0
     fi
     sleep 2
   done
   # gh path unprovable twice → look for a usable self-hosted runner log dir.
   if ls -d "$HOME"/actions-runners/*/_diag 2>/dev/null | grep -q .; then
-    echo "runner-log"; return 0
+    CI_PATH="runner-log"; return 0
   fi
-  echo "none"
+  CI_PATH="none"
 }
 
-CI_PATH="$(detect_ci_path)"
+detect_ci_path
 echo "[ship-tail][ci-loop] CI_PATH=${CI_PATH} push_sha=${PUSH_SHA} push_ref=${PUSH_REF}"
 ```
 

@@ -6,6 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <meta name="plan-schema-version" content="3">
 <title>{{PLAN_TITLE}}</title>
+<script>/*orca-title-restore*/(function(){try{var t=sessionStorage.getItem('__orca_plan_title')||localStorage.getItem('__orca_plan_title:'+location.pathname);if(t)document.title=t;}catch(_){}})();</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;700&display=swap">
@@ -60,27 +61,27 @@
 
     /* text */
     --text:          #1B1814;
-    --text-muted:    #706D65;
-    --text-subtle:   #938F85;
+    --text-muted:    #69665F;  /* 4.5:1 on every light surface, incl. #F4EAD8 */
+    --text-subtle:   #6B675F;  /* was #938F85: 3.06:1 on --bg */
     --text-on-ink:   #FAF9F5;
 
     /* accents — vivid orange (voltage) + Anthropic terracotta (editorial) */
     --accent:          #FF5900;
-    --accent-dark:     #C84600;
+    --accent-dark:     #B64000;  /* text: 4.5:1 on --accent-soft */
     --accent-soft:     #FFE4D6;
     --accent-ring:     rgba(255,89,0,0.18);
     --terra:         #D97757;
-    --terra-dark:    #B55738;
+    --terra-dark:    #A14D32;  /* was #B55738: 3.85:1 on --terra-soft */
     --terra-soft:    #F6E3D7;
     --peach:         #FFC6A3;
 
     /* status — aligned to the accent palette where possible */
     --todo:     #938F85;  --todo-bg: rgba(147,143,133,0.10);
     --doing:    #C97800;  --doing-bg: rgba(201,120,0,0.12);
-    --done:     #02911A;  --done-bg: rgba(2,145,26,0.12);
+    --done:     #027816;  --done-bg: rgba(2,120,22,0.12);  /* was #02911A: 3.38:1 as chip text */
     --blocked:  #B43030;  --blocked-bg: rgba(180,48,48,0.12);
     --deferred: #B7861B;  --deferred-bg: rgba(183,134,27,0.12);
-    --wontfix:  #6B6864;  --wontfix-bg: rgba(107,104,100,0.12);
+    --wontfix:  #686561;  --wontfix-bg: rgba(104,101,97,0.12);
     --awaits:   #7C3AED;  --awaits-bg: rgba(124,58,237,0.12);
     --partial:  #0B6FCB;  --partial-bg: rgba(11,111,203,0.12);
 
@@ -272,14 +273,14 @@
     transition: all 0.12s; letter-spacing: 0.02em;
   }
   nav.session-strip .strip-chip:hover {
-    background: var(--accent); color: var(--text-on-ink); border-color: var(--accent);
+    background: var(--accent); color: #1B1814; border-color: var(--accent);
     transform: translateY(-1px);
   }
   nav.session-strip .strip-chip[data-status="DOING"]    { background: var(--doing-bg); color: var(--doing); border-color: var(--doing); }
-  nav.session-strip .strip-chip[data-status="DONE"]     { background: var(--done-bg); color: var(--done); border-color: var(--done); opacity: 0.75; }
+  nav.session-strip .strip-chip[data-status="DONE"]     { background: var(--done-bg); color: var(--done); border-color: var(--done); }
   nav.session-strip .strip-chip[data-status="BLOCKED"]  { background: var(--blocked-bg); color: var(--blocked); border-color: var(--blocked); }
   nav.session-strip .strip-chip[data-status="DEFERRED"] { background: var(--deferred-bg); color: var(--deferred); border-color: var(--deferred); }
-  nav.session-strip .strip-chip[data-status="WONTFIX"]  { background: var(--wontfix-bg); color: var(--wontfix); border-color: var(--wontfix); opacity: 0.55; }
+  nav.session-strip .strip-chip[data-status="WONTFIX"]  { background: var(--wontfix-bg); color: var(--wontfix); border-color: var(--wontfix); }
   nav.session-strip .strip-chip[data-status="AWAITS_REVIEW"] { background: var(--awaits-bg); color: var(--awaits); border-color: var(--awaits); }
   nav.session-strip .strip-chip[data-status="PARTIAL"]  { background: var(--partial-bg); color: var(--partial); border-color: var(--partial); }
   nav.session-strip .strip-chip.is-next {
@@ -481,7 +482,7 @@
     margin-top: 8px; padding-top: 7px; border-top: 1px dashed var(--border);
   }
   .explainer-step .step-unlocks::before { content: 'makes possible: '; font-weight: 600; }
-  .explainer-step.step-done    { border-color: var(--done); opacity: 0.72; }
+  .explainer-step.step-done    { border-color: var(--done); }
   .explainer-step.step-done .step-num { color: var(--done); border-color: var(--done); }
   .explainer-step.step-active  { border-color: var(--doing); box-shadow: 0 0 0 1px var(--doing-bg); }
   .explainer-step.step-active .step-num { color: var(--doing); border-color: var(--doing); }
@@ -641,7 +642,7 @@
   }
   .cat-filter:hover { background: var(--surface-2); color: var(--text); transform: translateY(-1px); }
   .cat-filter.active {
-    background: var(--accent); color: var(--text-on-ink);
+    background: var(--accent); color: #1B1814;
     border-color: var(--accent); box-shadow: 0 1px 3px var(--accent-ring);
   }
   .filters-col { min-width: 0; }
@@ -751,9 +752,6 @@
   article.item[data-status="WONTFIX"]::before  { background: var(--wontfix); }
   article.item[data-status="AWAITS_REVIEW"]::before { background: var(--awaits); }
   article.item[data-status="PARTIAL"]::before { background: var(--partial); }
-  article.item[data-status="DONE"]     { opacity: 0.66; }
-  article.item[data-status="DEFERRED"] { opacity: 0.78; }
-  article.item[data-status="WONTFIX"]  { opacity: 0.55; }
   article.item[data-status="DOING"]    { box-shadow: var(--shadow), 0 0 0 1px var(--doing-bg); }
 
   article.item header.item-head, article.session header.item-head {
@@ -983,9 +981,6 @@
   article.session[data-status="BLOCKED"]::before { background: var(--blocked); }
   article.session[data-status="AWAITS_REVIEW"]::before { background: var(--awaits); height: 4px; }
   article.session[data-status="PARTIAL"]::before { background: var(--partial); height: 4px; }
-  article.session[data-status="DEFERRED"]      { opacity: 0.78; }
-  article.session[data-status="DONE"]          { opacity: 0.66; }
-  article.session[data-status="WONTFIX"]       { opacity: 0.5; }
   article.session.hidden { display: none; }
 
   .id-session {
@@ -1063,7 +1058,7 @@
     text-decoration: none; line-height: 1.2;
   }
   .btn-primary {
-    background: var(--accent); color: var(--text-on-ink); border-color: var(--accent);
+    background: var(--accent); color: #1B1814; border-color: var(--accent);
     box-shadow: 0 1px 3px var(--accent-ring);
   }
   .btn-primary:hover { background: var(--accent-dark); border-color: var(--accent-dark); transform: translateY(-1px); box-shadow: 0 4px 10px var(--accent-ring); }
@@ -1105,7 +1100,7 @@
   pre.prompt-text::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 4px; }
   /* legacy class used by JS for prompt copy */
   .copy-btn {
-    background: var(--accent); color: var(--text-on-ink); border: 0;
+    background: var(--accent); color: #1B1814; border: 0;
     padding: 4px 12px; border-radius: var(--r-sm); cursor: pointer;
     font-size: 10.5px; font-weight: 700;
     text-transform: uppercase; letter-spacing: 0.06em;

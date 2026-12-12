@@ -63,3 +63,30 @@ blocking_rule: blank is refused
 blocking_rule: reviewed session without a rule warns
 blocking_rule: reviewed session without a rule still builds
 blocking_rule: no warning without a gate or with a rule
+acc-gate: empty items
+acc-gate: touches []
+acc-gate: touches '[]'
+acc-gate: evidence list
+acc-gate: evidence str
+acc-gate: prose touches
+acc-gate: traversal path
+acc-gate: space path
+acc-gate: edit-ban make
+acc-gate: edit-ban touch
+acc-gate: phase inherited
+acc-gate: cross-family
+acc-gate: canary
+acc-gate: integrates_group
+acc-gate: checks only ok
+acc-gate: code-review-gate ok
+acc-gate: code touches ok
+acc-gate: non-acceptance ok
+acc-gate: scoped edit-ban ok
+acc-gate: validate_spec.py CLI refuses
+acc-gate: dry-run refuses inherited
+acc-gate: plan_mutate pre-existing warns; new gate refuses
+acc-gate: amend_session edit-ban refuses
+acc-gate: broad edit-bans
+acc-gate: non-path touches
+acc-gate: narrow instructions ok
+acc-gate: annotated and semi touches ok

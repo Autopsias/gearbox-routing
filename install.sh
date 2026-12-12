@@ -381,7 +381,24 @@ fi
 # Version/force guard on an EXISTING target model-routing.yaml
 # ---------------------------------------------------------------------------
 target_ssot="$CLAUDE_HOME/claude/model-routing.yaml"
-if [[ -f "$target_ssot" && $FORCE -ne 1 ]]; then
+keep_policy=0
+if [[ -f "$target_ssot" && "$SSOT_SRC" -ef "$target_ssot" ]] &&
+   grep -Eq "^active_provider:[[:space:]]+$PROVIDER([[:space:]]|$)" "$target_ssot"; then
+  # An update reuses the installed policy. Do not rewrite it or change its mode.
+  keep_policy=1
+  # A shared skill can point into a different installation. Check new files too.
+  while IFS= read -r rel; do
+    dst="$CLAUDE_HOME/$rel"
+    while [[ "$dst" != "$CLAUDE_HOME" ]]; do
+      if [[ -L "$dst" ]]; then
+        echo "FATAL: refusing to update through a symbolic link: $dst" >&2
+        exit 2
+      fi
+      dst="${dst%/*}"
+    done
+  done < <(managed_rels)
+fi
+if [[ -f "$target_ssot" && $FORCE -ne 1 && $keep_policy -ne 1 ]]; then
   new_version="$(grep -oE '^version:\s*"?[0-9]+\.[0-9]+\.[0-9]+"?' "$SSOT_SRC" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
   old_version="$(grep -oE '^version:\s*"?[0-9]+\.[0-9]+\.[0-9]+"?' "$target_ssot" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || echo "")"
   is_example="$(grep -c 'EXAMPLE' "$target_ssot" || true)"
@@ -511,8 +528,10 @@ rm -rf "$preflight_dir"
 
 echo "== copying framework files into $CLAUDE_HOME =="
 mkdir -p "$(dirname "$target_ssot")"
-backup_if_differs "$target_ssot" "$staged_ssot"
-cp -p "$staged_ssot" "$target_ssot"
+if [[ $keep_policy -ne 1 ]]; then
+  backup_if_differs "$target_ssot" "$staged_ssot"
+  cp -p "$staged_ssot" "$target_ssot"
+fi
 rm -f "$staged_ssot"
 copies+=("claude/model-routing.yaml")
 echo "  active_provider set to '$PROVIDER' in $target_ssot"

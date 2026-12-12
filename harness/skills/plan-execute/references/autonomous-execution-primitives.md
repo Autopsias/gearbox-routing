@@ -8,6 +8,7 @@
 - [Cloud Routines (`/schedule`) — machine-closed durability](#cloud-routines-schedule--machine-closed-durability)
 - [Background tasks](#background-tasks)
 - [Per-gate autonomy policy — block vs notify-and-continue (OR-03)](#per-gate-autonomy-policy--block-vs-notify-and-continue-or-03)
+- [Auto-Decision Contract & balanced circuit-breaker (`--auto`)](#auto-decision-contract--balanced-circuit-breaker---auto)
 - [Eval-gate best practices (shaped the verify design)](#eval-gate-best-practices-shaped-the-verify-design)
 - [Gotchas that mattered here](#gotchas-that-mattered-here)
 
@@ -95,26 +96,35 @@ with a notification instead of parking in AWAITS_REVIEW and waiting to be polled
 - **What it governs:** ONLY the `session_review_ack` gate TYPE — a subagent's
   post-session `human_checkpoint_reason` asking for a review ack. Resolved by
   `scripts/gate_policy.py`, applied in both `run.cmd_apply` and `verify-finalize`.
-- **Fail-closed, opt-IN.** notify-and-continue is granted only when ALL hold: (a)
+- **Fail-closed, mode-aware policy:** notify-and-continue is granted only when ALL hold: (a)
   the gate TYPE is on the evidence-derived allowlist (`session_review_ack`,
   `bmad_elicitation_menu`); (b) `requires_human_checkpoint` is false; (c) it guards
-  no irreversible action (`guards_irreversible`/`irreversible` false); (d) the gate
-  EXPLICITLY sets `checkpoint_policy: notify-and-continue`. Default/unset =
-  `block`, so every existing plan is unchanged until an author flips one gate. Any
-  unknown TYPE, missing field, or ambiguity → block. A non-allowlisted TYPE CANNOT
-  opt in via the field — the allowlist is the gate, never a content heuristic.
+  no irreversible action (`guards_irreversible`/`irreversible` false); (d) the
+  per-gate `checkpoint_policy` permits it:
+  - outside `--auto` (`auto_mode=False`), explicit opt-IN (`"notify-and-continue"`) is required; unset/`null`/`"block"`/unrecognized tokens return `block`.
+  - under `--auto` (`auto_mode=True`), unset/`null` OR `"notify-and-continue"` returns `notify-and-continue` for allowlisted non-irreversible gates; explicit `"block"` or any unrecognized non-null token still returns `block` (fail-closed).
+  Any unknown TYPE or ambiguity → `block`. A non-allowlisted TYPE CANNOT opt in via the field — the allowlist is the gate, never a content heuristic.
 - **`requires_human_checkpoint` stays absolute** — it can never be reclassified to
-  notify-and-continue, whatever `checkpoint_policy` says. Keep it for irreversibles.
+  notify-and-continue, whatever `checkpoint_policy` or `--auto` says. Keep it for irreversibles.
 - **On auto-continue:** the session keeps its terminal result (DONE/PARTIAL), a
   `gate_auto_continue` event is written to `run.ndjson` (the authoritative trail),
   and a best-effort push (`notify_on_gate`, falling back to `notify_on_complete`) is
   fired. Full taxonomy: the S08 `gate-taxonomy.md` evidence doc.
 
+## Auto-Decision Contract & balanced circuit-breaker (`--auto`)
+
+Canonical contract: [auto-safety-contract.md](auto-safety-contract.md) (`scripts/auto_policy.py`);
+operational rules: [autonomous-mode.md](autonomous-mode.md).
+
+- **Option-1 tactical self-decision authority:** under `--auto`, the orchestrator executes Option 1 for in-branch tactical decisions inside the 5 fail-closed safety rails (`irreversible_external`, `security_egress_waiver`, `auth_credentials`, `human_only_or_scope_cut`, `circuit_breaker`).
+- **Audit trail:** every autonomous decision is written atomically via `record_auto_decision` to `<plan-dir>/_decisions/<sid>.auto-<n>.md` (YAML frontmatter + options + rationale) and logged as an `auto_decision` event in `run.ndjson`.
+- **Budget suppression of 2-round cost cards:** during `--auto`, the balanced circuit-breaker replaces 2-round compounding-cost stops while inside budget: `auto_max_rework=4` default (`--auto-max-rework` ceiling `5`), round-2 whole-design consolidation (`consolidate`), per-gate stagnation halt (2 consecutive non-shrinking rounds, plus post-ladder `A->B->A` canonical signature flapping), a 45 min session notice (no stop) and a 600 min plan ceiling (in `_auto_clock.json`), and a scaled shared action budget (`8`/session, `max(25, 4 * total_sessions)` plan-wide).
+
 ## Eval-gate best practices (shaped the verify design)
 
 - Decide on **structured PASS/FAIL + a hard threshold**, not text parsing. (Verify
   argv gates key on returncode; skill gates report `done|failed`.)
-- **Bound every rework/retry loop** (turn/agent caps). Verify's `max_rework` is the
+- **Bound every rework/retry loop** (turn/agent caps). Verify's `max_rework` (under `--auto`, balanced circuit-breaker default `4` / explicit `--auto-max-rework` ceiling `5`) is the
   bound; the orchestrator never loops a gate unboundedly.
 - For **noisy** evals, replicate and judge a confidence interval rather than a single
   run — relevant when a `verify` gate wraps a stochastic metric.

@@ -150,7 +150,7 @@ def test_refusal_logs_event_and_names_where_it_belongs(tmp_path):
 
 def test_plan_record_list_covers_every_name_the_orchestrator_writes():
     """Fails when a script writes a new top-level file in the plan folder that PLAN_RECORD does not name."""
-    not_record = {"sessions", "_evidence", "_decisions", ".claude"}  # builder input / session deliverables
+    not_record = {"sessions", "_decisions", ".claude"}  # builder input / session deliverables
     seen = set()
     for f in SCRIPTS.glob("*.py"):
         if f.name.startswith(("test_", "_evidence")):
@@ -188,3 +188,11 @@ def test_apply_refuses_declared_main_checkout_write(tmp_path, capsys):
     assert run._statuses(plan_dir)["s01"] != "DONE"
     assert "touch_guard_refused" in (plan_dir / "run.ndjson").read_text()
     run.cmd_release(plan_dir)
+
+
+def test_outer_plan_evidence_in_touches_is_not_refused(tmp_path):
+    """Evidence declared under _plans/<plan>/_evidence/ lives in outer plan_dir per begin's contract."""
+    root, plan_dir, _wtree, man = _case(tmp_path, f"{REC}/_evidence/acceptance-review.md")
+    _write(root / REC / "_evidence" / "acceptance-review.md", "AC-1 PASS\n")
+    res = tg.judge(plan_dir, man, "s01")
+    assert res["verdict"] == "ok" and res["paths"] == []

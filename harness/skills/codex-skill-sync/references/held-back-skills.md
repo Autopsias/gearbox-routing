@@ -13,23 +13,19 @@ entry here is an oversight, not a decision.
 
 ## Codex editions
 
-The mirror says something true of Codex that the Claude source does not say. Syncing
-would replace correct content with wrong content.
+The renderer moves each protected folder intact to `~/.agents/skills-disabled/`.
+It installs the tracked Codex instructions from `skills/<name>/codex/`. These point
+to the shared workflow and its current references. Keep the names in `PROTECTED`
+so a standalone sync before the first deployment leaves local editions intact.
 
-| Skill | What the mirror has that the canon does not |
-|---|---|
-| `routing-update` | Names the substitute source for `/claude-api`, which ships inside the Claude Code binary and is unreachable from Codex. |
-| `routing-retro` | Reads `~/.codex/history.jsonl` for typed prompts. |
-| `myusage-self-assessment` | Mines Codex session history, not Claude's. |
-| `improve-harness` | Reads `~/.codex/improve-learnings.md` and `.codex/config.toml`. Renamed from `improve` — see the rename note below. |
-| `ci-orchestrate` | Sources `$HOME/.codex/scripts/shared-discovery.sh`. |
-| `commit-orchestrate` | Same discovery script. |
-| `code-quality` | Runs the quality checkers under `$HOME/.codex/scripts/quality/`. |
-| `usertestgates` | Runs `$HOME/.codex/lib/testgates_discovery.py`. |
-| `test-orchestrate` | Dispatches Codex subagents by name rather than Claude agents. |
-| `epic-dev-conductor`, `review`, `review-adversarial-general`, `ship-tail` | Invoked as `$name` — the Codex form — rather than as a Claude slash command. |
-| `flake-detective` | Documents its own promotion path to a Codex plugin. |
-| `nlm-skill` | Manages per-tool skill installs, Codex among them. |
+- `improve-harness`, `myusage-self-assessment` and `routing-retro` use Codex session evidence.
+- `voice-personal` uses the current personal profile. `routing-update` uses the vendor’s
+  published pages when the Claude API skill is unavailable.
+- `ci-orchestrate`, `test-orchestrate`, `code-quality` and `usertestgates` use project
+  discovery or the installed Gearbox helpers.
+- `clean-my-ai-harness`, `epic-dev-conductor`, `flake-detective`, `ingest`, `nlm-skill`,
+  `transcripts-from-voice-memos` and `trust-run` keep the Codex client instructions.
+- `review-adversarial-general` remains protected for older installations.
 
 ## Reviewed the other way
 
@@ -47,9 +43,9 @@ Not a divergence at all — the sync never considers these.
 
 | Skill | Reason |
 |---|---|
-| `adversarial-review`, `memo-loop`, `plan-harden` (and any other hand-authored port) | `~/.codex/skills` owns the name. Those are hand-authored Codex ports rendered by `gearbox deploy` from `skills/*/codex/`. |
-| `tdd`, `diagnose`, `write-a-skill`, `grill-me`, `grill-with-docs`, `improve-codebase-architecture`, `setup-matt-pocock-skills` | Installed in `~/.agents` and symlinked into `~/.claude`. This tree is their canon. |
-| The eight `tier-*` agents | They pin a Claude model and effort for `/plan-execute` dispatch. Codex expresses effort as `-c model_reasoning_effort=`, so a mirror would advertise a tier nothing can dispatch. |
+| Dedicated Codex ports | `gearbox deploy` renders each `skills/*/codex/manifest.toml` into `~/.codex/skills` before this sync. Until that first render, the sync still protects local editions of `ship-tail`, `review` and `commit-orchestrate`. |
+| `tdd`, `diagnose`, `write-a-skill`, `grill-me`, `grill-with-docs`, `improve-codebase-architecture`, `setup-matt-pocock-skills`, `ego-browser`, `orca-cli`, `orca-computer-use`, `orchestration` | Installed in `~/.agents` (or `~/.local/share/ego/ego-skills`) and symlinked into `~/.claude`. Those trees are their canon. |
+| The thirteen `tier-*` agents | They pin a Claude model and effort for `/plan-execute` dispatch. Codex expresses effort as `-c model_reasoning_effort=`, so a mirror would advertise a tier nothing can dispatch. |
 
 ## Renamed on the way in
 
@@ -61,17 +57,25 @@ genuinely different jobs, the sync renames the user-level mirror through `RENAME
 |---|---|---|
 | `improve` | `improve-harness` | A vault project's skill of the same name runs a vault retrospective; this one audits the AI harness config. |
 
-Renaming happens on the MIRROR side only, never on the canon. A colliding project
-skill keeps its name when it is a shipped product: renaming it would break its slash
-command for everyone who installed it.
+Gearbox checkouts also supply `$improve` and `$voice` in `.agents/skills/`.
+These shortcuts require explicit selection and pass the request to the enabled long name.
+Keep them project-local. your-vault supplies its own `$improve` for vault reviews.
+Use the long names outside Gearbox to select the personal workflows.
 
 ## How to change a verdict
 
 **A held-back skill should adopt canon.** Read its diff first:
 
 ```bash
-diff <(sed -n '/## Imported Instructions/,$p' ~/.agents/skills/<name>/SKILL.md) \
-     <(sed -n '/^---$/,$p' ~/.claude/skills/<name>/SKILL.md)
+python3 - <<'PY'
+import difflib, pathlib, sys
+name = "<name>"
+mirror = pathlib.Path.home() / ".agents/skills" / name / "SKILL.md"
+canon = pathlib.Path.home() / ".claude/skills" / name / "SKILL.md"
+m_lines = mirror.read_text().partition("## Imported Instructions\n")[2].splitlines(True)
+c_lines = canon.read_text().splitlines(True)
+sys.stdout.writelines(difflib.unified_diff(m_lines, c_lines, fromfile=str(mirror), tofile=str(canon)))
+PY
 ```
 
 If nothing Codex-specific is lost, add the name to `CANON_WINS` in the script, move its

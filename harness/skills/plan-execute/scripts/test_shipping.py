@@ -331,6 +331,20 @@ def test_failed_argv_step_redacts_stderr_in_state(tmp_path):
     assert "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ" not in events
 
 
+def test_a_real_run_ignores_fixture_fake(tmp_path, monkeypatch):
+    """Outside the test suite a registry row's fixture_fake must never stand in for the
+    real command: here the fake says pass, the real argv exits 1, so the step fails."""
+    monkeypatch.delenv("PLAN_EXECUTE_FIXTURE_FAKES", raising=False)
+    gate = {"faked": {"kind": "argv", "argv": ["false"],
+                      "fixture_fake": {"returncode": 0, "stdout": "PASS"}}}
+    sessions = [{"id": "s01", "title": "S1", "model": "Sonnet", "items": ["w-01"], "prompt": "do",
+                 "post_session": {"git": "none", "pre_deploy_gates": ["faked"]}}]
+    plan_dir = make_plan(tmp_path, sessions, gates=gate)
+    write_closeout(plan_dir, "s01")
+    assert shp.ship_begin(plan_dir, "s01")["step"] == "gate:faked"
+    assert shp.ship_run_argv(plan_dir, "s01", "gate:faked")["action"] == "failed"
+
+
 # --------------------------------------------------------------------------
 # 14 — adapter capability probe against live skills
 # --------------------------------------------------------------------------

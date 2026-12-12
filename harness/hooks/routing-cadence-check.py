@@ -28,8 +28,11 @@ stamp with no usable offset, or growth below threshold — an empty banner is
 the all-clear contract.
 """
 
+import datetime
+import glob
 import json
 import os
+import re
 import sys
 import time
 
@@ -44,6 +47,15 @@ REVIEW_NOTES = os.path.expanduser("~/.claude/reflection-notes.md")
 REVIEW_MAX_DAYS = 30
 LEDGER = os.path.join(ROOT, "evals", "routing", "outcomes.ndjson")
 STAMP = os.path.join(ROOT, "evals", "routing", ".last-aggregated")
+DECAY_RESULTS_DIR = os.path.join(ROOT, "evals", "routing", "results")
+HARNESS_REVIEW_DIR = os.path.expanduser("~/.gearbox-state/harness-review")
+ALWAYS_LOADED_ROOT = ROOT
+DECAY_MAX_DAYS = 90
+# Warn at 90% of scripts/quality/check_context_size.py COMBINED_BYTE_LIMIT (28,000 B).
+COMBINED_BYTE_LIMIT = 28000
+COMBINED_BYTE_WARN = 25200
+_DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_PATHS_FM_RE = re.compile(r"^(?:paths|\"paths\"|'paths')\s*:\s*\S", re.M)
 
 GROWTH_MULTIPLE = 30
 
@@ -87,9 +99,73 @@ def review_reminder():
     _emit("last whole-history review: %s — run /insights, then /myusage-self-assessment" % when)
 
 
+def _dir_or_mtime_age_days(paths, date_part_index, today=None):
+    """Newest age in whole days from a YYYY-MM-DD path segment (git checkout resets mtime), else mtime."""
+    today = today or datetime.date.today()
+    best = None
+    for p in paths:
+        parts = os.path.normpath(p).split(os.sep)
+        seg = parts[date_part_index] if len(parts) >= -date_part_index else ""
+        days = None
+        if _DATE_DIR_RE.match(seg):
+            try:
+                days = (today - datetime.date.fromisoformat(seg)).days
+            except ValueError:
+                days = None
+        if days is None:
+            try:
+                days = int((time.time() - os.stat(p).st_mtime) // 86400)
+            except OSError:
+                continue
+        if best is None or days < best:
+            best = days
+    return best
+
+
+def _has_paths_frontmatter(head_bytes):
+    text = head_bytes.decode("utf-8", errors="ignore")
+    if not text.startswith("---\n"):
+        return False
+    end = text.find("\n---", 4)
+    return end != -1 and bool(_PATHS_FM_RE.search(text[4:end]))
+
+
+def decay_and_cleanup_reminder(today=None):
+    """Warn when instruction-decay (>90d), harness cleanup (>90d), or always-loaded budget (>90%) needs action."""
+    retired = glob.glob(os.path.join(DECAY_RESULTS_DIR, "*", "RETIRED-RULES.md"))
+    decay_age = _dir_or_mtime_age_days(retired, -2, today=today)
+    if decay_age is not None and decay_age > DECAY_MAX_DAYS:
+        _emit("last instruction-decay pass: %d days ago — run /routing-update decay pass" % decay_age)
+
+    packets = glob.glob(os.path.join(HARNESS_REVIEW_DIR, "*", "packet", "YOUR-AI-SETUP.html"))
+    cleanup_age = _dir_or_mtime_age_days(packets, -3, today=today)
+    if cleanup_age is not None and cleanup_age > DECAY_MAX_DAYS:
+        _emit("last harness cleanup review: %d days ago — type /clean-my-ai-harness" % cleanup_age)
+
+    claude_md = os.path.join(ALWAYS_LOADED_ROOT, "CLAUDE.md")
+    if not os.path.isfile(claude_md):
+        return
+    try:
+        total = os.path.getsize(claude_md)
+        for p in sorted(glob.glob(os.path.join(ALWAYS_LOADED_ROOT, "rules", "*.md"))):
+            with open(p, "rb") as f:
+                head = f.read(1024)
+            if not _has_paths_frontmatter(head):
+                total += os.path.getsize(p)
+        for p in sorted(glob.glob(os.path.join(ALWAYS_LOADED_ROOT, "output-styles", "*.md"))):
+            total += os.path.getsize(p)
+    except OSError:
+        return
+    if total > COMBINED_BYTE_WARN:
+        pct = total * 100 // COMBINED_BYTE_LIMIT
+        _emit("always-loaded instructions at %d/%d B (%d%%) — run /routing-update decay pass or type /clean-my-ai-harness"
+              % (total, COMBINED_BYTE_LIMIT, pct))
+
+
 def main():
     review_reminder()
     routing_nudge()
+    decay_and_cleanup_reminder()
     _flush()
 
 

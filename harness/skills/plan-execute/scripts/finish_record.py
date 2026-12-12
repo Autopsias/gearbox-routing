@@ -13,20 +13,19 @@ Step 3 (``checkout``) restores a dirty path in the owner of the default branch o
 when its bytes already equal ``target_sha``'s copy, so a restore can lose nothing.
 """
 
-import difflib
 import os
-import re
-import shutil
 import subprocess
 import sys
-import uuid
 from pathlib import Path
 
+import finish_index as fi
 import finish_repair as frp
 import land_brief as lb
 import worktree as wt
+from finish_index import _index_plans, _same_mode  # noqa: F401
 from finish_paths import (Linked, Park, _exe, end_with_newline,  # noqa: F401
                           lstat_inside, read_inside, refuse_special, touched)
+from finish_temp import drop_temp, temp_tree
 from land_state import MAX_RESYNC, is_stale, rev
 from plan_record import RUNTIME_LOCAL
 from worktree import git
@@ -258,21 +257,6 @@ def _commit(tmp, rel, message, parent, staged):
     return rev(tmp, "HEAD")
 
 
-def _temp_tree(root, slug, sha):
-    wt._exclude_worktree_dir(root)
-    path = Path(root) / wt.WORKTREE_DIRNAME / f"{slug}__finish-{uuid.uuid4().hex[:8]}"
-    git(["worktree", "add", "--detach", str(path), sha], root, check=True)
-    return path
-
-
-def _drop_temp(root, path):
-    # Only ever our own `<slug>__finish-<token>` directory; `rmtree` + `prune`
-    # because `worktree remove` would need `--force`, which finish never uses.
-    if path.parent.name == wt.WORKTREE_DIRNAME and "__finish-" in path.name:
-        shutil.rmtree(path, ignore_errors=True)
-    git(["worktree", "prune"], root)
-
-
 def record(plan_dir, ctx, origin_sha, *, apply, lease_ok):
     """Step 1. Returns ``(result, target_sha, staged)``; ``staged`` is the would-be
     commit's ``{path: bytes}`` in report-only mode, else ``{}``."""
@@ -286,7 +270,7 @@ def record(plan_dir, ctx, origin_sha, *, apply, lease_ok):
     for attempt in range(1, MAX_RESYNC + 1):
         tmp = None
         try:
-            tmp = _temp_tree(root, slug, expected)
+            tmp = temp_tree(root, slug, expected)
             staged = stage_record(tmp, plan_dir, root, rel, apply, lease_ok)
             res["paths"] = sorted(staged)
             if not staged:
@@ -308,7 +292,7 @@ def record(plan_dir, ctx, origin_sha, *, apply, lease_ok):
                     "detail": str(e)}, None, {}
         finally:
             if tmp is not None:
-                _drop_temp(root, tmp)
+                drop_temp(root, tmp)
         git(["fetch", remote, default], root, timeout=600)
         if rc == 0:
             if not ancestor(root, head, f"refs/remotes/{remote}/{default}"):
@@ -348,29 +332,6 @@ def _porcelain(owner):
 def _plan_of(path):
     parts = path.split("/")
     return parts[1] if len(parts) > 2 and parts[0] == "_plans" else None
-
-
-def _index_plans(work, target, slug):
-    """Other plans whose index rows differ between the owner and the target."""
-    found = set()
-    old = (work or b"").decode("utf-8", "replace").splitlines()
-    new = (target or b"").decode("utf-8", "replace").splitlines()
-    for d in difflib.ndiff(old, new):
-        if d[:2] in ("+ ", "- "):
-            found.update(m for m in re.findall(r"\]\(_plans/([^/)]+)/", d) if m != slug)
-    return sorted(found)
-
-
-def _same_mode(owner, sha, path):
-    """The working file's executable bit equals ``sha``'s: the one mode bit git
-    records (100755 vs 100644). An unstaged chmod with unchanged bytes must block a
-    restore like a byte edit does, or ``git checkout --`` silently resets it."""
-    if lstat_inside(owner, path) is None:   # raises Linked on any link on the path
-        return True                          # absence is the bytes check's to judge
-    mode = git(["ls-tree", sha, "--", path], owner)[1].split(" ", 1)[0]
-    # A regular file where the target has a link (120000) or a gitlink is a type
-    # change: restoring it would replace the file. Never the same.
-    return mode not in ("120000", "160000") and _exe(owner, path) == (mode == "100755")
 
 
 def _old_amend(owner, work, want):
@@ -415,9 +376,9 @@ def _unchanged(owner, target_sha, target_bytes, path):
         return False
 
 
-def _classify(owner, entries, rel, slug, target_sha, target_bytes):
-    """Check b: ``(restore, blocking)`` for every dirty path in the owner."""
-    restore, blocking = [], []
+def _classify(owner, entries, rel, slug, old_head, target_sha, target_bytes):
+    """Check b: ``(restore, keep, blocking)`` for every dirty path in the owner."""
+    restore, keep, blocking = [], [], []
     for xy, path in entries:
         inner = path[len(rel) + 1:] if path.startswith(rel + "/") else None
         if xy == "??" and inner is not None and is_runtime_local(inner):
@@ -425,9 +386,9 @@ def _classify(owner, entries, rel, slug, target_sha, target_bytes):
         plan = _plan_of(path)
         if xy[0] not in " ?":
             blocking.append({"path": path, "why": "staged", "plan": plan})
-        elif plan and plan != slug:
+        elif plan and plan != slug and not _unchanged(owner, target_sha, target_bytes, path):
             blocking.append({"path": path, "why": "other-plan", "plan": plan})
-        elif inner is None and path not in (INDEX, GITIGNORE):
+        elif inner is None and not plan and path not in (INDEX, GITIGNORE):
             blocking.append({"path": path, "why": "outside-record", "plan": plan})
         else:
             want, linked = target_bytes(path), False
@@ -439,56 +400,25 @@ def _classify(owner, entries, rel, slug, target_sha, target_bytes):
             if same:
                 restore.append((xy, path))
                 continue
+            if path == INDEX and not linked and fi.can_keep(
+                    owner, xy, old_head, target_sha, slug, work, want):
+                keep.append((xy, path))
+                continue
             others = _index_plans(work, want, slug) if path == INDEX and not linked else []
             blocking += ([{"path": path, "why": "other-plan", "plan": o} for o in others]
                          or [{"path": path, "why": "differs-from-origin",
                               "plan": slug if inner is not None else None}])
-    return restore, blocking
+    return restore, keep, blocking
 
 
-def checkout(ctx, rel, target_sha, target_bytes, *, apply, lease_ok):
-    """Step 3. Checks a, b, c in order BEFORE any restore; then restore + ff."""
-    root, default, remote, slug = ctx["root"], ctx["default"], ctx["remote"], ctx["slug"]
-    res = {"owner": None, "status": None, "target_sha": target_sha, "restored": [],
-           "blocking": [], "command": None}
-    if not remote:
-        return {**res, "status": "no-remote"}
-    owner = lb.owner_of_default(git, root, default)
-    res["owner"] = owner
-    if owner is None:
-        return {**res, "status": "no-owner"}
-    cmd = (f"git -C {owner} fetch {remote} && "
-           f"git -C {owner} merge --ff-only {remote}/{default}")
-    head = rev(owner, "HEAD")
-    if not head or not ancestor(owner, head, target_sha):                     # a
-        return {**res, "status": "blocked", "command": cmd,
-                "blocking": [{"path": None, "why": "owner-not-behind", "plan": None}]}
-    restore, blocking = _classify(owner, touched(owner, head, target_sha, _porcelain(owner), git),
-                                  rel, slug, target_sha, target_bytes)         # b
-    if blocking:
-        return {**res, "status": "blocked", "blocking": blocking, "command": cmd}
-    if apply and not lease_ok():                                               # c
-        return {**res, "status": "blocked", "command": cmd,
-                "blocking": [{"path": None, "why": "lease-lost", "plan": None}]}
-    if head == target_sha and not restore:
-        return {**res, "status": "up-to-date"}
-    if not apply:
-        return {**res, "status": "would-fast-forward",
-                "would_restore": [p for _, p in restore]}
+def _restore_and_ff(owner, slug, rel, target_sha, target_bytes, restore, cmd, res):
+    """Plain restore + fast-forward when no path needs the keep-through-ff path."""
     for xy, path in restore:
-        f = Path(owner) / path
-        # Re-read right before the write: an edit made after check b blocks here
-        # and is kept. Paths restored so far held target_sha's bytes: nothing lost.
-        # ponytail: a write landing between this read and the next line still races;
-        # closing that needs a lock the editor would honour, which git has none of.
         if not _unchanged(owner, target_sha, target_bytes, path):
             return {**res, "status": "blocked", "command": cmd, "blocking": [
                 {"path": path, "why": "differs-from-origin",
                  "plan": slug if path.startswith(rel + "/") else None}]}
-        if xy == "??":
-            f.unlink()
-        else:
-            git(["checkout", "--", path], owner, check=True)
+        (Path(owner) / path).unlink() if xy == "??" else git(["checkout", "--", path], owner, check=True)
         res["restored"].append(path)
     rc, out, err = git(["merge", "--ff-only", target_sha], owner, timeout=600)
     if rc == 0:
@@ -498,3 +428,54 @@ def checkout(ctx, rel, target_sha, target_bytes, *, apply, lease_ok):
                 [f"git -C {owner} merge --ff-only {target_sha}"]
                 + [f"git -C {owner} restore --source {target_sha} --worktree -- {p}"
                    for p in res["restored"]])}
+
+
+def checkout(ctx, rel, target_sha, target_bytes, *, apply, lease_ok, proposed=None):
+    """Step 3. Checks a, b, c in order BEFORE any restore; then restore/keep + ff."""
+    root, default, remote, slug = ctx["root"], ctx["default"], ctx["remote"], ctx["slug"]
+    res = {"owner": None, "status": None, "target_sha": target_sha, "restored": [],
+           "kept": [], "kept_failed": [], "blocking": [], "command": None,
+           "index_overlap": False, "index_outcome": "none"}
+    if not remote:
+        return {**res, "status": "no-remote"}
+    owner = res["owner"] = lb.owner_of_default(git, root, default)
+    if owner is None:
+        return {**res, "status": "no-owner"}
+    cmd = f"git -C {owner} fetch {remote} && git -C {owner} merge --ff-only {remote}/{default}"
+    head = rev(owner, "HEAD")
+    if not head or not ancestor(owner, head, target_sha):                     # a
+        return {**res, "status": "blocked", "command": cmd,
+                "blocking": [{"path": None, "why": "owner-not-behind", "plan": None}]}
+    early, prior_kf = fi.recover_quarantine(
+        owner, slug, head, target_sha, cmd, res, apply=apply, lease_ok=lease_ok, porcelain_fn=_porcelain)
+    if early is not None:
+        return early
+    entries = _porcelain(owner)
+    real_entries = touched(owner, head, target_sha, entries, git)
+    restore, keep, blocking = _classify(owner, real_entries, rel, slug, head, target_sha, target_bytes)  # b
+    prop_idx = fi.proposed_index(owner, head, entries, real_entries, proposed, _classify,
+                                 rel, slug, target_sha, target_bytes, keep, blocking)
+    idx_overlap = prop_idx or any(p == INDEX for _, p in real_entries)
+    if blocking:
+        idx_blocked = any(b["path"] == INDEX for b in blocking)
+        return fi.merge_prior_kf({
+            **res, "status": "blocked", "blocking": blocking, "command": cmd,
+            "index_overlap": idx_overlap, "index_outcome": "blocked" if idx_blocked else "none"}, prior_kf)
+    if apply and not lease_ok():                                               # c
+        return fi.merge_prior_kf({
+            **res, "status": "blocked", "command": cmd, "index_overlap": idx_overlap,
+            "blocking": [{"path": None, "why": "lease-lost", "plan": None}]}, prior_kf)
+    if head == target_sha and not restore and not keep:
+        return fi.merge_prior_kf({**res, "status": "up-to-date"}, prior_kf)
+    if not apply:
+        return {**res, "status": "would-fast-forward", "index_overlap": idx_overlap,
+                "would_restore": [p for _, p in restore], "would_keep": [p for _, p in keep]}
+    if keep:
+        return fi.execute_keep_and_merge(
+            owner, slug, head, target_sha, restore, keep, cmd, res,
+            target_bytes=target_bytes, unchanged_fn=_unchanged,
+            porcelain_fn=_porcelain, rel=rel, prior_kf=prior_kf)
+    out = _restore_and_ff(owner, slug, rel, target_sha, target_bytes, restore, cmd, res)
+    if idx_overlap and out["status"] == "fast-forwarded":
+        out["index_overlap"] = True
+    return fi.merge_prior_kf(out, prior_kf)

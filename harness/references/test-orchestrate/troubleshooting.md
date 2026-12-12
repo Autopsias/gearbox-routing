@@ -44,31 +44,36 @@ IF "--fix-single-type" in "$ARGUMENTS":
 
   # Run tests and analyze failures by type
   ```bash
-  cd apps/api && TEST_OUTPUT=$(uv run pytest -v --tb=short 2>&1 || true)
+  TEST_OUT="/tmp/test-output-$$.txt"
+  : > "$TEST_OUT"
+  cd apps/api && uv run pytest -v --tb=short > "$TEST_OUT" 2>&1 || printf 'ERROR: test run failed (exit %s)\n' "$?" >> "$TEST_OUT"
   cd ../..
 
   # Detect failure types (in priority order)
-  HAS_UNIT=$(echo "$TEST_OUTPUT" | grep -cE "FAILED.*test_unit|tests/unit.*FAILED" || echo "0")
-  HAS_API=$(echo "$TEST_OUTPUT" | grep -cE "FAILED.*test_api|test_endpoint|tests/integration/api" || echo "0")
-  HAS_DB=$(echo "$TEST_OUTPUT" | grep -cE "FAILED.*test_db|database|fixture.*db" || echo "0")
-  HAS_E2E=$(echo "$TEST_OUTPUT" | grep -cE "FAILED.*test_e2e|playwright|cypress" || echo "0")
-  HAS_IMPORT=$(echo "$TEST_OUTPUT" | grep -cE "ImportError|ModuleNotFoundError" || echo "0")
-  HAS_TYPE=$(echo "$TEST_OUTPUT" | grep -cE "TypeError|mypy.*error" || echo "0")
+  grep -cE "FAILED.*test_unit|tests/unit.*FAILED" "$TEST_OUT" > /tmp/to-cnt-$$.txt || printf '0\n' > /tmp/to-cnt-$$.txt; IFS= read -r HAS_UNIT < /tmp/to-cnt-$$.txt
+  grep -cE "FAILED.*test_api|test_endpoint|tests/integration/api" "$TEST_OUT" > /tmp/to-cnt-$$.txt || printf '0\n' > /tmp/to-cnt-$$.txt; IFS= read -r HAS_API < /tmp/to-cnt-$$.txt
+  grep -cE "FAILED.*test_db|database|fixture.*db" "$TEST_OUT" > /tmp/to-cnt-$$.txt || printf '0\n' > /tmp/to-cnt-$$.txt; IFS= read -r HAS_DB < /tmp/to-cnt-$$.txt
+  grep -cE "FAILED.*test_e2e|playwright|cypress" "$TEST_OUT" > /tmp/to-cnt-$$.txt || printf '0\n' > /tmp/to-cnt-$$.txt; IFS= read -r HAS_E2E < /tmp/to-cnt-$$.txt
+  grep -cE "ImportError|ModuleNotFoundError" "$TEST_OUT" > /tmp/to-cnt-$$.txt || printf '0\n' > /tmp/to-cnt-$$.txt; IFS= read -r HAS_IMPORT < /tmp/to-cnt-$$.txt
+  grep -cE "TypeError|mypy.*error" "$TEST_OUT" > /tmp/to-cnt-$$.txt || printf '0\n' > /tmp/to-cnt-$$.txt; IFS= read -r HAS_TYPE < /tmp/to-cnt-$$.txt
+  rm -f /tmp/to-cnt-$$.txt
+  echo "TEST_OUT=$TEST_OUT"
   ```
+  (Delete the printed `$TEST_OUT` file after dispatching the fixer agent below.)
 
   # Execute ONLY the first detected type (priority order: foundational -> complex)
   # Priority order: import -> type -> unit -> api -> database -> e2e
 
   For each type detected (in priority order), dispatch the appropriate agent:
 
-  | Type | Agent | Model | Grep Pattern |
-  |------|-------|-------|-------------|
-  | import | import-error-fixer | haiku | `ImportError\|ModuleNotFoundError` |
-  | type | type-error-fixer | sonnet | `TypeError\|mypy.*error` |
-  | unit | unit-test-fixer | sonnet | `FAILED.*test_unit\|tests/unit.*FAILED` |
-  | api | api-test-fixer | sonnet | `FAILED.*test_api\|test_endpoint` |
-  | database | database-test-fixer | sonnet | `FAILED.*test_db\|database\|fixture.*db` |
-  | e2e | e2e-test-fixer | sonnet | `FAILED.*test_e2e\|playwright\|cypress` |
+  | Type | Agent | Model | Prompt Scope / Grep Pattern |
+  |------|-------|-------|-----------------------------|
+  | import | general-purpose | haiku | Import/module resolution (mechanical) — `ImportError\|ModuleNotFoundError` |
+  | type | general-purpose | sonnet | Type errors — `TypeError\|mypy.*error` |
+  | unit | general-purpose | sonnet | Unit test failures — `FAILED.*test_unit\|tests/unit.*FAILED` |
+  | api | general-purpose | sonnet | API test failures — `FAILED.*test_api\|test_endpoint` |
+  | database | general-purpose | sonnet | Database test failures — `FAILED.*test_db\|database\|fixture.*db` |
+  | e2e | general-purpose | sonnet | E2E test failures (inspect Playwright traces/screenshots) — `FAILED.*test_e2e\|playwright\|cypress` |
 
   For each agent dispatch:
   1. **BEFORE** Task call: Update state file with current_type and iteration
@@ -115,7 +120,7 @@ If SLASH_DEPTH >= 3:
 
 Otherwise, set for any chained commands:
 ```bash
-export SLASH_DEPTH=$((${SLASH_DEPTH:-0} + 1))
+SLASH_DEPTH="${SLASH_DEPTH:-0}"; (( SLASH_DEPTH += 1 )); export SLASH_DEPTH
 ```
 
 ## Intelligent Chain Invocation (STEP 10)

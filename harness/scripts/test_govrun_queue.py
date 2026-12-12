@@ -9,7 +9,9 @@ import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
+import govrun_queue as q
 from conftest import GOVRUN, govrun
 from govrun_config import POLL_SECONDS
 
@@ -132,3 +134,34 @@ def test_queue_note_says_how_many_are_ahead(state):
         assert "queue: 1 waiting for the slot" in status.stdout, status.stdout
     finally:
         _reap(holder, first)
+
+
+def test_a_ticket_restored_between_lookup_and_cleanup_keeps_its_place(state, monkeypatch):
+    """Overflow steps a ticket aside, then back. A later waiter that listed it, found it missing, then
+    cleaned up after the restore must not delete it: missing is not dead."""
+    monkeypatch.setenv("GOVRUN_STATE_DIR", str(state))
+    holder = subprocess.Popen([sys.executable, "-c",
+                               "import sys; sys.path.insert(0, sys.argv[1]); import govrun_queue as q; "
+                               "fd, p = q.take_ticket('slot'); print(p, flush=True); sys.stdin.read()",
+                               str(GOVRUN.parent)], env=dict(os.environ, GOVRUN_STATE_DIR=str(state)),
+                              text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    assert holder.stdout is not None and holder.stdin is not None
+    try:
+        older = Path(holder.stdout.readline().strip())
+        _, newer = q.take_ticket("slot")
+        alive = q._alive
+
+        def raced(path):        # the owner steps aside after the listing and back before the cleanup
+            away = q.step_aside(path)
+            try:
+                return alive(path)
+            finally:
+                q.step_back(away, path)
+        monkeypatch.setattr(q, "_alive", raced)
+        q.ahead(newer)
+        assert older.exists(), "a restored ticket was deleted under its live owner"
+        monkeypatch.setattr(q, "_alive", alive)
+        assert q.ahead(newer) == 1
+    finally:
+        holder.stdin.close()
+        holder.wait()

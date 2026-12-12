@@ -183,3 +183,18 @@ def merge_recovery(res, integration_session):
         note += (f" To undo the merges that DID land: git -C {res['merge_root']} "
                  f"reset --hard {(res.get('pre_merge') or res.get('base_ref') or '')[:12]}")
     return note
+
+
+def all_merged(order, state, root, git_fn):
+    """True when every member in ``order`` is recorded and its branch tip is already merged."""
+    if not order:
+        return False
+    members, tips = state.get("members") or {}, state.get("merged_tips") or {}
+    for sid in order:
+        entry = members.get(sid)
+        if not entry or not tips.get(sid):
+            return False
+        rc, tip, _ = git_fn(["rev-parse", entry["branch"]], root)
+        if rc != 0 or tips.get(sid) != tip:
+            return False
+    return True

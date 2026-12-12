@@ -97,7 +97,9 @@ gate_id="TG-X.Y"  # Replace with actual gate ID
 
 # Check subdirectory first: user-testing/reports/TG-X.Y/
 if [ -d "user-testing/reports/$gate_id" ]; then
-    report=$(find "user-testing/reports/$gate_id" -name "*report.md" 2>/dev/null | head -1)
+    find "user-testing/reports/$gate_id" -name "*report.md" 2>/dev/null | head -1 > /tmp/utg-report-$$.txt
+    IFS= read -r report < /tmp/utg-report-$$.txt
+    rm -f /tmp/utg-report-$$.txt
     if [ -n "$report" ] && grep -q "PROCEED" "$report" 2>/dev/null; then
         echo "$gate_id: PASSED"
     fi
@@ -105,7 +107,9 @@ fi
 
 # Check main directory: user-testing/reports/TG-X.Y_*_report.md
 if [ ! -d "user-testing/reports/$gate_id" ]; then
-    report=$(find "user-testing/reports" -maxdepth 1 -name "${gate_id}_*report.md" 2>/dev/null | head -1)
+    find "user-testing/reports" -maxdepth 1 -name "${gate_id}_*report.md" 2>/dev/null | head -1 > /tmp/utg-report-$$.txt
+    IFS= read -r report < /tmp/utg-report-$$.txt
+    rm -f /tmp/utg-report-$$.txt
     if [ -n "$report" ] && grep -q "PROCEED" "$report" 2>/dev/null; then
         echo "$gate_id: PASSED"
     fi

@@ -17,10 +17,14 @@ resolving ``--theirs`` could delete it. The approval is a decision input, and
 
 import hashlib
 import json
+import os
 import subprocess
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
+import land_round as lrd
 import plan_scope as ps
 import plan_worktree as pwt
 import run_state_io as rsi
@@ -38,6 +42,13 @@ def now():
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
+def load1():
+    try:
+        return round(os.getloadavg()[0], 2)
+    except OSError:
+        return None
+
+
 # R7 §18.4 — the ONE phase-2 clock (time.monotonic). Set by `land_phase2.enter` only in
 # `on`, cleared by `leave`. It lives here because every module that runs a phase-2
 # operation already imports this one (land_gate gets no new line, s04).
@@ -50,10 +61,39 @@ def remaining():
     return None if end is None else max(0.0, end - time.monotonic())
 
 
+# QUEUE-01 — the ci-check path deadline: remote attempt, local fallback and targeted re-run share it.
+# Thread-local so parallel land gates never overwrite or clear each other's path bound.
+_PATH_DEADLINE = threading.local()
+
+
+def _path_at():
+    return getattr(_PATH_DEADLINE, "at", None)
+
+
+@contextmanager
+def path_deadline(seconds):
+    """Bound everything inside to ``seconds`` from now; no bound when ``seconds`` is falsy."""
+    prev = _path_at()
+    if seconds:
+        _PATH_DEADLINE.at = time.monotonic() + seconds
+    try:
+        yield
+    finally:
+        _PATH_DEADLINE.at = prev
+
+
+def cut():
+    """``(monotonic deadline, cause)`` of the nearest open deadline, or ``(None, None)``."""
+    ends = [(at, c) for at, c in ((_PHASE2_DEADLINE.get("at"), "phase2-deadline"),
+                                  (_path_at(), "ci-check-path-bound")) if at is not None]
+    return min(ends) if ends else (None, None)
+
+
 def timeout_for(t):
-    """``min(t, remaining())`` while a phase-2 window is open, else ``t`` unchanged."""
-    left = remaining()
-    return t if left is None else min(t, left)
+    """``t`` cut to the time left in a phase-2 window and before the path deadline, else unchanged."""
+    path = _path_at()
+    left = [x for x in (remaining(), None if path is None else max(0.0, path - time.monotonic())) if x is not None]
+    return min(t, *left) if left else t
 
 
 def rev(cwd, expr):
@@ -318,7 +358,13 @@ def write_notice(plan_dir, brief):
 
 
 def clear_notice(plan_dir):
-    (Path(plan_dir) / NOTICE_FILE).unlink(missing_ok=True)
+    """Remove the notice. A notice a commit already tracks (several old plans carry one) is put back
+    to its committed text instead: deleting it would leave a deletion in the checkout's status."""
+    notice = Path(plan_dir) / NOTICE_FILE
+    if notice.parent.is_dir() and git(["ls-files", "--error-unmatch", "--", NOTICE_FILE], notice.parent)[0] == 0:
+        git(["checkout", "--", NOTICE_FILE], notice.parent)
+    else:
+        notice.unlink(missing_ok=True)
 
 
 #: Parks that mean "a gate said red" (not `gate-indeterminate`: it could not decide).
@@ -331,11 +377,21 @@ def park(plan_dir, ctx, st, kind, brief, **extra):
         st["red_parks"] = int(st.get("red_parks", 0)) + 1 if st.get("red_head") == head else 1
         st["red_head"] = head
     st["state"] = "parked"
+    if extra.get("on_box"):          # outlives this park: a later one overwrites `park`
+        import auto_land as al  # noqa: PLC0415
+        al.record_on_box_hold(st, extra["on_box"], extra.get("on_box_causes"),
+                              auto=al.is_auto_active(plan_dir, st), cwd=ctx.get("plan_tree"))
     st["park"] = {"kind": kind, "at": now(), **extra}
-    st["brief"] = brief
+    out = {"action": "land-parked", "kind": kind, "brief": brief,
+           "land_worktree": st.get("land_path"), **extra}
+    lrd.stamp(st, out)
+    st["brief"] = out["brief"]
     save(plan_dir, ctx, st)
-    write_notice(plan_dir, brief)
-    rsi.log_event(plan_dir, "plan_land_parked", session_ids=[], slug=ctx["slug"],
-                  kind=kind, **{k: v for k, v in extra.items() if isinstance(v, (str, int))})
-    return {"action": "land-parked", "kind": kind, "brief": brief,
-            "land_worktree": st.get("land_path"), **extra}
+    write_notice(plan_dir, out["brief"])
+    review_id = extra.get("review_id") or st.get("last_review_id")
+    ev_extra = {k: v for k, v in extra.items() if isinstance(v, (str, int))}
+    if review_id and "review_id" not in ev_extra:
+        ev_extra["review_id"] = review_id
+    rsi.log_event(plan_dir, "plan_land_parked", session_ids=[], slug=(ctx or {}).get("slug"),
+                  kind=kind, load1=load1(), **ev_extra)
+    return out

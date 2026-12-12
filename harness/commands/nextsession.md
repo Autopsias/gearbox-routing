@@ -1,41 +1,30 @@
 ---
-description: "Creates a self-contained continuation prompt capturing current context, progress, and next steps for seamless handoff to a new Claude Code session. Use only when you explicitly ask to save/hand off the session: 'save session', 'next session prompt', 'continuation prompt', 'handoff prompt'."
+description: "Creates a self-contained prompt to continue work in a new session. Use only on explicit requests such as 'save session', 'next session prompt', 'continuation prompt' or 'handoff prompt'."
 argument-hint: "[optional: focus_area]"
 ---
 
 # Generate Session Continuation Prompt
 
-You are creating a comprehensive prompt that can be used to continue work in a new Claude Code session. Focus on what was being worked on, what was accomplished, and what needs to be done next.
+Name the destination client the user requested. Default to the current client.
+Use instructions and tools that the destination supports. Include file paths and
+commands for any work the next session must recover.
 
 ## Context Capture Instructions
 
-Create a detailed continuation prompt that includes:
+Use this checklist before returning the prompt.
 
-### 1. Session Summary
-- **Main Task/Goal**: What was the primary objective of this session?
-- **Work Completed**: List the key accomplishments and changes made
-- **Current Status**: Where things stand right now
-
-### 2. Next Steps
-- **Next Steps (Priority Order)**: What should be tackled first in the next session?
-- **Pending Tasks**: Any unfinished items that need attention
-- **Blockers/Issues**: Any problems encountered that need resolution
-
-### 3. Important Context
-- **Key Files Modified**: List the most important files that were changed
-- **Critical Information**: Any warnings, gotchas, or important discoveries
-- **Dependencies**: Any tools, commands, or setup requirements
-
-### 4. Validation Commands
-- **Test Commands**: Specific commands to verify the current state
-- **Quality Checks**: Commands to ensure everything is working properly
+- [ ] Summarize the goal, completed work and current state.
+- [ ] Order the remaining tasks by priority and identify any blockers.
+- [ ] List changed files, dependencies and important discoveries.
+- [ ] Include the test and quality checks that verify the current state.
 
 ## Format the Output as a Ready-to-Use Prompt
 
 Generate the continuation prompt in this format:
 
-```
+````
 ## Continuing Work on: [Project/Task Name]
+Destination: [Codex, Claude Code or another requested client]
 
 ### Previous Session Summary
 [Brief overview of what was being worked on and why]
@@ -73,7 +62,7 @@ Generate the continuation prompt in this format:
 
 ### Request
 Please continue working on [specific task/goal]. Next Steps (Priority Order) above lists what to tackle first.
-```
+````
 
 ## Process the Arguments
 
@@ -94,7 +83,7 @@ Generate this continuation prompt now based on the current session's context and
 | Problem | Cause | Fix |
 |---------|-------|-----|
 | Empty continuation prompt | No recent git activity or task context | Provide a focus area: `/nextsession "working on story 16-1"` |
-| Missing file references | Files changed but not staged | Stage changes first: `git add -A` |
+| Missing file references | Files changed but not staged | Include the paths from `git status --short`. Leave staging unchanged. |
 | Context too long | Many files changed in session | The prompt auto-summarizes; trust the output |
 
 ## Examples

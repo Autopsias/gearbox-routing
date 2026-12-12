@@ -194,11 +194,11 @@ Return ONLY JSON summary: {story_path, ac_count, task_count, status}"
 ### Documentation Stories
 
 ```
-Output: "=== Developing story: {story_key} (sonnet) ==="
+Output: "=== Developing story: {story_key} (opus) ==="
 
 Task(
   subagent_type="epic-implementer",
-  model="sonnet",
+  model="opus",
   description="Write documentation for {story_key}",
   prompt="Write documentation content for story {story_key}.
 
@@ -216,11 +216,11 @@ Return ONLY JSON summary: {files_created, acs_satisfied, status}"
 ### Coding Stories
 
 ```
-Output: "=== Developing story: {story_key} (sonnet) ==="
+Output: "=== Developing story: {story_key} (opus) ==="
 
 Task(
   subagent_type="epic-implementer",
-  model="sonnet",
+  model="opus",
   description="Develop story {story_key}",
   prompt="Implement story {story_key}.
 
@@ -257,23 +257,26 @@ ELSE:
 
     # Orchestrator directly runs tests
     ```bash
-    cd {project_root}
-    TEST_OUTPUT=$(cd apps/api && uv run pytest tests -q --tb=short 2>&1 || true)
+    OUT="/tmp/epic-test-output-{story_key}-$$.txt"
+    : > "$OUT"
+    cd {project_root}/apps/api && uv run pytest tests -q --tb=short > "$OUT" 2>&1 || printf 'ERROR: test gate failed (exit %s)\n' "$?" >> "$OUT"
+    tail -50 "$OUT"
+    rm -f "$OUT"
     ```
 
-    IF TEST_OUTPUT contains "FAILED" OR "failed" OR "ERROR":
+    IF the test output above contains "FAILED" OR "failed" OR "ERROR":
       verification_iteration += 1
       Output: "VERIFICATION ITERATION {verification_iteration}/{max_verification_iterations}: Tests failing"
 
       IF verification_iteration < max_verification_iterations:
         Task(
           subagent_type="epic-test-fixer",
-          model="sonnet",
+          model="opus",
           description="Fix failing tests (iteration {verification_iteration})",
           prompt="Fix failing tests for story {story_key} (iteration {verification_iteration}).
 
 Test failure output (last 50 lines):
-{TEST_OUTPUT tail -50}
+{Orchestrator: paste the last 50 lines of test output printed by the Bash step above}
 
 Fix the failing tests. Return JSON: {fixes_applied, tests_passing, status}"
         )
@@ -391,23 +394,26 @@ ELSE:
 
     # Orchestrator directly runs tests
     ```bash
-    cd {project_root}
-    TEST_OUTPUT=$(cd apps/api && uv run pytest tests -q --tb=short 2>&1 || true)
+    OUT="/tmp/epic-test-output-{story_key}-$$.txt"
+    : > "$OUT"
+    cd {project_root}/apps/api && uv run pytest tests -q --tb=short > "$OUT" 2>&1 || printf 'ERROR: test gate failed (exit %s)\n' "$?" >> "$OUT"
+    tail -50 "$OUT"
+    rm -f "$OUT"
     ```
 
-    IF TEST_OUTPUT contains "FAILED" OR "failed" OR "ERROR":
+    IF the test output above contains "FAILED" OR "failed" OR "ERROR":
       verification_iteration += 1
       Output: "VERIFICATION ITERATION {verification_iteration}/{max_verification_iterations}: Tests failing after review"
 
       IF verification_iteration < max_verification_iterations:
         Task(
           subagent_type="epic-test-fixer",
-          model="sonnet",
+          model="opus",
           description="Fix post-review failures (iteration {verification_iteration})",
           prompt="Fix test failures caused by code review changes for story {story_key}.
 
 Test failure output (last 50 lines):
-{TEST_OUTPUT tail -50}
+{Orchestrator: paste the last 50 lines of test output printed by the Bash step above}
 
 Fix without reverting the review improvements.
 Return JSON: {fixes_applied, tests_passing, status}"

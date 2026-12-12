@@ -1,5 +1,9 @@
 # Phase 2: Validate Create Story (sonnet, max 3 iterations)
 
+## Contents
+
+- Phase 2: Validate Create Story (validation loop, max 3 iterations)
+
 **Execute when:** `phase == "create_complete"` OR `phase == "validation"`
 
 This phase validates the story file for completeness using tier-based issue classification.

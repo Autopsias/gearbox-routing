@@ -213,12 +213,24 @@ def _scan_file(f, lines, cutoff, res):
             _note_ask(line, res, pending, cutoff)
         elif pending and "tool_result" in line and any(i and i in line for i in pending):
             _note_result(line, res, pending, repo, Path(f).stem)
-    picks = improve_ask_picks.pick_entries(lines, cutoff, repo, Path(f).stem, parse_ts, classify)
+    picks = improve_ask_picks.pick_entries(lines, cutoff, repo, Path(f).stem, parse_ts, classify, res)
     res["entries"] += picks
     res["picks"] += len(picks)
     # Whatever is still pending was asked in the window and never matched a result line
     # (renamed key, new id field, interrupted session): counted, so it cannot pass as a quiet month.
     res["no_result"] += sum(len(qs) for _, qs in pending.values())
+
+
+def _decoded(blob, res):
+    """The UTF-8 lines of one transcript; a line that is not UTF-8 is skipped and counted."""
+    lines = []
+    for raw in blob.splitlines():
+        try:
+            lines.append(raw.decode("utf-8"))
+        except UnicodeDecodeError:
+            res["bad_lines"] += 1
+            lines.append(improve_ask_picks.DAMAGED)
+    return lines
 
 
 def scan(projects_dir=None, days=30, after=None, now=None):
@@ -233,17 +245,18 @@ def scan(projects_dir=None, days=30, after=None, now=None):
         cutoff = max(cutoff, d)
     mtime_cut = cutoff.timestamp() - 86400
     res = {"entries": [], "ask_lines": 0, "parsed_lines": 0, "unreadable": 0, "questions": 0, "files": 0,
-           "result_lines": 0, "unreadable_results": 0, "unparsed_answers": 0, "no_result": 0, "picks": 0, "file_errors": 0}
+           "result_lines": 0, "unreadable_results": 0, "unparsed_answers": 0, "no_result": 0, "picks": 0, "file_errors": 0,
+           "bad_lines": 0}
     for f in sorted(glob.glob(os.path.join(str(pdir), "*", "*.jsonl"))):
         try:
             if os.path.getmtime(f) < mtime_cut:
                 continue
-            lines = open(f, errors="ignore").read().splitlines()
+            blob = Path(f).read_bytes()
         except OSError:
             res["file_errors"] += 1  # counted and printed, never silent
             continue
         res["files"] += 1
-        _scan_file(f, lines, cutoff, res)
+        _scan_file(f, _decoded(blob, res), cutoff, res)
     return res
 
 
@@ -342,7 +355,7 @@ def main(argv=None):
     print(f"owner picks counted beside AskUserQuestion: {r['picks']} (prose option list or wrap-up button; included in 'answered')")
     print(f"result lines: {r['result_lines']}; unreadable results: {r['unreadable_results']} ({unres_pct:.0f}%, max {UNREADABLE_MAX_PCT}%); "
           f"unparsed_answers: {r['unparsed_answers']}; no_result: {r['no_result']}; "
-          f"unparsed + no_result: {lost} of {slots} questions asked in the window ({unparsed_pct:.0f}%, max {UNREADABLE_MAX_PCT}%); unreadable files: {r['file_errors']}")
+          f"unparsed + no_result: {lost} of {slots} questions asked in the window ({unparsed_pct:.0f}%, max {UNREADABLE_MAX_PCT}%); unreadable files: {r['file_errors']}; damaged lines skipped: {r['bad_lines']}")
     print(f"free-text answers: {free} of {answered} ({free_pct:.0f}%, max {FREE_MAX_PCT}%)")
     print("never eligible: classes " + ", ".join(sorted(NEVER_ELIGIBLE)) + "; also approve-first classes and any class with an excluded term in a member")
     if args.members:

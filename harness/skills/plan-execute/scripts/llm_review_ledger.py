@@ -48,6 +48,7 @@ from latest_by_key import latest_then_filter
 from llm_review_accept import (  # noqa: F401 -- re-exported: the ledger's public names
     _norm, _norm_summary, accept_note, accepted_match, accepted_path, accepted_paths, load_accepted)
 from llm_review_prior_section import prompt_section  # noqa: F401 -- also re-exported
+import llm_review_prior_match as pm
 
 #: THE SEVERITY FLOOR. A finding at or above this blocks; anything below is
 #: recorded `noted` -- visible, carried forward, never a reason to re-dispatch.
@@ -95,7 +96,7 @@ def load(plan_dir, session):
     if not p.exists():
         return []
     out = []
-    for ln in p.read_text().splitlines():
+    for ln in p.read_text().split("\n"):
         rec = sj.load_dict(ln)
         if rec is not None:
             out.append(rec)
@@ -180,7 +181,8 @@ def open_priors(records, floor=None, rule=True):
     rule blocks only while one is live (a removed rule must not keep it blocking).
     """
     return _latest_findings(records, lambda r: r.get("status", "open") in ("open", "unverifiable")
-                            and (blocks(r.get("severity"), floor) or (rule and rule_blocks(r))))
+                            and (any(blocks(s, floor) for s in (r.get("severity"), pm.effective_severity(r)))
+                                 or (rule and rule_blocks(r))))
 
 
 def latest_by_id(records):
@@ -243,14 +245,13 @@ class Context:
         # A prior the owner accepted does not block an UNCHANGED surface. It did:
         # the accept list was applied only when a reviewer ran, and an unchanged
         # surface never runs one, so the owner's exit could not be taken (s04).
-        self.cleared = [{**p, "status": "accepted", "accept_reason": hit["reason"]} for p in self.priors
-                        if (hit := accepted_match(self.accepted, p.get("file"), p.get("summary"),
-                                                  p.get("severity")))]
+        self.cleared = [{**p, **pm.accept_fields(hit)} for p in self.priors   # latest wording (r-02)
+                        if (hit := pm.prior_hit(self.accepted, p))]
         gone = {p["fid"] for p in self.cleared}
         self.blocking = [p for p in self.priors if p["fid"] not in gone]
         self.accept_note = accept_note(plan_dir, session, self.accepted)
         unchanged = len([p for p in self.hashes if p not in self.delta])
-        self.section = prompt_section(self.attempt, self.priors, self.delta, unchanged)
+        self.section = prompt_section(self.attempt, self.priors, self.delta, unchanged, self.accepted)
 
 
 def context(plan_dir, session, cwd, surface_paths, floor=None, rule=""):
@@ -302,7 +303,7 @@ def narrow_to_delta(ctx, changed, new_files):
             f"surface changed since attempt {ctx.attempt - 1}, which left "
             f"{len(ctx.blocking)} blocking finding(s) open. They are still open:\n"
             + "\n".join(f"  - {p['fid']}  {p.get('file')}:{p.get('line')}  "
-                        f"[{p.get('severity')}]  {p.get('summary')}" for p in ctx.blocking))
+                        f"[{pm.latest_severity(p)}]  {pm.wording(p)}" for p in ctx.blocking))
     if not focus and reviewed_unchanged(ctx):
         # THE PASS TWIN: a land re-gate after main moved hit INDETERMINATE here on
         # every retry, and an argv gate cannot be waived.
@@ -328,9 +329,9 @@ def narrow_to_delta(ctx, changed, new_files):
 
 def _open_or_accepted(ctx, p, counts):
     """An open prior the owner declared is accepted: its old-id copy clears too (s07)."""
-    hit = accepted_match(getattr(ctx, "accepted", []), p.get("file"), p.get("summary"), p.get("severity"))
+    hit = pm.prior_hit(getattr(ctx, "accepted", []), p)   # its LATEST wording and severity (r-02)
     counts["accepted" if hit else "prior_open"] += 1
-    return {"status": "accepted", "accept_reason": hit["reason"]} if hit else {"status": "open"}
+    return pm.accept_fields(hit) if hit else {"status": "open"}
 
 
 def rule_noted(f):
@@ -364,26 +365,19 @@ def judge(ctx, parsed, floor=None, rule_on=False):
         pid = f.get("prior_id")
         # A prior the FLOOR demoted (or the owner accepted): carried, never re-blocked.
         # NOT a fixed HIGH echoed by id, nor one re-raised past the floor.
-        k = known.get(pid) if pid not in prior_by_id else None
-        if k and (k.get("status") == "accepted" or not (
-                blocks(k.get("severity"), floor) or blocks(f.get("severity") or k.get("severity"), floor)
-                or rule_blocks(k) or (rule_on and not rule_noted(f)))):
+        k, p, split = pm.resolve(f, pid, prior_by_id, known)   # split: a DIFFERENT defect under an old id (r-02)
+        if p and not split:   # an open or accepted prior is judged on the words and severity reported NOW
+            seen.add(p["fid"])
+            recs.append({**pm.rereport(ctx, p, f, counts, lambda s: rule_on or blocks(s, floor),
+                                       rule_on and rule_noted(f)), **({"rule": f.get("rule")} if rule_on else {})})
+            continue
+        if k and not p and not (blocks(k.get("severity"), floor) or blocks(f.get("severity") or k.get("severity"), floor)
+                                or rule_blocks(k) or (rule_on and not rule_noted(f))):
             counts["noted"] += 1
-            recs.append({**k, "kind": "finding", "attempt": a, "status": "noted",
+            recs.append({**k, "kind": "finding", "attempt": a, "status": "noted", "reported_severity": f.get("severity"),
                          **({"rule": f.get("rule")} if rule_on else {}), "evidence": f.get("summary")})
             continue
-        if pid and pid in prior_by_id:
-            fixed = str(f.get("prior", "")).lower() == "fixed"
-            seen.add(pid)
-            counts["prior_fixed"] += fixed
-            # under a rule the reviewer's CURRENT tag decides, never the one recorded before
-            noted = not fixed and rule_on and rule_noted(f)
-            counts["noted"] += noted
-            st = ({"status": "fixed"} if fixed else {"status": "noted"} if noted
-                  else _open_or_accepted(ctx, prior_by_id[pid], counts))
-            recs.append({**prior_by_id[pid], "kind": "finding", "attempt": a, **st,
-                         **({"rule": f.get("rule")} if rule_on else {}), "evidence": f.get("summary")})
-            continue
+        f = {**f, "file": f.get("file") or p.get("file")} if split else f
         path = _norm(f.get("file", ""))
         sev = str(f.get("severity", "")).lower()
         # LOCAL GROUND TRUTH WINS, IN BOTH DIRECTIONS. `ctx.delta` is computed
@@ -400,18 +394,18 @@ def judge(ctx, parsed, floor=None, rule_on=False):
         # ... unless the operator declared this one, by file and phrase, with a
         # reason. Only a BLOCKING finding is worth accepting, and the reason rides
         # in the ledger beside it so the clearance is never anonymous.
-        hit = accepted_match(getattr(ctx, "accepted", None),
-                             f.get("file"), f.get("summary"), sev) if status == "open" else None
+        g = {"file": f.get("file"), **(pm.split_fields(p, f) if split else {})}   # a split never takes p's waiver
+        hit = pm.prior_hit(getattr(ctx, "accepted", None), g, f.get("summary") or "", sev) if status == "open" else None
         if hit:
             status = "accepted"
             counts["accepted"] += 1
         counts["new_in_delta" if new_in in ("delta", "first") else "new_outside"] += 1
         counts["noted"] += status == "noted"
-        recs.append({"kind": "finding", "attempt": a, "fid": fingerprint(f),
+        recs.append({"kind": "finding", "attempt": a, "fid": pm.split_fid(p, f) if split else fingerprint(f),
                      "file": f.get("file"), "line": f.get("line"), "severity": f.get("severity"),
                      "summary": f.get("summary"), "status": status, "new_in": new_in,
                      **({"rule": f.get("rule")} if rule_on else {}),
-                     **({"accept_reason": hit["reason"]} if hit else {})})
+                     **{k: v for k, v in g.items() if k != "file"}, **(pm.accept_fields(hit) if hit else {})})
     surface = {_norm(x) for x in (ctx.hashes or ())}
     before = {_norm(x) for x in last_surface(getattr(ctx, "records", []) or [])}
     for pid, p in prior_by_id.items():
@@ -437,19 +431,31 @@ def judge(ctx, parsed, floor=None, rule_on=False):
     counts["accept_note"] = getattr(ctx, "accept_note", "")
     # One id, one verdict per round: two findings with the same file and words share a fid, and the
     # later record wins on read, so a `noted` twin would hide the open one. The open one stays.
-    opened = {r["fid"] for r in recs if r["status"] == "open"}
-    recs = [r for r in recs if r["status"] == "open" or r["fid"] not in opened]
+    recs = pm.one_row_per_id(recs)   # and two open rows keep the highest severity (r-02)
     return any(r["status"] == "open" for r in recs), counts, recs
 
 
 def record(ctx, recs):
-    p = ledger_path(ctx.plan_dir, ctx.session)
-    p.parent.mkdir(parents=True, exist_ok=True)
+    (p := ledger_path(ctx.plan_dir, ctx.session)).parent.mkdir(parents=True, exist_ok=True)
+    sj.close_torn_line(p)  # a row torn by a full disk must not swallow this attempt's first row
     with open(p, "a", encoding="utf-8") as fh:
         for r in recs:
             fh.write(json.dumps(r) + "\n")
         fh.write(json.dumps({"kind": "surface", "attempt": ctx.attempt, "hashes": ctx.hashes,
                              **({"rule": ctx.rule} if ctx.rule else {})}) + "\n")
+
+
+def open_priors_block(ctx, recs):
+    """Carried-over open priors, printed after convergence_line so feedback shows every blocker."""
+    pids = {p["fid"] for p in (getattr(ctx, "priors", None) or ())}
+    opens = [r for r in recs if r.get("status") == "open" and r.get("fid") in pids]
+    if not opens:
+        return ""
+    lines = [f"\n[llm-review-gate] open prior findings ({len(opens)}):"]
+    for r in opens:
+        loc = f"{r.get('file')}:{r.get('line')}" if r.get("line") is not None else f"{r.get('file')}"
+        lines.append(f"  - {r.get('fid')}  {loc}  [{pm.latest_severity(r)}]  {pm.wording(r)}")
+    return "\n".join(lines)
 
 
 def accepted_block(recs):
@@ -458,7 +464,7 @@ def accepted_block(recs):
     never anonymous, so the gate prints this every time it steps over a finding."""
     return "".join(
         f"\n[llm-review-gate] ACCEPTED {r.get('file')}:{r.get('line')} "
-        f"[{r.get('severity')}] {r.get('summary')}"
+        f"[{pm.latest_severity(r)}] {pm.wording(r)}"
         f"\n    reason: {r.get('accept_reason')}"
         for r in recs if r.get("status") == "accepted")
 

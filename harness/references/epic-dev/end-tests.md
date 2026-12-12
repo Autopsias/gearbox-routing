@@ -74,9 +74,10 @@ Parse "$ARGUMENTS" to extract:
 ## STEP 2: Detect BMAD Project
 
 ```bash
-PROJECT_ROOT=$(pwd)
+PROJECT_ROOT="$PWD"
 while [[ ! -d "$PROJECT_ROOT/_bmad" ]] && [[ "$PROJECT_ROOT" != "/" ]]; do
-  PROJECT_ROOT=$(dirname "$PROJECT_ROOT")
+  PROJECT_ROOT="${PROJECT_ROOT%/*}"
+  PROJECT_ROOT="${PROJECT_ROOT:-/}"
 done
 
 if [[ ! -d "$PROJECT_ROOT/_bmad" ]]; then

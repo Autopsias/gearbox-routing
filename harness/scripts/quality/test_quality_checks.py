@@ -684,8 +684,8 @@ def test_subprocess_ratchet_blocks_commit(tmp_path: Path) -> None:
     broken = commit_hook()
     assert broken.returncode == 1 and "tracked by git but missing from disk" in broken.stderr
     # A worktree that predates the checker never tracked it: the hook skips it instead of failing the commit.
-    # Such a tree has no check_shared_append either (it imports check_subprocess_results).
-    (tmp_path / "scripts" / "quality" / "check_shared_append.py").unlink()
+    for _dep in ("check_shared_append.py", "check_lock_lifecycle.py", "check_path_containment.py", "check_bare_noqa.py", "check_decode_guard.py", "check_shell_path_quoting.py"):
+        (tmp_path / "scripts" / "quality" / _dep).unlink()
     git(tmp_path, "add", "-A")
     git(tmp_path, "commit", "-qm", "tree without the checker", "--no-verify")
     (tmp_path / "a.py").write_text(BARE.replace("['x'])", "['x'], check=True)"))

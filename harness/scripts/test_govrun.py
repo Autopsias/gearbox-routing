@@ -79,6 +79,15 @@ TWO_SLOTS = {"GOVRUN_SLOTS": json.dumps([
 ])}
 
 
+def test_help_lists_this_builds_features_without_touching_the_slot(state):
+    """The gates read this line from the INSTALLED build before passing a new
+    flag. --help must answer from the parser: no queue, no lock file."""
+    result = govrun(state, "--help")
+    assert result.returncode == 0, result.stderr
+    assert "features: acquired-file max-run waits" in result.stdout.splitlines()
+    assert list(state.iterdir()) == []
+
+
 # --- the queue forms, and the measurement can tell that it did --------------
 
 def test_the_two_slot_override_is_accepted(state):

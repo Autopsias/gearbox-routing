@@ -63,6 +63,24 @@ def test_existing_index_keeps_its_entries_when_the_build_is_outside(tmp_path):
     assert "elsewhere" not in index.read_text()
 
 
+def test_rebuild_corrects_counts_in_an_existing_index_line_only(tmp_path):
+    """A scope cut left "6 sessions · 6 items" after --rebuild."""
+    project = tmp_path / "proj"
+    html = _plan_html(project / "_plans" / "fx")
+    index = project / "_plans_index.md"
+    other = "- **[Other](_plans/other/PLAN.html)** · 6 sessions · 6 items · created 2026-12-01\n"
+    index.write_text("# Active Plans\n\n" + other
+                     + "- **[Test Plan](_plans/fx/PLAN.html)** · 6 sessions · 6 items · created 2026-12-06\n")
+    assert build_plan.refresh_index_counts(html, SPEC) == index
+    text = index.read_text()
+    assert "(_plans/fx/PLAN.html)** · 1 sessions · 1 items · created 2026-12-06" in text
+    assert other in text
+    assert build_plan.refresh_index_counts(html, SPEC) is None  # already correct
+    index.unlink()
+    assert build_plan.refresh_index_counts(html, SPEC) is None
+    assert not index.exists()  # never creates the index
+
+
 def test_rebuild_without_register_in_reads_the_project_gates(tmp_path, monkeypatch):
     """A --rebuild without --register-in must still read the project's
     .claude/eval-gates.json. It used to skip the file and refuse every

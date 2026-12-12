@@ -16,6 +16,8 @@ def main():
     spec = json.loads(spec_path.read_text())
     try:
         validate_spec(spec)
+        # Enforce the same read-only acceptance_review gate guard as build_plan.build().
+        build_plan.validate_acceptance_gates(spec)
     except ValueError as e:
         print(f"INVALID: {e}", file=sys.stderr)
         sys.exit(1)

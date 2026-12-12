@@ -17,7 +17,7 @@
 
 ---
 
-*Test Plan Created: $(date)*
+*Test Plan Created: <YYYY-MM-DD>*
 *High-Context Analysis: Complete requirements discovery and scenario design*
 *Ready for execution: run the scenarios by hand or with a browser-automation tool*
 ```

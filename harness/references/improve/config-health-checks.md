@@ -118,3 +118,40 @@ Flag sections that mix categories (a HOW section buried in WHY context). Light-t
 - Flag contradictory instructions across levels (project rule says X, global rule says Y)
 - Flag memory files that belong at the other level (e.g., project-specific feedback stored in global memory, or cross-project feedback stored in project memory)
 - Flag skills that exist at both levels with different content
+
+## CLAUDE.md Budget — measured every run
+
+Moved verbatim from `skills/improve/SKILL.md` (step 4c).
+
+The global CLAUDE.md has a budget of **5,000 estimated tokens**. The estimator is
+**bytes ÷ 4** — one command, no tokenizer, same arithmetic every run:
+
+```bash
+wc -c ~/.claude/CLAUDE.md      # bytes; ÷ 4 = estimated tokens; budget 5,000
+```
+
+Measure the **deployed** file — that is the one loaded into every session, not a
+source copy — by running the command in THIS run. Never carry a figure forward from a
+previous run, from this file, or from memory.
+
+**Report the measured figure in every run's config-health note, whatever it says:**
+`global CLAUDE.md: 13,477 bytes ≈ 3,369 est. tokens — 67% of the 5,000 budget
+(wc -c ~/.claude/CLAUDE.md)`. A run that reports no figure has not measured.
+
+- **Under budget** — no finding. Additions are proposed normally; the figure is still
+  shown.
+- **At or over budget** — one Maintenance-tier finding carrying the measured number,
+  and the zero-sum rule below is live.
+
+**Zero-sum rule (applies while the file is at or over budget).** Every finding whose
+edit ADDS text to the global CLAUDE.md must name, in that same finding, the removal or
+extraction that pays for it: the exact lines to delete, or the section to move into a
+skill / `.claude/rules/` file / memory, with its own byte count. "Trim it later" is
+not a payment. A finding that cannot name one is **not presented** — say so in the run
+summary ("held: <finding> — CLAUDE.md over budget, no offset found"). Accepting such a
+finding applies the addition and its payment together in Phase 6, never just the
+addition.
+
+Measured here too, same estimator and reported the same way: any project-level
+CLAUDE.md (the same 5,000-token budget is a sane default for one), and the memory-file
+count — flag if >20 files in a single project's memory directory.

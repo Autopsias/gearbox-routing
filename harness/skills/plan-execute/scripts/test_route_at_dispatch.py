@@ -86,15 +86,18 @@ V7 = [
      "prompt": "work"},
 ]
 GOLDEN_V7 = {
-    "claude": "9e54791f5bb62035ada6312c7cce900c0a5a96a26d1750aa0221f744481af525",  # re-captured 2026-11-17: notified route arms no Monitor; load Monitor first
+    "claude": "22f5d4bc21874bc074f36baa26231e6a3ea78fce2e972593041736c2f876479a",  # re-captured 2026-12-03: prompt adds the review-findings stuck note, slow-evidence rule, JSON null wording
     "codex": "d75cd37669ebff5e0e9e749c3f072fab7c4a0064a1cad0f952539015c45d3783",  # re-captured 2026-11-19: apex model gpt-5.6-sol -> gpt-6.2-sol, no other byte moved
 }
 
 
 @pytest.mark.parametrize("harness", ["claude", "codex"])
-def test_a_v7_manifest_dispatches_byte_identically(tmp_path, capsys, ssot, harness):
+def test_a_v7_manifest_dispatches_byte_identically(tmp_path, capsys, ssot, monkeypatch, harness):
     """The pinned test SSOT keeps a routing-file update from moving the golden.
-    To re-capture after a deliberate payload change: print `text` below."""
+    To re-capture after a deliberate payload change: print `text` below.
+    The closeout_schema kill switch is off here: `begin` adds that key to a claude batch, and with the switch
+    off the bytes are today's, so the golden keeps proving nothing else moved."""
+    monkeypatch.setenv("PLAN_EXECUTE_CLOSEOUT_SCHEMA", "off")
     ssot()
     plan_dir = make_plan(tmp_path, V7)
     _stamp(plan_dir, 7)

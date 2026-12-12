@@ -155,3 +155,26 @@ def test_a_one_session_status_on_the_last_done_session_returns_the_plan_answer(f
     whole = run_cli("plan", plan)[1]
     scoped = run_cli("plan", plan, "--session", "s01")[1]
     assert whole["action"] == "land" and scoped == whole, (whole, scoped)
+
+
+def test_isolated_finish_keeps_concurrent_index_row_and_logs_plan_finish(fx):
+    plan, root = fx["plan"], fx["root"]
+    idx = root / "_plans_index.md"
+    idx.write_text("# Active Plans\n\n- [plan-a](_plans/plan-a/PLAN.html) — running\n")
+    git(["add", "_plans_index.md"], root, check=True)
+    git(["commit", "-qm", "seed index"], root, check=True)
+    git(["push", "-q", "origin", "main"], root, check=True)
+    _landed(fx)
+    idx.write_text("# Active Plans\n\n- [plan-a](_plans/plan-a/PLAN.html) — complete\n"
+                   "- [other-concurrent](_plans/other-concurrent/PLAN.html) — concurrent\n")
+    expected_bytes = idx.read_bytes()
+    rc, out = run_cli("finish", plan, "--no-wait")
+    assert (rc, out["action"]) == (0, "finished"), out
+    assert out["checkout"]["status"] == "fast-forwarded", out
+    assert "kept your edits to _plans_index.md" in out["brief"]
+    assert idx.read_bytes() == expected_bytes
+    events = [json.loads(ln) for ln in (plan / "run.ndjson").read_text().splitlines()]
+    fin = [e for e in events if e["event"] == "plan_finish"][-1]
+    assert fin["index_overlap"] is True
+    assert fin["index_outcome"] == "kept"
+    assert fin["target_sha"] == origin_main(fx)

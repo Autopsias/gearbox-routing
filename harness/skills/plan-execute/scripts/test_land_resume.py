@@ -276,3 +276,25 @@ def test_a_process_holding_a_deleted_land_folder_is_named(tmp_path):
             fresh.kill()
     finally:
         stale.kill()
+
+
+def test_land_record_refuses_an_argv_gate_that_land_runs_again_anyway(fx):
+    """LND-04: `land-record` answered "recorded pass" for an argv gate, yet `land` ran the gate
+    again and ignored the record. It now refuses with the reason and records nothing."""
+    counter = fx["root"] / ".gate-runs"
+    _gates(fx, {"a-argv-gate": {"kind": "argv", "cwd": ".", "timeout": 120,
+                                "argv": ["/bin/sh", "-c", f"echo x >> '{counter}'; exit 0"]},
+                "z-skill-gate": {"kind": "skill", "skill": "test-orchestrate"}})
+    iso = isolate(fx, "plan-a")
+    (iso["plan_dir"] / "manifest.json").write_text(json.dumps(
+        {"plan_schema_version": 7,
+         "sessions": [{"id": "s01", "verify": {"gates": ["a-argv-gate", "z-skill-gate"]}}]}))
+    work(iso["tree"], "src/f.py", "F = 1\n")
+    rc, out = run_cli("land", iso["plan_dir"])
+    assert out["action"] == "invoke-skill", out
+    rc, rec = record_only(iso["plan_dir"], "a-argv-gate", "passed")
+    assert rec["action"] == "error" and "argv gate" in rec["message"], rec
+    assert "a-argv-gate" not in (lst.load(iso["plan_dir"]).get("skill_gates") or {})
+    # KNOWN POSITIVE — the skill gate still records
+    rc, rec = record_only(iso["plan_dir"], "z-skill-gate", "passed")
+    assert rec["action"] == "land-gate-recorded", rec

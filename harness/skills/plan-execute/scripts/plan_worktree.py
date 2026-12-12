@@ -43,7 +43,9 @@ import subprocess
 import time
 from pathlib import Path
 
+import lease_guard as lg
 import plan_hooks as ph
+import plan_worktree_add as pwa
 import run_state_io as rsi
 import ship_locks as sl
 import ship_state_io as ssio
@@ -286,70 +288,68 @@ def _run_setup(argv, path):
             "stdout": out[-4000:], "stderr": err[-4000:]}
 
 
-# ---- Creation -----------------------------------------------------------
-def _create(root, branch, path, base, reason):
-    """§1.2 — created LOCKED. A branch that already exists is RE-ATTACHED, never
-    re-created at base: re-creating would throw away everything the previous
-    attempt committed (the same retry rule ``prepare_members`` already follows)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lock = ["--lock", "--reason", reason]
-    if git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], root)[0] == 0:
-        git(["worktree", "add", *lock, str(path), branch], root, check=True)
-    elif base is None:
-        # Backstop for this helper's own contract — `None` must never reach
-        # git's argv (a TypeError, no refusal, no rollback). The DURABLE refusal
-        # for this shape lives in `_ensure_under_lease` (`branch_created`),
-        # which fires before `_reattach`'s prune can destroy the reflog; this
-        # catches any future caller that arrives without that check.
-        raise WorktreeError(
-            f"refusing to re-attach {path}: its worktree registration survives but "
-            f"refs/heads/{branch} does not — the branch was deleted out of band. "
-            "Recover the tip via `git fsck --lost-found`, re-create the branch, "
-            "or retire this plan's state deliberately."
-        )
-    else:
-        git(["worktree", "add", *lock, "-b", branch, str(path), base], root, check=True)
+def _same_plan_live_land(plan_dir, root):
+    """True when ``git:<root>`` is currently held by a live land of THIS plan_dir."""
+    lp = sl._ship_lock_path(plan_dir, f"git:{root}")
+    if not lp.exists():
+        return False
+    try:
+        cur = sl._read_lock(lp)
+    except rsi.LockError:
+        return True
+    if not cur or cur.get("holder_kind") != lg.LAND:
+        return False
+    holder_plan = cur.get("plan_dir")
+    if not holder_plan or _real(holder_plan) != _real(plan_dir):
+        return False
+    return (not rsi.lock_on_this_host(cur)) or lg.holder_alive(cur)
 
 
-def _rollback(root, branch, path, slug, *, created_branch):
-    """§4.1a — a half-built plan is torn down while the lease is still held,
-    never left to expire. Creating the ref but failing the worktree add is the
-    exact shape that would otherwise leave a permanently untouchable UNKNOWN.
-
-    ONLY what THIS call created. On the re-attach path the branch predates the
-    call and holds committed session work, so `branch -D` there would destroy the
-    thing the retry exists to recover — reflog included, since the worktree that
-    referenced it is gone too. The claim is scoped the same way: it still maps a
-    branch that still exists."""
-    if worktree_entry(root, path) is not None or path.is_dir():
-        wt.teardown_worktree(root, path, True)
-    git(["worktree", "prune"], root)
-    if created_branch:
-        git(["branch", "-D", branch], root)
-        _clear_claim(root, slug)
-
-
-def _reattach(root, path, branch, reason):
-    """The registration survived but the directory did not (deleted by hand).
-    A ``--lock``ed worktree is never ``prunable``, so "just prune it" is a dead
-    end that strands the registration permanently: ``unlock`` first, then
-    ``prune``, then re-add attached to the branch (§12.3)."""
-    wt._unlock_worktree(root, path)
-    git(["worktree", "prune"], root)
-    _create(root, branch, path, None, reason)
+def _warm_worktree_state(plan_dir, manifest, root):
+    """LND-06(a): read-only check for an already prepared, verified, locked worktree.
+    Returns the recorded state when NO git mutation is needed (warm begin), else None
+    so the caller takes the repo-scoped ``git:`` lease for cold creation/repair."""
+    slug = plan_slug(plan_dir)
+    if pwa.has_pending_cleanup(root, slug) or _same_plan_live_land(plan_dir, root):
+        return None
+    branch, path = plan_branch(slug), plan_worktree_path(root, slug)
+    state = load_state(plan_dir) or {}
+    if not state or state.get("branch") != branch or not state.get("base_ref") or not state.get("branch_created"):
+        return None
+    claim = read_claim(root, slug)
+    if not claim or claim.get("branch") != branch or claim.get("path") != str(path):
+        return None
+    try:
+        _check_namespace(root, branch, path, state)
+    except WorktreeError:
+        return None
+    if git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], root)[0] != 0:
+        return None
+    entry = worktree_entry(root, path)
+    if entry is None or "locked" not in entry or not path.is_dir():
+        return None
+    if git(["merge-base", "--is-ancestor", state["base_ref"], "HEAD"], path)[0] != 0:
+        return None
+    if not (state.get("hook_canary") or {}).get("ok"):
+        return None
+    if manifest.get("worktree_setup") is not None and not (state.get("setup") or {}).get("ok"):
+        return None
+    return state
 
 
 def ensure_plan_worktree(plan_dir, manifest=None, *, project_root=None, hook_body=None):
     """Create (or re-attach) this plan's branch and locked worktree. Idempotent.
     Returns the recorded state, or None when the target is not a git checkout —
     §7.2 keeps non-git targets running exactly as they do today, unchanged and
-    unwarned. Everything runs under the repo-scoped ``git:`` lease, because
-    worktree administration, shared config and pruning are all repo-coordinated
-    (§4.1a, §11)."""
+    unwarned. Warm begin skips the ``git:`` lease; cold creation and any git
+    mutation run under the repo-scoped ``git:`` lease (§4.1a, §11, LND-06)."""
     plan_dir = Path(plan_dir)
     root = repo_root(project_root or plan_dir)
     if root is None:
         return None
+    warm = _warm_worktree_state(plan_dir, manifest or {}, root)
+    if warm is not None:
+        return warm
     resource = f"git:{root}"
     sl.acquire_ship_lock(plan_dir, resource, guarded_timeout=SETUP_TIMEOUT)
     try:
@@ -360,6 +360,7 @@ def ensure_plan_worktree(plan_dir, manifest=None, *, project_root=None, hook_bod
 
 def _ensure_under_lease(plan_dir, manifest, root, hook_body):
     slug = plan_slug(plan_dir)
+    pwa.cleanup_pending(root, slug)
     branch, path = plan_branch(slug), plan_worktree_path(root, slug)
     state = load_state(plan_dir) or {}
     # §4.1a step 2 — classify ownership BEFORE anything is written.
@@ -408,17 +409,13 @@ def _ensure_under_lease(plan_dir, manifest, root, hook_body):
                  | {"plan_dir": str(plan_dir)})
     registered = worktree_entry(root, path) is not None
     if not registered or not path.is_dir():
-        try:
-            if registered:
-                _reattach(root, path, branch, state["locked_reason"])
-            else:
-                _create(root, branch, path, state["base_ref"], state["locked_reason"])
-        except WorktreeError:
-            # `exists` was sampled above under the same lease, with the SAME
-            # probe `_create` branches on: rollback may delete the ref only
-            # when THIS call created it (§4.1a).
-            _rollback(root, branch, path, slug, created_branch=not exists)
-            raise
+        pwa.run_worktree_add(
+            root, slug, branch, path,
+            None if registered else state["base_ref"],
+            state["locked_reason"],
+            created_branch=not exists,
+            reattach=registered,
+        )
         rsi.log_event(plan_dir, "plan_worktree_created", session_ids=[], slug=slug,
                       path=str(path), branch=branch, base_ref=state["base_ref"],
                       locked=is_locked(root, path))

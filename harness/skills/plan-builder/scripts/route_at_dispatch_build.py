@@ -131,12 +131,20 @@ def validate_session(s, spec):
         return
     sid = s["id"]
     _normalise_override(s, sid)
-    if isinstance(s.get("dispatch"), dict) and s["dispatch"].get("subagent_type") == "fork":
-        raise ValueError(
-            f"Session {sid}.dispatch.subagent_type is 'fork': a fork always runs the "
-            "orchestrator's model and context, so it cannot honour a resolved or authored model "
-            "and route at dispatch cannot apply to it. At plan_schema_version 8 use a fresh "
-            "agent (omit subagent_type, or name a typed agent)")
+    if isinstance(s.get("dispatch"), dict):
+        sat = s["dispatch"].get("subagent_type")
+        if sat == "fork":
+            raise ValueError(
+                f"Session {sid}.dispatch.subagent_type is 'fork': a fork always runs the "
+                "orchestrator's model and context, so it cannot honour a resolved or authored model "
+                "and route at dispatch cannot apply to it. At plan_schema_version 8 use a fresh "
+                "agent (omit subagent_type, or name a typed agent)")
+        if sat == "general-purpose":
+            raise ValueError(
+                f"Session {sid}.dispatch.subagent_type is 'general-purpose': pinning a non-tier "
+                "agent prevents plan-execute from binding tier-* effort agents and disables "
+                "automatic rework escalation (DECLINED: declared_subagent_type). At "
+                "plan_schema_version 8+ omit subagent_type or set it to null for a fresh agent.")
     tc = str(s.get("task_class") or "").strip().lower()
     if tc not in TASK_CLASSES:
         raise ValueError(
@@ -144,6 +152,19 @@ def validate_session(s, spec):
             f"{list(TASK_CLASSES) or '(none: plan-execute/scripts/session_fields.py is missing)'}"
             f", got {s.get('task_class')!r}")
     have = [k for k in _PAIR if _set(s, k)]
+    if "security_sensitive" in (s.get("peer_triggers") or []) and tc in _BELOW_SECURITY \
+            and not have:
+        # The routing file puts "security-sensitive design" in deep_reasoning
+        # (model-routing.yaml task_classes). Measured, s01 of
+        # a-correctness-goal-for-repo-health: a sandbox session declared
+        # security_sensitive but kept agentic_build, ran three Sonnet builds (124 min)
+        # and met Opus only on its fifth attempt via the escalation ladder.
+        raise ValueError(
+            f"Session {sid} declares peer_triggers security_sensitive but task_class {tc}, "
+            "which routes to a build-tier model. Security-sensitive work is deep_reasoning "
+            "in the routing file: set task_class deep_reasoning (or linchpin), or keep "
+            f"{tc} with an explicit model/reasoning override and a why_model that says why "
+            "the cheaper model is enough")
     if len(have) == 1:
         missing = next(k for k in _PAIR if k not in have)
         raise ValueError(
@@ -162,6 +183,9 @@ def validate_session(s, spec):
             "gives no why_model. At plan_schema_version 8 an override needs a stated reason")
     if s.get("peer_triggers") or tc == "linchpin":
         _refuse_below_floor(s, sid, tc)
+
+
+_BELOW_SECURITY = frozenset({"mechanical", "standard_build", "agentic_build"})
 
 
 def _resolver():

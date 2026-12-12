@@ -309,3 +309,23 @@ def test_main_turns_section_renders_verdict_cells_and_proposals_escaped():
 
 def test_no_main_turns_renders_no_records_line_not_a_blank_table():
     assert "No turn records were given" in rr.render({})
+
+
+def test_compaction_page_renders_subagent_counts():
+    comp = _comp(subagents={
+        "unique_agents": 11,
+        "pre_compact_blocks": 17,
+        "pre_compact_allows": 4,
+        "compacted": 3,
+        "hook_errors": 2,
+        "measurement_unavailable": 5,
+        "unrecognized_decisions": 1,
+    })
+    standalone = rr.render_compaction_page(comp)
+    embedded = rr.render({"ssot_version": 1, "generated_at": "t", "cells": [],
+                          "did_it_help": [], "apex_revisit": {}, "proposals": [],
+                          "compaction": comp})
+    for page in (standalone, embedded):
+        assert "<h3>Subagent compactions</h3>" in page
+        for val in ("11", "17", "4", "3", "2", "5", "1"):
+            assert f"<td>{val}</td>" in page

@@ -84,7 +84,10 @@ if [ ! -f .claude/state/code-quality-batch.json ]; then
 fi
 
 # Check schema version (v2.0 or v2.1 required)
-SCHEMA=$(cat .claude/state/code-quality-batch.json | python3 -c "import json,sys; print(json.load(sys.stdin).get('schema_version','1.0'))" 2>/dev/null || echo "1.0")
+python3 -c "import json; print(json.load(open('.claude/state/code-quality-batch.json')).get('schema_version','1.0'))" 2>/dev/null > /tmp/cq-schema-$$.txt || printf '1.0\n' > /tmp/cq-schema-$$.txt
+IFS= read -r SCHEMA < /tmp/cq-schema-$$.txt
+SCHEMA="${SCHEMA:-1.0}"
+rm -f /tmp/cq-schema-$$.txt
 if [ "$SCHEMA" != "2.0" ] && [ "$SCHEMA" != "2.1" ]; then
     echo "ERROR: State file uses incompatible schema version ($SCHEMA)"
     echo "State v2.0/v2.1 required. Delete old state and run fresh analysis:"

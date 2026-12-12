@@ -22,11 +22,13 @@ from datetime import datetime
 from govrun_config import EXIT_QUEUE_TIMEOUT, POLL_SECONDS, _lock_path, state_dir
 from govrun_errors import Refused
 from govrun_queue import ahead, drop_ticket, take_ticket
+from govrun_reaper import reap
 
 # A queued job says so, and again every NOTE_SECONDS: a ci-class wait has no
 # limit, and a GitHub CI job sat 1621 s in this loop with an
 # empty log, then hit the job timeout mid-suite with no hint why.
 NOTE_SECONDS = 300
+REAP_SECONDS = 30  # how often a queued job re-runs the reaper
 
 
 def _try_lock(slot):
@@ -123,13 +125,18 @@ def _try_lock(slot):
     return fd
 
 
-def acquire(slots, klass, max_wait):
+def acquire(slots, klass, max_wait, overflow=None):
     """Wait in the slot queue until this job is first and a slot locks.
     Returns (slot, fd, waited_seconds).
 
     First come, first served: only the oldest live waiter tries the slots (see
     govrun_queue). Poll order bit — an example_app CI job queued
     45 min while later arrivals took the slot — so this is no longer accepted.
+
+    `overflow(ahead)` (govrun_overflow) may run the job elsewhere: it returns an
+    exit code to leave with, or None to keep waiting. The ticket stays held (renamed
+    out of other jobs' sight while cirun runs), so a cirun exit 75 resumes at the
+    original position.
     """
     eligible = [s for s in slots if klass in s["classes"]]
     if not eligible:
@@ -138,13 +145,26 @@ def acquire(slots, klass, max_wait):
     start = time.monotonic()
     next_note = 0.0
     ticket_fd, ticket = take_ticket("slot")
+    reap()  # a dead or superseded holder frees the slot before we poll
+    next_reap = time.monotonic() + REAP_SECONDS
     while True:
-        first = ahead(ticket) == 0
+        if time.monotonic() >= next_reap:
+            reap(sweep=False)
+            next_reap = time.monotonic() + REAP_SECONDS
+        n_ahead = ahead(ticket)
+        first = n_ahead == 0
         for slot in eligible if first else []:
             fd = _try_lock(slot)
             if fd is not None:
                 drop_ticket(ticket_fd, ticket)
                 return slot, fd, time.monotonic() - start
+        t0 = time.monotonic()
+        code = overflow(n_ahead, ticket) if overflow else None
+        if code is None:
+            start += time.monotonic() - t0  # remote run time is not queue wait (--max-wait)
+        else:
+            drop_ticket(ticket_fd, ticket)
+            sys.exit(code)
         waited = time.monotonic() - start
         if max_wait and waited >= max_wait:
             sys.stderr.write(

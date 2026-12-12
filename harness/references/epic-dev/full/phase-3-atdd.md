@@ -27,11 +27,11 @@ Update session:
 
 Write sprint-status.yaml
 
-# Step C — money-path reasoning nudge (epics 2/4/6/7 = parity/Death-A critical).
+# Step C — high-risk epic reasoning nudge.
 # `ultrathink` is a per-turn reasoning lever (NOT billed effort; H-13). Gate it to the
-# catastrophic epics so we spend deep reasoning only where a wrong answer is fatal.
+# project's declared high-risk epics so we spend deep reasoning only where a wrong answer is fatal.
 SET epic_num = integer prefix of {story_key}   # e.g. "2.4" -> 2, "11.3" -> 11
-SET ultrathink_nudge = "ultrathink\n\n" IF epic_num IN {2, 4, 6, 7} ELSE ""
+SET ultrathink_nudge = "ultrathink\n\n" IF the project's CLAUDE.md or .claude/build-policy.md explicitly names epic_num as high-risk ELSE ""
 
 Task(
   subagent_type="epic-atdd-writer",  # ISOLATED: No implementation knowledge

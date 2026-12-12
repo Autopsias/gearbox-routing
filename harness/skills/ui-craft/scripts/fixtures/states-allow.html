@@ -1,0 +1,32 @@
+<!doctype html><meta charset=utf-8><title>allow</title>
+<style>body{margin:0;font:18px sans-serif}header{position:sticky;top:0;background:#eee;padding:8px}
+section{height:520px;padding:20px}</style>
+<header id="bar"><a id="l-bare" href="#">Top (bare)</a> <a id="l-id" href="#s2">Section 2</a> <a id="l-name" href="#named">Named</a>
+<a id="l-top" href="#TOP">Top</a> <a id="l-det" href="#inside">Inside details</a> <a id="l-enc" href="#caf%C3%A9">Cafe</a>
+<a id="r-home" href="#home">Home</a> <a id="r-about" href="#/about">About</a>
+<a id="l-menu" href="#open-menu" aria-expanded="false">Menu</a> <a id="r-redir" href="#redir">Redirect</a> <a id="r-xdoc" href="#xdoc">Other page</a></header>
+<style>.card{position:relative;margin:10px 20px;padding:8px;border:1px solid #ccc}.card a::after{content:"";position:absolute;inset:0}#glass{position:absolute;inset:0;background:transparent}</style>
+<div class="card"><p>Stretched-link card text.</p><a id="card-link" href="#s1">Open card</a></div>
+<div style="position:relative;margin:10px 20px"><p>Text under a see-through click layer.</p><div id="glass"></div></div>
+<style>.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}.row{display:flex;margin:10px 20px}.ell{width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pill{background:#06c;color:#fff;padding:4px}.scroller{height:30px;overflow:auto;margin:10px 20px}.after{height:40px;background:#ddd;margin:0 20px}.btn{display:inline-block;background:#0d6efd;color:#fff;padding:6px 12px;border-radius:4px}.stretched::after{content:"";position:absolute;inset:0}</style>
+<div class="row"><div class="ell">A very long product title that is cut off</div><span class="pill">Buy</span></div>
+<div class="scroller">Line one<br>Line two hidden below<br>Line three hidden below<br>Line four hidden</div><div class="after">after the scroller</div>
+<div style="position:relative;background:#eee;margin:10px 20px;padding:8px"><span class="sr-only">Screen reader only label that is much longer than its box</span>Visible caption</div>
+<div class="card"><p>Button-styled stretched-link card text.</p><a id="btn-link" class="btn stretched" href="#s1">Go</a></div>
+<div id="menu-box" hidden>Menu items</div>
+<div style="position:relative;margin:10px 20px"><p>Text under a mounted but invisible dialog.</p><div style="position:absolute;inset:0;opacity:0"><div style="position:absolute;inset:0;background:#fff">Dialog</div></div></div>
+<div style="position:relative;margin:10px 20px"><div style="opacity:0"><p>Invisible text under a cover.</p></div><div style="position:absolute;inset:0;background:#fff"></div></div>
+<span id="clock">0</span>
+<main id="view"><p>Welcome (index)</p></main>
+<section id="s1"><p>Section one text.</p></section>
+<section id="s2"><p>Section two text.</p><a name="named">named anchor</a></section>
+<details><summary>More</summary><p id="inside">Hidden until opened.</p></details>
+<section id="café"><p>Accent section.</p><a id="l-bare2" href="#">Back to top (bare)</a></section>
+<script>let c=0;setInterval(()=>{document.getElementById("clock").textContent=++c},40)</script>
+<!--router-->
+<script>
+const routes={'#home':'Home page','#/about':'About page'}
+const render=()=>{ if(routes[location.hash]) document.getElementById('view').innerHTML='<main><p>'+routes[location.hash]+'</p></main>' }
+document.getElementById('l-menu').addEventListener('click',(e)=>{e.preventDefault();const m=document.getElementById('menu-box');m.hidden=!m.hidden;e.target.setAttribute('aria-expanded',String(!m.hidden))})
+addEventListener('hashchange',()=>{ render(); if(location.hash==='#redir') location.replace('#landed'); if(location.hash==='#xdoc') location.assign('about:blank') })
+</script>

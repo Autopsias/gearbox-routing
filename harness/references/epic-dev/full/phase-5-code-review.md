@@ -1,5 +1,10 @@
 # Phase 5: Code Review (opus, max 3 iterations)
 
+## Contents
+
+- Phase 5: Code Review
+- Verification Gate 5.5: Post-Code-Review Test Verification
+
 **Execute when:** `phase == "dev_complete"` OR `phase == "code_review"`
 
 This phase performs adversarial code/prose review that reports every real issue, at most 10.
@@ -63,11 +68,11 @@ INITIALIZE:
   review_iteration = session.review_iteration or 0
   max_reviews = 3
 
-# Step C — money-path reasoning nudge (epics 2/4/6/7 = parity/Death-A critical).
+# Step C — high-risk epic reasoning nudge.
 # `ultrathink` is a per-turn reasoning lever (NOT billed effort; H-13). Gate it to the
-# catastrophic epics so deep reasoning is spent only where a wrong review is fatal.
+# project's declared high-risk epics so deep reasoning is spent only where a wrong review is fatal.
 SET epic_num = integer prefix of {story_key}   # e.g. "2.4" -> 2, "11.3" -> 11
-SET ultrathink_nudge = "ultrathink\n\n" IF epic_num IN {2, 4, 6, 7} ELSE ""
+SET ultrathink_nudge = "ultrathink\n\n" IF the project's CLAUDE.md or .claude/build-policy.md explicitly names epic_num as high-risk ELSE ""
 
 WHILE review_iteration < max_reviews:
 
@@ -223,12 +228,15 @@ WHILE verification_iteration < max_verification_iterations:
 
   # Orchestrator directly runs tests (not delegated)
   ```bash
-  cd {project_root}
-  TEST_OUTPUT=$(cd apps/api && uv run pytest tests -q --tb=short 2>&1 || true)
+  OUT="/tmp/epic-test-output-{story_key}-$$.txt"
+  : > "$OUT"
+  cd {project_root}/apps/api && uv run pytest tests -q --tb=short > "$OUT" 2>&1 || printf 'ERROR: test gate failed (exit %s)\n' "$?" >> "$OUT"
+  tail -50 "$OUT"
+  rm -f "$OUT"
   ```
 
   # Check for failures
-  IF TEST_OUTPUT contains "FAILED" OR "failed" OR "ERROR":
+  IF the test output above contains "FAILED" OR "failed" OR "ERROR":
     verification_iteration += 1
     Output: "VERIFICATION ITERATION {verification_iteration}/{max_verification_iterations}: Tests failing after code review"
 
@@ -241,7 +249,7 @@ WHILE verification_iteration < max_verification_iterations:
         prompt="Fix test failures caused by code review changes for story {story_key} (iteration {verification_iteration}).
 
 Test failure output (last 50 lines):
-{TEST_OUTPUT tail -50}
+{Orchestrator: paste the last 50 lines of test output printed by the Bash step above}
 
 The code review phase applied fixes that may have broken tests.
 Fix the failing tests without reverting the review improvements.

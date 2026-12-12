@@ -19,12 +19,15 @@ condition below holds — the moment any is unmet or ambiguous, it blocks:
       checkpoint NEVER auto-continues, regardless of any other field;
   (c) the gate guards no irreversible / destructive action
       (``dispatch.guards_irreversible`` / ``dispatch.irreversible`` falsey);
-  (d) the per-gate ``dispatch.checkpoint_policy`` field EXPLICITLY opts in with
-      ``"notify-and-continue"``. This is deliberately opt-IN, not opt-out: an
-      unset / null / ``"block"`` field means block, so EVERY existing plan keeps
-      today's block-and-wait behaviour untouched until an author consciously
-      flips a specific gate. Being on the allowlist only makes a gate *eligible*
-      to opt in; it never auto-continues on its own.
+  (d) the per-gate ``dispatch.checkpoint_policy`` field:
+      - when ``auto_mode=False`` (default), explicit opt-IN with
+        ``"notify-and-continue"`` is required; unset / null / ``"block"`` /
+        unrecognized tokens all return ``block`` so existing plans stay
+        untouched.
+      - when ``auto_mode=True`` (``--auto``), unset / null OR
+        ``"notify-and-continue"`` returns ``notify-and-continue`` for
+        allowlisted non-irreversible gates; explicit ``"block"`` or any
+        unrecognized non-null token still returns ``block`` (fail-closed).
 
 Crucially this is a TYPE allowlist, never a content heuristic: a plan cannot
 set ``checkpoint_policy: notify-and-continue`` on a non-allowlisted gate type
@@ -65,46 +68,63 @@ def _truthy(v):
     if isinstance(v, (int, float)):
         return v != 0
     if isinstance(v, str):
-        return v.strip().lower() in {"true", "yes", "1", "on"}
+        return v.strip().lower() in {"true", "yes", "y", "1", "on"}
     return False
 
 
-def resolve_gate_policy(gate_type, dispatch=None):
+_BLOCKING_FLAGS = (
+    "requires_human_checkpoint",
+    "require_human_checkpoint",
+    "guards_irreversible",
+    "irreversible",
+    "core_spec_cut",
+    "scope_cut",
+    "drops_core_spec",
+)
+
+
+def resolve_gate_policy(gate_type, dispatch=None, auto_mode: bool = False, session=None):
     """Return the effective policy for a gate: 'block' | 'notify-and-continue'.
 
     Fail-closed. See module docstring for the four conjoined conditions.
+    Downstream callers (e.g. ``verify.py:405`` and ``run.py:3387``) pass
+    ``auto_mode=run_state_io.get_auto_mode(plan_dir, args)``.
 
     Args:
         gate_type: the gate's TYPE string (e.g. 'session_review_ack').
         dispatch:  the manifest session's ``dispatch`` block (a dict) or None.
+        auto_mode: when True (``--auto``), allowlisted non-irreversible gates
+                   with ``checkpoint_policy`` unset/None default to
+                   ``notify-and-continue`` instead of ``block``.
+        session:   optional top-level manifest session dict (checked for Rail-4 flags).
     """
-    dispatch = dispatch if isinstance(dispatch, dict) else {}
-
-    # (b) Absolute human checkpoint — never auto-continue. Checked FIRST so it
-    # dominates every other signal.
-    if _truthy(dispatch.get("requires_human_checkpoint")):
+    if dispatch is not None and not isinstance(dispatch, dict):
         return BLOCK
-
-    # (c) Irreversible / destructive guard — never auto-continue.
-    if _truthy(dispatch.get("guards_irreversible")) or _truthy(dispatch.get("irreversible")):
+    if session is not None and not isinstance(session, dict):
         return BLOCK
+    dispatch = dispatch or {}
+
+    # (b)/(c) Absolute human checkpoint, irreversible guard, or core-spec cut — never auto-continue.
+    for container in (dispatch, session or {}):
+        if any(_truthy(container.get(flag)) for flag in _BLOCKING_FLAGS):
+            return BLOCK
 
     # (a) TYPE allowlist. Unknown/new types are never eligible.
     if gate_type not in NOTIFY_ELIGIBLE_GATE_TYPES:
         return BLOCK
 
-    # (d) Explicit per-gate opt-IN required. An eligible type blocks by default
-    # (conservative: existing plans are unchanged) and auto-continues ONLY when
-    # the author pinned checkpoint_policy: notify-and-continue. Unset / null /
-    # "block" / any unrecognized token → block (fail-closed).
+    # (d) Per-gate policy:
+    #   - auto_mode=False: explicit opt-IN required (None -> block).
+    #   - auto_mode=True:  None or "notify-and-continue" -> notify-and-continue;
+    #                      "block" or any unrecognized non-null token -> block.
     policy = dispatch.get("checkpoint_policy")
     if policy is None:
-        return BLOCK
-    if str(policy).strip().lower() == NOTIFY_AND_CONTINUE:
+        return NOTIFY_AND_CONTINUE if auto_mode is True else BLOCK
+    if isinstance(policy, str) and policy.strip().lower() == NOTIFY_AND_CONTINUE:
         return NOTIFY_AND_CONTINUE
     return BLOCK
 
 
-def is_notify_and_continue(gate_type, dispatch=None):
+def is_notify_and_continue(gate_type, dispatch=None, auto_mode: bool = False, session=None):
     """Convenience boolean wrapper around :func:`resolve_gate_policy`."""
-    return resolve_gate_policy(gate_type, dispatch) == NOTIFY_AND_CONTINUE
+    return resolve_gate_policy(gate_type, dispatch, auto_mode=auto_mode, session=session) == NOTIFY_AND_CONTINUE

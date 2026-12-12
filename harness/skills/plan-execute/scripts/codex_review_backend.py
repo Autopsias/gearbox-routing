@@ -380,8 +380,8 @@ def adapt(payload, prepared, led, level):
         fid = ledger.fingerprint(rec)
         if fid in priors:
             # Codex emits no prior_id per finding, so the MATCH is made here, on the
-            # ledger's own fingerprint (file + summary, line excluded). Re-reported = still open.
-            rec["prior_id"], rec["prior"] = fid, "open"
+            # ledger's own fingerprint (file + summary, line excluded). Re-reported = still open, same defect.
+            rec["prior_id"], rec["prior"], rec["relation"] = fid, "open", "same"
             matched.add(fid)
         out.append(rec)
     # SILENCE IS NOT A FIX. Inferring `fixed` for a shown prior Codex did not

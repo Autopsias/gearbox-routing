@@ -26,6 +26,7 @@ import model_prices  # noqa: E402
 BASE = model_prices.load(str(_HARNESS / "model-routing.yaml"))
 UNPRICED = Counter()  # served id -> requests skipped because model_prices: has no row
 WRITE_MULT = {"main": 2.0, "sub": 1.25}  # 1-hour TTL on the main conversation, 5-minute on subagents
+AVOIDABLE_CAUSES = frozenset({"model_switch", "effort_change", "unexplained_under_5m"})
 
 
 def ts(s):
@@ -35,12 +36,25 @@ def ts(s):
         return None
 
 
+def _has_tool_error(d):
+    """True when a user record carries a tool_result block with is_error strictly True."""
+    content = (d.get("message") or {}).get("content")
+    if not isinstance(content, list):
+        return False
+    return any(
+        isinstance(b, dict) and b.get("type") == "tool_result" and b.get("is_error") is True
+        for b in content
+    )
+
+
 def load(path):
     """One row per API request (deduplicated by requestId) plus compaction markers.
 
     A subagent's requests live in a subagents/ file or carry isSidechain; both map to chain "sub".
+    Tracks per-chain (sessionId, is_sub) whether any user message since the previous assistant
+    request carried a tool_result with is_error=True, surviving intervening compact_boundary/<synthetic> records.
     """
-    rows, seen = [], {}
+    rows, seen, pending_err = [], {}, {}
     sub_file = "/subagents/" in path
     with open(path, "rb") as fh:
         for raw in fh:
@@ -48,26 +62,35 @@ def load(path):
                 d = json.loads(raw)
             except ValueError:
                 continue
-            if d.get("type") == "system" and d.get("subtype") == "compact_boundary":
+            rtype = d.get("type")
+            if rtype == "system" and d.get("subtype") == "compact_boundary":
                 rows.append({"kind": "compact"})
                 continue
-            if d.get("type") != "assistant":
+            is_sub = bool(sub_file or d.get("isSidechain"))
+            ckey = (d.get("sessionId"), is_sub)
+            if rtype == "user":
+                pending_err[ckey] = pending_err.get(ckey, False) or _has_tool_error(d)
+                continue
+            if rtype != "assistant":
                 continue
             m = d.get("message") or {}
             u = m.get("usage") or {}
             if not u or m.get("model") == "<synthetic>":  # written locally, no API call: 0 tokens
                 continue
+            rid = d.get("requestId") or m.get("id")
+            if rid and rid in seen:
+                seen[rid]["u"] = u
+                continue
+            after_err = pending_err.pop(ckey, False)
             rate = model_prices.rates(BASE, m.get("model"))
             if rate is None:
                 UNPRICED[m.get("model") or "?"] += 1
                 continue
-            rid = d.get("requestId") or m.get("id")
-            if rid in seen:
-                seen[rid]["u"] = u
-                continue
-            row = {"kind": "req", "u": u, "ts": ts(d.get("timestamp", "")), "model": m["model"], "rate": rate, "effort": d.get("effort"),
-                   "chain": "sub" if sub_file or d.get("isSidechain") else "main"}
-            seen[rid] = row
+            row = {"kind": "req", "u": u, "ts": ts(d.get("timestamp", "")), "model": m["model"],
+                   "rate": rate, "effort": d.get("effort"), "chain": "sub" if is_sub else "main",
+                   "after_error": after_err}
+            if rid:
+                seen[rid] = row
             rows.append(row)
     return rows
 
@@ -90,7 +113,6 @@ def classify(prev, cur, between, gap):
     return "unexplained_under_5m"
 
 
-
 def print_unpriced():
     """Name the served ids skipped for lack of a model_prices: row — never drop them silently."""
     if UNPRICED:
@@ -98,42 +120,72 @@ def print_unpriced():
               + ", ".join(f"{k} x{n}" for k, n in UNPRICED.most_common()))
 
 
+def _req_costs(u, model, chain):
+    """Return (read, write, out, inp, write_premium) USD for one request."""
+    rin, rout, rread = model_prices.rates_for(BASE, model, ctx(u))[:3]  # long Haiku prompts bill higher
+    cc = u.get("cache_creation_input_tokens") or 0
+    read = (u.get("cache_read_input_tokens") or 0) * rread / 1e6
+    write = cc * rin * WRITE_MULT[chain] / 1e6
+    out = (u.get("output_tokens") or 0) * rout / 1e6
+    inp = (u.get("input_tokens") or 0) * rin / 1e6
+    write_premium = max(0.0, cc * (rin * WRITE_MULT[chain] - rread) / 1e6)
+    return read, write, out, inp, write_premium
+
+
+def _accumulate_rows(rows, cost, breaks, rewritten, effort, regret):
+    """Fold one transcript's rows into the aggregate counters. Returns compaction count."""
+    compactions, prev, prev_i = 0, None, None
+    for i, r in enumerate(rows):
+        if r["kind"] == "compact":
+            compactions += 1
+            continue
+        u, model, chain = r["u"], r["model"], r["chain"]
+        c = cost[(chain, model)]
+        c["n"] += 1
+        read, write, out, inp, write_premium = _req_costs(u, model, chain)
+        req_total = read + write + out + inp
+        c["read"] += read
+        c["write"] += write
+        c["out"] += out
+        c["in"] += inp
+        c["tok"] += ctx(u)
+        c["hit"] += u.get("cache_read_input_tokens") or 0
+        if r["effort"]:
+            effort[(chain, model, r["effort"])] += 1
+        avoidable = 0.0
+        if chain == "main" and prev and prev["ts"] and r["ts"]:
+            pctx = ctx(prev["u"])
+            cr = u.get("cache_read_input_tokens") or 0
+            rw = (u.get("cache_creation_input_tokens") or 0) + (u.get("input_tokens") or 0)
+            if pctx > 20000 and cr < 0.5 * pctx and rw > 0.5 * pctx:
+                gap = r["ts"] - prev["ts"]
+                cat = classify(prev, r, rows[prev_i + 1:i], gap)
+                breaks[cat] += 1
+                rewritten[cat] += rw
+                if cat in AVOIDABLE_CAUSES and gap is not None and gap <= 3600:
+                    avoidable = write_premium
+                    regret["rewrite_n"] += 1
+                    regret["rewrite_usd"] += avoidable
+        err_usd = req_total if r.get("after_error") else 0.0
+        if err_usd:
+            regret["error_n"] += 1
+            regret["error_usd"] += err_usd
+        regret["combined_usd"] += min(req_total, max(avoidable, err_usd))
+        if chain == "main":
+            prev, prev_i = r, i
+    return compactions
+
+
 def main(days):
     cutoff = datetime.datetime.now().timestamp() - days * 86400
     cost = defaultdict(lambda: defaultdict(float))
     breaks, rewritten, effort = Counter(), Counter(), Counter()
+    regret = {"rewrite_n": 0, "rewrite_usd": 0.0, "error_n": 0, "error_usd": 0.0, "combined_usd": 0.0}
     compactions = 0
     for path in glob.glob(ROOT + "/**/*.jsonl", recursive=True):
         if os.path.getmtime(path) < cutoff:
             continue
-        rows = load(path)
-        prev = prev_i = None
-        for i, r in enumerate(rows):
-            if r["kind"] == "compact":
-                compactions += 1
-                continue
-            u, model, chain = r["u"], r["model"], r["chain"]
-            c = cost[(chain, model)]
-            c["n"] += 1
-            rin, rout, rread = model_prices.rates_for(BASE, model, ctx(u))[:3]  # long Haiku prompts bill the whole request higher
-            c["read"] += (u.get("cache_read_input_tokens") or 0) * rread / 1e6
-            c["write"] += (u.get("cache_creation_input_tokens") or 0) * rin * WRITE_MULT[chain] / 1e6
-            c["out"] += (u.get("output_tokens") or 0) * rout / 1e6
-            c["in"] += (u.get("input_tokens") or 0) * rin / 1e6
-            c["tok"] += ctx(u)
-            c["hit"] += u.get("cache_read_input_tokens") or 0
-            if r["effort"]:
-                effort[(chain, model, r["effort"])] += 1
-            if chain == "main" and prev and prev["ts"] and r["ts"]:
-                pctx = ctx(prev["u"])
-                cr = u.get("cache_read_input_tokens") or 0
-                rw = (u.get("cache_creation_input_tokens") or 0) + (u.get("input_tokens") or 0)
-                if pctx > 20000 and cr < 0.5 * pctx and rw > 0.5 * pctx:
-                    cat = classify(prev, r, rows[prev_i + 1:i], r["ts"] - prev["ts"])
-                    breaks[cat] += 1
-                    rewritten[cat] += rw
-            if chain == "main":
-                prev, prev_i = r, i
+        compactions += _accumulate_rows(load(path), cost, breaks, rewritten, effort, regret)
     print(f"window={days}d\n\n== spend (API-equivalent $) by chain+model ==")
     total = 0.0
     for (chain, model), c in sorted(cost.items(), key=lambda kv: -sum(kv[1][k] for k in ("read", "write", "out", "in"))):
@@ -149,6 +201,11 @@ def main(days):
     print("\n== effort mix (requests) ==")
     for (chain, model, lvl), n in sorted(effort.items()):
         print(f"  {chain:4} {model:28} {lvl:7} {n:6}")
+    pct = (100.0 * regret["combined_usd"] / total) if total > 0 else 0.0
+    print("\n=== REGRETTABLE SPEND ===")
+    print(f"  avoidable_cache_rewrites  n={int(regret['rewrite_n']):5}  ${regret['rewrite_usd']:9.2f}")
+    print(f"  tool_error_turns          n={int(regret['error_n']):5}  ${regret['error_usd']:9.2f}")
+    print(f"  combined_regrettable               ${regret['combined_usd']:9.2f} ({pct:4.1f}% of ${total:,.2f})")
 
 
 if __name__ == "__main__":

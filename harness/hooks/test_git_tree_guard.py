@@ -180,15 +180,17 @@ def test_heredoc_opener_may_carry_trailing_shell(repo):
 SETTINGS = Path(__file__).resolve().parent.parent / "settings.json"
 
 
-def _entry():
-    for g in json.loads(SETTINGS.read_text())["hooks"]["PreToolUse"]:
-        for h in g["hooks"]:
-            if "git-tree-guard.py" in h["command"]:
-                return h
-    raise AssertionError("git-tree-guard entry missing from settings.json")
+MATCHER = {"PreToolUse": "Bash", "PreSkillShellCommand": "Bash|PowerShell"}
 
 
-def wrapped(payload_obj, guard_src=None, path=None, tmp=None):
+def _entry(event="PreToolUse"):
+    found = [h for g in json.loads(SETTINGS.read_text())["hooks"][event] if g.get("matcher") == MATCHER[event]
+             for h in g["hooks"] if "git-tree-guard.py" in h["command"]]
+    assert len(found) == 1, f"git-tree-guard entry on {event}: {len(found)}"
+    return found[0]
+
+
+def wrapped(payload_obj, guard_src=None, path=None, tmp=None, event="PreToolUse"):
     """Run the settings.json command string with a fake HOME holding the guard."""
     assert tmp is not None, "wrapped() needs a tmp dir"
     home = tmp / "home"
@@ -200,7 +202,7 @@ def wrapped(payload_obj, guard_src=None, path=None, tmp=None):
         g.write_text(guard_src)
     env = {"HOME": str(home), "PATH": path or os.environ["PATH"]}
     stdin = payload_obj if isinstance(payload_obj, str) else json.dumps(payload_obj)   # a str is the raw payload text
-    return subprocess.run(["/bin/bash", "-c", _entry()["command"]], input=stdin,
+    return subprocess.run(["/bin/bash", "-c", _entry(event)["command"]], input=stdin,
                           capture_output=True, text=True, env=env)
 
 
@@ -208,8 +210,10 @@ MARKER_GUARD = ("import sys,pathlib\n"
                 "pathlib.Path(__file__).with_name('ran').write_text(sys.stdin.read())\n")
 
 
-def test_entry_fails_closed_with_a_fast_path():
-    e = _entry()
+@pytest.mark.parametrize("event", list(MATCHER))
+def test_entry_fails_closed_with_a_fast_path(event):
+    e = _entry(event)
+    assert e["command"] == _entry()["command"]
     assert e["onFailure"] == "block" and e["timeout"] == 60  # load stalls of 10 s+ refused calls
     assert "case " in e["command"] and "in=$(cat)" in e["command"]
 
@@ -226,13 +230,36 @@ def test_git_in_the_payload_reaches_the_guard_with_the_full_stdin(tmp_path):
     assert json.loads((tmp_path / "home/.claude/hooks/ran").read_text()) == payload
 
 
-def test_wrapped_command_still_refuses_a_destructive_command(repo, tmp_path):
-    r = wrapped({"tool_input": {"command": "git reset --hard"}, "cwd": str(dirty(repo))}, "real", tmp=tmp_path)
+@pytest.mark.parametrize("event", list(MATCHER))
+def test_wrapped_command_still_refuses_a_destructive_command(repo, tmp_path, event):
+    payload = {"hook_event_name": event, "tool_name": "Bash", "tool_input": {"command": "git reset --hard"},
+               "cwd": str(dirty(repo)), "command_name": "canary", "invoked_by": "user"}
+    r = wrapped(payload, "real", tmp=tmp_path, event=event)
     assert r.returncode == 2 and "BLOCKED" in r.stderr and "tracked.txt" in r.stderr
 
 
-def test_wrapped_command_allows_a_clean_tree(repo, tmp_path):
-    assert wrapped({"tool_input": {"command": "git reset --hard"}, "cwd": str(repo)}, "real", tmp=tmp_path).returncode == 0
+@pytest.mark.parametrize("event", list(MATCHER))
+def test_wrapped_command_allows_a_clean_tree(repo, tmp_path, event):
+    payload = {"tool_input": {"command": "git reset --hard"}, "cwd": str(repo)}
+    assert wrapped(payload, "real", tmp=tmp_path, event=event).returncode == 0
+
+
+MARKED_GUARD = ("import pathlib,runpy\n"
+                "pathlib.Path(__file__).with_name('ran').write_text('x')\n"
+                f"runpy.run_path({str(HOOK)!r}, run_name='__main__')\n")
+
+
+@pytest.mark.parametrize("command,reaches_guard", [
+    ('node "${CLAUDE_PLUGIN_ROOT}/scripts/codex-companion.mjs" status "$ARGUMENTS"', False),
+    ("date -u +%Y-%m-%dT%H:%M:%SZ", False),
+    ("git status --short", True),
+])
+def test_pre_skill_allows_clean_plugin_commands(repo, tmp_path, command, reaches_guard):
+    payload = {"hook_event_name": "PreSkillShellCommand", "tool_name": "Bash",
+               "tool_input": {"command": command}, "cwd": str(dirty(repo))}
+    r = wrapped(payload, MARKED_GUARD, tmp=tmp_path / "w", event="PreSkillShellCommand")
+    assert r.returncode == 0, r.stderr
+    assert (tmp_path / "w/home/.claude/hooks/ran").exists() is reaches_guard
 
 
 def test_a_crashing_guard_is_refused_and_named(tmp_path):
@@ -289,3 +316,24 @@ def test_a_json_escaped_letter_still_reaches_the_guard(repo, tmp_path):
     raw = '{"tool_input": {"command": "g\\u0069t reset --hard"}, "cwd": "%s"}' % dirty(repo)   # the guard decodes it; the shell text has no `git`
     r = wrapped(raw, "real", tmp=tmp_path)
     assert r.returncode == 2 and "BLOCKED" in r.stderr
+
+
+# --- payload shapes (fail-closed followups G-03) -------------------------------
+def _stdin(text):
+    return subprocess.run([sys.executable, str(HOOK)], input=text, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize("tool_input", ["false", "0", '""', "[]", "null"])
+def test_a_tool_input_that_is_not_an_object_is_refused_and_named(tool_input):
+    r = _stdin('{"tool_name": "Bash", "tool_input": %s}' % tool_input)
+    assert r.returncode == 2 and "tool_input" in r.stderr and len(r.stderr.strip().splitlines()) == 1, r.stderr
+
+
+@pytest.mark.parametrize("text,rc", [
+    ('{"cwd": "/tmp", "tool_input": {"command": "git reset --har', 0),   # cut-off JSON: deliberate allow (docstring: "does not parse")
+    ('["git reset --hard"]', 2),                                          # parsed, not an object: refused
+    ('{"cwd": "/tmp"}', 0),                                               # no tool_input at all: nothing to judge
+    ('{"tool_input": {}}', 0),                                            # an object tool_input is still allowed
+])
+def test_the_other_payload_shapes_keep_their_result(text, rc):
+    assert _stdin(text).returncode == rc

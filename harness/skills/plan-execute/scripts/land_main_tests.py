@@ -34,7 +34,7 @@ TIMEOUT_S = 600
 RUNNABLE_CHECKS = ("check_file_sizes", "check_function_lengths", "check_complexity")
 GATE = "main-new-tests"
 _SKIP_DIRS = {"fixtures", "codex", "assets", "vendor"}      # pytest.ini norecursedirs
-_SKIP_PREFIXES = ("evals/routing/tasks/", "skills/state-machine-audit/evals/")
+_SKIP_PREFIXES = ("skills/state-machine-audit/evals/",)
 _OK_PYTEST = (0, 5)                                         # 5: nothing collected
 
 
@@ -157,15 +157,17 @@ def _brief(plan_dir, st, tests, red):
             f"Main changed {len(tests)} test file(s) since this plan last met it, and they fail "
             "on the merged tree. They ran FIRST, so the long gates did not run: a red here is "
             "a red there, in seconds instead of an hour.\n\n"
-            f"  cd {st['land_path']}\n" + "".join(f"  python3 -m pytest -q {' '.join(f)}\n" for f in _by_folder(tests).values())
+            f"  cd {st['land_path']}\n" + "".join(f"  pytest -q {' '.join(f)}\n" for f in _by_folder(tests).values())
             + "\n"
             f"Fix it on the plan branch, then run `run.py land {plan_dir}` again.\n\n{shown}")
 
 
-def precheck(plan_dir, ctx, st, key):
+def precheck(plan_dir, ctx, st, key, gates=None):
     """None to go on to the gates, or the park. Settled once per candidate `key`."""
     if st.get("main_tests_key") == key:
         return None
+    if gates and any((g[1] if isinstance(g, tuple) else g).get("remote") for g in gates):
+        return None     # AWS cirun runs the full suite faster than this serial local precheck
     files = changed_files(ctx, st)
     tests, checks = select(st["land_path"], files or [])
     if not (tests or checks):

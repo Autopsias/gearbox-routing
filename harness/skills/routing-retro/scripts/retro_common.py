@@ -65,16 +65,25 @@ APEX_REVISIT_THRESHOLD = 5
 #: Only cohorts that ran AFTER that review count toward the next callout.
 APEX_REVIEWED_THROUGH = 38
 
-# [HARDENED finding 6] cost_per_success reads each attempt's `usage.cost_usd`
-# (route-at-dispatch contract rule 6, written by plan-execute's outcomes.py).
-# It reads "n/a" unless EVERY attempt in the pool carries a cost —
-# and every Agent-tool transcript measured had cache-creation tokens,
-# which model_prices cannot price, so most cells read "n/a". Said plainly in the
-# `cost_per_success_caveat` output field rather than left to look like no data.
+# EVCC scorecard [CANARY-CANDIDATE] screening policy (core36_all directional screen).
+EVCC_POPULATION = "core36_all"
+EVCC_COST_BASIS = "token_list_price"
+EVCC_MIN_SHARED_PRICED_N = 32
+EVCC_COST_RATIO_MAX = 0.85
+EVCC_PASS_DELTA_MIN = -0.03
+EVCC_CLASS_SUBSET_MIN_N = 1
+EVCC_CLASS_SUBSET_DELTA_MIN = -0.15
+
+# [HARDENED finding 6 / C-03] cost_per_success sums `usage.cost_usd` over
+# complete cohorts whose every attempt carries a cost and divides by priced
+# successful cohorts (else "n/a", never $0.00). `priced_cohorts`, `priced_share`,
+# and `low_cost_coverage` (<0.5) sit beside it so partial pricing is visible.
 COST_PER_SUCCESS_CAVEAT = (
-    "cost_per_success reads usage.cost_usd from ledger records and is n/a unless "
-    "every attempt in the cell carries a cost: cache-creation tokens (on every "
-    "Agent-tool transcript measured) have no model_prices rate, so those attempts stay unpriced."
+    "cost_per_success sums usage.cost_usd over complete cohorts whose every attempt "
+    "carries a cost and divides by priced successful cohorts (n/a when zero priced "
+    "successful cohorts). Read priced_cohorts, priced_share, and low_cost_coverage "
+    "(<0.5) beside it: unpriced attempts (e.g. missing usage or unpriced cache-creation "
+    "tokens) are excluded rather than zeroed."
 )
 
 

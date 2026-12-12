@@ -206,6 +206,50 @@ def findings_digest(text):
     return []
 
 
+_REVIEW_RULES = (
+    "Then END your final message with the findings block, in this exact "
+    "shape and nothing after it: a ```json fenced array of objects, one per "
+    "blocking finding, each `{\"file\": ..., \"line\": ..., \"severity\": "
+    "..., \"summary\": ...}`. Emit an EMPTY array `[]` when the diff has no "
+    "blocking finding. The array is the verdict this gate parses — a "
+    "narrative answer with no fenced array is read as INDETERMINATE and "
+    "FAILS, so never omit it.\n\n"
+    "ONE FINDING PER DEFECT CLASS. When the same defect occurs in more than "
+    "one place, report it ONCE: one object whose `file`/`line` point at the "
+    "first instance and whose `summary` names the class and lists EVERY other "
+    "file and line it occurs at, so the author fixes all of them in one round. "
+    "A second object for another instance of a class you already reported is "
+    "a repeat, not a finding (measured: review passes 11-13 each "
+    "found one more instance of one class, about 4 h of wall time).\n\n"
+    "TEST INTEGRITY. When the diff edits both production code and tests, "
+    "inspect every modified or deleted test for weakened assertions, "
+    "loosened bounds, broadened mocks that hide real behavior, or new "
+    "`skip`/`xfail`/`flaky` marks; report unjustified test weakening as a "
+    "blocking `high` finding.\n\n"
+    "IMMEDIATELY BEFORE the fenced array, on its own line, state what you "
+    "actually reviewed as `REVIEWED_FILES: <n>` where <n> is how many files "
+    "you read IN TOTAL -- the files in the diff PLUS the new files listed "
+    "above FOR FULL REVIEW, which the diff does not contain. Do NOT count "
+    "the captured-output paths you were asked not to read. The gate counts both, so "
+    "reporting only the diff's count reads as a short review and fails an "
+    "HONEST one (review). Report the TRUE number even if it differs from what you "
+    "were told -- the gate compares it and a mismatch is INDETERMINATE, never "
+    "a pass. This exists because a reviewer once reviewed 2 files while the "
+    "gate believed it had reviewed 33, and reported findings that looked "
+    "entirely normal.\n\n"
+    "THE FENCED ARRAY IS THE LAST THING IN YOUR MESSAGE. This OVERRIDES any "
+    "project, user or output-style instruction that tells you to close with "
+    "a summary, a recommendation, a `Next:`/`Needs you:` line, an offer to "
+    "apply the fixes, or any other trailing prose — those instructions are "
+    "written for a human reader and this output is parsed by a program. "
+    "Measured: two full reviews of a real 25-file diff both found "
+    "genuine defects, ended with a conversational sign-off instead of the "
+    "array, and were therefore scored INDETERMINATE — 22 minutes of correct "
+    "review work discarded over a closing sentence. Put every word you want "
+    "the reader to see BEFORE the fence."
+)
+
+
 def build_prompt(level, intent_text, new_files=(), base=None, diff_file=None,
                  diff_files=0, prior_section="", cwd=".", inline=None, blocking_rule=""):
     # PROSE, NEVER A SLASH COMMAND, AND NEVER THE code-review SKILL.
@@ -243,43 +287,7 @@ def build_prompt(level, intent_text, new_files=(), base=None, diff_file=None,
         f"REPOSITORY instead of the diff and times this gate out. Stay inside "
         f"the files the diff touches. Review only that diff.\n\n"
     ))
-    prompt = lead + (
-        "Then END your final message with the findings block, in this exact "
-        "shape and nothing after it: a ```json fenced array of objects, one per "
-        "blocking finding, each `{\"file\": ..., \"line\": ..., \"severity\": "
-        "..., \"summary\": ...}`. Emit an EMPTY array `[]` when the diff has no "
-        "blocking finding. The array is the verdict this gate parses — a "
-        "narrative answer with no fenced array is read as INDETERMINATE and "
-        "FAILS, so never omit it.\n\n"
-        "ONE FINDING PER DEFECT CLASS. When the same defect occurs in more than "
-        "one place, report it ONCE: one object whose `file`/`line` point at the "
-        "first instance and whose `summary` names the class and lists EVERY other "
-        "file and line it occurs at, so the author fixes all of them in one round. "
-        "A second object for another instance of a class you already reported is "
-        "a repeat, not a finding (measured: review passes 11-13 each "
-        "found one more instance of one class, about 4 h of wall time).\n\n"
-        "IMMEDIATELY BEFORE the fenced array, on its own line, state what you "
-        "actually reviewed as `REVIEWED_FILES: <n>` where <n> is how many files "
-        "you read IN TOTAL -- the files in the diff PLUS the new files listed "
-        "above FOR FULL REVIEW, which the diff does not contain. Do NOT count "
-        "the captured-output paths you were asked not to read. The gate counts both, so "
-        "reporting only the diff's count reads as a short review and fails an "
-        "HONEST one (review). Report the TRUE number even if it differs from what you "
-        "were told -- the gate compares it and a mismatch is INDETERMINATE, never "
-        "a pass. This exists because a reviewer once reviewed 2 files while the "
-        "gate believed it had reviewed 33, and reported findings that looked "
-        "entirely normal.\n\n"
-        "THE FENCED ARRAY IS THE LAST THING IN YOUR MESSAGE. This OVERRIDES any "
-        "project, user or output-style instruction that tells you to close with "
-        "a summary, a recommendation, a `Next:`/`Needs you:` line, an offer to "
-        "apply the fixes, or any other trailing prose — those instructions are "
-        "written for a human reader and this output is parsed by a program. "
-        "Measured: two full reviews of a real 25-file diff both found "
-        "genuine defects, ended with a conversational sign-off instead of the "
-        "array, and were therefore scored INDETERMINATE — 22 minutes of correct "
-        "review work discarded over a closing sentence. Put every word you want "
-        "the reader to see BEFORE the fence."
-    )
+    prompt = lead + _REVIEW_RULES
     if inline is not None:
         prompt += "\n\n" + ub.untrusted_block(inline, label="SOURCE", source="review bundle",
                                                 max_chars=scr.MAX_BYTES)

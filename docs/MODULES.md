@@ -39,7 +39,7 @@ path on the card, and read the cautions.
 |---|---|---|
 | [Adversarial review](modules/adversarial-review.md) | Claude and Codex review code or a plan separately; Claude merges the findings | Needs the Codex CLI |
 | [Grilling](modules/grilling.md) | Interviews you about a plan until each decision is settled | Any |
-| [Investigation](modules/investigation.md) | `/blindspot` finds traps in unfamiliar code; `/diagnose` takes a hard bug to a fix and a test | Any |
+| [Investigation](modules/investigation.md) | `/blindspot` finds traps in unfamiliar code; `/diagnose` takes a hard bug to a fix and a test. Optional `/ontology` and `/state-machine-audit` check domain rules | Any |
 | [Decision memos](modules/memo-loop.md) | Critiques or drafts a decision memo with a second model | Any — Codex optional |
 | [Outside-idea triage](modules/outside-ideas.md) | Judges what an article or repo proposes against your repo | Any |
 | [Explainers](modules/eli5.md) | Turns a subject into a story-style HTML page for a named audience | Needs the Artifact tool |
@@ -86,7 +86,7 @@ path on the card, and read the cautions.
 
 | Module | What it does | Platform |
 |---|---|---|
-| [General commands](modules/general-commands.md) | `/review`, `/research`, `/wait-what`, `/nextsession`, `/pr`, and what is archived | Any |
+| [General commands](modules/general-commands.md) | `/review`, `/research`, `/wait-what`, `/nextsession`, `/pr`, `/improve` and optional `/glm-bridge` | Any |
 | [Reference docs](modules/reference-docs.md) | Background docs, a rule file, the original global instructions, key bindings | Any |
 
 ## Not for general use

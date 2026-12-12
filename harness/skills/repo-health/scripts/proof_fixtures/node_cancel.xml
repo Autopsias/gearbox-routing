@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testcase name="defect" time="0.001655" classname="test" failure="Expected values to be strictly equal:2 !== 3">
+		<failure type="testCodeFailure" message="Expected values to be strictly equal:2 !== 3">
+[Error [ERR_TEST_FAILURE]: Expected values to be strictly equal:
+
+2 !== 3
+] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  2 !== 3
+  
+      at TestContext.&lt;anonymous> (file:///private/tmp/claude-501/s/720987572195/scratchpad/n1/node_cancel.test.mjs:3:31)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1047:25)
+      at Test.start (node:internal/test_runner/test:944:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 2,
+    expected: 3,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+}
+		</failure>
+	</testcase>
+	<testsuite name="parent" time="0.000303" disabled="0" errors="0" tests="1" failures="0" skipped="0" hostname="h">
+		<testcase name="child" time="0.000095" classname="test"/>
+	</testsuite>
+	<testcase name="control" time="0.000078" classname="test"/>
+	<!-- tests 3 -->
+	<!-- suites 1 -->
+	<!-- pass 2 -->
+	<!-- fail 1 -->
+	<!-- cancelled 0 -->
+	<!-- skipped 0 -->
+	<!-- todo 0 -->
+	<!-- duration_ms 71.536459 -->
+</testsuites>

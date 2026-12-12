@@ -1,0 +1,11 @@
+# Codex render manifest (dual-harness-contract.md § 6.2/6.3). Consumed by
+# `gearbox deploy`'s render step, NOT by codex itself.
+#
+# render:  paths under this directory, copied verbatim into ~/.codex/skills/<name>/.
+#          `scripts/`, `references/` and `fixtures/` are deliberately NOT listed — SKILL.md points
+#          at ~/.claude/skills/plan-execute/{scripts,references} so there is one copy.
+# shadows: same-named skills in OTHER roots, moved to ~/.agents/skills-disabled/<name>/
+#          so the model never sees two `plan-execute` entries. A move, never a delete.
+name = "plan-execute"
+render = ["SKILL.md"]
+shadows = ["~/.agents/skills/plan-execute"]

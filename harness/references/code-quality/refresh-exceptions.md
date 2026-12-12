@@ -13,13 +13,16 @@ Both baselines are refreshed (same behavior as the post-`--fix` refresh in
 echo "=== REFRESHING EXCEPTION BASELINES ==="
 
 # Count before
-BEFORE_FILE=$(cat .file-size-exceptions 2>/dev/null | grep -c '"file":' || echo "0")
-BEFORE_FUNC=$(cat .function-length-exceptions 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); print(len(d.get('exceptions',{})))" 2>/dev/null || echo "0")
+grep -c '"file":' .file-size-exceptions 2>/dev/null > /tmp/cq-before-file-$$.txt || printf '0\n' > /tmp/cq-before-file-$$.txt
+IFS= read -r BEFORE_FILE < /tmp/cq-before-file-$$.txt
+python3 -c "import json; print(len(json.load(open('.function-length-exceptions')).get('exceptions',{})))" 2>/dev/null > /tmp/cq-before-func-$$.txt || printf '0\n' > /tmp/cq-before-func-$$.txt
+IFS= read -r BEFORE_FUNC < /tmp/cq-before-func-$$.txt
+rm -f /tmp/cq-before-file-$$.txt /tmp/cq-before-func-$$.txt
 
 # Regenerate file size exceptions
 if [ -f ~/.claude/scripts/quality/check_file_sizes.py ]; then
     if command -v uv &> /dev/null; then
-        uv run python ~/.claude/scripts/quality/check_file_sizes.py --project "$PWD" --generate-baseline
+        uv run --no-project python ~/.claude/scripts/quality/check_file_sizes.py --project "$PWD" --generate-baseline
     else
         python3 ~/.claude/scripts/quality/check_file_sizes.py --project "$PWD" --generate-baseline
     fi
@@ -28,20 +31,25 @@ fi
 # Regenerate function length exceptions
 if [ -f ~/.claude/scripts/quality/check_function_lengths.py ]; then
     if command -v uv &> /dev/null; then
-        uv run python ~/.claude/scripts/quality/check_function_lengths.py --project "$PWD" --generate-baseline
+        uv run --no-project python ~/.claude/scripts/quality/check_function_lengths.py --project "$PWD" --generate-baseline
     else
         python3 ~/.claude/scripts/quality/check_function_lengths.py --project "$PWD" --generate-baseline
     fi
 fi
 
 # Count after
-AFTER_FILE=$(cat .file-size-exceptions 2>/dev/null | grep -c '"file":' || echo "0")
-AFTER_FUNC=$(cat .function-length-exceptions 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); print(len(d.get('exceptions',{})))" 2>/dev/null || echo "0")
+grep -c '"file":' .file-size-exceptions 2>/dev/null > /tmp/cq-after-file-$$.txt || printf '0\n' > /tmp/cq-after-file-$$.txt
+IFS= read -r AFTER_FILE < /tmp/cq-after-file-$$.txt
+python3 -c "import json; print(len(json.load(open('.function-length-exceptions')).get('exceptions',{})))" 2>/dev/null > /tmp/cq-after-func-$$.txt || printf '0\n' > /tmp/cq-after-func-$$.txt
+IFS= read -r AFTER_FUNC < /tmp/cq-after-func-$$.txt
+rm -f /tmp/cq-after-file-$$.txt /tmp/cq-after-func-$$.txt
 
+(( REMOVED_FILE = BEFORE_FILE - AFTER_FILE )) || true
+(( REMOVED_FUNC = BEFORE_FUNC - AFTER_FUNC )) || true
 echo ""
 echo "Exception file updates:"
-echo "  File size:       $BEFORE_FILE -> $AFTER_FILE ($(($BEFORE_FILE - $AFTER_FILE)) stale entries removed)"
-echo "  Function length: $BEFORE_FUNC -> $AFTER_FUNC ($(($BEFORE_FUNC - $AFTER_FUNC)) stale entries removed)"
+echo "  File size:       $BEFORE_FILE -> $AFTER_FILE ($REMOVED_FILE stale entries removed)"
+echo "  Function length: $BEFORE_FUNC -> $AFTER_FUNC ($REMOVED_FUNC stale entries removed)"
 echo ""
 echo "Done. Exception files updated."
 ```

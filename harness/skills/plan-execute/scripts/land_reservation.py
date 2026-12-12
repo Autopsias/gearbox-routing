@@ -13,16 +13,19 @@ The owner's answer (``land-ack``/``land-record``/``land-verify``) ends it in the
 hold that takes the lease, in the same process that goes on with the land (``acquire`` with
 ``why="answered"``); any other land run ends it when it takes the lease (``own-land``).
 
-``publish_pointer`` writes ``~/.gearbox-state/land-holds/<owner>__<repo>.json`` (folder: ``LAND_HOLD_DIR``) so a process
-in any folder can find this land's lock folder from the GitHub name of the repo. The land never
-deletes it: the reader checks the lock folder itself, so a stale pointer is harmless.
+``publish_pointer`` registers this land's lock folder in ``~/.gearbox-state/land-holds/<owner>__<repo>.json``
+(folder: ``LAND_HOLD_DIR``, list ``locks_dirs`` plus latest ``locks_dir``) so a process in any folder
+can find every active clone's lock folder from the GitHub name of the repo. The land never deletes it:
+the reader checks every listed lock folder itself, so a stale entry is harmless.
 """
 
+import contextlib
 import json
 import os
 import re
 import subprocess
 import uuid
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -104,12 +107,41 @@ def blocking(plan_dir, resource):
         return None if _same(rec, plan_dir) else rec
 
 
+def _hold_dir():
+    return Path(os.environ.get("LAND_HOLD_DIR") or Path.home() / ".gearbox-state" / "land-holds").resolve()
+
+
+@contextmanager
+def _held(plan_dir, resource):
+    """Everything that can START a hold (lease, reservation) runs inside the repo's hold mutex, then the
+    lease mutex (always this order). `gearbox harvest`/`deploy` (scripts/harvest_hold.py) take the same
+    file `<LAND_HOLD_DIR>/<owner>__<repo>.hold.lock.mutex`, created here if missing, so a push never
+    overlaps a hold being established, even the first land of a repo (no pointer or lease file yet).
+    The pointer is NOT written here: only ``acquire`` and ``reserve`` register a lock folder in the
+    repo's pointer list (``locks_dirs``), so a release or a refused acquire never touches it."""
+    try:
+        owner, repo = (re.sub(r"[^A-Za-z0-9._-]", "_", s) for s in _repo_name(plan_dir))
+        hold_lock = _hold_dir() / f"{owner}__{repo}.hold.lock"
+    except (ValueError, OSError, subprocess.SubprocessError):
+        owner, repo, hold_lock = None, None, None  # origin names no owner/repo: harvest cannot name it either
+    held_repo = None
+    with contextlib.ExitStack() as stack:
+        if hold_lock is not None:
+            try:
+                stack.enter_context(lg.mutex(hold_lock))
+                held_repo = (owner, repo)
+            except (OSError, rsi.LockError) as e:   # unusable hold folder: the land goes on (harvest then defers)
+                rsi.log_event(plan_dir, "land_hold_mutex_failed", why=str(e)[:200])
+        stack.enter_context(lg.mutex(sl._ship_lock_path(plan_dir, resource)))
+        yield held_repo
+
+
 def acquire(plan_dir, resource, why="own-land", **kw):
     """``sl.acquire_ship_lock`` for LAND only: check the reservation and take the lease in one
     mutex hold. Raises ``Reserved`` (taking nothing); the reserving plan passes its own.
     ``why="answered"`` (the owner's answer, §17.2 inv. 5) ends this plan's reservation in that
     same hold whatever the lease attempt returns; ``own-land`` ends it only on success."""
-    with lg.mutex(sl._ship_lock_path(plan_dir, resource)):
+    with _held(plan_dir, resource) as held_repo:
         rec = blocking(plan_dir, resource)
         if rec:
             rsi.log_event(plan_dir, "land_reservation_blocked", resource=str(resource),
@@ -118,79 +150,137 @@ def acquire(plan_dir, resource, why="own-land", **kw):
             raise Reserved(rec)
         try:
             sl.acquire_ship_lock(plan_dir, resource, **kw)
+            if held_repo is not None:
+                try:
+                    publish_pointer(plan_dir, resource, strict=True, repo_identity=held_repo)
+                except rsi.LockError:
+                    sl.release_ship_lock(plan_dir, resource)
+                    raise
+            else:
+                rsi.log_event(plan_dir, "land_pointer_failed", why="hold mutex unavailable")
         except rsi.LockError:
             if why == "answered":
                 end(plan_dir, resource, why)
             raise
         end(plan_dir, resource, why)
+    rsi.log_event(plan_dir, "lease_acquired", resource=str(resource))    # paired with lease_released
 
 
 def release(plan_dir, resource, stop=None, why="real-park"):
     """Release the land lease. At an owner ``stop`` the reservation is written first, inside
     the same mutex hold (§17.2 inv. 1); any other exit ends this plan's own reservation."""
-    with lg.mutex(sl._ship_lock_path(plan_dir, resource)):
+    with _held(plan_dir, resource) as held_repo:
         if stop:
-            reserve(plan_dir, resource, stop)
+            _reserve_locked(plan_dir, resource, stop, SECONDS, held_repo)
         else:
             end(plan_dir, resource, why)
-        sl.release_ship_lock(plan_dir, resource)
+        if sl.release_ship_lock(plan_dir, resource):
+            rsi.log_event(plan_dir, "lease_released", resource=str(resource))
+
+
+def _reserve_locked(plan_dir, resource, reason, seconds, held_repo):
+    rp = _path(plan_dir, resource)
+    own = _read(plan_dir, rp)
+    if own and _same(own, plan_dir) and _remaining(own) > 0:
+        if held_repo is not None:
+            publish_pointer(plan_dir, resource, strict=True, repo_identity=held_repo)
+        return own     # a repeated stop never moves expires_at or the token
+    if blocking(plan_dir, resource):
+        rsi.log_event(plan_dir, "land_reservation_skipped", resource=str(resource),
+                      why="another plan's reservation is live")
+        return None
+    if held_repo is not None:
+        publish_pointer(plan_dir, resource, strict=True, repo_identity=held_repo)  # verify/publish before activating reservation
+    now = datetime.now(UTC)
+    rec = {"reservation_version": 1, "plan_dir": str(Path(plan_dir).resolve()),
+           "plan_slug": Path(plan_dir).name, "token": uuid.uuid4().hex,
+           "resource": str(resource), "reason": reason, **rsi.host_fields(),
+           "created_at": now.isoformat(), "reservation_seconds": seconds,
+           "expires_at": (now + timedelta(seconds=seconds)).isoformat()}
+    rsi._atomic_write(rp, json.dumps(rec, indent=2))  # single-writer: _held() holds repo hold and ship-lock mutexes
+    rsi.log_event(plan_dir, "land_reserved", reason=reason, token=rec["token"],
+                  expires_at=rec["expires_at"])
+    return rec
 
 
 def reserve(plan_dir, resource, reason, seconds=SECONDS):
     """Write this plan's reservation. None (and a log line) while another plan's is live."""
-    rp = _path(plan_dir, resource)
-    with lg.mutex(sl._ship_lock_path(plan_dir, resource)):
-        own = _read(plan_dir, rp)
-        if own and _same(own, plan_dir) and _remaining(own) > 0:
-            return own     # a repeated stop never moves expires_at or the token
-        if blocking(plan_dir, resource):
-            rsi.log_event(plan_dir, "land_reservation_skipped", resource=str(resource),
-                          why="another plan's reservation is live")
-            return None
-        now = datetime.now(UTC)
-        rec = {"reservation_version": 1, "plan_dir": str(Path(plan_dir).resolve()),
-               "plan_slug": Path(plan_dir).name, "token": uuid.uuid4().hex,
-               "resource": str(resource), "reason": reason, **rsi.host_fields(),
-               "created_at": now.isoformat(), "reservation_seconds": seconds,
-               "expires_at": (now + timedelta(seconds=seconds)).isoformat()}
-        rsi._atomic_write(rp, json.dumps(rec, indent=2))
-        rsi.log_event(plan_dir, "land_reserved", reason=reason, token=rec["token"],
-                      expires_at=rec["expires_at"])
-        return rec
+    with _held(plan_dir, resource) as held_repo:
+        return _reserve_locked(plan_dir, resource, reason, seconds, held_repo)
+
+
+def _parse_origin_repo(url):
+    """Normalize a GitHub/SSH remote URL to ``(owner, repo)``, or None for local paths."""
+    url = url.strip()
+    if "://" in url:
+        m = re.match(r"^(?:https?|ssh|git)://[^/]+/([^/]+)/([^/]+?)(?:\.git)?/?$", url)
+    elif ":" in url and not url.startswith(("/", ".")):
+        m = re.match(r"^(?:[^/@:]+@)?[^/@:]+:/?([^/]+)/([^/]+?)(?:\.git)?/?$", url)
+    else:
+        m = re.search(r"(?:^|/)github\.com/([^/]+)/([^/]+?)(?:\.git)?/?$", url)
+    return (m.group(1), m.group(2)) if m else None
 
 
 def _repo_name(plan_dir):
     """``owner/repo`` from the origin URL (https or ssh), or raise ValueError."""
     url = subprocess.run(["git", "-C", str(plan_dir), "remote", "get-url", "origin"],
                          capture_output=True, text=True, timeout=30, check=False).stdout.strip()
-    m = re.search(r"[:/]([^/:]+)/([^/:]+?)(?:\.git)?/?$", url)
-    if not m:
+    parsed = _parse_origin_repo(url)
+    if not parsed:
         raise ValueError(f"no owner/repo in origin url {url!r}")
-    return m.group(1), m.group(2)
+    return parsed
 
 
-def publish_pointer(plan_dir, resource):
-    """Point any process on this Mac at this land's lock folder. Never raises, never deletes."""
+def _existing_lock_dirs(old):
+    if not isinstance(old, dict):
+        return []
+    raw = old.get("locks_dirs")
+    prev = [*(raw if isinstance(raw, list) else ()), old.get("locks_dir")]
+    return [p for p in dict.fromkeys(prev) if isinstance(p, str) and p and os.path.isdir(p)]
+
+
+def publish_pointer(plan_dir, resource, *, strict=False, repo_identity=None):
+    """Register this land's lock folder for any process on this Mac. Never deletes.
+    When ``strict`` is True (repo hold mutex is writable/held), raise ``LockError`` on failure
+    so an active lease or reservation is never left invisible to ``harvest_hold``."""
     try:
-        owner, repo = (re.sub(r"[^A-Za-z0-9._-]", "_", s) for s in _repo_name(plan_dir))
-        d = Path(os.environ.get("LAND_HOLD_DIR") or Path.home() / ".gearbox-state" / "land-holds")
-        pf = d / f"{owner}__{repo}.json"
-        rec = {"hold_version": 1, "repo": f"{owner}/{repo}",
-               "locks_dir": str(sl._ship_lock_path(plan_dir, resource).parent.resolve()),
-               "resource": str(resource)}
-        try:
-            old = json.loads(pf.read_text())
-        except (OSError, ValueError):
-            old = None
-        if isinstance(old, dict) and {k: old.get(k) for k in rec} == rec:
-            return
+        owner, repo = (repo_identity if repo_identity is not None
+                       else tuple(re.sub(r"[^A-Za-z0-9._-]", "_", s) for s in _repo_name(plan_dir)))
+        d = _hold_dir()
         d.mkdir(parents=True, exist_ok=True)
-        rec["written_at"] = datetime.now(UTC).isoformat()
-        tmp = pf.with_name(f"{pf.name}.{uuid.uuid4().hex}.tmp")
-        tmp.write_text(json.dumps(rec, indent=2))
-        os.replace(tmp, pf)
-    except Exception as e:  # noqa: BLE001 — a pointer must never fail the land
+        d_resolved = d.resolve()
+        pf = d_resolved / f"{owner}__{repo}.json"
+        if not pf.is_relative_to(d_resolved):
+            raise ValueError(f"pointer path escapes hold dir: {pf}")
+        hold_lock = d_resolved / f"{owner}__{repo}.hold.lock"
+        locks_dir = str(sl._ship_lock_path(plan_dir, resource).parent.resolve())
+        with lg.mutex(hold_lock):
+            if pf.is_symlink():
+                raise ValueError(f"pointer path is a symlink: {pf}")
+            pf_resolved = pf.resolve()
+            if not pf_resolved.is_relative_to(d_resolved):
+                raise ValueError(f"pointer path escapes hold dir: {pf}")
+            try:
+                old = json.loads(pf_resolved.read_text())
+            except (OSError, ValueError):
+                old = None
+            locks_dirs = list(dict.fromkeys([*_existing_lock_dirs(old), locks_dir]))
+            rec = {"hold_version": 1, "repo": f"{owner}/{repo}", "locks_dir": locks_dir,
+                   "locks_dirs": locks_dirs, "resource": str(resource)}
+            if isinstance(old, dict) and {k: old.get(k) for k in rec} == rec:
+                return
+            rec["written_at"] = datetime.now(UTC).isoformat()
+            tmp = pf_resolved.with_name(f"{pf_resolved.name}.{uuid.uuid4().hex}.tmp")
+            try:
+                tmp.write_text(json.dumps(rec, indent=2))
+                os.replace(tmp, pf_resolved)  # single-writer: guarded by lg.mutex(hold_lock)
+            except OSError:
+                tmp.unlink(missing_ok=True)
+                raise
+    except Exception as e:  # noqa: BLE001 — non-strict never fails the land; strict fails closed
         rsi.log_event(plan_dir, "land_pointer_failed", why=str(e)[:200])
+        if strict:
+            raise rsi.LockError(f"cannot publish land hold pointer: {e}") from e
 
 
 def owner_stop(out):

@@ -1,0 +1,7 @@
+// Source of proof_fixtures/node_hidden.xml: node --test --test-reporter=junit --test-reporter-destination=node_hidden.xml node_hidden.test.mjs (node 22.23.4)
+// A parent test throws after its subtest passed: node counts the failure, the junit report shows none.
+import { test } from 'node:test';
+import assert from 'node:assert';
+test('parent', async (t) => { await t.test('child', () => {}); throw new TypeError('hidden'); });
+test('real', () => { assert.equal(1, 2); });
+test('ctl', () => {});

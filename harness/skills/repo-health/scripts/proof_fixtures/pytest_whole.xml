@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="6" skipped="0" tests="7" time="0.047" timestamp="2026-12-05T00:00:00" hostname="h"><testcase classname="test_whole" name="test_sub_assert_then_type" time="0.018"><failure message="assert 1 == 2">test_whole.py:6: in test_sub_assert_then_type
+    assert 1 == 2
+E   assert 1 == 2</failure><failure message="TypeError: boom">test_whole.py:8: in test_sub_assert_then_type
+    raise TypeError("boom")
+E   TypeError: boom</failure><failure message="contains 2 failed subtests">contains 2 failed subtests</failure></testcase><testcase classname="test_whole" name="test_sub_one_assert" time="0.004"><failure message="assert 1 == 2">test_whole.py:13: in test_sub_one_assert
+    assert 1 == 2
+E   assert 1 == 2</failure><failure message="contains 1 failed subtest">contains 1 failed subtest</failure></testcase><testcase classname="test_whole" name="test_assert" time="0.000"><failure message="assert 1 == 2">test_whole.py:17: in test_assert
+    assert 1 == 2
+E   assert 1 == 2</failure></testcase><testcase classname="test_whole" name="test_ok" time="0.000" /></testsuite></testsuites>

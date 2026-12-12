@@ -42,14 +42,14 @@ def open_unaccepted(plan_dir, sid):
     for name, recs in _ledgers(plan_dir, sid):
         acc = lrl.load_accepted(plan_dir, name)
         out += [p for p in lrl.open_priors(recs)
-                if not lrl.accepted_match(acc, p.get("file"), p.get("summary"), p.get("severity"))]
+                if not lrl.pm.prior_hit(acc, p)]   # latest words and severity; a split never takes its parent's waiver
     return out
 
 
 def rounds_line(plan_dir, sid):
     """New findings per review round, for the halt reason: the number that shows a
     loop which does not converge. '' with fewer than two rounds."""
-    out = []
+    out, flat = [], False
     for name, recs in _ledgers(plan_dir, sid):
         first = {}
         for r in recs:
@@ -57,10 +57,17 @@ def rounds_line(plan_dir, sid):
                 first.setdefault(r["fid"], r.get("attempt", 0))
         rounds = max((r.get("attempt", 0) for r in recs), default=0)
         if rounds >= 2:
-            new = ",".join(str(list(first.values()).count(a)) for a in range(1, rounds + 1))
-            out.append(f"{name}: {rounds} review rounds, new findings per round {new}")
-    return ("; ".join(out) + ". A count that does not fall is the reviewer's sample of a "
-            "surface too large for one pass: split, or accept on record.") if out else ""
+            counts = [list(first.values()).count(a) for a in range(1, rounds + 1)]
+            out.append(f"{name}: {rounds} review rounds, new findings per round "
+                       f"{','.join(map(str, counts))}")
+            flat = flat or counts[-1] >= counts[-2] > 0
+    if not out:
+        return ""
+    # The split advice only when a count did NOT fall. 2026-12-03 (s01): 8,2,2,1 fell and
+    # the review passed, yet the halt said "split" -- the halt came from another gate.
+    return "; ".join(out) + (". A count that does not fall is the reviewer's sample of a "
+                             "surface too large for one pass: split, or accept on record."
+                             if flat else ". The count falls: the review is converging.")
 
 
 def unmet_exit(plan_dir, sid):
@@ -129,7 +136,7 @@ def clear_halt(plan_dir, cost_report=None, decision=None, exit_=None, answer_fil
     import stuck_protocol as sp
     state = rsi.load_state(plan_dir)
     sid = (state.get("halt") or {}).get("by_session") or ""
-    if answer_file:
+    if answer_file is not None:
         _check_answer_target(plan_dir, state.get("halt") or {}, sid)
     clears = state.setdefault("halt_clears", {})
     n = int(clears.get(sid, 0))
@@ -148,7 +155,7 @@ def clear_halt(plan_dir, cost_report=None, decision=None, exit_=None, answer_fil
             f"{sid or '(unknown)'} is stuck: the same failure repeated. Choose how to cut it "
             f"(simplify, accept the finding on record, or stop), then re-run: clear-halt "
             f"{plan_dir} --decision '<the option you chose and why>'")
-    text = ca._read_answer(answer_file) if answer_file else None  # SystemExit on a secret: nothing changed
+    text = ca._read_answer(answer_file) if answer_file is not None else None  # SystemExit on a secret: nothing changed
     if sid:
         # Record BEFORE the clear; the same state write that clears the halt saves the id, so a
         # crash between the two leaves the record unreferenced. A bare clear drops an older id.

@@ -201,6 +201,32 @@ def test_another_plans_row_and_folder_are_never_staged_and_block(fx, ci):
     assert (other / "PLAN.html").read_text() == "<html>other, mid-run</html>\n"
 
 
+def test_another_plans_untracked_file_with_the_target_bytes_is_restored_and_ff_runs(fx, ci):
+    _arm(fx)
+    _dirty_record(fx)
+    rel = "_plans/other/note.md"
+    main_side(fx, rel, "same bytes\n")                    # origin gains the other plan's file
+    (fx["root"] / rel).write_text("same bytes\n")         # the owner holds it untracked, identical
+    out = finish.finish(fx["plan"], timeout_s=0)
+    co = out["checkout"]
+    assert co["status"] == "fast-forwarded" and co["blocking"] == [], co["blocking"]
+    assert rel in co["restored"]
+    assert local_main(fx) == origin_main(fx)
+    assert (fx["root"] / rel).read_text() == "same bytes\n"
+
+
+def test_another_plans_untracked_file_with_other_bytes_still_blocks(fx, ci):
+    _arm(fx)
+    _dirty_record(fx)
+    rel = "_plans/other/note.md"
+    main_side(fx, rel, "origin bytes\n")
+    (fx["root"] / rel).write_text("their own edit\n")
+    co = finish.finish(fx["plan"], timeout_s=0)["checkout"]
+    assert co["status"] == "blocked" and co["restored"] == []
+    assert {(b["path"], b["why"], b["plan"]) for b in co["blocking"]} == {(rel, "other-plan", "other")}
+    assert (fx["root"] / rel).read_text() == "their own edit\n"
+
+
 def test_a_staged_record_path_blocks_with_staged(fx, ci):
     _arm(fx)
     _dirty_record(fx)
@@ -489,6 +515,8 @@ def test_a_run_killed_during_the_ci_poll_resumes_without_repeating_the_steps(fx,
     stub = finish_ci.ci_verdict
     _arm(fx)
     _dirty_record(fx)
+    idx = fx["root"] / "_plans_index.md"
+    idx.write_text(idx.read_text() + "- [third](_plans/third/PLAN.html) — T, running\n")
     _kill_ci(monkeypatch)
     with pytest.raises(KeyboardInterrupt):
         finish.finish(fx["plan"], timeout_s=0)
@@ -504,6 +532,28 @@ def test_a_run_killed_during_the_ci_poll_resumes_without_repeating_the_steps(fx,
     assert len(calls) == 1 and calls[0]["sha"] == st["ci_sha"]   # CI polled once
     assert _state(fx)["finished_at"]
     assert finish.finish_action(fx["plan"], {"action": "complete"})["action"] == "complete"
+    ev = [json.loads(ln) for ln in (fx["plan"] / "run.ndjson").read_text().splitlines()]
+    ci_ev = [e for e in ev if e["event"] == "plan_finish_ci"][-1]
+    assert (ci_ev["target_sha"], ci_ev["index_overlap"], ci_ev["index_outcome"]) == (
+        pushed, True, "kept")
+
+
+def test_pending_ci_repoll_logs_saved_checkout_status(fx, ci):
+    _, verdicts = ci
+    verdicts += ["pending", "green"]
+    _arm(fx)
+    _dirty_record(fx)
+    idx = fx["root"] / "_plans_index.md"
+    idx.write_text(idx.read_text() + "- [third](_plans/third/PLAN.html) — T, running\n")
+    first = finish.finish(fx["plan"], timeout_s=0)
+    assert first["ci"]["verdict"] == "pending"
+    pushed = origin_main(fx)
+    again = finish.finish(fx["plan"], timeout_s=0)
+    assert again["checkout"] is None
+    ev = [json.loads(ln) for ln in (fx["plan"] / "run.ndjson").read_text().splitlines()]
+    ci_ev = [e for e in ev if e["event"] == "plan_finish_ci"][-1]
+    assert (ci_ev["checkout"], ci_ev["index_overlap"], ci_ev["index_outcome"],
+            ci_ev["target_sha"]) == ("fast-forwarded", True, "kept", pushed)
 
 
 def test_a_failed_finished_at_write_leaves_the_steps_done_and_the_rerun_only_polls(fx, ci, monkeypatch):

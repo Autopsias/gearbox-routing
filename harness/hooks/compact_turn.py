@@ -28,9 +28,12 @@ TURN_START_MS = 30_000
 # type's. MEASURED over turns that carried a deferred compaction to their
 # end: context grew p50 6k, p90 34k, p99 111k tokens. 0.15 of a 1M session's
 # ~730k headroom is ~110k — room for the p99 turn, not for a runaway one.
+# Owner pick 2026-12-09 (option 2): cap a 1M session near 330k instead, so 0.08
+# (~59k, above the p90 turn). 2026-12-02..09: 139 mid-turn blocks at >=330k in
+# 18 of 47 deferring sessions; sessions reached 714k before compacting.
 # ponytail: one fraction for every window size; ceiling_for's MIN_HEADROOM
 # clamp is what keeps a 200k session safe, not this number.
-TURN_END_FRACTION = 0.15
+TURN_END_FRACTION = 0.08
 
 
 def stamp(policy):

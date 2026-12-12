@@ -1,0 +1,6 @@
+interface:
+  display_name: "Ship Tail"
+  short_description: "Explicit test commit PR CI chain"
+  default_prompt: "Use $ship-tail --dry-run to inspect the shipping chain before running it."
+policy:
+  allow_implicit_invocation: false

@@ -1,5 +1,18 @@
 # Review Contract
 
+## Contents
+
+- Purpose
+- Scope Control
+- Review Basis
+- Steelman Check
+- Common Lenses
+- Temporal Staleness
+- Candidate Ledger
+- Falsification Gate
+- Stopping Conditions
+- Review-Only Boundary
+
 ## Purpose
 
 Stress-test an artifact against an explicit basis while minimizing unsupported

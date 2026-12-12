@@ -336,6 +336,24 @@ def test_an_underestimated_gate_hits_the_deadline_and_resets(tmp_path, monkeypat
     assert not _pushed(fx) and _markers(fx["home"]) == []
 
 
+def test_loaded_land_retries_resumes_and_preserves_gate_coverage(tmp_path, monkeypatch):
+    """LND-01 through the land entry point: the gate times out on its first run (a loaded
+    machine), is retried once, the land parks for review as usual, resumes after the ack, and
+    pushes with BOTH gates settled green. The retry is in the history, not in the verdict."""
+    slow = tmp_path / "SLOW"
+    slow.touch()
+    fx, iso = _setup(tmp_path, monkeypatch, "on", gates={"marker-gate": {**_gate(
+        f"[ -f '{slow}' ] && rm '{slow}' && exec sleep 600; test ! -f GATE_FAIL"),
+        "timeout": 4, "retry_on_timeout": {"factor": 5}}})
+    st = lst.load(iso["plan_dir"])
+    first = {g["gate_id"]: g for g in st["gates"]}["marker-gate"]
+    assert first["outcome"] == "pass" and [a["outcome"] for a in first["attempts"]] == ["skipped", "pass"]
+    out = _land(iso)                                  # the land resumes after the ack
+    assert _pushed(fx), out
+    st = lst.load(iso["plan_dir"])
+    assert {g["gate_id"]: g["outcome"] for g in st["gates"]} == {"marker-gate": "pass", "review-gate": "pass"}
+
+
 def test_a_step_that_outlasts_the_deadline_resets_and_re_gates(tmp_path, monkeypatch):
     """A step with no timeout of its own runs past the deadline: no push follows, the
     land walks phase 1 again from the top and every gate re-runs."""
@@ -503,12 +521,15 @@ def test_streak_ok_checks_both_limits():
     now = datetime(2026, 11, 15, 12, tzinfo=UTC)
     fresh = (now - timedelta(hours=1)).isoformat()
     old = (now - timedelta(hours=25)).isoformat()
+    future = (now + timedelta(hours=1)).isoformat()
 
     def st(streak, at):
         return {"carry_streaks": {"ci-check": {"streak": streak, "last_run_pass_at": at}}}
     assert lp2.streak_ok(st(3, fresh), "ci-check", now) == (True, None)
     assert lp2.streak_ok(st(4, fresh), "ci-check", now) == (False, "carry-streak")
+    assert lp2.streak_ok(st(-1, fresh), "ci-check", now) == (False, "carry-streak")
     assert lp2.streak_ok(st(0, old), "ci-check", now) == (False, "carry-stale")
+    assert lp2.streak_ok(st(0, future), "ci-check", now) == (False, "carry-stale")
     assert lp2.streak_ok({}, "ci-check", now) == (False, "carry-stale")
 
 
@@ -526,3 +547,26 @@ def test_git_env_cleared_decoy_untouched(tmp_path, monkeypatch):
     assert _land(iso)["action"] == "landed"
     after = {p: p.read_bytes() for p in (decoy / ".git").rglob("*") if p.is_file()}
     assert after == before
+
+
+def test_phase2_carry_test_gate_counts_in_budget_and_is_not_carried_in_shadow(tmp_path, monkeypatch):
+    """LND-03: a non-review gate marked phase2='carry' (like ci-check) is never carried by
+    lgs.carry(), so budget() must include its wall_s and shadow _carry_view() must list it in rerun."""
+    ci_gate = {**_gate("true"), "phase2": "carry", "timeout": 1200}
+    fx, iso = _setup(tmp_path, monkeypatch, "shadow",
+                     gates={"ci-check": ci_gate},
+                     plan_gates=("marker-gate", "ci-check", "review-gate"))
+    st = lst.load(iso["plan_dir"])
+    for rec in st["gates"]:
+        if rec["gate_id"] == "ci-check":
+            rec["wall_s"] = 918.0
+        elif rec["gate_id"] == "marker-gate":
+            rec["wall_s"] = 10.0
+    assert lp2.budget(iso["plan_dir"], st) >= 928.0
+    w = {"mode": "shadow", "from_main": "0" * 40}
+    st["last_carry"] = {"decision": "reset", "moved_paths": ["lib/a.py"],
+                        "shadow": {"decision": "carry", "reason": None}}
+    moved, carried, rerun = lp2._carry_view(iso["plan_dir"], st, w)
+    assert moved == ["lib/a.py"]
+    assert carried == ["review-gate"]
+    assert "ci-check" in rerun and "ci-check" not in carried

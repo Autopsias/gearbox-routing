@@ -43,6 +43,8 @@ block runs exactly as before.
   Non-empty when present — but a block may **omit `gates`** if it carries
   `require_evidence` (the evidence assertion is then the whole gate).
   **Fix rounds run review gates first:** on a rework pass `verify-begin` moves review gates (skill-kind, or argv gates that run `llm_review_gate.py`) ahead of the others, keeping relative order inside each group, because a review finding sends the session back anyway and a test run spent before it is wasted. The first pass keeps the declared order.
+  **The first pass hears every reviewer:** on the first pass a failed review gate is held (`gate_status` `deferred`, event `verify_review_deferred`) while the pass's other review gates run; the rework then carries all their findings in one feedback file and charges ONE rework. A later pass stops at the first failure as before. Why: in s01 of a-correctness-goal-for-repo-health the adversarial review first ran after four medium-review rounds, and its HIGH landed with the budget spent. `verify-run --gate` also accepts a bare name (`code-review-gate`) when exactly one `gate:<name>` matches.
+  **Adversarial gate first, once:** on the FIRST rework of a session whose `peer_triggers` has `security_sensitive`, when the failed review gate's finding text holds a `Class:` line, `verify-begin` also puts the declared `adversarial-review` gate ahead of the other review gates. It happens only at `rework_count == 1`; later rounds, sessions that are not `security_sensitive`, and failures with no `Class:` keep the reviews-first order. Why: a-correctness-goal-for-repo-health s01 ran `adversarial-review` only after 4 medium rounds (about 1,870 s of medium gate time) and it then found the HIGH that halted the plan.
 - **`on_fail`** — `rework` (default) or `halt`.
 - **`max_rework`** — int 0–5 (ceiling raised 5 → 6, 6 → 7, 7 → 8, then lowered 8 → 5 when SSOT v39 withdrew the automatic fable rungs — it always equals the longest escalation ladder, `sonnet@low` → `opus@xhigh`; default 2 since 2026-08-20, was 1). The bound on the rework loop.
 - **`require_evidence`** (Vista ③, default `false`) — when `true`, the session's
@@ -174,6 +176,103 @@ stdout+stderr satisfies `expect`:
 A value that begins **and** ends with `/` is ALWAYS read as a regex (the sed/JS
 convention), so a literal path needs escaped slashes — `"/\\/usr\\/bin\\/env/"`,
 not `"/usr/bin/env"`. Get it wrong and the gate says so by name.
+
+### `remote` — run the gate on AWS (WIRE-01)
+
+An argv gate may carry `"remote": "<target>"` (a target in the repo's `.claude/cirun-targets.json`). Land and session verify then run `cirun --repo <cwd> --target <t> --key <sha1(toplevel, session, target)[:12]> --json --timeout <gate timeout>` (land session id: `land:<slug>`).
+Exit codes: 0 pass; 1 fail (failed node ids in the excerpt); 124, 2, 70 fail, never a fallback; 3 re-runs once with the same key, then indeterminate; 130 indeterminate; 75 runs the gate's own argv locally, through `govrun --class ci` unless the argv calls govrun itself. The target file's argv is never run locally.
+Gate result and `run.ndjson` (`gate_remote`) record `lane` (`remote`, `local-fallback`, `local-rerun`), run url, duration and reason; every `remote*` field is in the gate-set digest. Session verify with untracked files uses `--include-untracked` when gitleaks is installed, else `local-fallback`, reason `scanner_missing`.
+Optional fields: `remote_timeout` (passed as `--timeout`, else the gate timeout); `remote_pin` `{argv, cwd}` (the tree's target must equal it, else local, reason `target_modified`); `remote_args` (a local command whose last line is a JSON list of extra target args, exit 3 plus a reason word refuses the lane; it needs gitleaks); `remote_rerun_local` (after exit 1 the local argv runs once and decides).
+Never declare `expect` with `remote`: cirun returns no test output and no test count, so a remote exit 0 is then no verdict (`expect_needs_output`), never a pass. A local run still judges `expect` on its real output.
+`cirun` and `govrun` resolve on PATH first, then in `~/.claude/scripts`; a missing one is no verdict and is named. A target argv never calls govrun. Only cirun gets the GitHub credentials.
+Code: `scripts/remote_gate.py`.
+
+### `queue_wait_max` — the run limit starts when the job gets its slot (QUEUE-01)
+
+A govrun-wrapped argv gate waits for a machine slot before it starts. Without this field, one clock counts the wait and the run, so a full machine ends a good run as a time limit. With `queue_wait_max` (whole seconds above 100) there are two clocks (code: `scripts/queue_clock.py`):
+
+1. **Queue clock**, until govrun writes the file named by `GOVRUN_ACQUIRED_FILE` at full admission. Past `queue_wait_max` the runner ends the process group: outcome `skipped`, cause `queue-wait`, text `no slot in N s: not a test result`.
+2. **Run clock**, from the marker's `acquired_at`, bound by the gate's `timeout`.
+
+govrun's own queue timeout answers first: `--max-wait` is 100 s below `queue_wait_max`. Exit 75 with no marker is `queue-wait`; exit 73 with no marker (govrun could not write it) is `marker-write`. Both are `skipped`, never `fail`. Any other exit before a marker is judged as before. The kill ends the whole process group (SIGTERM, 20 s, SIGKILL), so make and pytest workers free their slot. `--max-run` is `timeout` + 20 s grace + 60 s, so govrun's reaper never cuts the run limit.
+
+The runner asks `govrun --help` once and hands the answer to the argv in `GOVRUN_PROBE`, so the two never disagree. The argv reads it, unsets it, and asks itself only when no runner set it. A `--help` call that fails (timeout, non-zero exit, exec error) runs nothing: `skipped`, cause `probe-failed`.
+
+The rule applies to session verify, the land gates, the AWS local fallback, the targeted re-run and a `pre_deploy` shipping step. On a shipping step a queue stop leaves the step `pending` and halts the plan with the cause and the `ship-begin --resume` command. The ship lease budget adds `queue_wait_max` and the grace. Not affected: deploy targets (they declare no `queue_wait_max`) and the AWS `cirun` call (one clock, cut only by the named deadlines).
+
+The argv reads that answer. A build that lists `max-run` gets the new wait and `--max-run`. An older build keeps one clock, logs `queue-rule: inactive (old govrun)`, and gets the smaller of the old `--max-wait` and `timeout` - 100 s, so its exit 75 comes before the single clock. Without an executable govrun the argv writes the marker itself and runs the command. The registry refuses `queue_wait_max` on an argv with no govrun call. A gate without the field keeps its behaviour and its gate-set digest.
+
+| Gate | `queue_wait_max` | `--max-wait` (new govrun) | `--max-run` | `--max-wait` (old govrun) | run `timeout` |
+|---|---|---|---|---|---|
+| `ci-check` | 3600 | 3500 | 3080 | 1500 | 3000 |
+| `ci-check` targeted re-run | 1800 | 1700 | 980 | 600 | 900 |
+| `land-tests` | 3600 | 3500 | 2180 | 1500 | 2100 |
+| `finish-tests` | 3600 | 3500 | 680 | 500 | 600 |
+
+**Worst-case land hold of the `ci-check` path: 12940 s (about 3 h 36 min).** It is the sum of the AWS attempt (cirun's queue clocks, about 2400 s, plus the 1200 s test clock), the local fallback (3600 + 3000 + 20) and the targeted re-run (1800 + 900 + 20). The registry's `path_bound` sets it as one deadline from the start of the `ci-check` gate, shared by all three. Past it the land parks with cause `ci-check-path-bound` and the re-run command, never `fail`. The land phase-2 deadline (240 s) does not cap this sum: a gate set whose limits pass 240 s stays in phase 1. A run that a phase-2 window does cut is `skipped` with cause `phase2-deadline`. The bound covers the `ci-check` path only. The whole land lease (other gates, push, cleanup) is measured from paired `lease_acquired` / `lease_released` events, not bounded. A `queue-wait`, `marker-write` or `ci-check-path-bound` stop at land parks with its cause and `run.py land <plan_dir>` in the brief.
+
+Each attempt of such a gate writes one `gate_run` event: `attempt_kind` (`first`, `local-fallback`, `targeted-rerun`), `lane`, `exit_code`, `govrun_exit`, `cirun_exit` and `reason` (AWS attempts), `admitted`, `queued_seconds`, `run_seconds`, `run_limit`, `cause`, `outcome`.
+
+#### After-landing queries (criterion 7)
+
+`events` is the list of parsed lines of every `_plans/*/run.ndjson` in the window. A path with fewer runs than its minimum is NEVER CHECKED.
+
+<!-- criterion-7-queries -->
+```python
+from datetime import datetime
+
+PARKS = ("queue-wait", "marker-write", "phase2-deadline", "ci-check-path-bound")
+PATHS = {  # name: (minimum runs, filter)
+    "ci-check remote": (10, lambda e: e["gate"] == "ci-check" and e.get("lane") == "remote"),
+    "ci-check local fallback": (3, lambda e: e["gate"] == "ci-check" and e.get("attempt_kind") == "local-fallback"),
+    "land-tests": (10, lambda e: e["gate"] == "land-tests"),
+    "finish-tests": (10, lambda e: e["gate"] == "finish-tests"),
+    "ci-check targeted re-run": (3, lambda e: e.get("attempt_kind") == "targeted-rerun"),
+}
+
+
+def queue_fail(e):
+    """A queue problem recorded as a test failure. Must be 0."""
+    return e.get("outcome") == "fail" and (
+        e.get("govrun_exit") in (75, 73) or e.get("cirun_exit") == 75
+        or (e.get("run_seconds") == 0 and e.get("cause") in ("queue-wait", "marker-write")))
+
+
+def early_time_limit(e):
+    """(a) A land ci-check stopped at a time limit before run_seconds reached its run limit. Must be 0."""
+    return (e["gate"] == "ci-check" and e.get("phase", "").startswith("land") and e.get("cause") == "timeout"
+            and (e.get("run_seconds") or 0) < (e.get("run_limit") or 0) - 1)
+
+
+def criterion7(events):
+    runs = [e for e in events if e.get("event") == "gate_run" and e.get("attempt_kind")]
+    paths = {}
+    for name, (minimum, pick) in PATHS.items():
+        mine = [e for e in runs if pick(e)]
+        paths[name] = {"runs": len(mine), "minimum": minimum, "checked": len(mine) >= minimum,
+                       "queue_fails": sum(map(queue_fail, mine)),
+                       "parks": {c: sum(e.get("cause") == c for e in mine) for c in PARKS
+                                 if any(e.get("cause") == c for e in mine)},
+                       "lanes": {x: sum(e.get("lane") == x for e in mine) for x in {e.get("lane") for e in mine}}}
+    return {"paths": paths, "early_time_limits": sum(map(early_time_limit, runs))}
+
+
+def longest_land_hold(events):
+    """Longest seconds between a paired lease_acquired and lease_released of one plan and resource."""
+    open_, longest = {}, 0.0
+    for e in events:
+        if e.get("event") not in ("lease_acquired", "lease_released"):
+            continue
+        key = (e.get("plan"), e.get("resource"))
+        at = datetime.fromisoformat(e["ts"].replace("Z", "+00:00"))
+        if e["event"] == "lease_acquired":
+            open_.setdefault(key, at)
+        elif key in open_:
+            longest = max(longest, (at - open_.pop(key)).total_seconds())
+    return longest
+```
+
+Set `e["plan"]` to the plan folder name when reading each file. Count `skipped` runs per cause from `parks`, the lane split from `lanes`.
 
 ### `indeterminate_exit` — the third outcome
 
@@ -497,25 +596,35 @@ deterministic gates first so a broken build never pays for a review.
 
 **Sensitive paths raise the level, even with no declared risk.**
 `scripts/sensitive_paths.py` holds a short list: `hooks/`, `settings.json`,
-`githooks/`, `scripts/gearbox*`, `model-routing.yaml` and `.github/workflows/`,
-all anchored at the repo root. `verify.compute_gates` reads the session's changed
-files the way its review gates do (same tree, same review base, same
-`review_scope`). If any file matches, each low review gate is swapped for its
-medium one (`llm-review-low` → `llm-review-medium`, `cross-family-review-low` →
-`cross-family-review-medium`, and the same for the `-canary` pair), and
-`adversarial-review` is added when absent. The gate **id** changes, not only the
-level, because the review ledger keys on the id (see 969feba). A session with
-no `verify` block that hits the list gets a synthesized one (`adversarial-review`,
-one rework) from `sensitive_paths.effective_verify`, used by both `apply` and
-`verify`, so it still enters the verify sub-loop. If a git tree's file set
-cannot be read (git fails, or the plan worktree is gone), it fails closed: the
-gates are raised as on a hit. A tree with no `.git` at all reads as empty, since
-nothing there can ship. The count that
-justified it is in `evals/review/COUNTS.md`: 5 sensitive sessions passed with only
-`-low` reviews, 3 had no review gate at all, and 4 confirmed misses sit on a
-sensitive path. The list is edited by hand. The bundled default registry has no
-`adversarial-review`, so a project that lacks that entry halts with `gate-missing`
-on its first sensitive hit, by design.
+`githooks/`, `scripts/gearbox*`, `model-routing.yaml`, `.github/workflows/`
+and `.claude/sensitive-paths.txt`, all anchored at the repo root.
+A repo may extend this list additively via `<repo-root>/.claude/sensitive-paths.txt`
+(read from the main checkout where `_plans/` lives, never a session worktree;
+blank lines and `#` comments ignored; leading `/` stripped; trailing `/`
+normalized to `/*`; `!` negation or any unreadable/symlink/git error fails
+closed as a hit — including a symlinked `.claude` directory, even a valid one
+with no policy file, because `os.lstat` intentionally requires a real `.claude`
+directory to prove policy absence). Escalation checks the full changed file set before
+`review_scope`, and `review_context.gate_env` unions any matched sensitive
+paths back into `PLAN_EXECUTE_REVIEW_SCOPE` so escalated reviewers inspect
+them. For escalation to succeed, `<repo>/.claude/eval-gates.json` must also
+declare `adversarial-review` (otherwise the first sensitive hit halts with
+`gate-missing`, by design).
+`verify.compute_gates` reads the session's changed files in the gate's tree
+from the session's review base. If any file matches, each low review gate is
+swapped for its medium one (`llm-review-low` → `llm-review-medium`,
+`cross-family-review-low` → `cross-family-review-medium`, and the same for the
+`-canary` pair), and `adversarial-review` is added when absent. The gate **id**
+changes, not only the level, because the review ledger keys on the id (see
+969feba). A session with no `verify` block that hits the list gets a
+synthesized one (`adversarial-review`, one rework) from
+`sensitive_paths.effective_verify`, used by both `apply` and `verify`, so it
+still enters the verify sub-loop. If a git tree's file set cannot be read (git
+fails, or the plan worktree is gone), it fails closed: the gates are raised as
+on a hit. A tree with no `.git` at all reads as empty, since nothing there can
+ship. The count that justified it is in `evals/review/COUNTS.md`: 5 sensitive
+sessions passed with only `-low` reviews, 3 had no review gate at all, and 4
+confirmed misses sit on a sensitive path. The built-in list is edited by hand.
 
 ### Sizing the surface, and what a rework actually reviews
 
@@ -760,6 +869,8 @@ answers `review-exit-pending` for that session until the plan's change log
 gains an entry. The halt reason shows the new findings per round from the
 first halt on, so the trend is visible before the third clear.
 
+**Land gates.** The land re-gate is not a session, so it reads the plan's top-level `land_blocking_rule` from `manifest.json` (`review_context.land_rule`), never a session's `verify.blocking_rule`. A plan with no `land_blocking_rule` runs its land review gates with no rule, as before.
+
 ### The blocking rule: the plan author agrees what may fail a session review
 
 The stop rules above need a rule written before the review. For a session
@@ -824,16 +935,12 @@ finding, and 162 sessions ended at their rework cap instead of on a verdict. A p
 naming the `-canary` gate instead of the production one. Judge it on first-attempt pass rate,
 rounds per session, and how many moved findings were real defects, before widening it.
 
-**Production gates ask for proof (trial from 2026-11-21, result due 2026-12-05).** Every
-production `llm-review-*` and `cross-family-review-*` gate now passes `--require-repro`
-(label only, as above: an unproven finding still blocks). `--stop-after-round` stays canary-only:
-findings first raised at attempt 3 or later were fixed at 41% against 37% for earlier ones
-(1,308 findings over 250 ledgers), so the stop rule would defer real fixes. On
-2026-12-05, count blocking findings with `policy: unproven` and the review-only reworks that rest
-only on them. If 30% or more of the rework-causing blocks carry no repro and a hand check of 20
-shows most are not real, build the follow-on: the orchestrator, never reviewer output, turns an
-unproven block into an owner card instead of a rework. Else remove the flag. Record:
-`docs/worth-adopting/2026-11-21-stanford-cs329a.md`.
+**Production gates do not ask for proof (trial 2026-11-21 to 2026-12-05, flag removed).** The
+production `llm-review-*` and `cross-family-review-*` gates no longer pass `--require-repro`; only
+the `-canary` gates do. They keep `--stop-after-round 2` (on production since PR 371). Result:
+42 of 113 open blocking findings were unproven (37%), and a hand check of 20 found 17 real, 0 not
+real and 3 that could not be told. The trial rule needed most to be not real before building the
+follow-on, so the flag was removed. Record: `docs/worth-adopting/ledger/2026-11-21-stanford-cs329a.md`.
 
 ## Judged on recall (added)
 

@@ -45,6 +45,20 @@ def load_rows(text):
     return rows, skipped
 
 
+def close_torn_line(path):
+    """End an NDJSON file torn mid-row (full disk) with a newline, so the next appended
+    row stays whole. Appends only, never cuts; a missing or empty file is left alone."""
+    path = Path(path)
+    if not path.exists():
+        return
+    with path.open("ab+") as fh:  # single-writer: the file's own appender, run just before it appends (append only)
+        end = fh.seek(0, 2)
+        if end:
+            fh.seek(end - 1)
+            if fh.read(1) != b"\n":
+                fh.write(b"\n")
+
+
 def as_dict(value):
     return value if isinstance(value, dict) else None
 

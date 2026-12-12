@@ -1,27 +1,52 @@
 #!/bin/bash
-# Safe Refactor Advisory Hook (Interactive)
-# Detects potential file splitting/refactoring and lets user choose to use the safe-refactor agent
+# Safe Refactor Advisory Hook
+# Detects potential file splitting/refactoring and blocks direct Write calls so the safe-refactor workflow is used.
 #
 # Returns:
 # - exit 0: Continue with original operation
-# - exit 2: Block operation (user can then ask for the safe-refactor agent)
+# - exit 2: Block operation and report the reason on stderr
 
 set -euo pipefail
 
-# Hook receives tool info via stdin as JSON
-INPUT=$(cat)
+refuse() {  # one fixed line on stderr that names what is wrong; never a value parsed from the input
+    echo "safe-refactor-advisory: refusing this Write: $1" >&2
+    exit 2
+}
 
-# Extract file path from Write tool input
-FILE_PATH=$(echo "$INPUT" | jq -r '.tool_input.file_path // empty' 2>/dev/null)
+read_write() {
+    # Hook receives tool info via stdin as JSON
+    INPUT=$(cat) || refuse "its hook input could not be read"
 
-if [[ -z "$FILE_PATH" ]]; then
-    # Not a Write tool call or no file path, continue
-    exit 0
-fi
+    # Validate every record before reading any value. Fail closed (plans fail-closed-guards-2026-12-08
+    # and fail-closed-followups-2026-12-09): text that is not JSON, a scalar, a tool_input that is not
+    # an object (null included) or a file_path that is not a string (false and null included) is refused.
+    # Empty input, an array, null, an object with no tool_input or no file_path, and an empty file_path
+    # carry no tool call and pass (declared allows in scripts/fail_closed_guards.json).
+    command -v jq >/dev/null || refuse "jq is not installed"
+    BAD=$(printf '%s' "$INPUT" | jq -r '
+        if type == "object" then
+            if has("tool_input") | not then empty
+            elif (.tool_input | type) != "object" then "tool_input"
+            elif .tool_input | has("file_path") | not then empty
+            elif (.tool_input.file_path | type) != "string" then "file_path"
+            else empty end
+        elif type == "array" or type == "null" then empty
+        else "input" end' 2>/dev/null) || refuse "the hook input is not valid JSON"
+    case "${BAD%%$'\n'*}" in
+        "") ;;
+        tool_input) refuse "tool_input is not an object" ;;
+        file_path) refuse "tool_input.file_path is not a string" ;;
+        *) refuse "the hook input is not a JSON object" ;;
+    esac
 
-# Get directory and filename
-DIR=$(dirname "$FILE_PATH")
-FILENAME=$(basename "$FILE_PATH")
+    FILE_PATH=$(printf '%s' "$INPUT" | jq -r 'if type == "object" then .tool_input.file_path // empty else empty end' \
+        2>/dev/null) || refuse "the hook input is not valid JSON"
+
+    if [[ -z "$FILE_PATH" ]]; then
+        # No tool call or no file_path key or an empty file_path, continue
+        exit 0
+    fi
+}
 
 # Check if this looks like a module refactoring scenario
 is_refactor_scenario() {
@@ -30,8 +55,6 @@ is_refactor_scenario() {
         __init__.py|index.ts|index.js|mod.rs)
             # Creating a facade file - likely splitting a module
             # Check if parent directory name matches an existing file
-            local parent_name=$(basename "$DIR")
-            local grandparent=$(dirname "$DIR")
 
             # Check for existing file that would be split
             # Only treat this as a split when an actual sibling source file
@@ -54,8 +77,6 @@ is_refactor_scenario() {
 
     # Check if creating files in a new directory that mirrors an existing file
     if [[ ! -d "$DIR" ]]; then
-        local parent_name=$(basename "$DIR")
-        local grandparent=$(dirname "$DIR")
         if [[ -f "${grandparent}/${parent_name}.py" ]] || \
            [[ -f "${grandparent}/${parent_name}.ts" ]]; then
             return 0
@@ -65,39 +86,29 @@ is_refactor_scenario() {
     return 1
 }
 
-# Only intervene for refactoring scenarios
-if is_refactor_scenario; then
-    # Output message - will be shown to user when operation is blocked
-    cat << EOF
-
-╔══════════════════════════════════════════════════════════════════════╗
-║  ⚠️  FILE REFACTORING DETECTED - May Break Tests                     ║
-╠══════════════════════════════════════════════════════════════════════╣
-║                                                                      ║
-║  Creating: $FILENAME                                                 ║
-║  In: $DIR                                                            ║
-║                                                                      ║
-║  This looks like a file split/modularization operation.              ║
-║  Proceeding without test gates may break existing tests.             ║
-║                                                                      ║
-╠══════════════════════════════════════════════════════════════════════╣
-║  OPTIONS:                                                            ║
-║                                                                      ║
-║  [REJECT] → Then ask Claude: use the safe-refactor agent on <file>   ║
-║             Uses test-safe workflow with:                            ║
-║             • Test baseline verification                             ║
-║             • Facade pattern for backward compatibility              ║
-║             • Git checkpoints for instant rollback                   ║
-║             • Incremental migration with test gates                  ║
-║                                                                      ║
-║  [APPROVE] → Continue with current operation (risky)                 ║
-║              Tests may break due to import path changes              ║
-║                                                                      ║
-╚══════════════════════════════════════════════════════════════════════╝
-
-EOF
-    exit 2  # Block - requires user approval to proceed
+# Codex sends all absolute destination paths in one call. Claude sends one JSON Write on stdin.
+if [[ "${1:-}" == --paths ]]; then
+    shift
+else
+    read_write
+    set -- "$FILE_PATH"
 fi
+for target in "$@"; do
+    FILENAME=${target##*/}
+    DIR=${target%/*}
+    if [[ "$DIR" == "$target" ]]; then DIR=.; fi
+    if [[ -z "$DIR" ]]; then DIR=/; fi
+    parent_name=${DIR##*/}
+    grandparent=${DIR%/*}
+    if [[ "$grandparent" == "$DIR" ]]; then grandparent=.; fi
+    if ! is_refactor_scenario; then continue; fi
+    cat >&2 << EOF
+Blocked write of $FILENAME in $DIR: this looks like a file split that can break tests.
+Use the safe-refactor agent instead.
+If you are the safe-refactor agent, follow agents/references/safe-refactor/facade-pattern.md, which creates this file with mv and cat > in Bash.
+EOF
+    exit 2  # Block operation and send stderr reason to Claude
+done
 
 # Not a refactor scenario, continue normally
 exit 0

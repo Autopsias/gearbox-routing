@@ -21,7 +21,9 @@ if [[ $INVOCATION_DEPTH -ge 3 ]]; then
 fi
 
 # Set depth for next invocation
-export SLASH_DEPTH=$((INVOCATION_DEPTH + 1))
+SLASH_DEPTH="$INVOCATION_DEPTH"
+(( SLASH_DEPTH += 1 ))
+export SLASH_DEPTH
 
 # If --push-after flag was used and commit succeeded, create/update PR
 if [[ "$ARGUMENTS" == *"--push-after"* ]] && [[ "$COMMIT_SUCCESS" == "true" ]]; then
@@ -30,13 +32,14 @@ if [[ "$ARGUMENTS" == *"--push-after"* ]] && [[ "$COMMIT_SUCCESS" == "true" ]]; 
 fi
 
 # If on a feature branch and commit succeeded, offer PR creation
-CURRENT_BRANCH=$(git branch --show-current)
+git branch --show-current > /tmp/co-branch-$$.txt
+IFS= read -r CURRENT_BRANCH < /tmp/co-branch-$$.txt
+rm -f /tmp/co-branch-$$.txt
 if [[ "$CURRENT_BRANCH" != "main" ]] && [[ "$CURRENT_BRANCH" != "master" ]] && [[ "$COMMIT_SUCCESS" == "true" ]]; then
     echo "Commit successful on feature branch: $CURRENT_BRANCH"
 
     # Check if PR already exists
-    PR_EXISTS=$(gh pr view --json number 2>/dev/null)
-    if [[ -z "$PR_EXISTS" ]]; then
+    if ! gh pr view --json number >/dev/null 2>&1; then
         echo "No PR exists for this branch. Creating one..."
         Skill(skill="pr", args="create")
     else

@@ -12,6 +12,12 @@ from dyno_guard import pytest_sessionstart, pytest_sessionfinish  # noqa: F401  
 
 
 @pytest.fixture(autouse=True)
+def fixture_fakes_on(monkeypatch):
+    """shipping.ship_run_argv honours a registry row's `fixture_fake` only when this is set."""
+    monkeypatch.setenv("PLAN_EXECUTE_FIXTURE_FAKES", "1")
+
+
+@pytest.fixture(autouse=True)
 def checkout_tier_agents(monkeypatch):
     """Tier-agent definitions come from THIS checkout's `agents/`, never the
     deployed `~/.claude/agents`. `run._TIER_AGENT_DIR` is bound to the deploy
@@ -40,6 +46,13 @@ def isolated_land_hold_dir(tmp_path, monkeypatch):
     left about 170 test_*__origin.json files there. A test that checks the pointer sets
     LAND_HOLD_DIR itself, after this runs."""
     monkeypatch.setenv("LAND_HOLD_DIR", str(tmp_path / "land-holds"))
+
+
+@pytest.fixture(autouse=True)
+def isolated_uv_venv_root(tmp_path, monkeypatch):
+    """EVERY test derives locked-check uv environments under a temporary folder, never
+    the real ~/.gearbox-state/worktree-venvs. A test of the default root deletes it itself."""
+    monkeypatch.setenv("PLAN_EXECUTE_UV_VENV_ROOT", str(tmp_path / "uv-venvs"))
 
 
 @pytest.fixture(autouse=True)
@@ -206,3 +219,11 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if (item.path.name, item.originalname) in _PINS_SOURCE_POLICY:
             item.add_marker(skip)
+
+
+@pytest.fixture(autouse=True)
+def _legacy_land_default_for_legacy_tests(monkeypatch, request):
+    """Legacy land tests predate two-lane-by-default; pin PLAN_EXECUTE_TWO_LANE=0
+    except in test files that directly test the ON-by-default two-lane router."""
+    if request.path.name not in ("test_land_route.py", "test_auto_land.py", "test_auto_land_wiring.py"):
+        monkeypatch.setenv("PLAN_EXECUTE_TWO_LANE", "0")

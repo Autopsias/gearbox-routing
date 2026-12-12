@@ -8,18 +8,17 @@ worker writes to, plus the package ``__init__`` files pytest runs before a locke
 check. ``verify-begin`` re-hashes before any gate runs; a changed, deleted or (for
 test configuration and package initializers) added file fails the attempt as
 ``LOCKED_CHECK_EDITED``. Kept out of run.py and verify.py, which are both at their
-file-size pins: they only call ``begin``, ``refusal`` and ``gate_env``.
+file-size pins: they only call ``begin``, ``refusal`` and ``local_gate``. The external
+uv environments live in ``uv_envs.py``; this module re-exports their public names.
 
 Stated limits: the snapshot lives in the plan folder, which a worker can also
 write, so it guards against a worker editing the checks, not against one forging
 or deleting the record (a deleted snapshot fails the attempt, and the rework's
-``begin`` then takes a fresh one); a skill-kind gate runs in the orchestrator, so ``gate_env`` reaches
+``begin`` then takes a fresh one); a skill-kind gate runs in the orchestrator, so ``local_gate`` reaches
 argv gates only.
 """
 import hashlib
 import os
-import shutil
-import tempfile
 from importlib import machinery
 from pathlib import Path
 
@@ -32,7 +31,19 @@ import safe_json as sj
 import ship_state_io as ssio
 import worktree as wt
 from rework import _gate_failed
+from uv_envs import (  # noqa: F401  re-exported: tests and run.py read them as lc.<name>
+    UV_ROLES, UV_ROOT_ENV, LockRefused, ensure_gate_uv_roots, ensure_worker_uv_roots,
+    is_locked, local_gate, overlaps, temp_roots, uv_cache_dir, uv_preamble_note, uv_root,
+    uv_venv_base, uv_venv_path, write_root)
 from verify_paths import LOCKED_CHECK_EDITED, _save_state
+
+
+def gate_env(plan_dir, session_id, cwd=None):
+    """The argv-gate environment of a locked session (``{}`` for any other), kept under its
+    old name and signature for callers and tests. The locks are released on return: the
+    gate itself runs inside ``local_gate`` (verify_pass), which holds them for the run."""
+    with local_gate(plan_dir, session_id, cwd=cwd) as env:
+        return env
 
 LOCKED_GATE = "locked-checks"  # the synthetic gate name the refusal is recorded under
 
@@ -41,7 +52,8 @@ LOCKED_GATE = "locked-checks"  # the synthetic gate name the refusal is recorded
 # depth; the start-up modules are matched by IMPORT name, in every form the import
 # system loads (source, sourceless bytecode, extension module, package folder).
 _CONFIG = frozenset({"pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini",
-                     "pyproject.toml", "tox.ini", "setup.cfg", "conftest.py", "pyvenv.cfg"})
+                     "pyproject.toml", "tox.ini", "setup.cfg", "conftest.py", "pyvenv.cfg",
+                     "uv.toml"})
 _STARTUP = ("sitecustomize", "usercustomize")
 _FORMS = (*machinery.SOURCE_SUFFIXES, *machinery.BYTECODE_SUFFIXES, *machinery.EXTENSION_SUFFIXES)
 _STARTUP_FILES = frozenset(m + s for m in _STARTUP for s in _FORMS)
@@ -50,10 +62,6 @@ _INIT_FILES = tuple("__init__" + s for s in _FORMS)  # an extension one is impor
 # shared checkout for reasons that are not this worker's. pytest never recurses
 # into a dot folder, so skipping them opens nothing a gate collects.
 _OTHER_WORKTREES = ".plan-worktrees/"
-
-
-class LockRefused(Exception):
-    pass
 
 
 def snapshot_path(plan_dir, session_id):
@@ -66,6 +74,19 @@ def locked_paths(manifest, session_id):
         return []
     s = mio.session_by_id(manifest).get(session_id) or {}
     return list((s.get("verify") or {}).get("locked") or [])
+
+
+def locked_paths_note(plan_dir, session_id, session):
+    """The prompt block naming the files the LOCKED_CHECK_EDITED gate enforces ('' for none)."""
+    if (Path(plan_dir) / "manifest.json").is_file():
+        paths = locked_paths(mio.load_manifest(plan_dir), session_id)
+    else:
+        paths = (session.get("verify") or {}).get("locked") or []
+    if not paths:
+        return ""
+    return ("Locked check files (do not edit them; an edit fails the attempt):\n"
+            + "".join(f"- {p}\n" for p in paths)
+            + "To add tests, put new tests in a new file you own.\n\n---\n\n")
 
 
 def protected(rel):
@@ -189,10 +210,11 @@ def begin(plan_dir, manifest, sessions):
         if not paths:
             continue
         gen = est.session_state(plan_dir, sid)["generation"]
-        if (_load(plan_dir, sid) or {}).get("generation") == gen:
-            continue
         root = pscope.plan_cwd(plan_dir, sid) or wt.repo_root(plan_dir)
         try:
+            uv_venv_base(plan_dir, sid, root)   # an untrusted uv root refuses here, not mid-gate
+            if (_load(plan_dir, sid) or {}).get("generation") == gen:
+                continue
             todo[sid] = (root, paths, gen, _take(sid, root, paths, gen))
         except LockRefused as e:
             refusals.append(str(e))
@@ -238,7 +260,7 @@ def _line(path, verb, kind):
             "If the check itself is wrong, return BLOCKED with a decision brief.")
 
 
-def refusal(plan_dir, manifest, session_id, state, dry_run=False):
+def refusal(plan_dir, manifest, session_id, state, dry_run=False, *, args=None):
     """verify-begin's step, before any gate: None when every locked check is intact,
     else the failed attempt. It is charged like a failed gate (rework or halt, and a
     stuck-protocol failure with its own signature) under the gate name
@@ -249,25 +271,9 @@ def refusal(plan_dir, manifest, session_id, state, dry_run=False):
     if not edited:
         return None
     out = _gate_failed(plan_dir, session_id, state, LOCKED_GATE,
-                       "\n".join(_line(*e) for e in edited))
+                       "\n".join(_line(*e) for e in edited), args=args)
     state["gate_status"][LOCKED_GATE] = LOCKED_CHECK_EDITED
     _save_state(plan_dir, session_id, state)
     rsi.log_event(plan_dir, "locked_check_edited", session_ids=[session_id],
                   paths=[p for p, _, _ in edited])
     return {**out, "refusal": LOCKED_CHECK_EDITED, "edited": [list(e) for e in edited]}
-
-
-def gate_env(plan_dir, session_id):
-    """``PYTHONPYCACHEPREFIX`` for a locked session's argv gate: a fresh empty folder
-    per run, so no bytecode cache planted in the tree (or left by an earlier attempt)
-    replaces an unchanged ``conftest.py`` or locked test. Empty for any other session."""
-    try:
-        if not locked_paths(mio.load_manifest(plan_dir), session_id):
-            return {}
-    except (mio.ManifestError, OSError):
-        return {}
-    key = hashlib.sha256(str(Path(plan_dir).resolve()).encode()).hexdigest()[:12]
-    parent = Path(tempfile.gettempdir()) / f"plan-execute-pycache-{key}-{session_id}"
-    shutil.rmtree(parent, ignore_errors=True)  # one live folder per session, never a pile
-    parent.mkdir(parents=True, exist_ok=True)
-    return {"PYTHONPYCACHEPREFIX": tempfile.mkdtemp(dir=parent)}

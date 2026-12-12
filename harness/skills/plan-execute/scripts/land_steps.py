@@ -21,6 +21,7 @@ import subprocess
 import uuid
 from pathlib import Path
 
+import auto_land as al
 import land_brief as lb
 import land_carry as lcy
 import land_flaky as lfk
@@ -28,6 +29,7 @@ import land_gate_split as lgs
 import land_load as lld
 import land_regate as lrg
 import land_repair as lrp
+import land_round as lrd
 import land_state as lst
 import plan_scope as ps
 import plan_ship as pship
@@ -39,6 +41,14 @@ from land_state import (conflicted, park,
 from worktree import git
 
 
+def _status_porcelain(cwd):
+    """(ok, text) from `git status --porcelain`; ok is False when git itself fails."""
+    rc, out, err = git(["status", "--porcelain"], cwd, strip=False)
+    if rc != 0:
+        return False, (err or out).strip()
+    return True, out
+
+
 # --------------------------------------------------------------------------
 # 1 — sync `<remote>/<default>` INTO the plan branch
 # --------------------------------------------------------------------------
@@ -48,11 +58,20 @@ def step_sync(plan_dir, ctx, st):
     conflicted tree the operator resolves by hand is the LAND worktree's (step 3),
     which is left in place for exactly that purpose."""
     tree = ctx["plan_tree"]
+    head_before = rev(tree, "HEAD") if tree and Path(tree).is_dir() else st.get("plan_head")
+    rsi.log_event(plan_dir, "plan_land_attempt_start", session_ids=[], slug=ctx["slug"],
+                  attempt_id=uuid.uuid4().hex[:12], plan_head=head_before)
     if not tree or not Path(tree).is_dir():
         return park(plan_dir, ctx, st, "plan-worktree-missing",
                     f"LAND PARKED — this plan claims the worktree {tree} and it is gone. "
                     "Re-run `begin` (which re-attaches a vanished worktree) before landing.")
-    if porcelain(tree).strip():
+    ok, status = _status_porcelain(tree)
+    if not ok:
+        return park(plan_dir, ctx, st, "plan-worktree-unreadable",
+                    f"LAND PARKED — could not read git status in {tree}: "
+                    f"{status or 'git status failed'}. A worktree whose status cannot "
+                    "be read is never treated as clean.")
+    if status.strip() and not al.try_auto_hygiene(plan_dir, ctx, tree, al.is_auto_active(plan_dir, st)):
         return park(plan_dir, ctx, st, "plan-worktree-dirty",
                     f"LAND PARKED — {tree} holds uncommitted content. A land merges a "
                     "COMMITTED tree; uncommitted work exists nowhere else and would be "
@@ -130,6 +149,9 @@ def step_worktree(plan_dir, ctx, st):
         # a gate's own output (2026-11-18: a venv parked one land on every run).
         status, extra = wt.teardown_worktree(ctx["root"], Path(path), False, drop_ignored=True)
         git(["worktree", "prune"], ctx["root"])
+        if status == "preserved" and al.try_auto_hygiene(plan_dir, ctx, path, al.is_auto_active(plan_dir, st)):
+            status, extra = wt.teardown_worktree(ctx["root"], Path(path), False, drop_ignored=True)
+            git(["worktree", "prune"], ctx["root"])
         if status == "preserved":
             return park(plan_dir, ctx, st, "land-worktree-dirty",
                         lb.preserved(path, plan_dir, extra), detail=extra)
@@ -341,11 +363,17 @@ def step_record(plan_dir, ctx, st):
         # Only a CLEAN worktree is reset: `--hard` would drop an operator's
         # uncommitted edit, and §12.4 says that content is theirs, not ours.
         if rev(path, "HEAD") != merge_sha:
-            if porcelain(path).strip():
+            ok, status = _status_porcelain(path)
+            if not ok:
+                return park(plan_dir, ctx, st, "land-worktree-unreadable",
+                            f"LAND PARKED — could not read git status in {path}: "
+                            f"{status or 'git status failed'}. Refusing to reset a "
+                            "worktree whose status cannot be read.")
+            if status.strip() and not al.try_auto_hygiene(plan_dir, ctx, path, al.is_auto_active(plan_dir, st)):
                 return park(plan_dir, ctx, st, "land-worktree-dirty",
                             f"LAND PARKED — {path} holds a record commit this land refused "
                             "AND uncommitted content, so it can be neither reused nor "
-                            f"reset:\n\n{porcelain(path).strip()}\n\nDeal with that "
+                            f"reset:\n\n{status.strip()}\n\nDeal with that "
                             f"content, then:\n\n  cd {path}\n"
                             f"  git reset --hard {merge_sha}   # back to the approved merge\n"
                             f"  run.py land-resume {plan_dir}")
@@ -448,10 +476,15 @@ def step_ack(plan_dir, ctx, st):
                                                             lgs.note(st),
                                                             lld.note(st),
                                                             lrg.note(st)])) or None)
+    out = {"action": "land-awaits-review", "candidate": cand, "brief": st["brief"],
+           "invalidated_prior_ack": prior,
+           "ack_with": f"run.py land-ack {plan_dir} --note '<why>'"}
+    lrd.stamp(st, out)
+    st["brief"] = out["brief"]
     save(plan_dir, ctx, st)
     lst.write_notice(plan_dir, st["brief"])
     rsi.log_event(plan_dir, "plan_land_awaits_review", session_ids=[], slug=ctx["slug"],
-                  invalidated=bool(prior), **cand)
-    return {"action": "land-awaits-review", "candidate": cand, "brief": st["brief"],
-            "invalidated_prior_ack": prior,
-            "ack_with": f"run.py land-ack {plan_dir} --note '<why>'"}
+                  invalidated=bool(prior), load1=lst.load1(),
+                  **({"review_id": st["last_review_id"]} if st.get("last_review_id") else {}),
+                  **cand)
+    return out

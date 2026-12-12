@@ -67,13 +67,33 @@ flag for this; the only one in that space, ``O_CLOEXEC``, makes it worse. This
 is still needed with a record lock — the LOCK survives exec on its own, but only
 for as long as the process still has an fd on the file.
 
-Exit codes: 2 = refused (bad override, over-budget payload, usage), 75 = queue
-timeout. Anything else is the payload's own exit code, because govrun is gone
+FULL ADMISSION is the moment a job holds everything it queued for: a ``--cores``
+job all its core tokens, any other job the worker slot AND its core tokens. The
+reaper's deadline (``--max-run``, else the class default) counts from that moment,
+never from queue entry or from the slot lock alone.
+
+ACQUIRED MARKER (an interface for the gate runner). With ``GOVRUN_ACQUIRED_FILE``
+set, govrun writes one JSON object to that path at full admission, just before
+exec, through a temporary file and a rename:
+``{"acquired_at": <epoch seconds, float>, "queued_seconds": <float>}``. The
+variable is then removed, so a nested govrun in the payload writes no second
+marker. If the marker cannot be written, the command does not start: exit 73.
+
+WAIT RECORD. One JSON line per job in ``<state dir>/waits.ndjson`` (rotated to
+``waits.ndjson.1`` above 5 MB): the job record plus ``slot``, ``queued_seconds``
+and ``outcome`` (``admitted`` or ``queue_timeout``). Best effort: a failed write
+goes to hook-errors.log and never fails the job. govrun records no exit code or
+run time, because it is gone once the payload starts.
+
+Exit codes: 2 = refused (bad override, over-budget payload, usage), 73 = the
+acquired marker could not be written, 75 = queue timeout. Anything else is the payload's own exit code, because govrun is gone
 by then.
 """
+import json
 import math
 import os
 import sys
+import time
 
 # govrun.py is split across sibling modules (govrun_config, govrun_locks,
 # govrun_pytest_budget, govrun_pytest_ini, govrun_status, govrun_errors) that
@@ -92,6 +112,8 @@ from govrun_config import (
     DEFAULT_CLASS,
     DEFAULT_MAX_WAIT,
     DEFAULT_SLOTS,
+    EXIT_MARKER_FAILED,
+    EXIT_QUEUE_TIMEOUT,
     EXIT_REFUSED,
     NICE_BY_CLASS,
     load_slots,
@@ -100,6 +122,8 @@ from govrun_config import (
 from govrun_cores import acquire_cores
 from govrun_errors import Refused
 from govrun_locks import _try_lock, acquire, write_holder
+from govrun_overflow import plan as plan_overflow
+from govrun_reaper import log_error, reap, record_wait, start_deadline, write_job
 from govrun_pytest_budget import (
     VALUE_TAKING_SHORT_OPTS,
     check_budget,
@@ -127,7 +151,9 @@ __all__ = [
 
 USAGE = """usage: govrun [--class ci|interactive] [--max-wait SECONDS] [--] COMMAND...
        govrun --cores N [--class ci|interactive] [--max-wait SECONDS] [--] COMMAND...
+       govrun --remote-ok [--] pytest ...   (may run on AWS when the wait is long)
        govrun --status
+       govrun --reap [--dry-run]
 
   --class      which slot class to queue for (default: interactive)
   --max-wait   seconds to wait for a slot; 0 waits forever
@@ -135,7 +161,18 @@ USAGE = """usage: govrun [--class ci|interactive] [--max-wait SECONDS] [--] COMM
   --cores N    a non-pytest job (video, a build) that uses N cores: skip the
                worker slot and take N of the machine's core tokens. Without
                it, a job takes the worker slot plus one core per worker.
-  --status     print slot holders, hook wiring and budget agreement"""
+  --max-run S  seconds the job may run once it holds its slot and cores, before
+               the reaper may end it (default: ci 2700, interactive 1200)
+  --remote-ok  a pytest job whose wait passes GOVRUN_OVERFLOW_S (300) runs on AWS
+               through cirun, when the repository has a pytest target
+  --status     print slot holders, remote runs, hook wiring and budget agreement
+  --reap       end superseded, overdue and orphaned local jobs now;
+               with --dry-run, print what it would end and end nothing
+
+GOVRUN_ACQUIRED_FILE=PATH writes the admission time to PATH before the command
+starts (exit 73 if it cannot).
+
+features: acquired-file max-run waits"""
 
 
 # --- entry point ------------------------------------------------------------
@@ -166,17 +203,25 @@ def _parse_max_wait(raw):
 
 # Every govrun option that takes a value, spelled `--opt V` or `--opt=V`.
 VALUE_OPTS = {"--class": "class", "--max-wait": "max-wait",
-              "--max_wait": "max-wait", "--cores": "cores"}
+              "--max_wait": "max-wait", "--cores": "cores",
+              "--max-run": "max-run"}
 
 
 def parse_args(argv):
     """Hand-rolled so the PAYLOAD's own flags are never eaten. Stops at the
     first token that is not a govrun option (or at an explicit `--`)."""
     opts, status, i = {}, False, 0
+    flags = {"reap": False, "dry_run": False}
     while i < len(argv):
         arg = argv[i]
         if arg == "--status":
             status, i = True, i + 1
+            continue
+        if arg == "--remote-ok":
+            flags["remote_ok"], i = True, i + 1
+            continue
+        if arg in ("--reap", "--dry-run"):
+            flags[arg[2:].replace("-", "_")], i = True, i + 1
             continue
         if arg in ("-h", "--help"):
             print(USAGE)
@@ -195,39 +240,90 @@ def parse_args(argv):
     max_wait = opts.get("max-wait")
     if max_wait is not None:
         max_wait = _parse_max_wait(max_wait)
-    cores = opts.get("cores")
-    if cores is not None:
-        if not cores.isdigit() or int(cores) < 1:
-            raise Refused(f"--cores must be a whole number >= 1, got {cores!r}")
-        cores = int(cores)
-    return opts.get("class", DEFAULT_CLASS), max_wait, status, cores, argv[i:]
+    cores = _positive_int(opts.get("cores"), "--cores must be a whole number >= 1")
+    max_run = _positive_int(opts.get("max-run"), "--max-run must be a whole number of seconds >= 1")
+    if max_run is not None:
+        flags["max_run"] = max_run
+    return opts.get("class", DEFAULT_CLASS), max_wait, status, cores, argv[i:], flags
+
+
+def _positive_int(value, message):
+    if value is None:
+        return None
+    if not value.isdigit() or int(value) < 1:
+        raise Refused(f"{message}, got {value!r}")
+    return int(value)
+
+
+def _admit(job, slots, klass, max_wait, cores, cmd, overflow=None):
+    """Queue until full admission. Returns (locked fds, slot name or None,
+    queued seconds); records a queue timeout on the way out."""
+    start = time.monotonic()
+    slot_name = None
+    try:
+        if cores is not None:
+            fds, waited = acquire_cores(cores, max_wait)
+            sys.stderr.write(f"govrun: acquired {cores} cores after {waited:.0f}s\n")
+            os.environ["GOVRUN_CORES"] = str(cores)
+        else:
+            # Slot first, then its cores: a cores-only job never takes the slot,
+            # so this one order can never deadlock against it.
+            slot, fd, waited = acquire(slots, klass, max_wait, overflow)
+            slot_name = slot["name"]
+            check_budget(cmd, slot["workers"])  # on acquire, BEFORE exec
+            fds, waited = acquire_cores(slot["workers"], max_wait, waited)
+            fds.append(fd)
+            write_holder(slot, klass, cmd, waited)
+            sys.stderr.write(f"govrun: acquired {slot_name} after {waited:.0f}s\n")
+            os.environ["PYTEST_XDIST_AUTO_NUM_WORKERS"] = str(slot["workers"])
+            os.environ["GOVRUN_CORES"] = str(slot["workers"])
+    except SystemExit as exc:
+        if exc.code == EXIT_QUEUE_TIMEOUT:
+            remote = getattr(overflow, "remote_s", 0.0)  # cirun time is not queue wait
+            record_wait(job, slot_name, time.monotonic() - start - remote, "queue_timeout")
+        raise
+    return fds, slot_name, waited
+
+
+def _write_marker(path, acquired_at, queued):
+    """Write the acquired marker (format: module docstring). False when it failed."""
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"acquired_at": acquired_at, "queued_seconds": round(queued, 1)}, f)
+        os.replace(tmp, path)
+        return True
+    except OSError as exc:
+        message = f"could not write GOVRUN_ACQUIRED_FILE {path}: {exc}; command not started"
+        sys.stderr.write(f"govrun: {message}\n")
+        log_error(message)
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return False
 
 
 def main(argv):
-    klass, max_wait, status, cores, cmd = parse_args(argv)
+    klass, max_wait, status, cores, cmd, flags = parse_args(argv)
     slots = load_slots()
     if status:
         return cmd_status(slots)
+    if flags["reap"]:
+        reap(dry_run=flags["dry_run"], say=print)
+        return 0
+    if flags["dry_run"]:
+        raise Refused("--dry-run only goes with --reap")
     if not cmd:
         raise Refused(f"nothing to run\n\n{USAGE}")
     if max_wait is None:
         max_wait = DEFAULT_MAX_WAIT.get(klass, DEFAULT_MAX_WAIT[DEFAULT_CLASS])
 
-    if cores is not None:
-        fds, waited = acquire_cores(cores, max_wait)
-        sys.stderr.write(f"govrun: acquired {cores} cores after {waited:.0f}s\n")
-        os.environ["GOVRUN_CORES"] = str(cores)
-    else:
-        # Slot first, then its cores: a cores-only job never takes the slot, so
-        # this one order can never deadlock against it.
-        slot, fd, waited = acquire(slots, klass, max_wait)
-        check_budget(cmd, slot["workers"])  # on acquire, BEFORE exec
-        fds, waited = acquire_cores(slot["workers"], max_wait, waited)
-        fds.append(fd)
-        write_holder(slot, klass, cmd, waited)
-        sys.stderr.write(f"govrun: acquired {slot['name']} after {waited:.0f}s\n")
-        os.environ["PYTEST_XDIST_AUTO_NUM_WORKERS"] = str(slot["workers"])
-        os.environ["GOVRUN_CORES"] = str(slot["workers"])
+    job = write_job(klass, cmd, flags.get("max_run"))  # before queuing, so a newer run can supersede this one
+    overflow = None if cores is not None else plan_overflow(cmd, klass, flags.get("remote_ok", False), job)
+    fds, slot_name, waited = _admit(job, slots, klass, max_wait, cores, cmd, overflow)
+    acquired_at = time.time()  # full admission
+    start_deadline(job, acquired_at)
     sys.stderr.flush()
 
     if klass in NICE_BY_CLASS:
@@ -237,6 +333,10 @@ def main(argv):
     # starts — measured, see the module docstring.
     for held in fds:
         os.set_inheritable(held, True)
+    marker = os.environ.pop("GOVRUN_ACQUIRED_FILE", None)  # popped: not for nested runs
+    if marker is not None and not _write_marker(marker, acquired_at, waited):
+        return EXIT_MARKER_FAILED  # returning ends the process, which frees the locks
+    record_wait(job, slot_name, waited, "admitted")
     try:
         os.execvp(cmd[0], cmd)
     except OSError as exc:

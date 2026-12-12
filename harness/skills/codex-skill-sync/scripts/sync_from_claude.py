@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mirror the canonical Claude skills, agents, commands and plugin skills into
+"""Mirror the canonical Claude skills, commands and plugin skills into
 ``~/.agents/skills`` so Codex can load them.
 
 Claude is canonical. This script is one-way: it never writes back to
@@ -77,23 +77,14 @@ SKIP_PLUGIN_MARKETPLACES = {"your-vault", "ponytail"}
 # silently destroys it, so the script reports their drift instead. This list is
 # a floor, not the whole guard: `is_safe_to_overwrite` below catches the rest.
 PROTECTED = {
-    # Codex EDITIONS: the mirror says something true of Codex that the Claude
-    # source does not say. Overwriting replaces right content with wrong.
-    "routing-update",             # names the substitute for the unreachable claude-api skill
-    "routing-retro",              # reads ~/.codex/history.jsonl
-    "myusage-self-assessment",    # mines Codex sessions, not Claude ones
-    "improve-harness",            # reads ~/.codex/improve-learnings.md
-    "ci-orchestrate",             # sources $HOME/.codex/scripts/shared-discovery.sh
-    "commit-orchestrate",         # same
-    "code-quality",               # runs $HOME/.codex/scripts/quality/*
-    "usertestgates",              # runs $HOME/.codex/lib/testgates_discovery.py
-    "test-orchestrate",           # dispatches Codex subagents by name
-    "epic-dev-conductor",         # drives `$epic-dev`, the Codex invocation form
-    "review",                     # ditto: invoked as `$review`, not a slash command
-    "review-adversarial-general", # ditto
-    "ship-tail",                  # ditto
-    "flake-detective",            # documents its own Codex-plugin promotion path
-    "nlm-skill",                  # manages per-tool skill installs, Codex among them
+    # Keep these editions intact until the renderer archives the entire folder.
+    # A standalone sync may run before the first deployment of their ports.
+    "commit-orchestrate", "review", "ship-tail",
+    "clean-my-ai-harness", "routing-update", "routing-retro", "myusage-self-assessment",
+    "improve-harness", "ci-orchestrate", "code-quality", "usertestgates", "test-orchestrate",
+    "ingest", "epic-dev-conductor", "transcripts-from-voice-memos", "flake-detective",
+    "trust-run", "nlm-skill",
+    "review-adversarial-general",  # legacy edition, no current source
 }
 
 # Reviewed and ruled the other way: these DO diverge, but every divergent line
@@ -179,7 +170,13 @@ TRANSLATIONS = [
 REF_PATH = re.compile(r"~/\.claude/(?:(?:agents|commands|skills/[\w-]+)/)?references/")
 BOILERPLATE = re.compile(r"^Imported Claude (?:agent|command|skill) /?[\w:-]+\.\s*", re.I)
 
-ADAPTATION = """## Codex Adaptation
+ADAPTATION = """## Client instructions
+
+In Antigravity, follow `{source}` with the requested arguments. Resolve files beside
+that source. For a plugin path with `<version>`, use the installed plugin version.
+Use the available Antigravity tools and skip the Codex translation below.
+
+## Codex Adaptation
 
 - Mirrored from `{source}` by the codex-skill-sync skill. Claude is
   canonical: edit the source, then re-run the sync. Edits made here are lost.
@@ -275,8 +272,8 @@ def render(name: str, source: pathlib.Path, desc: str, body: str) -> str:
     )
 
 
-def collect() -> list[tuple[str, pathlib.Path]]:
-    """(destination name, source file) for everything Claude considers canonical."""
+def personal() -> dict[str, pathlib.Path]:
+    """Personal workflows shared by clients, before client-specific names and plugins."""
     items: dict[str, pathlib.Path] = {}
     for path in sorted((CLAUDE / "skills").glob("*/SKILL.md")):
         items.setdefault(path.parent.name, path)
@@ -287,7 +284,12 @@ def collect() -> list[tuple[str, pathlib.Path]]:
         if path.stem.startswith("bmad-"):
             continue
         items.setdefault(path.stem, path)
+    return items
 
+
+def collect() -> list[tuple[str, pathlib.Path]]:
+    """(destination name, source file) for everything Claude considers canonical."""
+    items = personal()
     registry = CLAUDE / "plugins" / "installed_plugins.json"
     settings = CLAUDE / "settings.json"
     enabled = {}
@@ -326,7 +328,7 @@ def collect_support_files(
         if not src_dir.is_dir():
             continue
         for src in src_dir.rglob("*"):
-            if not src.is_file():
+            if "__pycache__" in src.parts or src.suffix == ".pyc" or not src.is_file():
                 continue
             dest = dst_dir / src.relative_to(src_dir)
             require_safe_destination(dest, DEST)
@@ -352,6 +354,30 @@ def stale_mirrors(mirrored_names: set[str], apply: bool) -> list[str]:
         if apply:
             shutil.rmtree(skill_dir)
     return removed
+
+
+def protected_difference(
+    name: str, source: pathlib.Path, target: pathlib.Path, rendered: str, local: str, changed: int,
+) -> str:
+    """Report what diverged without exposing the contents of a local customization."""
+    reason = "protected edition" if name in PROTECTED else "unmatched local instructions"
+    missing = set(_instruction_lines(rendered)) - set(_instruction_lines(local))
+    return (f"{name}: {reason}, source-only lines={len(missing)}, differing support files={changed} "
+            f"(compare {source_label(source)} with {source_label(target)})")
+
+
+def changed_support_files(
+    source: pathlib.Path, target: pathlib.Path, rendered: str,
+) -> list[tuple[pathlib.Path, pathlib.Path]]:
+    """Validate all destinations before writing the first file of this skill."""
+    return [(src, out) for src, out in collect_support_files(source, target, rendered)
+            if not out.is_file() or src.read_bytes() != out.read_bytes()]
+
+
+def rendered_skill(name: str, source: pathlib.Path) -> str:
+    front, body = split_front_matter(source.read_text())
+    desc = clean_description(front.get("description", "")) or name.replace("-", " ")
+    return render(name, source, desc, body)
 
 
 def main() -> int:
@@ -382,40 +408,27 @@ def main() -> int:
 
         mirrored_names.add(name)
 
-        front, body = split_front_matter(source.read_text())
-        desc = clean_description(front.get("description", "")) or name.replace("-", " ")
-        new = render(name, source, desc, body)
+        new = rendered_skill(name, source)
         target = DEST / name / "SKILL.md"
         require_safe_destination(target, DEST)
 
-        # Validate every supporting destination before the first write, so one
-        # nested symlink cannot leave a half-applied skill.
-        support_files = collect_support_files(source, target, new)
-
-        if not target.exists():
-            written.append(name)
-            if args.apply:
+        changes = changed_support_files(source, target, new)
+        local = target.read_text() if target.exists() else None
+        if local == new and not changes:
+            continue
+        if local is not None and (name in PROTECTED or
+                (name not in CANON_WINS and not is_safe_to_overwrite(local, new, source))):
+            protected.append(protected_difference(name, source, target, new, local, len(changes)))
+            continue  # Keep local supporting files even when the instructions match.
+        if local != new:
+            (written if local is None else drifted).append(name)
+        refs += len(changes)
+        if args.apply:
+            if local != new:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(new)
-        elif target.read_text() == new:
-            pass
-        elif name in PROTECTED or (name not in CANON_WINS
-                                   and not is_safe_to_overwrite(target.read_text(), new, source)):
-            protected.append(name)
-            continue                      # do not touch its references either
-        else:
-            drifted.append(name)
-            if args.apply:
-                target.write_text(new)
-
-        # Supporting files. A skill DIRECTORY bundles its own references/,
-        # assets/ and scripts/, so mirror those wholesale; a bare agent or
-        # command .md only ever cites references/<its-own-name>/.
-        for f, out in support_files:
-            if out.exists() and out.read_bytes() == f.read_bytes():
-                continue
-            refs += 1
-            if args.apply:
+                target.write_text(  # single-writer: sync owns this generated mirror
+                    new)  # path-contained: require_safe_destination above rejects all symlink components
+            for f, out in changes:
                 out.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(f, out)
 
@@ -425,7 +438,15 @@ def main() -> int:
     # PROTECTED stays forever unless a human changes that verdict.
     removed = stale_mirrors(mirrored_names, args.apply)
 
-    mode = "APPLIED" if args.apply else "DRY RUN — nothing written"
+    print_report(args.apply, written, drifted, refs, removed, skipped, protected)
+    return 0
+
+
+def print_report(
+    apply: bool, written: list[str], drifted: list[str], refs: int, removed: list[str],
+    skipped: list[tuple[str, str]], protected: list[str],
+) -> None:
+    mode = "APPLIED" if apply else "DRY RUN — nothing written"
     print(f"{mode}\n")
     print(f"new skills:        {len(written)}")
     if written:
@@ -442,8 +463,7 @@ def main() -> int:
         print(f"   {name:26} {why}")
     print(f"protected (hand-adapted, review by hand): {len(protected)}")
     if protected:
-        print("   " + ", ".join(sorted(protected)))
-    return 0
+        print("   " + "\n   ".join(sorted(protected)))
 
 
 if __name__ == "__main__":

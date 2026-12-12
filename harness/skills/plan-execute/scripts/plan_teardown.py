@@ -59,7 +59,10 @@ land is visible and retried simply by calling `land` again (idempotent,
 `step_cleanup` is safe to re-run), never silently dropped.
 """
 
+import argparse
+import json
 import shlex
+import sys
 from pathlib import Path
 
 import land_state as lst
@@ -67,6 +70,8 @@ import plan_worktree as pwt
 import run_state_io as rsi
 import ship_locks as sl
 import ship_state_io as ssio
+import uv_envs as uve
+import uv_prune as uvp
 import worktree as wt
 from worktree import git, repo_root
 
@@ -247,6 +252,7 @@ def teardown_plan_tree(plan_dir, ctx, st):
         cleanup["branch_local"] = _delete_local_branch(root, ctx["branch"], st.get("landed_sha"))
         cleanup["branch_remote"] = _delete_remote_branch(root, ctx["remote"], ctx["branch"],
                                                          st.get("landed_sha"))
+    cleanup.update(_prune_uv(plan_dir))   # the landed plan's uv environments (contract §5)
     st["cleanup"] = cleanup
     lst.save(plan_dir, ctx, st)
     rsi.log_event(plan_dir, "plan_land_cleanup", session_ids=[], slug=ctx["slug"],
@@ -284,6 +290,17 @@ def remove_plan_worktree(plan_dir, *, force=False):
             "detail": extra}
 
 
+def merged_refusal(plan_dir):
+    """The refusal for a plan whose work already merged (done, not abandoned), or None."""
+    land = lst.load(plan_dir) or {}
+    if land.get("landed_sha") or (land.get("park") or {}).get("kind") == "pr-merged-unexpected":
+        return {"status": "refused", "reason": f"the plan's work is merged ({land.get('pr_url') or land.get('landed_sha')}); "
+                "retire-plan would mark finished work as abandoned",
+                "fix": "close it instead: `run.py finish <plan-dir>` after a land, or, when the local gates were red on "
+                       "the merged head, `run.py land-verify <plan-dir> --decision verified-on-box --note '<what you checked>'`"}
+    return None
+
+
 # ---- Abandon — §15's `abandon` row (LND-02, s09) -------------------------
 def retire_plan(plan_dir, *, reason=None):
     """The operator ends this plan without landing it.
@@ -301,7 +318,7 @@ def retire_plan(plan_dir, *, reason=None):
     applies here too, so nothing extra is needed for that half.
 
     Idempotent — retiring an already-retired plan just re-reports its current
-    worktree state.
+    worktree state. `run.py retire-plan` refuses a merged plan first (`merged_refusal`).
     """
     state = pwt.load_state(plan_dir)
     if not state:
@@ -309,6 +326,8 @@ def retire_plan(plan_dir, *, reason=None):
         # the registry reads it for such plans.
         rstate = rsi.load_state(plan_dir)
         rstate["retired"] = {"reason": reason, "at": lst.now(), "worktree": "none"}
+        rsi.save_state(plan_dir, rstate)
+        rstate["retired"].update(_prune_uv(plan_dir))   # after the mark, like the isolated path
         rsi.save_state(plan_dir, rstate)
         sl.release_all_ship_locks(plan_dir)
         rsi.release_lock(plan_dir)
@@ -320,6 +339,8 @@ def retire_plan(plan_dir, *, reason=None):
     slug = state["plan_slug"]
     state = pwt.load_state(plan_dir) or state          # re-read: teardown just wrote to it
     state["retired"] = {"reason": reason, "at": lst.now(), "worktree": result["status"]}
+    pwt._save(plan_dir, state)
+    state["retired"].update(_prune_uv(plan_dir))
     pwt._save(plan_dir, state)
     # §15's table keeps `plan-state/<slug>/` for `abandon` (stamped
     # `state: abandoned`), never blank the way a landed plan's claim is
@@ -345,3 +366,85 @@ def retire_plan(plan_dir, *, reason=None):
                   reason=reason)
     return {"status": result["status"], "path": result["path"], "branch": result["branch"],
             "detail": result["detail"], "reason": reason}
+
+
+# ---- uv environments (contract §5, "External uv environments", cleanup) ---------------
+def _prune_uv(plan_dir):
+    """``{"uv_cleanup": done|pending|failed, "uv_cleanup_detail": {...}}`` for the state
+    record teardown already writes. Never raises: a busy plan lock or a refusal is logged
+    with the retry command, because land returns early once its Git cleanup succeeded."""
+    res = uvp.prune_plan_uv(plan_dir)
+    detail = {k: res[k] for k in ("removed", "kept", "retry", "error") if res.get(k)}
+    rsi.log_event(plan_dir, "plan_uv_cleanup", session_ids=[], uv_cleanup=res["uv_cleanup"], **detail)
+    if res["uv_cleanup"] != "done":
+        print(f"uv cleanup {res['uv_cleanup']}: {res.get('error')}. Retry: {res['retry']}", file=sys.stderr)
+    return {"uv_cleanup": res["uv_cleanup"], "uv_cleanup_detail": detail}
+
+
+def _terminal_record(plan_dir):
+    """``(kind, save)`` for the record holding this plan's RECORDED end (landed in the land
+    state, or retired in ``_plan_worktree.json`` or ``run_state.json``), else None."""
+    ctx = lst.context(plan_dir)
+    st = lst.load(plan_dir, ctx) if ctx else None
+    if st and st.get("state") == "landed":
+        # Land records carry no plan folder today; one that does must name THIS folder.
+        made_for = st.get("plan_dir")
+        if made_for is not None and (not isinstance(made_for, str) or
+                                     uve.folder_identity(made_for) != uve.folder_identity(plan_dir)):
+            return None
+        return "landed", lambda u: lst.save(plan_dir, ctx, {**st, "cleanup": {**(st.get("cleanup") or {}), **u}})
+    pst = pwt.load_state(plan_dir)
+    if pst and _retired(pst):
+        return "retired", lambda u: pwt._save(plan_dir, {**pst, "retired": {**pst["retired"], **u}})
+    rst = rsi.load_state(plan_dir)
+    if _retired(rst, worktree="none"):
+        return "retired", lambda u: rsi.save_state(plan_dir, {**rst, "retired": {**rst["retired"], **u}})
+    return None
+
+
+def _retired(state, worktree=None):
+    """True only for a record ``retire_plan`` wrote: a dict holding ``reason`` (None or a
+    string), ``at`` (a timestamp string) and ``worktree`` (a string; ``"none"`` in
+    run_state.json, which only the never-isolated path writes). A partial record such as
+    ``{"schema": 1}`` is not a recorded end."""
+    rec = state.get("retired")
+    return (isinstance(rec, dict) and isinstance(rec.get("at"), str) and bool(rec["at"])
+            and "reason" in rec and (rec["reason"] is None or isinstance(rec["reason"], str))
+            and isinstance(rec.get("worktree"), str)
+            and (worktree is None or rec["worktree"] == worktree))
+
+
+def prune_plan_uv_cli(plan_dir):
+    """`--prune-plan-uv`: the retry route of a pending uv cleanup. Refuses, before it
+    writes a tombstone or removes anything, unless the plan's recorded state is terminal."""
+    rec = _terminal_record(plan_dir)
+    if rec is None:
+        return 2, {"uv_cleanup": "refused", "reason": (
+            f"{plan_dir} is not recorded as landed or retired; its uv environments may still "
+            "be in use. Nothing was written or removed.")}
+    upd = _prune_uv(plan_dir)
+    rec[1](upd)
+    return (0 if upd["uv_cleanup"] == "done" else 1), {"plan_state": rec[0], **upd}
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description="Remove external uv environments (contract §5).")
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--prune-plan-uv", metavar="PLAN_DIR",
+                   help="remove a landed or retired plan's uv environments (the teardown retry)")
+    g.add_argument("--prune-unmarked-uv", action="store_true",
+                   help="list key folders with no owner.json idle for 7 days (dry run)")
+    p.add_argument("--apply", action="store_true", help="with --prune-unmarked-uv: remove them")
+    a = p.parse_args(argv)
+    if a.apply and not a.prune_unmarked_uv:
+        p.error("--apply goes with --prune-unmarked-uv")
+    if a.prune_plan_uv:
+        rc, out = prune_plan_uv_cli(a.prune_plan_uv)
+    else:
+        rc, out = 0, uvp.prune_unmarked(apply=a.apply)
+    print(json.dumps(out, indent=2))
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

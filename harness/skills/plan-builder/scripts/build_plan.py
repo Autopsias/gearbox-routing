@@ -24,6 +24,7 @@ import build_canary
 import explainer as expl
 import hardening_banner as hb
 import plan_limits as pl
+import plan_relations as pr
 import route_at_dispatch_build as rad
 import spec_warnings as sw
 import hashlib
@@ -38,8 +39,9 @@ from datetime import date
 from pathlib import Path
 
 from plan_files import clean_text, write_clean_text
+from plan_index import refresh_index_counts, register_plan_in_project  # noqa: F401 — re-exported: callers use bp.<name>
 from session_bundle import (  # noqa: F401 — re-exported: callers use bp.<name>
-    gen_post_session_section, gen_session_prompt_md, gen_verify_section,
+    gen_plan_goal_section, gen_post_session_section, gen_session_prompt_md, gen_verify_section,
 )
 from project_registries import (
     _bundled_gate_ids, _merged_registries, load_project_registries, registry_root,
@@ -61,6 +63,7 @@ try:
     import shipping_adapter as _ship_adapter
 except ImportError:
     _ship_adapter = None
+import rebuild_drift_guard as rdg  # noqa: E402 — refuses a rebuild that strands run state
 from safe_json import resolve_inside  # noqa: E402 — the write guard, shared with plan-execute; unguarded on purpose: without it the build must stop, not write unchecked
 
 # Same single-sourcing for per-article runtime state: article_block.py defines
@@ -441,6 +444,12 @@ def validate_peer_triggers(spec):
                 f"/adversarial-review in its prompt. Add the gate, or drop the "
                 f"trigger if it genuinely doesn't apply (see schemas.md → peer_triggers)."
             )
+
+def acceptance_gate_violations(spec):
+    return sw.acceptance_gate_violations(spec, resolve_verify)
+
+def validate_acceptance_gates(spec):
+    sw.validate_acceptance_gates(spec, resolve_verify)
 
 
 # The registry is read from the main checkout, and a plan merges only after its
@@ -1046,24 +1055,8 @@ def _check_parallel_contract(spec):
 # --------------------------------------------------------------------------
 # Research-tool availability probe (RS-06)
 # --------------------------------------------------------------------------
-# HONEST NAME FIRST. This is a *configuration* probe, NOT a reachability probe.
-# build_plan.py is a plain Python script: it does not hold the research tools,
-# the authoring agent does, and it calls them through the harness. So the script
-# cannot ask "did Perplexity answer?" — it can only read, from configuration it
-# genuinely has on disk, whether this environment OFFERS the authoring agent any
-# research capability at all. It makes no network call, tests no credential, and
-# reads no secret material (never `.env*`, never a keychain, never a credential
-# store, and never the VALUES inside an MCP server block — only the server
-# NAMES). What it can prove is therefore narrow and stated plainly everywhere it
-# is documented: "configured and permitted", never "reachable".
-#
-# What it buys, exactly: the sentence "the research tools were absent, so the
-# pass was skipped" stops being an author assertion the builder takes on trust.
-# An item that makes that claim structurally (`research_status: "unavailable"`)
-# is REFUSED at build time when the probe can see research capability sitting
-# right there. And any item that makes a skip claim of either kind gets the
-# machine's own account of the environment stamped into the plan next to the
-# author's prose (see `research_env_record`).
+# Inspect configuration only. A server name cannot establish reachability.
+# Stamp the observation next to the author's reason for skipping research.
 RESEARCH_MCP_TOKENS = frozenset({
     "exa", "perplexity", "tavily", "brave", "firecrawl", "context7",
     "ref", "grep", "kagi", "serper", "searxng", "websearch", "search",
@@ -1096,33 +1089,33 @@ def _is_research_server(name):
     return bool(set(re.split(r"[^a-z0-9]+", str(name).lower())) & RESEARCH_MCP_TOKENS)
 
 
+def _codex_research_tools(path):
+    """User-level settings only. Project trust, policy and actual calls belong to the authoring session."""
+    import tomllib
+
+    sources = []
+    try:
+        config = tomllib.loads(path.read_text(encoding="utf-8"))
+        sources.append(str(path))
+    except FileNotFoundError:
+        config = {}
+    except (OSError, ValueError):
+        return {"available": False, "signals": [], "sources": [], "unknown": True,
+                "method": "Codex configuration unreadable. Check the current session."}
+    # Local Codex enables web search by default. Never record server options or credentials.
+    signals = [] if config.get("web_search") == "disabled" else ["builtin:web_search"]
+    servers = config.get("mcp_servers", {})
+    if isinstance(servers, dict):
+        signals.extend(f"mcp:{name}" for name, cfg in servers.items() if _is_research_server(name)
+                       and isinstance(cfg, dict) and cfg.get("enabled") is not False and cfg.get("enabled_tools") != [])
+    return {"available": bool(signals), "signals": sorted(signals), "sources": sources,
+            "method": "Codex user configuration only: web_search and enabled MCP names. No reachability test."}
+
+
 def probe_research_tools(project_root=None, home=None):
-    """Observe — from CONFIGURATION ONLY — whether this environment offers the
-    authoring agent research capability.
-
-    Returns ``{"available": bool, "signals": [...], "sources": [...],
-    "method": str}``. `signals` names each capability found (`mcp:<server>` or
-    `builtin:WebSearch`); `sources` names each config file actually read, so the
-    record is auditable after the fact.
-
-    Read (config files only, names/permission entries only, never values):
-      * ``~/.claude.json`` -> ``mcpServers`` (user level) and
-        ``projects[<project_root>].mcpServers`` (this project only — NOT every
-        project on the machine, which would report capability this build does
-        not have).
-      * ``<project_root>/.mcp.json`` -> ``mcpServers``.
-      * ``permissions.deny`` in ``~/.claude/settings*.json`` and
-        ``<project_root>/.claude/settings*.json`` — a bare ``"WebSearch"`` /
-        ``"WebFetch"`` deny entry removes that built-in signal. A scoped deny
-        (``WebFetch(domain:…)``) is a partial restriction, not an absence, and
-        is deliberately NOT treated as removing the capability.
-
-    Fails PERMISSIVE by construction: when no Claude Code configuration exists
-    at all (a bare CI checkout, `python3 build_plan.py` on a stranger's box) the
-    probe reports ``available: False`` — it genuinely observed nothing — which
-    ACCEPTS an `unavailable` claim rather than breaking someone's build on the
-    strength of a file that isn't there.
-    """
+    """Report configured signals, never successful lookups. Explicit home selects a Claude config fixture."""
+    if home is None and os.environ.get("CODEX_THREAD_ID"):
+        return _codex_research_tools(Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "config.toml")
     home = Path(home) if home else Path.home()
     proj = Path(project_root) if project_root else Path.cwd()
     signals, sources = [], []
@@ -1391,6 +1384,8 @@ def _validate_research_status(rs, it):
                 "research_status: 'unavailable', must be a non-empty string"
             )
         probe = probe_research_tools()
+        if probe.get("unknown"):
+            raise ValueError("Research configuration is unknown. Use 'skipped' with a research_reason.")
         if probe["available"]:
             raise ValueError(
                 f"Item {it['id']}.research_status is 'unavailable', but the build-time "
@@ -1401,8 +1396,8 @@ def _validate_research_status(rs, it):
                 "one it takes from the author (RS-06). Either run the prior-art pass, "
                 "or — if you chose not to research this item for some other reason — "
                 "say so with research_status: 'skipped' plus a research_reason. "
-                "NOTE the probe reads configuration only (MCP server names + "
-                "permission deny-lists); it cannot tell whether a configured tool "
+                "NOTE the probe reads configuration only (server names + "
+                "tool settings); it cannot tell whether a configured tool "
                 "actually answered."
             )
 
@@ -1627,9 +1622,7 @@ def _validate_dispatch_block(d, s):
         v = d.get(fb)
         if v is not None and (not isinstance(v, list)
                               or not all(isinstance(x, str) for x in v)):
-            raise ValueError(
-                f"Session {s['id']}.dispatch.{fb} must be a list of strings"
-            )
+            raise ValueError(f"Session {s['id']}.dispatch.{fb} must be a list of strings")
 
 
 def _validate_session_shipping(rx, s):
@@ -1754,6 +1747,7 @@ def _validate_session(s, spec, item_ids, session_ids):
             )
     rad.validate_session(s, spec)  # schema v8: task_class, the override pair, the floor
     _validate_session_verify_and_ship(s)
+    sw.check_log_events(s)
     if "phase" in s and not isinstance(s["phase"], str):
         raise ValueError(f"Session {s['id']}.phase must be a string (phase id)")
     if "acceptance_review" in s and not isinstance(s["acceptance_review"], bool):
@@ -1829,6 +1823,8 @@ def _validate_plan_items(cat_keys, spec):
 
     sw.oversized_session_warning(spec)
     sw.warn_missing_blocking_rule(spec, resolve_verify)
+    sw.warn_log_reader_without_roundtrip(spec)
+    sw.warn_stacked_review_tiers(spec, resolve_verify)
     pl.warn_plan_risks(spec, _declared_writes(spec))
 
     # Optional top-level phases carrying phase_closer defaults that sessions
@@ -1906,6 +1902,7 @@ def validate_spec(spec):
     _validate_infographic_and_hooks(spec)
     expl.validate_explainer(spec)
     hb.validate_hardening(spec)
+    pr.validate_relations(spec)
     return True
 
 
@@ -2091,7 +2088,7 @@ def _article_agent_spec(agent_pieces, item):
         # research capability was configured here. The machine's account of what
         # it looked at is stamped into manifest.json -> research_env.
         agent_pieces.append(
-            "<h4>Prior art — no research tooling available (verified at build time)</h4><p>"
+            "<h4>Prior art — no research tools found in the checked configuration</h4><p>"
             + (
                 esc(item["research_reason"])
                 if str(item.get("research_reason") or "").strip()
@@ -2426,12 +2423,14 @@ def _context_item_sections(iid, items_by_id, sections):
         sections.append(f"**Touches:** `{it['touches']}`\n")
 
 
-def gen_session_context_md(session, items_by_id):
+def gen_session_context_md(session, items_by_id, spec=None):
     """Render the per-session technical-spec bundle (schemas, mockups, code,
     instructions) for items in scope. Keeps the subagent's reading load to
     ~5-15KB instead of the full PLAN.html (~250KB)."""
     sid = session["id"]
     sections = [f"# {sid.upper()} — context bundle\n"]
+    if (goal := gen_plan_goal_section(spec)):
+        sections.append(goal)
     for iid in session.get("items", []):
         _context_item_sections(iid, items_by_id, sections)
     return "\n".join(sections)
@@ -2497,6 +2496,14 @@ one layer earlier (input-side instead of runtime-manifest-side): same
 """
 
 
+def _triage_manifest_fields(s):
+    return {
+        **({"triage_eligible": bool(s["triage_eligible"])} if "triage_eligible" in s else {}),
+        **({"triage_depth": int(s["triage_depth"])} if "triage_depth" in s else {}),
+        **({"origin_triage_for": str(s["origin_triage_for"])} if s.get("origin_triage_for") else {}),
+    }
+
+
 def gen_manifest(spec, plan_schema_version=None):
     """Build the IMMUTABLE dispatch graph. Mutable runtime state lives in
     run_state.json — never write halt/lock/etc. here."""
@@ -2536,8 +2543,8 @@ def gen_manifest(spec, plan_schema_version=None):
             # the spec declares them, so a manifest for a spec that carries
             # neither is byte-identical to the one the previous builder wrote.
             **({"escalation": s["escalation"]} if s.get("escalation") is False else {}),
-            **({"routing_experiment": dict(s["routing_experiment"])}
-               if isinstance(s.get("routing_experiment"), dict) else {}),
+            **({"routing_experiment": dict(s["routing_experiment"])} if isinstance(s.get("routing_experiment"), dict) else {}),
+            **_triage_manifest_fields(s),
             "prompt_file": f"sessions/{s['id']}.prompt.md",
             "context_file": f"sessions/{s['id']}.context.md",
             "dispatch": {
@@ -2611,7 +2618,7 @@ def gen_manifest(spec, plan_schema_version=None):
             }
             for it in spec["items"]
         ],
-        "sessions": sessions, **rad.spec_coverage.top(spec), **hb.manifest_hardening(spec),
+        "sessions": sessions, **rad.spec_coverage.top(spec), **hb.manifest_hardening(spec), **pr.manifest_relations(spec),
     }
     # Scope boundary + fog register. Structured so plan-harden's
     # decision-debt lint and the closing acceptance review read them from the
@@ -2620,11 +2627,11 @@ def gen_manifest(spec, plan_schema_version=None):
         v = spec.get(f)
         if isinstance(v, list) and v:
             manifest[f] = list(v)
-    # Why this plan is a chain (S07 / PL-03). Carried so plan-harden's
-    # parallelization lint reads the author's stated reason from the manifest
-    # instead of re-flagging a chain the author already justified.
-    if str(spec.get("serial_reason") or "").strip():
-        manifest["serial_reason"] = spec["serial_reason"]
+    # serial_reason: why a chain, read by plan-harden's lint (PL-03). land_blocking_rule: what may fail
+    # the land review gates, read by review_context.land_rule (land is not a session).
+    for f in ("serial_reason", "land_blocking_rule"):
+        if isinstance(spec.get(f), str) and spec[f].strip():
+            manifest[f] = spec[f]
     # The build-time research-environment record (RS-06). READ BACK OFF THE SPEC,
     # never re-probed here — gen_manifest must stay a pure function of spec.json,
     # or `plan_mutate`'s "manifest.json == gen_manifest(spec.json)" consistency
@@ -3150,6 +3157,7 @@ def render_html(spec, plan_dir):
 
     template = template.replace("<!-- INSERT_SESSION_STRIP -->", session_strip)
     template = template.replace("<!-- INSERT_HARDENING_BANNER -->", hb.render_hardening_banner(spec, plan_dir=plan_dir))
+    template = hb.insert_summary_block(template, plan_dir)
     template = template.replace("<!-- INSERT_PLAN_ACHIEVEMENT -->", plan_achievement)
     template = template.replace("<!-- INSERT_EXPLAINER -->", expl.render_explainer_section(spec))
     template = template.replace("<!-- INSERT_DECISION_HOTSPOTS -->", open_decisions + decision_hotspots)
@@ -3354,15 +3362,16 @@ def _write_session_bundles(sessions_dir, spec, plan_dir, items_by_id, phases_by_
         sid = s["id"]
         active.update((f"{sid}.prompt.md", f"{sid}.context.md"))
         write_clean_text(resolve_inside(sessions_dir, f"{sid}.prompt.md"), gen_session_prompt_md(
-            s, plan_dir.name, items_by_id, post_session=resolve_post_session(s, phases_by_id),
+            s, plan_dir.resolve().name, items_by_id, post_session=resolve_post_session(s, phases_by_id),
             verify=resolve_verify(s, phases_by_id), plan_schema_version=stamp, project_root=reg_root))
-        write_clean_text(resolve_inside(sessions_dir, f"{sid}.context.md"), gen_session_context_md(s, items_by_id))
+        write_clean_text(resolve_inside(sessions_dir, f"{sid}.context.md"), gen_session_context_md(s, items_by_id, spec=spec))
     for stale in sessions_dir.iterdir():
         if stale.is_file() and stale.name.endswith((".prompt.md", ".context.md")) and stale.name not in active:
             stale.unlink()
 
 
-def build(spec, out_path, project_root=None, preserve_state=False):
+def build(spec, out_path, project_root=None, preserve_state=False, roots=None,
+          allow_state_drift=False):
     """Build the multi-file plan layout under `out_path` (a DIRECTORY).
 
     Emits:
@@ -3383,6 +3392,7 @@ def build(spec, out_path, project_root=None, preserve_state=False):
     # Idempotent, so a --rebuild does not stack duplicates.
     spec = with_integration_sessions(spec)
     validate_spec(spec)
+    pr.validate_for_output(spec, out_path, project_root=project_root, roots=roots)
     stamp = rad.manifest_stamp(spec, prior_manifest(out_path).get("plan_schema_version"), preserve_state)
     rad.check_locked_files(spec, project_root, out_path)
     spec = stamp_spec(spec, out_path)
@@ -3395,6 +3405,7 @@ def build(spec, out_path, project_root=None, preserve_state=False):
     # Build-time peer-review guard: peer_triggers values are valid AND any
     # declared trigger carries an adversarial-review gate (Layer 1).
     validate_peer_triggers(spec)
+    validate_acceptance_gates(spec)
 
     # Resolve plan_dir: accept either a directory or a legacy `*.html` path.
     if str(out_path).endswith(".html"):
@@ -3406,6 +3417,9 @@ def build(spec, out_path, project_root=None, preserve_state=False):
 
     items_by_id = {it["id"]: it for it in spec["items"]}
     phases_by_id = {p["id"]: p for p in spec.get("phases", []) if "id" in p}
+    new_manifest = gen_manifest(spec, plan_schema_version=stamp)
+    if preserve_state:  # before any write: a refusal leaves the plan untouched
+        rdg.check(plan_dir, prior_manifest(plan_dir), new_manifest, allow_state_drift)
 
     # 1. HTML
     html_text = render_html(spec, plan_dir)
@@ -3431,7 +3445,7 @@ def build(spec, out_path, project_root=None, preserve_state=False):
     # above): the stamp gates runtime behaviour (isolation at >=7, escalation at
     # >=6, ...), so a retrofit rebuild must not opt a mid-run plan into features
     # its author never chose. A contract upgrade rebuilds WITHOUT --preserve-state.
-    write_manifest(plan_dir, gen_manifest(spec, plan_schema_version=stamp))
+    write_manifest(plan_dir, new_manifest)
 
     # 4. run_state.json — mutable. Only seed if missing (preserve runtime).
     rs_path = plan_dir / "run_state.json"
@@ -3451,59 +3465,6 @@ def build(spec, out_path, project_root=None, preserve_state=False):
     return plan_html
 
 
-def register_plan_in_project(plan_html_path, spec, project_root):
-    project_root = Path(project_root).resolve()
-    index_path = project_root / "_plans_index.md"
-    plan_dir = plan_html_path.parent.resolve()
-    try:
-        rel_dir = plan_dir.relative_to(project_root)
-    except ValueError:
-        # ponytail: a plan built OUTSIDE the project has no path the index can
-        # link to. Writing the absolute build path leaked 4 dead
-        # /private/var/folders/.../tmp.XXXX entries into this repo's index — one
-        # per temp build, because the de-dup regex below keys on that same path.
-        print(
-            f"WARNING: {plan_dir} is outside {project_root} — not registering it in "
-            f"{index_path.name}. Rebuild the plan inside the project to register it.",
-            file=sys.stderr,
-        )
-        return None, None
-    rel_html = f"{rel_dir}/PLAN.html"
-
-    title = spec["title"]
-    today = today_iso()
-    n_sessions = len(spec["sessions"])
-    n_items = len(spec["items"])
-
-    if index_path.exists():
-        body = index_path.read_text()
-    else:
-        body = (
-            "# Active Plans\n\n"
-            "This file lists all plan dashboards in this project. Each plan is a directory\n"
-            "built by the `plan-builder` skill — PLAN.html for viewing, manifest.json + sessions/\n"
-            "for execution. To run a session: `/plan-execute <plan-dir>` (or `--session sNN`).\n\n"
-            "## Plans\n\n"
-        )
-
-    entry = (
-        f"- **[{title}]({rel_html})** · {n_sessions} sessions · {n_items} items · created {today}"
-        f" · run: `/plan-execute {rel_dir}`\n"
-    )
-    body = re.sub(
-        rf"^- \*\*\[[^\]]+\]\({re.escape(str(rel_html))}\).*\n", "", body, flags=re.MULTILINE
-    )
-    body = body.rstrip() + "\n" + entry
-    index_path.write_text(body)
-
-    snippet = (
-        f"**Active plan:** [{title}]({rel_html}) · "
-        f"{n_sessions} sessions · run via `/plan-execute {rel_dir}` · "
-        f"see also `_plans_index.md`"
-    )
-    return index_path, snippet
-
-
 def _print_shipping_dry_run(spec, project_root):
     """--dry-run-shipping: enumerate the destructive surface, write nothing.
 
@@ -3515,6 +3476,7 @@ def _print_shipping_dry_run(spec, project_root):
     validate_spec(spec)
     validate_shipping_resolves(spec, project_root)
     validate_peer_triggers(spec)
+    validate_acceptance_gates(spec)
     phases_by_id = {p["id"]: p for p in spec.get("phases", []) if "id" in p}
     sessions_by_id = {s["id"]: s for s in spec["sessions"]}
     print("=" * 72)
@@ -3574,6 +3536,7 @@ def main():
         "Sessions or items ADDED by the rebuild start at TODO. Without it, a rebuild "
         "over a plan that has already run is REFUSED rather than silently reset.",
     )
+    parser.add_argument("--allow-state-drift", action="store_true", help="With --preserve-state: rebuild even when the manifest changes under open verify/shipping state (they then refuse as state-drift).")
     parser.add_argument(
         "--dry-run-shipping",
         action="store_true",
@@ -3586,6 +3549,7 @@ def main():
         help="Stamp a validated top-level `hardening` object (with canonical spec_sha256) "
         "into <spec.json> before building, so PLAN.html renders the readiness banner.",
     )
+    parser.add_argument("--roots", nargs="+", action="extend", metavar="DIR", help="Workspace roots for repo-qualified depends_on_plans resolution.")
     args = parser.parse_args()
 
     spec_path = Path(args.spec)
@@ -3596,15 +3560,15 @@ def main():
     # the printed counts below describe the plan that was actually built (build()
     # applies it again — it is idempotent).
     spec = with_integration_sessions(spec)
-    if args.stamp_hardening:
-        spec["hardening"] = hb.stamp_spec_hardening(spec_path, args.stamp_hardening, spec)
-
     if args.output:
         out_path = Path(args.output)
     else:
         slug = slugify(spec["title"])
         anchor = Path(args.register_in) if args.register_in else Path.cwd()
         out_path = anchor / "_plans" / f"{slug}-{today_iso()}"
+    pr.validate_for_output(spec, out_path, project_root=args.register_in, roots=args.roots)
+    if args.stamp_hardening:
+        spec["hardening"] = hb.stamp_spec_hardening(spec_path, args.stamp_hardening, spec)
 
     if args.dry_run_shipping:
         _print_shipping_dry_run(spec, registry_root(args.register_in, out_path))
@@ -3620,7 +3584,7 @@ def main():
             )
 
     plan_html = build(
-        spec, out_path, project_root=args.register_in, preserve_state=args.preserve_state
+        spec, out_path, project_root=args.register_in, preserve_state=args.preserve_state, roots=args.roots, allow_state_drift=args.allow_state_drift
     )
     print(f"Built {plan_html} ({plan_html.stat().st_size:,} bytes)")
     print(f"Plan directory: {plan_html.parent}")
@@ -3629,6 +3593,8 @@ def main():
 
     if args.register_in:
         index_path, snippet = register_plan_in_project(plan_html, spec, args.register_in)
+    elif args.rebuild and refresh_index_counts(plan_html, spec):
+        print("Corrected this plan's counts in _plans_index.md")
     if args.register_in and index_path:  # None when the plan is outside the project
         print(f"Registered in {index_path}")
         print()

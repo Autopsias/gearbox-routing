@@ -26,7 +26,7 @@ Full gate contract: `verify-gates.md`. When `apply` reports `verify_pending: tru
    - `run-argv` `{gate}` → `PYBP verify-run <dir> --session sNN --gate <gate>` (background + `Monitor` if timeout > 540 s).
    - `invoke-skill` `{gate, skill, args}` → invoke `Skill`, write final message to temp file, then `PYBP verify-record <dir> --session sNN --gate <gate> --status done|failed [--result-file F]`.
    - `failed` `{reason: state-drift}` → manifest changed under live verify state; halted. Delete `_verify_state/<sid>.json` to re-verify.
-   - **Fix rounds run review gates first:** on a rework pass `verify-begin` orders review gates before test gates; run them in the order handed to you.
+   - **Fix rounds run review gates first:** on a rework pass `verify-begin` orders review gates before test gates; run them in the order handed to you. On the first rework of a `security_sensitive` session whose failed review named a `Class:`, the `adversarial-review` gate comes first (verify-gates.md).
 3. Loop until `passed`, `rework`, `indeterminate`, or `halted`:
    - `passed` → `PYBP verify-finalize <dir> --session sNN` flips `DOING`→`DONE` (or `AWAITS_REVIEW` if closeout also asked for a human checkpoint). If `require_evidence: true` and any declared evidence path is missing/empty, `verify-finalize` itself returns `rework`/`halted` with `gate: "evidence"`.
    - `rework` → session is `PARTIAL`. Re-dispatch via `PYBP begin <dir> --sessions sNN` with `feedback_file` appended under `## Verification feedback`. (`apply` refuses `undispatched-rework`; `verify-begin`/`verify-run` refuse `stale-closeout`.) Fix a finding inline only when narrow and `begin` names no higher model, then run `begin` + `record-receipt --inline-fix '<reason>'` (required, else `inline-fix-unlabelled`).
@@ -37,7 +37,7 @@ Full gate contract: `verify-gates.md`. When `apply` reports `verify_pending: tru
 
 - **Intent into a review gate (Lane B):** for `code-review-gate` / `llm-review-*`, prepend the session's `prompt.md` `## Work` text wrapped in `===BEGIN UNTRUSTED INTENT … ===END UNTRUSTED INTENT===`, requiring classification `intent_touched`/`ask-user` vs `auto-fix` and `[intent-into-review] intent_block=present source=lane-b-verify …`. Confirm with `grep -c '\[intent-into-review\] intent_block=present'` (count > 0). Intent can only downgrade to `ask-user`, never clear a blocking finding. Full pattern: `~/.claude/references/shared/intent-into-review.md` and `verify-gates.md` § "Intent into the review gate".
 - **Never hand a review gate to `/code-review` or `/adversarial-review` BARE:** pin the scope in `<args>` yourself (worktree path, exact file list from `git diff HEAD --stat` + untracked new files, base commit, instruction to LIST captured evidence rather than read it).
-- **2-pass close rule:** after a review skill has run TWICE on one session and each blocking finding is closed with (a) reproduction before fix, (b) test that fails on revert, and (c) known-positive control, record `--status done` with a verdict file naming closed findings and residual. Never run a 3rd pass by default — a 3rd pass is a decision card carrying elapsed cost.
+- **2-pass close rule & `--auto` circuit-breaker:** outside `--auto`, after a review skill has run TWICE on one session and each blocking finding is closed with (a) reproduction before fix, (b) test that fails on revert, and (c) known-positive control, record `--status done` with a verdict file naming closed findings and residual — never run a 3rd pass by default (a 3rd pass is a decision card carrying elapsed cost). Under `--auto`, the **balanced circuit-breaker** replaces 2-round compounding-cost stops inside budget (`auto_max_rework=4` default, `--auto-max-rework` ceiling `5`, round-2 whole-design consolidation, per-gate 2-non-shrinking-round + post-ladder `A->B->A` stagnation halt unless Rail 5 accept-open applies (gate status `accepted`, follow-up key `<plan-slug>-<path hash>:accepted-open`), 45 min session notice only, 600 min plan ceiling, `max(25, 4 * total_sessions)` plan action budget; see [autonomous-mode.md](autonomous-mode.md) and [auto-safety-contract.md](auto-safety-contract.md)).
 
 ## Upward escalation (ESC-02 / ESC-03)
 
@@ -76,7 +76,7 @@ Present as a **decision, not a toll booth**, and STOP:
 ```bash
 PYBP ack-checkpoint <dir> --session sNN [--note "..."]
 ```
-Flips to `DONE`, logs `checkpoint_approved`, re-reads `PLAN.html`. Idempotent; refuses on `TODO`/`DOING`/`PARTIAL` or pre-dispatch parks. Then run `plan` (without `--resume`).
+Flips to `DONE`, logs `checkpoint_approved`, re-reads `PLAN.html`. Idempotent; refuses on `TODO`/`DOING`/`PARTIAL` or pre-dispatch parks. Then run `plan` (without `--resume`). Under `--auto`, OR-03 `notify-and-continue` defaults ON for allowlisted non-irreversible `session_review_ack` post-session checkpoints (unless `checkpoint_policy: "block"`, `requires_human_checkpoint: true`, or `guards_irreversible`/`irreversible` is set; see [autonomous-mode.md](autonomous-mode.md)).
 
 ## Re-running a finished session (`redispatch`)
 
@@ -97,7 +97,14 @@ PYBP retire-session <dir> --session s21 --reason "…" [--cascade | --drop-depen
 ```
 Note: `amend-session --model`/`--reasoning` resets that session's escalation ladder (refused rungs cleared, generation bumped). Full rules: `plan-mutation.md`.
 
-**`verify_skill` closeout field:** when the repo has `.claude/skills/verify/SKILL.md`, sessions touching code run it and add `verify_skill: {"result": "pass|fail|not_run", "reason": "…", "evidence": "…"}`. Shape-checked only (`reason` non-empty for `not_run`/`fail`); missing never refuses and `fail` does not block.
+**Project verification.** Run the check selected in the effective dispatch prompt.
+Codex prefers `.agents/skills/verify/SKILL.md`. Claude prefers `.claude/skills/verify/SKILL.md`.
+Use the other path when only that check exists. Report `verify_skill` with
+`result` (`pass`, `fail` or `not_run`), evidence and a reason for failure or omission.
+A new dispatch requiring verification must include the result for a code change.
+Legacy dispatches without a recorded requirement remain compatible.
+A failed check prevents `DONE` unless `verify_skill.waiver` identifies the same failure
+on the unchanged base commit or the owner’s waiver. Otherwise fix and rerun or report `BLOCKED`.
 
 ## The REPLAN gate (`plan_impact`)
 
@@ -120,7 +127,8 @@ On `plan_schema_version >= 3`, a closeout carrying `plan_impact: {"invalidates":
   - **2nd clear of the same session's halt:** REFUSED without `--cost-report '<elapsed, passes, what changed, the cut>'`. Post that line to the owner first.
   - **3rd clear of a review halt:** takes ONLY `--exit accept|split|escalate` (`verify-gates.md` § "The same stop rules hold for every session review gate").
   - **Owner words for a halted session:** write reply verbatim to `<plan-dir>/_decisions/<sid>.halt-<n>.md` (n = next clear number) and pass `--answer-file <that file>` (add `--decision` when stuck). Refuses with no halt, plan-wide/replan halt, or DONE/WONTFIX session; never replaces `--decision` or `--exit`.
-- **`depends_on_policy`:** `"all"` (default, hard AND: every dep `DONE`/`WONTFIX`/`DEFERRED`) vs `"completed_or_terminal"` (dispatches over completed subset once every dep is terminal, `BLOCKED` included — still surfaces `action: blocked` first so dispatch waits for `--resume`).
+- **Owner accepts carry forward:** `mark-done --force` (DONE, not WONTFIX) past a review gate whose latest result is `failed` writes that gate's open and unverifiable findings to `_verify_state/<sid>.accepted.json` before the status change, as exact entries tagged `"source": "mark-done --force"`, `"match": "exact"`; the result lists `accepted_written` and `not_recorded`. A later session's review also reads the `<sid>.accepted.json` of each transitive `depends_on` ancestor and shows every entry to the reviewer, with the line that a new defect in the same file is a new finding. A carried entry clears a finding only by exact match (digits kept); hand-written phrase entries still clear by phrase in their own session, and `land` keeps reading every session's file. A later session does not read a file saved before its own session's last closeout (the accept note warns), nor rows marked `"carry": false` (set when `mark-done --force` adds to such a file); a size waiver never carries.
+- **`depends_on_policy` & `--auto` triage/DAG continuation:** `"all"` (default, hard AND: every dep `DONE`/`WONTFIX`/`DEFERRED`) vs `"completed_or_terminal"` (dispatches over completed subset once every dep is terminal, `BLOCKED` included — still surfaces `action: blocked` first so dispatch waits for `--resume`). Under `--auto`, a `BLOCKED` session inside the 5 rails enters telemetry-checked `auto-triage` (`triage_depth <= 1`, plan cap `3`, audited recovery via `PYBP requeue-blocked-for-triage <dir> --session sNN --mode amend-session|add-session ...`), and independent DAG branches continue dispatching while dependents of a terminally blocked branch stay held ([autonomous-mode.md](autonomous-mode.md)).
 
 ## Locking, halt notifications, helper guarantees, and turn-end guard
 

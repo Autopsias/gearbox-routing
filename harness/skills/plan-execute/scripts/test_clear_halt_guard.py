@@ -77,3 +77,28 @@ def test_the_third_clear_of_a_review_halt_takes_only_a_checked_exit(tmp_path):
     rsi.set_halt(d, "tests failed", "s06")           # control: not a review halt, no exit needed
     rsi.clear_halt(d, cost_report="1h")
     assert not rsi.is_halted(d)
+
+
+@pytest.mark.parametrize("per_round,split", [((8, 2, 2, 1), False),   # 2026-12-03 s01: it fell
+                                             ((2, 2), True), ((1, 3), True)])
+def test_the_halt_says_split_only_when_the_count_does_not_fall(tmp_path, per_round, split):
+    import halt_clears
+    vs = tmp_path / "_verify_state"
+    vs.mkdir()
+    rows, n = [], 0
+    for attempt, k in enumerate(per_round, 1):
+        for _ in range(k):
+            n += 1
+            rows.append({"kind": "finding", "attempt": attempt, "fid": f"f{n}"})
+    (vs / "s01.medium.claude.findings.ndjson").write_text("\n".join(map(json.dumps, rows)))
+    line = halt_clears.rounds_line(tmp_path, "s01")
+    assert f"new findings per round {','.join(map(str, per_round))}" in line
+    assert ("split" in line) is split, line
+
+
+def test_an_empty_answer_file_is_a_bad_argument_not_a_bare_clear(tmp_path):
+    d = _plan(tmp_path)
+    rsi.set_halt(d, "gate failed", "s05")
+    with pytest.raises(SystemExit):
+        rsi.clear_halt(d, answer_file="")
+    assert rsi.is_halted(d)                             # the empty path cleared nothing

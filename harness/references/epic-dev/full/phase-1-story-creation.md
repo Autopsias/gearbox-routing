@@ -1,5 +1,10 @@
 # Phase 1: Create Story (opus)
 
+## Contents
+
+- Phase 1: Create Story
+- Story Type Detection (after Phase 1, before Phase 2)
+
 **Execute when:** `story.status == "backlog"`
 
 ```

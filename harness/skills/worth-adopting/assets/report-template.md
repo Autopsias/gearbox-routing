@@ -1,14 +1,22 @@
 # <Title of the source>: worth adopting?
 
 <!-- One page. One or two lines per bullet. Say each point once. Leave out a section that has
-     nothing in it, except "Dropped", "Above the target", "Drop challenge" and "Principles": write the last three as
-     "- none: <reason>" when empty, or `wa_ledger.py add-row` refuses the row. Delete this comment. -->
+     nothing in it, except "Dropped", "Read coverage", "Above the target", "Drop challenge" and "Principles": write the last three as
+     "- none: <reason>" when empty, or `wa_ledger.py add-row` refuses the row. "Read coverage" needs one row per
+     repo or part; a row with unread files makes add-row refuse unless the verdicts say "provisional". Delete this comment. -->
 
 - **Source:** <url or "pasted text"> · <author> · <date of the source> · got by <method>; <full | cut at … | paywalled, parts from summaries>
 - **Judged:** <YYYY-MM-DD> against `<target repo>` at commit `<short sha>`
 - **Carried over:** <none | ledger row, memory note or file that cites the source; what was re-opened>
 
 **Result:** <one sentence: N proposals, X worth action, and the largest one in plain words>
+
+## Read coverage
+
+| Part | Files read | Files unread |
+|---|---|---|
+| <repo, path or section of the source> | <n, from `read_coverage.py`> | <0, or the names of the files not read> |
+| <Works that the source links to or retells> | <n of m: the titles read> | <0, or what they are: papers, books, vendor pages> |
 
 ## Worth action
 

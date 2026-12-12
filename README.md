@@ -146,7 +146,7 @@ are examples: check them before you rely on them
 | Harness | What works |
 |---|---|
 | **Claude Code** | Everything. Gearbox is built and used daily on Claude Code. Hooks, the status line and subagent files are Claude Code features, so those parts work only here. |
-| **OpenAI Codex CLI** | `./install.sh --platform codex` installs the routing framework into `~/.codex/AGENTS.md` and `~/.codex/skills/`. The plan runner can run a plan from Codex (`--harness codex`). `/adversarial-review`, `/plan-harden` and the memo critic ship Codex versions. A sync script mirrors the other skills into Codex's skill folder, and another script renders your global rules into Codex's `AGENTS.md`. |
+| **OpenAI Codex CLI** | `./install.sh --platform codex` installs the routing framework into `~/.codex/AGENTS.md` and `~/.codex/skills/`. The plan runner can run a plan from Codex (`--harness codex`). `/adversarial-review`, `/plan-harden` and the memo critic ship Codex versions. For the Claude `/improve` workflow, [install the optional `$improve-harness` skill](docs/modules/general-commands.md#install). A sync script mirrors the other skills into Codex's skill folder, and another script renders your global rules into Codex's `AGENTS.md`. |
 | **Google Antigravity** | `./install.sh --platform antigravity` installs the routing framework into `~/.gemini/config/AGENTS.md` and `~/.gemini/config/skills/` (loaded by both Antigravity App and CLI). |
 | **Claude Code on other models** | The plan runner has a lane that runs plans on Z.ai's GLM models from a separate Claude Code config. A guide shows how to run Claude Code against a Gemini model through a proxy (experimental). |
 | **Any other agent or CI job** | The routing policy is a plain YAML file and the resolver is a standard-library Python function, so any tool can read the policy or ask it for a route ([`docs/INTEGRATION.md`](docs/INTEGRATION.md)). The routing table renders into any `AGENTS.md` or `CLAUDE.md` instruction file. |
@@ -200,6 +200,17 @@ when you say so twice.
 It backs up every file it changes, and `--uninstall` puts them back
 ([`docs/INSTALL.md`](docs/INSTALL.md)). Add `--provider openai`, `gemini` or
 `zai` for another provider.
+
+To update existing installations, run `python3 scripts/update.py` to see which
+profiles Gearbox recognizes. To fetch the latest version and update those profiles,
+run this command from your clean `master` checkout.
+
+```bash
+python3 scripts/update.py --apply --i-understand-this-mutates-live-home
+```
+
+It keeps each profile's policy and provider. See the [update guide](docs/INSTALL.md#update-to-a-newer-gearbox)
+for the supported locations and the offline option.
 
 **3. Harness modules.** Pick modules by name. `./install-module` copies a
 module's files into `~/.claude` and adds its hooks to your `settings.json`

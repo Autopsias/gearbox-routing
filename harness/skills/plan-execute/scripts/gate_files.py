@@ -30,6 +30,7 @@ never a pass. Nothing here hides it: the list is returned as it is.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import subprocess
 import sys
 
@@ -80,6 +81,40 @@ def status_entries(cwd, *, ignored=False):
     return entries
 
 
+def diff_files(cwd, *revs):
+    """Paths of ``git diff -M --name-status -z <revs>``, BOTH paths of a rename or copy, or None."""
+    rc, out = _git(["diff", "--name-status", "-z", "-M", *revs], cwd)
+    if rc != 0:
+        return None
+    fields, paths = iter(out.split("\0")), []
+    for status in fields:
+        if status:
+            paths += [next(fields) for _ in range(2 if status[0] in "RC" else 1)]
+    return paths
+
+
+def scope_set(cwd, kind, base):
+    """The change set of the remote session gate, or None when git could not answer.
+
+    ``committed``: base...HEAD. ``snapshot``: what cirun's snapshot commit can show (base...HEAD, working tree
+    against HEAD, untracked). ``lane``: the same, read ON the snapshot commit, whose parent is the caller's HEAD,
+    so a change the working tree cancels stays visible. The local gate's set is ``status_entries`` + committed.
+    """
+    parts = [diff_files(cwd, f"{base}...{'HEAD^' if kind == 'lane' else 'HEAD'}")]
+    if kind == "lane":
+        parts.append(diff_files(cwd, "HEAD^", "HEAD"))
+    elif kind == "snapshot":
+        rc, out = _git(["ls-files", "--others", "--exclude-standard", "-z"], cwd)
+        parts += [diff_files(cwd, "HEAD"), None if rc else [p for p in out.split("\0") if p]]
+    return None if None in parts else sorted({p for part in parts for p in part})
+
+
+def digest(paths):
+    """"<sha256> <count>" of the sorted, de-duplicated path set."""
+    files = sorted({p for p in paths if p})
+    return f"{hashlib.sha256(chr(0).join(files).encode('utf-8', 'surrogateescape')).hexdigest()} {len(files)}"
+
+
 def range_files(cwd, base, head="HEAD"):
     """Paths carried by ``base..head``, or None when git could not answer.
 
@@ -117,8 +152,13 @@ def main(argv=None):
                     help="also include paths carried by <base>..HEAD (§10.1 post-commit)")
     ap.add_argument("-0", "--null", action="store_true",
                     help="NUL-delimit the output, for `xargs -0`")
+    ap.add_argument("--set", choices=("committed", "snapshot", "lane"), help="one remote-gate set against --base")
+    ap.add_argument("--digest", action="store_true", help="read paths on stdin, print '<sha256> <count>'")
     args = ap.parse_args(argv)
-    files = changed_files(args.cwd, args.base)
+    if args.digest:
+        print(digest(sys.stdin.read().split("\n")))
+        return 0
+    files = scope_set(args.cwd, args.set, args.base) if args.set else changed_files(args.cwd, args.base)
     if files is None:
         # FAIL CLOSED, LOUDLY. A caller that reads an empty stdout as "nothing
         # changed" is the silent green this module exists to refuse.

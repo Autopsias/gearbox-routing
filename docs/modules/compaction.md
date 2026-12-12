@@ -29,7 +29,7 @@ The other `compact_*` files and the `test_*` files in `harness/hooks/` are tests
 ```bash
 mkdir -p ~/.claude/hooks
 cp harness/hooks/compact-policy.py \
-   harness/hooks/compact_{store,classify,turn,safepoint,reorient,activation}.py \
+   harness/hooks/compact_{store,classify,turn,safepoint,reorient,activation,subagent}.py \
    harness/hooks/context_tokens.py harness/hooks/window_trust.py ~/.claude/hooks/
 ```
 
@@ -68,7 +68,7 @@ You see the session type and the last decisions. The folder
 
 ```bash
 rm ~/.claude/hooks/compact-policy.py \
-   ~/.claude/hooks/compact_{store,classify,turn,safepoint,reorient,activation}.py \
+   ~/.claude/hooks/compact_{store,classify,turn,safepoint,reorient,activation,subagent}.py \
    ~/.claude/hooks/context_tokens.py ~/.claude/hooks/window_trust.py
 rm -rf ~/.gearbox-state/compaction    # optional: the ledger and policy files
 ```

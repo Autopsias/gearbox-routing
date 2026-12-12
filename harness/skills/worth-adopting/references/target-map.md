@@ -10,7 +10,7 @@ Where a harness keeps things (gearbox paths; other repos have their equivalents)
 | Hooks and what fires them | `hooks/`, the `hooks` block of `settings.json` |
 | Agents and model routing | `agents/`, `model-routing.yaml` |
 | Standing rules and their reasons | `CLAUDE.md`, `rules/`, `docs/reference_rules_rationale.md` |
-| Decisions on record | `docs/adr/`, `_plans_index.md`, `docs/worth-adopting/LEDGER.md` |
+| Decisions on record | `docs/adr/`, `_plans_index.md`, `docs/worth-adopting/ledger/` |
 | Pains on record | `~/.claude/projects/*/memory/MEMORY.md`, `improve-learnings.md`, `evals/routing/MISROUTES.md` |
 
 A proposal about an app (run it, test it, deploy it) is searched in each active app repo in

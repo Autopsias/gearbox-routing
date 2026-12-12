@@ -5,7 +5,7 @@ Single-purpose hooks. Only one of them is useful to most people as shipped.
 | | |
 |---|---|
 | **Status** | Optional · see the table |
-| **Platform** | Any with `python3` (the audio hook needs a sound player) |
+| **Platform** | Any with `python3` |
 | **Needs** | See the table |
 
 ## The hooks
@@ -14,7 +14,6 @@ Single-purpose hooks. Only one of them is useful to most people as shipped.
 |---|---|---|
 | `harness/hooks/agent-elapsed-nag.py` | When a subagent runs for 30 minutes or more, it adds a reminder to Claude's context: report the elapsed time and a cheaper option. It also tracks background `Bash` commands. No hook event marks the end of such a command, so a third entry (`Stop`, below) reads the list of running tasks that Claude Code sends at each stop. It nags once for each kind of background task in a session, and forgets a task after 24 hours. | **Yes**, if you run long subagents. Its entries are in `harness/settings.json`, and also below. |
 | `harness/hooks/routing-cadence-check.py` | At session start, says when the routing outcome log has grown by about 30 records since the last analysis. It also prints one line when your last whole-history review of how you use Claude Code is more than 30 days old. It reads the date from `~/.dyno/last-whole-history-review`, or else from `~/.claude/reflection-notes.md`. `harness/scripts/dyno_paths.py` holds the stamp path; without it the hook uses the same default. | Only with the routing eval files of the original setup (`~/.claude/evals/routing/`), which this repo does not ship. Without them it prints nothing. Its `settings.json` entry checks that the file exists. |
-| `harness/hooks/audio-hooks.sh` | Plays a sound when a task ends or when Claude needs input. | Not as shipped: it needs sound files and a preferences file that this repo does not ship. |
 | `harness/hooks/skill-usage-log.py` | `PreToolUse` on `Skill`: writes one line per skill call to `~/.gearbox-state/skills/usage.ndjson`, so you can measure which skills run and which never trigger. | If you want to prune or tune skills from data. Its entry is in `harness/settings.json`. Test: `bash harness/hooks/test_skill_usage_log.sh`. |
 | `harness/hooks/instructions-inventory.py` | `InstructionsLoaded`: writes one line per loaded instruction file (`CLAUDE.md`, rules) to `instructions.ndjson`, so you can see what each project really loads. | If you want to trim your instruction files. Its entry is in `harness/settings.json`. Test: `python3 -m pytest harness/hooks/test_instructions_inventory.py`. |
 
@@ -31,7 +30,7 @@ cp harness/hooks/agent-elapsed-nag.py ~/.claude/hooks/
 {
   "hooks": {
     "PreToolUse": [
-      {"matcher": "*", "hooks": [{"type": "command", "command": "p=\"$HOME/.claude/hooks/agent-elapsed-nag.py\"; [ -f \"$p\" ] || exit 0; python3 \"$p\" pre", "timeout": 15}]}
+      {"matcher": "*", "hooks": [{"type": "command", "command": "p=\"$HOME/.claude/hooks/agent-elapsed-nag.py\"; [ -f \"$p\" ] || exit 0; in=$(cat); n(){ case \"$in\" in *'\"tool_name\":\"Agent\"'*|*'\"tool_name\":\"Task\"'*|*'\"tool_name\":\"Workflow\"'*|*run_in_background*) return 0;; *'\"tool_name\":\"'*) ;; *) return 0;; esac; case \"$in\" in *'\"session_id\":\"'*) ;; *) return 0;; esac; local d=\"${CLAUDE_AGENT_NAG_ROOT:-$HOME/.gearbox-state/agent-nag}\" s=${in#*\\\"session_id\\\":\\\"} b= j=; s=${s%%\\\"*}; case \"$s\" in ''|*[!A-Za-z0-9_-]*) return 0;; esac; { read -r b <\"$d/$s.bash.json\"; } 2>/dev/null; { read -r j <\"$d/$s.json\"; } 2>/dev/null; [ -z \"$b\" ] || [ \"$b\" = '{}' ] || return 0; case \"$j\" in ''|*'\"starts\": []'*) return 1;; esac; return 0; }; n || exit 0; { printf '%s %s %s start\\n' \"$(date +%s)\" \"${p##*/}\" $$ >> \"$HOME/.gearbox-state/hook-timing.log\"; } 2>/dev/null; printf '%s' \"$in\" | python3 \"$p\" pre; s=$?; { printf '%s %s %s end %s\\n' \"$(date +%s)\" \"${p##*/}\" $$ $s >> \"$HOME/.gearbox-state/hook-timing.log\"; } 2>/dev/null; exit $s", "timeout": 15}]}
     ],
     "SubagentStop": [
       {"matcher": "*", "hooks": [{"type": "command", "command": "p=\"$HOME/.claude/hooks/agent-elapsed-nag.py\"; [ -f \"$p\" ] || exit 0; python3 \"$p\" stop", "timeout": 5}]}

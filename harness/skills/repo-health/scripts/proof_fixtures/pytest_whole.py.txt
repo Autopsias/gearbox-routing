@@ -1,0 +1,30 @@
+# Saved as test_whole.py. Report: proof_fixtures/pytest_whole.xml, made in this file's folder with `pytest -p no:cacheprovider -q -c /dev/null --rootdir . --confcutdir . --junitxml=out.xml test_whole.py -p no:unittest --tb=short` (pytest 9.1.1; the runner appends -p no:unittest --tb=short)
+import unittest
+
+
+def test_sub_assert_then_type(subtests):
+    with subtests.test(msg="a"):
+        assert 1 == 2
+    with subtests.test(msg="b"):
+        raise TypeError("boom")
+
+
+def test_sub_one_assert(subtests):
+    with subtests.test(msg="a"):
+        assert 1 == 2
+
+
+def test_assert():
+    assert 1 == 2
+
+
+def test_ok():
+    assert True
+
+
+class TestSetUp(unittest.TestCase):
+    def setUp(self):
+        self.assertEqual(1, 2)
+
+    def test_body(self):
+        pass

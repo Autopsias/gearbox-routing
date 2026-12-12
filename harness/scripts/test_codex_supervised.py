@@ -62,3 +62,11 @@ def test_both_attempt_paths_turn_off_the_ref_plans_write_server():
     assert 'service_tier="fast"' in flags
     a.service_tier = None  # default: no tier is sent
     assert not any("service_tier" in f for f in cs.build_flags(a, "out.md"))
+
+
+def test_flags_omit_stream_idle_timeout_key():
+    # codex-cli 0.176.0 exits "unknown configuration field `stream_idle_timeout_ms`" on this -c key.
+    from argparse import Namespace
+    a = Namespace(sandbox="read-only", idle_timeout=600, model="gpt-6.2-sol", effort="medium",
+                  service_tier="fast")
+    assert not any("stream_idle_timeout_ms" in f for f in cs.build_flags(a, "out.md"))

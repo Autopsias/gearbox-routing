@@ -1,0 +1,3 @@
+name = "myusage-self-assessment"
+render = ["SKILL.md"]
+shadows = ["~/.agents/skills/myusage-self-assessment"]

@@ -296,6 +296,25 @@ def test_foreign_host_run_lock_is_never_stale(tmp_path):
     assert rsi.lock_stale(same_host) is True
 
 
+def test_fresh_dead_pid_run_lock_is_not_stale(tmp_path):
+    """A finished `run.py begin` subprocess leaves a dead pid in `.lock` for
+    the whole active batch; another orchestrator must NOT reclaim it while
+    age <= STALE_LOCK_SECONDS."""
+    import socket
+    from datetime import UTC, datetime, timedelta
+
+    import run_state_io as rsi
+    plan_dir = tmp_path / "plan"
+    plan_dir.mkdir()
+    fresh = (datetime.now(UTC) - timedelta(seconds=60)).isoformat()
+    fresh_dead = {"pid": 999999, "started_at": fresh, "host": socket.gethostname()}
+    (plan_dir / ".lock").write_text(json.dumps(fresh_dead))
+    assert rsi.lock_stale(fresh_dead) is False
+    assert rsi.lock_holder(plan_dir) is not None
+    with pytest.raises(rsi.LockError):
+        rsi.acquire_lock(plan_dir)
+
+
 
 
 # --------------------------------------------------------------------------

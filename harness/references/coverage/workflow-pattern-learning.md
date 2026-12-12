@@ -29,7 +29,10 @@ if [[ "$MODE" == "generate" || "$MODE" == "improve" ]]; then
 
     # Save patterns to reports directory (detected earlier)
     mkdir -p "$REPORTS_DIR" 2>/dev/null
-    echo "Saving learned patterns to $REPORTS_DIR/test-patterns-$(date +%Y%m%d).json"
+    date +%Y%m%d > /tmp/cov-date-$$.txt
+    IFS= read -r TODAY < /tmp/cov-date-$$.txt
+    rm -f /tmp/cov-date-$$.txt
+    echo "Saving learned patterns to $REPORTS_DIR/test-patterns-${TODAY}.json"
 fi
 ```
 

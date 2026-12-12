@@ -80,8 +80,9 @@ def unstarted(plan_dir, st, sid):
     yet or TODO, and its fast-forward never ran (the plan tree lacks the candidate,
     so ``begin`` refused it). A repair made after the fast-forward counts."""
     sp = st.get("start_pending") or {}
+    base = str(sp.get("repair_base") or sp.get("candidate_head"))
     return (sp.get("sid") == sid and _status(plan_dir, sid) in (None, "TODO")
-            and git(["merge-base", "--is-ancestor", str(sp.get("candidate_head")), "HEAD"],
+            and git(["merge-base", "--is-ancestor", base, "HEAD"],
                     sp["plan_tree"])[0] != 0)
 
 
@@ -111,7 +112,8 @@ def start_blocker(plan_dir, sids):
             "and that candidate no longer exists (a later land rebuilt its tree). Run "
             f"`{land_cmd(plan_dir)}` for a new directive. If land is green or has "
             f"landed, nothing needs repair: retire it instead with {retire}")
-    if git(["merge-base", "--is-ancestor", head, "HEAD"], tree)[0] == 0:
+    base = sp.get("repair_base") or head
+    if git(["merge-base", "--is-ancestor", base, "HEAD"], tree)[0] == 0:
         return None
     return sp["sid"], (
         f"REPAIR NOT STARTED — {sp['sid']} repairs land's candidate {head[:12]}, and the "

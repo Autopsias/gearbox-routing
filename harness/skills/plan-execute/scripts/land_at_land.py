@@ -198,6 +198,15 @@ def _origin_registry(land_path, rev):
     return merged
 
 
+def origin_registry(land_path, rev):
+    """``registry`` as origin's tree ``rev`` (the land's expected base) has it, or ``{}``
+    when unreadable (fails closed for ``land_covered_by``)."""
+    try:
+        return _origin_registry(land_path, rev)
+    except (Unreadable, ValueError):
+        return {}
+
+
 _CHANGE = {"added": "origin has no such gate; the re-gate ran the plan's copy.",
            "changed": "the re-gate ran the plan's copy, not origin's.",
            "removed": "origin runs it before the push; this re-gate did not."}

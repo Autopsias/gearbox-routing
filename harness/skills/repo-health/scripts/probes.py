@@ -10,12 +10,14 @@ Imports common + shape: health.py imports this, never the other way round.
 import json
 import os
 import re
+import sys
 import tempfile
 import uuid
 from pathlib import Path
 
 from accepted import audit_commands, cd_prefix, project_dir
-from common import check, pending_if_unread, read_or_unread, run
+from common import (check, loads, parse_json, pending_if_unread,
+                    read_or_unread, run, typed, typed_items)
 from shape import MANIFEST_LOOKED_FOR
 from vendor import vendored_dirs
 
@@ -43,6 +45,14 @@ WORLD_PROBE_DAYS = 7
 # SKILL.md can expand it. Same reason the deploy target is not used — a source
 # checkout must probe the copy it is actually running.
 SKILL_DIR = Path(__file__).resolve().parent.parent
+_GEARBOX_ROOT = SKILL_DIR.parent.parent
+if str(_GEARBOX_ROOT) not in sys.path:
+    sys.path.insert(0, str(_GEARBOX_ROOT))
+
+try:
+    from lib.ontology.locator import locate_contract as _locate_contract  # noqa: E402
+except ImportError:
+    _locate_contract = None
 
 
 def findings_path():
@@ -63,6 +73,34 @@ def findings_path():
     return Path(tempfile.gettempdir()) / f"repo-health-supply-chain-{uuid.uuid4().hex[:12]}.json"
 
 
+def _pkg_test_script(repo, unread, tracked):
+    """The string value of package.json's scripts.test, or "" if absent or invalid.
+
+    A present-but-unparseable package.json (malformed JSON, empty file, or
+    non-object root) is appended to `unread` so suite_probes keeps test.suite
+    `pending` instead of reporting `na` ("no test suite detected").
+    """
+    raw = read_or_unread(repo, "package.json", unread, tracked)
+    if not raw:
+        present = os.path.lexists(repo / "package.json") or (
+            tracked is not None and "package.json" in tracked
+        )
+        if present and "package.json" not in unread:
+            unread.append("package.json")
+        return ""
+    try:
+        data = loads(raw.lstrip("\ufeff"))
+    except ValueError:
+        unread.append("package.json")
+        return ""
+    if not isinstance(data, dict):
+        unread.append("package.json")
+        return ""
+    scripts = data.get("scripts")
+    val = scripts.get("test") if isinstance(scripts, dict) else None
+    return val.strip() if isinstance(val, str) else ""
+
+
 def suite_command(repo, shape, unread=None, tracked=None):
     """The command that runs the suite, or "". A present-but-unopenable
     Makefile/package.json is appended to `unread` (when given) instead of
@@ -71,11 +109,10 @@ def suite_command(repo, shape, unread=None, tracked=None):
     unread = [] if unread is None else unread
     if re.search(r"^test:", read_or_unread(repo, "Makefile", unread, tracked), re.M):
         return "make test"
-    if '"test"' in read_or_unread(repo, "package.json", unread, tracked):
+    if _pkg_test_script(repo, unread, tracked):
         return "npm test"
     py_names = "\n".join(shape["py"])
-    if shape["py"] and (re.search(r"(^|/)test_[^/]+\.py$|_test\.py$", py_names, re.M)
-                       or "tests/" in py_names):
+    if shape["py"] and re.search(r"(^|/)(?:test_[^/]+\.py$|tests/)|_test\.py$", py_names, re.M):
         # scripts/pytest-m exists in the harness repo only; other repos get the plain command.
         return "scripts/pytest-m -q" if "scripts/pytest-m" in (tracked or ()) else "python3 -m pytest -q"
     return ""
@@ -96,8 +133,8 @@ def collect_command(repo, suite, unread, tracked):
         first = m.group(1).strip() if m else ""
         return (first + " --collect-only -q", "") if COLLECTS.match(first) else ("", "no collect form")
     if suite == "npm test":
-        script = re.search(r'"test"\s*:\s*"([^"]*)"', read_or_unread(repo, "package.json", unread, tracked))
-        return ("npm test -- --listTests", "") if script and script.group(1).startswith("jest") else ("", "no collect form")
+        script = _pkg_test_script(repo, unread, tracked)
+        return ("npm test -- --listTests", "") if re.match(r"^jest(?:\s|$)", script) else ("", "no collect form")
     return suite + " --collect-only -q", ""
 
 
@@ -207,6 +244,133 @@ def house_ratchet(repo):
                                "tools/check_file_sizes.py — this repo has no house ratchet")
 
 
+def _summarize_validate_findings(data):
+    findings = typed_items(data.get("findings"))
+    sample = "; ".join(
+        f"{f.get('path', '$')}: {f.get('message', f.get('code', 'invalid'))}"
+        for f in findings[:3]
+    )
+    suffix = f" ({sample})" if sample else ""
+    return f"validate: {len(findings)} schema error(s){suffix}"
+
+
+def _summarize_contract_step(name, rc, out):
+    """Return (failure_summary, metrics_dict) for one ontology_cli.py --json invocation."""
+    data = parse_json(out)
+    if rc == 0:
+        if name == "certify":
+            scn = typed(data.get("scenarios") if data else None, dict, {})
+            return "", {"scenarios": int(scn.get("total", 0) or 0)}
+        if name == "check-guarded":
+            return "", {"guarded_files": int((data or {}).get("checked_files", 0) or 0)}
+        return "", {}
+    if data is None or data.get("error"):
+        err = data["error"] if (data and data.get("error")) else (out.splitlines()[:1] or [f"exit {rc}"])[0]
+        return f"{name} error: {err}", {}
+    if name == "validate":
+        return _summarize_validate_findings(data), {}
+    if name == "scan":
+        findings = typed_items(data.get("findings"))
+        bw = sum(1 for f in findings if f.get("code") == "forbidden_bare_word")
+        drift = len(findings) - bw
+        parts = ([f"{drift} drift/enum"] if drift else []) + ([f"{bw} bare-word"] if bw else [])
+        return f"scan: {', '.join(parts) or f'{len(findings)} finding(s)'}", {}
+    if name == "certify":
+        contradictions = len(typed_items(data.get("contradictions")))
+        scn_fails = len(typed_items(typed(data.get("scenarios"), dict, {}).get("failures")))
+        parts = ([f"{contradictions} policy contradiction(s)"] if contradictions else []) + (
+            [f"{scn_fails} scenario failure(s)"] if scn_fails else [])
+        return f"certify: {', '.join(parts) or 'certification failed'}", {}
+    failures = typed_items(data.get("failures"))
+    sample = ", ".join(str(f.get("path", "")) for f in failures[:3] if f.get("path"))
+    suffix = f" ({sample})" if sample else ""
+    return f"check-guarded: {len(failures)} guarded-file failure(s){suffix}", {}
+
+
+def _cached_contract_advisory(title, loc, val_out, val_msg):
+    """Return advisory `na` check for a cached draft contract (never inflates score)."""
+    if not val_msg:
+        try:
+            raw = loc.path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            raw = ""
+        cached = parse_json(raw, dict, None)
+        if cached is not None:
+            n_entities = len(typed(cached.get("entities"), dict, {}))
+            n_enums = len(typed(cached.get("enums"), dict, {}))
+            return check(
+                "cq.domain-contract", "code_quality", "advisory", title, "na",
+                f"no committed domain-contract.json (cached draft valid: {n_entities} entities, "
+                f"{n_enums} enums — run /plan-harden or /spec-builder to certify)",
+            )
+    if val_msg and parse_json(val_out, dict, None) is None:
+        return check(
+            "cq.domain-contract", "code_quality", "advisory", title, "na",
+            f"no committed domain-contract.json (cached draft validation could not run at {loc.path}: {val_msg})",
+        )
+    return check(
+        "cq.domain-contract", "code_quality", "advisory", title, "na",
+        f"no committed domain-contract.json (cached draft invalid at {loc.path} — delete the cache file to regenerate)",
+    )
+
+
+def _resolve_domain_contract(repo):
+    """Resolve contract via lib.ontology.locator, with repo-only fallback for standalone copies."""
+    if _locate_contract is not None:
+        try:
+            return _locate_contract(repo, allow_cache=True)
+        except ValueError:
+            return None
+    for rel, src in (("domain-contract.json", "repo_root"), (".claude/domain-contract.json", "repo_claude")):
+        cand = repo / rel
+        if cand.is_file():
+            return type("_Loc", (), {"path": cand.resolve(), "source": src})()
+    return None
+
+
+def domain_contract_check(repo):
+    """cq.domain-contract: opt-in ontology validate, scan, certify, and check-guarded via Gearbox's CLI."""
+    title = "Domain contract checks clean"
+    loc = _resolve_domain_contract(repo)
+    if loc is None:
+        return check("cq.domain-contract", "code_quality", "advisory", title, "na",
+                     "no domain-contract.json or .claude/domain-contract.json found")
+    cli = SKILL_DIR.parent.parent / "scripts" / "ontology_cli.py"
+    if not cli.is_file():
+        return check("cq.domain-contract", "code_quality", "advisory", title, "pending",
+                     f"ontology_cli.py not found at {cli}")
+    repo_abs = str(repo.resolve())
+    contract_abs = str(loc.path.resolve())
+    py = sys.executable or "python3"
+    val_rc, val_out = run([py, str(cli), "validate", "--contract", contract_abs, "--json"], repo_abs)
+    val_msg, _ = _summarize_contract_step("validate", val_rc, val_out)
+    if loc.source == "cache":
+        return _cached_contract_advisory(title, loc, val_out, val_msg)
+    if val_msg:
+        return check("cq.domain-contract", "code_quality", "advisory", title, "fail",
+                     val_msg,
+                     "fix the reported domain-contract.json schema validation errors")
+    steps = (
+        ("scan", [py, str(cli), "scan", "--repo", repo_abs, "--contract", contract_abs, "--json"]),
+        ("certify", [py, str(cli), "certify", "--contract", contract_abs, "--json"]),
+        ("check-guarded", [py, str(cli), "check-guarded", "--repo", repo_abs, "--contract", contract_abs, "--json"]),
+    )
+    problems, metrics = [], {"scenarios": 0, "guarded_files": 0}
+    for name, argv in steps:
+        rc, out = run(argv, repo_abs)
+        msg, extra = _summarize_contract_step(name, rc, out)
+        if msg:
+            problems.append(msg)
+        metrics.update(extra)
+    if problems:
+        return check("cq.domain-contract", "code_quality", "advisory", title, "fail",
+                     "; ".join(problems),
+                     "fix the reported domain-contract drift, policy/scenario, or guarded-file failures")
+    return check("cq.domain-contract", "code_quality", "advisory", title, "pass",
+                 f"validate, scan, certify ({metrics['scenarios']} scenario(s)), and check-guarded "
+                 f"({metrics['guarded_files']} file(s)) passed")
+
+
 def suite_probes(repo, shape, files):
     """The ai.verify-command and test.* probes, which all hang off the suite command."""
     suite_unread = []
@@ -309,6 +473,7 @@ def pending_checks(repo, shape, files=None):
                 "House quality ratchet green", no_ratchet,
                 f"run: python3 {ratchet_dir}/check_file_sizes.py && "
                 f"python3 {ratchet_dir}/check_function_lengths.py")
+    yield domain_contract_check(repo)
     yield from suite_probes(repo, shape, files)
     yield probe("ci.wall-clock", "ci", "advisory", "CI wall-clock reasonable", no_workflows,
                 "run: gh run list --limit 20 --json startedAt,updatedAt,conclusion,workflowName"

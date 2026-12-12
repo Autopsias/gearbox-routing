@@ -11,6 +11,7 @@ that resolve to one lock file) and govrun_locks imports `state_dir` from this
 module — putting them here too avoids the two modules importing each other.
 """
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -60,6 +61,7 @@ POLL_SECONDS = 0.5
 NICE_BY_CLASS = {"interactive": 10}  # CPU priority only; does NOT cap memory
 EXIT_REFUSED = 2
 EXIT_QUEUE_TIMEOUT = 75
+EXIT_MARKER_FAILED = 73  # sysexits EX_CANTCREAT: GOVRUN_ACQUIRED_FILE not written
 
 # A slot NAME is a filename: `<state dir>/<name>.lock`. This pattern closes
 # CONTAINMENT only — a name with a `/` or a `..` would write outside the state
@@ -89,9 +91,17 @@ def _read_json(path):
     """Guard the PARSE and the TYPE — a valid JSON scalar is not a dict."""
     try:
         value = json.loads(Path(path).read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     return value
+
+
+def _sound(value, limit=100):
+    """Read-time check of parsed JSON: finite numbers (not inf/nan), UTF-8 strings, nesting <= limit."""
+    if isinstance(value, str):
+        return not any("\ud800" <= c <= "\udfff" for c in value)
+    kids = list(value) + list(value.values()) if isinstance(value, dict) else value if isinstance(value, list) else ()
+    return limit >= 0 and not (isinstance(value, float) and not math.isfinite(value)) and all(_sound(k, limit - 1) for k in kids)
 
 
 def load_slots():
@@ -100,7 +110,7 @@ def load_slots():
     if raw:
         try:
             slots = json.loads(raw)
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise Refused(f"GOVRUN_SLOTS is not valid JSON: {exc}")
         source = "GOVRUN_SLOTS env"
     else:
@@ -116,6 +126,8 @@ def load_slots():
         source = "config.json"
     if slots is None:
         return DEFAULT_SLOTS
+    if not _sound(slots):  # before validate_slots opens any lock file
+        raise Refused(f"{source}: slots are nested too deep, non-finite or not UTF-8")
     validate_slots(slots, source)
     return slots
 

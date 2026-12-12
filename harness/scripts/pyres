@@ -1,0 +1,52 @@
+#!/bin/sh
+# pyres [module...] — print the Python that scripts run under (ADR 0006).
+# Order: PYRES_VENV; active VIRTUAL_ENV; <script-repo-root>/.venv-ci;
+# <git-common-dir-parent>/.venv-ci (for linked worktrees); $HOME/.claude/.venv;
+# else system python3. When module names are given, a candidate is accepted only
+# if it can import every named module; else exit 127.
+code=""
+if [ $# -gt 0 ]; then
+  code="import importlib; [importlib.import_module(m) for m in [$(printf '%s\n' "$@" | sed "s/.*/'&'/" | paste -sd, -)]]"
+fi
+try_py() {
+  py="$1"
+  [ -x "$py" ] || return 1
+  if [ -n "$code" ]; then
+    "$py" -c "$code" >/dev/null 2>&1 || return 1
+  fi
+  echo "$py"
+  exit 0
+}
+
+if [ -n "${PYRES_VENV:-}" ]; then
+  try_py "$PYRES_VENV/bin/python"
+fi
+if [ -n "${VIRTUAL_ENV:-}" ]; then
+  try_py "$VIRTUAL_ENV/bin/python"
+fi
+script_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+repo_root="$(CDPATH= cd -- "$script_dir/.." && pwd)"
+try_py "$repo_root/.venv-ci/bin/python"
+common_dir="$(git -C "$script_dir" rev-parse --git-common-dir 2>/dev/null || true)"
+if [ -n "$common_dir" ]; then
+  case "$common_dir" in
+    /*) ;;
+    *) common_dir="$script_dir/$common_dir" ;;
+  esac
+  common_parent="$(CDPATH= cd -- "$common_dir/.." 2>/dev/null && pwd || true)"
+  if [ -n "$common_parent" ]; then
+    try_py "$common_parent/.venv-ci/bin/python"
+  fi
+fi
+if [ -n "${HOME:-}" ]; then
+  try_py "$HOME/.claude/.venv/bin/python"
+fi
+if sys_py="$(command -v python3 2>/dev/null)" && [ -n "$sys_py" ]; then
+  try_py "$sys_py"
+fi
+{
+  echo "pyres: no .venv-ci or ~/.claude/.venv and python3 cannot import: $*"
+  echo "  python3.14 -m venv ~/.claude/.venv"
+  echo "  ~/.claude/.venv/bin/python -m pip install -r requirements-ci.txt"
+} >&2
+exit 127

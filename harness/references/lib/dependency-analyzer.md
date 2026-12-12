@@ -1,5 +1,19 @@
 # Dependency Analyzer Library
 
+## Contents
+
+- Overview
+- Core Algorithm
+- Shared Test Detection (Critical)
+- Lock Lifecycle Management
+- Runtime Conflict Detection
+- Cluster Priority Scoring
+- Usage by Orchestrators
+- Observability & Metrics
+- Integration Points
+- Error Handling
+- Best Practices
+
 Shared library for analyzing file dependencies before refactoring. Used by all orchestrators to enable smart parallelization of refactoring work.
 
 ---
@@ -105,21 +119,27 @@ acquire_lock() {
 
     if [ -f "$lock_file" ]; then
         # Check if stale (no heartbeat for 90 seconds)
-        local last_heartbeat=$(jq -r '.heartbeat' "$lock_file" 2>/dev/null || echo "0")
-        local now=$(date +%s)
-        local age=$((now - last_heartbeat))
+        jq -r '.heartbeat' "$lock_file" 2>/dev/null > /tmp/da-hb-$$.txt || printf '0\n' > /tmp/da-hb-$$.txt
+        IFS= read -r last_heartbeat < /tmp/da-hb-$$.txt
+        date +%s > /tmp/da-now-$$.txt
+        IFS= read -r now < /tmp/da-now-$$.txt
+        rm -f /tmp/da-hb-$$.txt /tmp/da-now-$$.txt
+        (( age = now - last_heartbeat ))
 
-        if [ $age -gt 90 ]; then
+        if [ "$age" -gt 90 ]; then
             echo "Force-releasing stale lock for cluster: $cluster_id"
             rm -f "$lock_file"
         else
-            echo "Lock held by: $(jq -r '.agent_id' "$lock_file")"
+            printf 'Lock held by: '; jq -r '.agent_id' "$lock_file"
             return 1
         fi
     fi
 
     # Acquire lock
-    echo "{\"agent_id\": \"$agent_id\", \"acquired_at\": $(date +%s), \"heartbeat\": $(date +%s)}" > "$lock_file"
+    date +%s > /tmp/da-now-$$.txt
+    IFS= read -r now < /tmp/da-now-$$.txt
+    rm -f /tmp/da-now-$$.txt
+    echo "{\"agent_id\": \"$agent_id\", \"acquired_at\": $now, \"heartbeat\": $now}" > "$lock_file"
     return 0
 }
 
@@ -129,9 +149,14 @@ update_heartbeat() {
     local lock_file=".claude/locks/${cluster_id}.lock"
 
     if [ -f "$lock_file" ]; then
-        local agent_id=$(jq -r '.agent_id' "$lock_file")
-        local acquired_at=$(jq -r '.acquired_at' "$lock_file")
-        echo "{\"agent_id\": \"$agent_id\", \"acquired_at\": $acquired_at, \"heartbeat\": $(date +%s)}" > "$lock_file"
+        jq -r '.agent_id' "$lock_file" > /tmp/da-aid-$$.txt
+        IFS= read -r agent_id < /tmp/da-aid-$$.txt
+        jq -r '.acquired_at' "$lock_file" > /tmp/da-acq-$$.txt
+        IFS= read -r acquired_at < /tmp/da-acq-$$.txt
+        date +%s > /tmp/da-now-$$.txt
+        IFS= read -r now < /tmp/da-now-$$.txt
+        rm -f /tmp/da-aid-$$.txt /tmp/da-acq-$$.txt /tmp/da-now-$$.txt
+        echo "{\"agent_id\": \"$agent_id\", \"acquired_at\": $acquired_at, \"heartbeat\": $now}" > "$lock_file"
     fi
 }
 
@@ -162,10 +187,15 @@ check_file_lock() {
     local agent_id="$2"
 
     # File-level lock for source files
-    local lock_file=".claude/locks/file_$(echo "$file_path" | md5sum | cut -d' ' -f1).lock"
+    printf '%s\n' "$file_path" | md5sum | cut -d' ' -f1 > /tmp/da-hash-$$.txt
+    IFS= read -r file_hash < /tmp/da-hash-$$.txt
+    rm -f /tmp/da-hash-$$.txt
+    local lock_file=".claude/locks/file_${file_hash}.lock"
 
     if [ -f "$lock_file" ]; then
-        local holder=$(jq -r '.agent_id' "$lock_file" 2>/dev/null)
+        jq -r '.agent_id' "$lock_file" 2>/dev/null > /tmp/da-holder-$$.txt || : > /tmp/da-holder-$$.txt
+        IFS= read -r holder < /tmp/da-holder-$$.txt
+        rm -f /tmp/da-holder-$$.txt
         if [ "$holder" != "$agent_id" ]; then
             echo "{\"status\": \"conflict\", \"blocked_by\": \"$holder\", \"waiting_for\": [\"$file_path\"], \"retry_after_ms\": 5000}"
             return 1
@@ -195,25 +225,36 @@ calculate_cluster_priority() {
     local score=0
 
     for file in $cluster_files; do
-        loc=$(wc -l < "$file" 2>/dev/null || echo 0)
+        if [ -f "$file" ]; then
+            wc -l < "$file" | tr -d ' ' > /tmp/da-val-$$.txt
+        else
+            printf '0\n' > /tmp/da-val-$$.txt
+        fi
+        IFS= read -r loc < /tmp/da-val-$$.txt
 
         # +10 points per file with >600 LOC (worst violations)
-        [ $loc -gt 600 ] && score=$((score + 10))
+        [ "$loc" -gt 600 ] && (( score += 10 ))
 
         # +5 points if frequently modified (check git log)
-        commits=$(git log --oneline --since="30 days ago" -- "$file" 2>/dev/null | wc -l)
-        [ $commits -gt 5 ] && score=$((score + 5))
+        git log --oneline --since="30 days ago" -- "$file" 2>/dev/null | wc -l | tr -d ' ' > /tmp/da-val-$$.txt
+        IFS= read -r commits < /tmp/da-val-$$.txt
+        [ "$commits" -gt 5 ] && (( score += 5 ))
 
         # +3 points if on critical path (imported by many)
-        importers=$(grep -rl "$(basename "$file" .py)" --include="*.py" . 2>/dev/null | wc -l)
-        [ $importers -gt 10 ] && score=$((score + 3))
+        local file_base="${file##*/}"
+        local mod_name="${file_base%.py}"
+        grep -rl "$mod_name" --include="*.py" . 2>/dev/null | wc -l | tr -d ' ' > /tmp/da-val-$$.txt
+        IFS= read -r importers < /tmp/da-val-$$.txt
+        [ "$importers" -gt 10 ] && (( score += 3 ))
     done
 
     # -5 points if cluster only affects test files
-    non_test_files=$(echo "$cluster_files" | grep -v "test_" | wc -l)
-    [ $non_test_files -eq 0 ] && score=$((score - 5))
+    printf '%s\n' "$cluster_files" | grep -v "test_" | wc -l | tr -d ' ' > /tmp/da-val-$$.txt
+    IFS= read -r non_test_files < /tmp/da-val-$$.txt
+    rm -f /tmp/da-val-$$.txt
+    [ "$non_test_files" -eq 0 ] && (( score -= 5 ))
 
-    echo $score
+    echo "$score"
 }
 ```
 
@@ -235,24 +276,31 @@ warm_up_dependency_cache() {
 
     # Check if cache is fresh
     if [ -f "$cache_file" ]; then
-        local modified=$(stat -f %m "$cache_file" 2>/dev/null || stat -c %Y "$cache_file" 2>/dev/null)
-        local now=$(date +%s)
-        [ $((now - modified)) -lt $cache_age ] && return 0  # Cache is fresh
+        if python3 -c 'import os, sys, time; sys.exit(0 if (time.time() - os.path.getmtime(sys.argv[1])) < int(sys.argv[2]) else 1)' "$cache_file" "$cache_age"; then
+            return 0  # Cache is fresh
+        fi
     fi
 
     mkdir -p .claude/cache
 
     # Build dependency graph
-    echo '{"files": {}, "test_mappings": {}, "built_at": '$(date +%s)'}' > "$cache_file"
+    date +%s > /tmp/da-now-$$.txt
+    IFS= read -r now < /tmp/da-now-$$.txt
+    rm -f /tmp/da-now-$$.txt
+    echo "{\"files\": {}, \"test_mappings\": {}, \"built_at\": $now}" > "$cache_file"
 
     # For each Python file, record imports and test coverage
-    find . -name "*.py" -not -path "./.venv/*" | while read file; do
+    find . -name "*.py" -not -path "./.venv/*" | while read -r file; do
         # Extract imports
-        imports=$(grep -E "^(from|import) " "$file" 2>/dev/null | head -20)
+        grep -E "^(from|import) " "$file" 2>/dev/null | head -20 > /tmp/da-imports-$$.txt || true
 
         # Find test files that import this module
-        module_name=$(basename "$file" .py)
-        test_files=$(grep -rl "$module_name" tests/ --include="test_*.py" 2>/dev/null | tr '\n' ',' | sed 's/,$//')
+        file_base="${file##*/}"
+        module_name="${file_base%.py}"
+        grep -rl "$module_name" tests/ --include="test_*.py" 2>/dev/null | tr '\n' ',' | sed 's/,$//' > /tmp/da-tests-$$.txt || true
+        test_files=""
+        IFS= read -r test_files < /tmp/da-tests-$$.txt || true
+        rm -f /tmp/da-imports-$$.txt /tmp/da-tests-$$.txt
 
         # Update cache (simplified - real implementation uses jq)
         echo "Cached: $file -> tests: [$test_files]"
@@ -272,15 +320,21 @@ analyze_for_refactoring() {
     local violation_files="$1"
 
     echo "=== PHASE 2: Dependency Analysis ==="
-    echo "Analyzing imports for $(echo "$violation_files" | wc -w) files..."
+    printf '%s\n' "$violation_files" | wc -w | tr -d ' ' > /tmp/da-vcount-$$.txt
+    IFS= read -r vcount < /tmp/da-vcount-$$.txt
+    rm -f /tmp/da-vcount-$$.txt
+    echo "Analyzing imports for $vcount files..."
 
     # Build test mapping for each file
     declare -A test_mappings
     for file in $violation_files; do
-        module_name=$(basename "$file" .py)
-        tests=$(grep -rl "$module_name" tests/ --include="test_*.py" 2>/dev/null | sort -u)
+        file_base="${file##*/}"
+        module_name="${file_base%.py}"
+        grep -rl "$module_name" tests/ --include="test_*.py" 2>/dev/null | sort -u | paste -sd', ' - > /tmp/da-tests-$$.txt || true
+        IFS= read -r tests < /tmp/da-tests-$$.txt || tests=""
+        rm -f /tmp/da-tests-$$.txt
         test_mappings[$file]="$tests"
-        echo "  $file -> tests: [$(echo $tests | tr '\n' ', ')]"
+        echo "  $file -> tests: [$tests]"
     done
 
     # Find files that share test files (must serialize)

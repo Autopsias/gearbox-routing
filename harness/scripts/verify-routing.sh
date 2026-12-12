@@ -348,16 +348,59 @@ for _model, effort in ssot_agents.values():
 # ============================================================================
 
 
+def _fm_block(t):
+    lines = t.splitlines()
+    if not lines or lines[0].rstrip() != "---":
+        return None, "no leading '---' frontmatter block"
+    for i in range(1, len(lines)):
+        if lines[i].rstrip() == "---":
+            return "\n".join(lines[1:i]), None
+    return None, "frontmatter block is not terminated by a second '---'"
+
+
+def _strip_yaml_comment(raw):
+    quote, escaped = None, False
+    for i, ch in enumerate(raw):
+        if quote is not None:
+            if quote == '"' and ch == "\\" and not escaped:
+                escaped = True
+                continue
+            if ch == quote and not escaped:
+                quote = None
+            escaped = False
+        elif ch in ("'", '"'):
+            quote = ch
+        elif ch == "#" and (i == 0 or raw[i - 1].isspace()):
+            return raw[:i]
+    return raw
+
+
+def _unquote_yaml(v):
+    v = v.strip()
+    return v[1:-1] if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"') else v
+
+
 def agent_frontmatter(name):
     p = os.path.join(AGENTS_DIR, name + ".md")
     if not os.path.exists(p):
         return (None, None)
-    t = read(p)
-    parts = t.split("---", 2)
-    block = parts[1] if len(parts) >= 3 else t
-    mo = re.search(r"^model:\s*(\w+)", block, re.M)
-    eo = re.search(r"^effort:\s*(\w+)", block, re.M)
-    return (mo.group(1) if mo else None, eo.group(1) if eo else None)
+    block, err = _fm_block(read(p))
+    if err is not None:
+        return (None, None)
+    model, effort = None, None
+    for raw in block.splitlines():
+        m = re.match(r"""^(?:"(model|effort)"|'(model|effort)'|(model|effort))\s*:(.*)$""", raw)
+        if not m:
+            continue
+        k = m.group(1) or m.group(2) or m.group(3)
+        v = _unquote_yaml(_strip_yaml_comment(m.group(4)))
+        if not v:
+            continue
+        if k == "model" and model is None:
+            model = v
+        elif k == "effort" and effort is None:
+            effort = v
+    return (model, effort)
 
 
 # ---- frontmatter VALIDITY (added) -------------------------------
@@ -369,32 +412,48 @@ def agent_frontmatter(name):
 # happened to the tier-* agents on their first draft. A green gate over an artifact the
 # runtime cannot load is the exact defect class this repo keeps re-finding, so validity
 # is now checked for EVERY agent file, not only the ones with SSOT rows.
+def _fallback_frontmatter_error(block, path):
+    lines = block.splitlines()
+    seen = {}
+    for idx, raw in enumerate(lines):
+        if raw.startswith("\t") or re.match(r" +\t", raw):
+            return f"tab indentation on line {idx + 2} (invalid YAML — use spaces)"
+        line = raw.rstrip()
+        if not line or line.lstrip().startswith(("#", "-")) or line[0].isspace() or ":" not in line:
+            continue
+        key, _, rest = line.partition(":")
+        k = _unquote_yaml(key)
+        val = _strip_yaml_comment(rest).strip()
+        next_indented = idx + 1 < len(lines) and bool(re.match(r"^\s+\S", lines[idx + 1]))
+        if val and val[0] in ("'", '"'):
+            if not (len(val) >= 2 and val[-1] == val[0]) and not next_indented:
+                return f"unclosed quote in value for {k!r}"
+        elif val.startswith("["):
+            if not val.endswith("]") and not next_indented:
+                return f"unclosed flow list in value for {k!r}"
+        elif val and val[0] not in "{|>&*!%#" and (": " in val or val.endswith(":")):
+            return (f"unquoted value for {k!r} contains ': ' "
+                    "(invalid YAML — quote it or use an em dash)")
+        seen[k] = _unquote_yaml(val) if val else ""
+    for required in ("name", "description"):
+        if not seen.get(required):
+            return f"missing or empty required key {required!r}"
+    if seen.get("name") != os.path.splitext(os.path.basename(path))[0]:
+        return f"frontmatter name {seen.get('name')!r} != filename"
+    return None
+
+
 def frontmatter_error(path):
     """Return a human-readable reason the frontmatter is unloadable, or None if OK."""
-    t = read(path)
-    if not t.startswith("---"):
-        return "no leading '---' frontmatter block"
-    parts = t.split("---", 2)
-    if len(parts) < 3:
-        return "frontmatter block is not terminated by a second '---'"
-    block = parts[1]
+    block, err = _fm_block(read(path))
+    if err is not None:
+        return err
     try:
         import yaml
     except ImportError:
-        # No PyYAML on this box: detect the specific failure mode rather than skip
+        # No PyYAML on this box: detect the specific failure modes rather than skip
         # the check entirely — a skipped check is a green lie.
-        for raw in block.strip().splitlines():
-            line = raw.rstrip()
-            if not line or line.lstrip().startswith(("#", "-")) or ":" not in line:
-                continue
-            key, _, val = line.partition(":")
-            val = val.strip()
-            if len(val) >= 2 and val[0] == val[-1] and val[0] in "'\"":
-                continue
-            if ": " in val:
-                return (f"unquoted value for {key.strip()!r} contains ': ' "
-                        "(invalid YAML — quote it or use an em dash)")
-        return None
+        return _fallback_frontmatter_error(block, path)
     try:
         d = yaml.safe_load(block)
     except Exception as e:

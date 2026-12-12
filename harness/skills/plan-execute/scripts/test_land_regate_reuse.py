@@ -25,12 +25,19 @@ GATE = "import sys; open(sys.argv[1], 'a').write('ran\\n')"
 
 
 def counting_fixture(tmp_path, monkeypatch):
-    """A land whose one gate counts its runs in `counter`, a python3 with pytest on PATH, and a
+    """A land whose test gate counts its runs in `counter` and whose review gate counts its own in
+    `review_runs(counter)`, a python3 with pytest on PATH, and a
     plan with one commit of its own. Returns (fx, iso, counter)."""
     counter = tmp_path / "gate-runs.txt"
     gate = {"kind": "argv", "cwd": ".", "timeout": 120,
             "argv": [sys.executable, "-c", GATE, str(counter)]}
-    fx = build_repo(tmp_path, gates={"marker-gate": gate})
+    # a review gate is one whose argv names llm_review_gate.py (verify_pass.is_review_gate); this one
+    # only counts its runs, and declares the EXCLUDE variable so its pass is cached like a real one
+    review = {"kind": "argv", "cwd": ".", "timeout": 120, "env_allowlist": ["PLAN_EXECUTE_REVIEW_EXCLUDE"],
+              "argv": [sys.executable, "-c", GATE, str(counter.with_name("review-runs.txt")),
+                       "llm_review_gate.py"]}
+    fx = build_repo(tmp_path, gates={"marker-gate": gate, "review-gate": review},
+                    plan_gates=("marker-gate", "review-gate"))
     iso = isolate(fx, "plan-a")
     work(iso["tree"], "src/f.py", "F = 1\n")
     shim = tmp_path / "shim" / "python3"                  # the gates' python3 needs pytest
@@ -39,6 +46,10 @@ def counting_fixture(tmp_path, monkeypatch):
     shim.chmod(0o755)
     monkeypatch.setenv("PATH", f"{shim.parent}{os.pathsep}{os.environ['PATH']}")
     return fx, iso, counter
+
+
+def review_runs(counter):
+    return runs(counter.with_name("review-runs.txt"))
 
 
 def runs(counter):
@@ -51,22 +62,22 @@ def _events(plan_dir, name):
     return [r for r in rows if r.get("event") == name]
 
 
-def test_a_docs_only_main_move_reuses_the_results_and_still_needs_a_new_ack(tmp_path, monkeypatch):
+def test_a_docs_only_main_move_reuses_the_review_pass_runs_the_test_gate_and_needs_a_new_ack(tmp_path, monkeypatch):
     fx, iso, counter = counting_fixture(tmp_path, monkeypatch)
     plan_dir = iso["plan_dir"]
     first = run_cli("land", plan_dir)[1]
-    assert first["action"] == "land-awaits-review" and runs(counter) == 1
+    assert first["action"] == "land-awaits-review" and runs(counter) == 1 == review_runs(counter)
     old = ack_only(plan_dir, "looks right")[1]["ack"]
     main_side(fx, "docs/guide.md", "words\n")
     main_side(fx, "projects/q/memory/note.md", "a note\n")
     out = run_cli("land", plan_dir)[1]
     assert out["action"] == "land-awaits-review", out                 # a fresh ack is required
-    assert runs(counter) == 1                                         # the gate did not run again
+    assert (runs(counter), review_runs(counter)) == (2, 1)            # the test gate ran again, the review did not
     assert out["candidate"]["gate_digest"] == first["candidate"]["gate_digest"]
     assert out["candidate"]["main_head"] != first["candidate"]["main_head"]
     assert out["candidate"]["merge_sha"] != first["candidate"]["merge_sha"]
     assert out["invalidated_prior_ack"]["note"] == "looks right" and old["main_head"] != out["candidate"]["main_head"]
-    assert "gates reused: main moved only in 2 docs/record files" in out["brief"]
+    assert "review passes reused: main moved only in 2 docs/record files" in out["brief"]
     st = lst.load(str(plan_dir))
     assert st["state"] == "awaiting_review" and not st.get("ack")
     assert st["regate_reuse"]["files"] == ["docs/guide.md", "projects/q/memory/note.md"]
@@ -75,7 +86,7 @@ def test_a_docs_only_main_move_reuses_the_results_and_still_needs_a_new_ack(tmp_
     assert event["files"] == st["regate_reuse"]["files"] and event["gate_digest"] == st["gate_digest"]
     # the new ack, and only it, lands the new merge
     landed = run_cli("land-ack", plan_dir, "--note", "again")[1]
-    assert landed["action"] == "landed" and runs(counter) == 1, landed
+    assert landed["action"] == "landed" and (runs(counter), review_runs(counter)) == (2, 1), landed
     on_main = git(["merge-base", "--is-ancestor", st["merge_sha"], "refs/heads/main"], fx["origin"])[0]
     assert on_main == 0 and git(["show", "main:docs/guide.md"], fx["origin"])[1] == "words"
 
@@ -88,8 +99,8 @@ def test_a_move_that_touches_code_or_config_regates(tmp_path, monkeypatch, rel):
     main_side(fx, "docs/guide.md", "words\n")
     main_side(fx, rel, "{}\n" if rel.endswith(".json") else "x\n")
     out = run_cli("land", iso["plan_dir"])[1]
-    assert out["action"] == "land-awaits-review" and runs(counter) == 2, out
-    assert "gates reused" not in out["brief"] and "regate_reuse" not in lst.load(str(iso["plan_dir"]))
+    assert out["action"] == "land-awaits-review" and runs(counter) == 2 == review_runs(counter), out
+    assert "reused" not in out["brief"] and "regate_reuse" not in lst.load(str(iso["plan_dir"]))
     assert not _events(iso["plan_dir"], "plan_land_gates_reused")
 
 

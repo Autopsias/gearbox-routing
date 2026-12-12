@@ -215,3 +215,32 @@ reach. The test-value review of repo-health measures the result.
 ## After a session opens a pull request it merges when every check is green
 
 Owner decision: 'Always merge when green'. It replaces the older rule 'NEVER auto-merge'. Why: 41 owner messages in 23 sessions said 'merge when green', 'check and merge' or 'merge and release', and 'Merge Without Review' was the top classifier refusal (30). The native `gh pr merge --auto` is barred because it merged at once when checks were optional (memory note gh-auto-merge-merges-at-once-on-optional-checks). `scripts/merge_when_green.py` waits for every check of the exact head commit, requires every pull_request job of the workflows to be present, and refuses on zero checks, any failure, a draft, a conflict, requested changes or a moved head. Skipped or neutral checks count only beside a success (PR #66 read verify success, secrets skipped). Owner decision (vision answers H-1 and R2-3, `STRATEGY.md`): a merged gearbox change deploys at once, even while sessions run, because a merged fix that sits undeployed helps no session; an app deploy and any release stay an explicit request.
+
+## Incident record moved out of the always-loaded rules
+
+The built-in `/claude-api prompt-audit` (run 2026-12-10, worth-adopting row "Unhobbling agent harnesses") found these dated notes inside always-loaded rules. The rules keep their mechanism; the evidence lives here.
+
+- `CLAUDE.md`, read the live model and effort: 2026-11-28, a switch to Sonnet was denied from an Opus header.
+- `CLAUDE.md`, denied `Read` paths: 2026-11-29, a Python script printed the key names of a runner `.env`.
+- `rules/testing.md`, full suite in CI: 2026-12-08, CI ran it in 8 min 38 s; a local plan-execute suite on a loaded Mac was still running at 82 min.
+
+### Shell tools
+
+**ugrep wrapper.** *Why:* measured on the same pattern: ugrep exit 2, `command grep -E` exit 0.
+Seen in two sessions (2026-11-11 "invalid option", 2026-11-14 four complexity errors).
+
+**no recursive walk over a repo root.** *Why:* measured: `git grep -l` took 1.3 s; `grep -r` passed the 120 s tool
+timeout. Seen in three sessions (two, one). Measured in
+one session: a `**` glob over `~/.claude` passed 120 s, an `rglob` over `~/DeveloperFolder`
+took 12 to 19 minutes, and a `find` under `timeout 60` returned 77 of 470 pages.
+
+**one `git rev-parse --short` per ref.** *Why:* measured on git 2.56.0: the combined form exited 128; `git rev-parse --short
+HEAD` and `git rev-parse --short origin/main` as two commands each printed a short hash.
+
+**no `$(...)` or ANSI-C quoting.** *Why:* seen in two sessions (2026-12-01, and twice): "your-vault-egress-guard:
+command substitution ($(...)) is not supported — REFUSING, fail-closed." Seen again 2026-12-10
+for `$'\t'`: "ANSI-C quoting ($'...') is not supported — REFUSING, fail-closed."
+
+**REPL 2 h limit and memory writes.** *Why:* stopped at the 2 h limit in 3 sessions (2026-11-23, 2026-11-26); a
+watcher died with 0 of 20 searches sent. A memory write held the 2 h limit, its
+third such wait.

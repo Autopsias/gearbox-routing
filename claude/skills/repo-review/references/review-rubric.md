@@ -165,6 +165,8 @@ the agent work the way this repo expects when prompts, skills, tools, or models 
    and turned into new regression cases after real incidents?
 8. **Config-change gating**: Do edits to `AGENTS.md`, skills, hooks, or model routing trigger
    validation/eval checks in CI, or can agent behavior regress silently?
+9. **Measured judges**: Was each LLM judge compared with human labels on the same outputs (agreement
+   or kappa, false PASS and false FAIL)? Flag a judge with no such measurement as unproven.
 
 ### The Proof Map
 

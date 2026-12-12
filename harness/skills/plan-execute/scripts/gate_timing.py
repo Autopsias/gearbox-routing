@@ -81,7 +81,7 @@ def log_gate(plan_dir, session, gate, t0, outcome, attempts=(), attempt_usd=()):
         return False
 
 
-def log_run(plan_dir, phase, session, gate, seconds, outcome, output=""):
+def log_run(plan_dir, phase, session, gate, seconds, outcome, output="", res=None):
     """Append one `gate_run` event for ANY argv gate, in any repo.
 
     `gate_completed` above is the review gate's own per-attempt record; this one
@@ -92,15 +92,23 @@ def log_run(plan_dir, phase, session, gate, seconds, outcome, output=""):
     `scope` is the base the session gate printed in `output` ("session" or
     "merge-base"; None for a gate that prints none) and `load` is the 1, 5 and
     15 minute load average at the end: a time limit needs both to be read.
+
+    A `res` that carries `attempts` (a `queue_wait_max` gate) gives one event per
+    attempt instead of one per gate; the last attempt takes the gate's `outcome`.
     """
     try:
         import run_state_io as rsi
 
         m = _SCOPE.search(output) if isinstance(output, str) else None
-        rsi.log_event(plan_dir, "gate_run", session_ids=[session] if session else [],
-                      phase=phase, gate=gate, outcome=outcome, seconds=round(seconds, 1),
-                      scope=m.group(1) if m else None,
-                      load=[round(x, 1) for x in os.getloadavg()])
+        base = {"session_ids": [session] if session else [], "phase": phase, "gate": gate,
+                "scope": m.group(1) if m else None, "load": [round(x, 1) for x in os.getloadavg()]}
+        attempts = (res or {}).get("attempts") or []
+        if not attempts:
+            rsi.log_event(plan_dir, "gate_run", outcome=outcome, seconds=round(seconds, 1), **base)
+        for i, a in enumerate(attempts):
+            spent = (a.get("queued_seconds") or 0) + (a.get("run_seconds") or 0)
+            final = {"outcome": "skipped" if outcome == "indeterminate" else outcome} if i == len(attempts) - 1 else {}
+            rsi.log_event(plan_dir, "gate_run", **base, **{**a, **final, "seconds": round(spent, 1)})
         return True
     except Exception:  # noqa: BLE001 — fail open: the timing log is best effort; an error returns False
         return False

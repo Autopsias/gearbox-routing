@@ -46,7 +46,7 @@
     "argv": [
       "/bin/sh",
       "-c",
-      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level low --require-repro --timeout 1200"
+      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level low --stop-after-round 2 --timeout 1200"
     ],
     "cwd": ".",
     "timeout": 2400,
@@ -76,7 +76,7 @@
     "argv": [
       "/bin/sh",
       "-c",
-      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level medium --require-repro --timeout 1800"
+      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level medium --stop-after-round 2 --timeout 1800"
     ],
     "cwd": ".",
     "timeout": 4000,
@@ -106,7 +106,7 @@
     "argv": [
       "/bin/sh",
       "-c",
-      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level high --require-repro --timeout 1500"
+      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level high --stop-after-round 2 --timeout 1500"
     ],
     "cwd": ".",
     "timeout": 3120,
@@ -135,7 +135,7 @@
     "argv": [
       "/bin/sh",
       "-c",
-      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level low --reviewer codex --require-repro --timeout 1200"
+      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level low --reviewer codex --stop-after-round 2 --timeout 1200"
     ],
     "cwd": ".",
     "timeout": 2400,
@@ -157,14 +157,15 @@
     },
     "timeout_note": "RAISED (inner 300 -> 1200, registry 720 -> 2400), in lockstep with `llm-review-low`, which was raised from the same pair in the same commit after a REAL INDETERMINATE: plan example-review-plan-2026-08-25 s02 exceeded --timeout 300s on BOTH attempts over a 3-file / 176-line surface under box contention (heavy machine load). This entry shipped 300/720 for one commit because it was copied from `llm-review-low` BEFORE that raise landed. The binding constraint is box contention, not reviewer family, and the review shape is identical (one headless CLI call against a scoped diff file), so the twin's measured budget applies here unchanged. See `llm-review-low`'s own timeout_note for the measurement. Re-measure and tighten if a loaded codex run ever comes in well under this.",
     "_note": "ADDED (cross-family-review-gate WIRE-01). Reuses llm-review-*'s own registry timeouts LEVEL FOR LEVEL -- each cross-family level carries the same inner/outer pair as its llm-review-* twin (low 1200/2400, medium 1800/4000, high 1500/3120) -- rather than sizing from the live smoke measurement: s01b's CODEX_LIVE=1 run (real `codex exec`, planted eval() defect, _evidence/s01b/live-smoke.txt) measured 30-131s per level on a 1-file/8-line diff -- comfortably inside every one of these budgets -- but that diff is a fixture, not a real session surface. Real sessions in this plan's own ledger run 16->32 and 41->47 files; llm-review-*'s numbers were raised from MEASURED multi-file surfaces (46 files exceeding 900s twice, see llm-review-medium's _note) and the review shape (one headless CLI call against a scoped diff file) is identical between the two reviewer families, so borrowing those numbers sizes for the largest surface this plan can justify rather than the smallest it measured. Distinct from code-review-gate and llm-review-* ON PURPOSE: code-review-gate is the deterministic pytest/lint gate; llm-review-* is the on-box (Claude) reviewer; cross-family-review-* is the SAME review contract routed to codex via --reviewer. If a real run ever times out, raise from a MEASURED multi-file run per level, exactly as llm-review-*'s history did, and keep the pair equal to its llm-review-* twin unless a measurement says otherwise. REGISTRY HOME, measured: these three ids live in THIS bundled default ONLY -- the gearbox project copy `.claude/eval-gates.json` carries `code-review-gate` and the three `llm-review-*` ids and none of the cross-family ones. That is deliberate, not an omission: `shipping._load_registry` merges bundled-then-project, so a bundled-only id resolves everywhere while a project entry still wins where one exists. If a project copy ever DOES add these ids, land the same number in both (see verify-gates.md's two-registries note).",
-    "indeterminate_exit": 2
+    "indeterminate_exit": 2,
+    "land_covered_by": "llm-review-high"
   },
   "cross-family-review-medium": {
     "kind": "argv",
     "argv": [
       "/bin/sh",
       "-c",
-      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level medium --reviewer codex --require-repro --timeout 1800"
+      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level medium --reviewer codex --stop-after-round 2 --timeout 1800"
     ],
     "cwd": ".",
     "timeout": 4000,
@@ -185,14 +186,15 @@
       "stdout": "[llm-review-gate] level=medium verdict=empty findings=0 reviewer=codex (fixture)"
     },
     "_note": "ADDED (cross-family-review-gate WIRE-01). Reuses llm-review-*'s own registry timeouts LEVEL FOR LEVEL -- each cross-family level carries the same inner/outer pair as its llm-review-* twin (low 1200/2400, medium 1800/4000, high 1500/3120) -- rather than sizing from the live smoke measurement: s01b's CODEX_LIVE=1 run (real `codex exec`, planted eval() defect, _evidence/s01b/live-smoke.txt) measured 30-131s per level on a 1-file/8-line diff -- comfortably inside every one of these budgets -- but that diff is a fixture, not a real session surface. Real sessions in this plan's own ledger run 16->32 and 41->47 files; llm-review-*'s numbers were raised from MEASURED multi-file surfaces (46 files exceeding 900s twice, see llm-review-medium's _note) and the review shape (one headless CLI call against a scoped diff file) is identical between the two reviewer families, so borrowing those numbers sizes for the largest surface this plan can justify rather than the smallest it measured. Distinct from code-review-gate and llm-review-* ON PURPOSE: code-review-gate is the deterministic pytest/lint gate; llm-review-* is the on-box (Claude) reviewer; cross-family-review-* is the SAME review contract routed to codex via --reviewer. If a real run ever times out, raise from a MEASURED multi-file run per level, exactly as llm-review-*'s history did, and keep the pair equal to its llm-review-* twin unless a measurement says otherwise. REGISTRY HOME, measured: these three ids live in THIS bundled default ONLY -- the gearbox project copy `.claude/eval-gates.json` carries `code-review-gate` and the three `llm-review-*` ids and none of the cross-family ones. That is deliberate, not an omission: `shipping._load_registry` merges bundled-then-project, so a bundled-only id resolves everywhere while a project entry still wins where one exists. If a project copy ever DOES add these ids, land the same number in both (see verify-gates.md's two-registries note).",
-    "indeterminate_exit": 2
+    "indeterminate_exit": 2,
+    "land_covered_by": "llm-review-high"
   },
   "cross-family-review-high": {
     "kind": "argv",
     "argv": [
       "/bin/sh",
       "-c",
-      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level high --reviewer codex --require-repro --timeout 1500"
+      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level high --reviewer codex --stop-after-round 2 --timeout 1500"
     ],
     "cwd": ".",
     "timeout": 3120,
@@ -213,7 +215,8 @@
       "stdout": "[llm-review-gate] level=high verdict=empty findings=0 reviewer=codex (fixture)"
     },
     "_note": "ADDED (cross-family-review-gate WIRE-01). Reuses llm-review-*'s own registry timeouts LEVEL FOR LEVEL -- each cross-family level carries the same inner/outer pair as its llm-review-* twin (low 1200/2400, medium 1800/4000, high 1500/3120) -- rather than sizing from the live smoke measurement: s01b's CODEX_LIVE=1 run (real `codex exec`, planted eval() defect, _evidence/s01b/live-smoke.txt) measured 30-131s per level on a 1-file/8-line diff -- comfortably inside every one of these budgets -- but that diff is a fixture, not a real session surface. Real sessions in this plan's own ledger run 16->32 and 41->47 files; llm-review-*'s numbers were raised from MEASURED multi-file surfaces (46 files exceeding 900s twice, see llm-review-medium's _note) and the review shape (one headless CLI call against a scoped diff file) is identical between the two reviewer families, so borrowing those numbers sizes for the largest surface this plan can justify rather than the smallest it measured. Distinct from code-review-gate and llm-review-* ON PURPOSE: code-review-gate is the deterministic pytest/lint gate; llm-review-* is the on-box (Claude) reviewer; cross-family-review-* is the SAME review contract routed to codex via --reviewer. If a real run ever times out, raise from a MEASURED multi-file run per level, exactly as llm-review-*'s history did, and keep the pair equal to its llm-review-* twin unless a measurement says otherwise. REGISTRY HOME, measured: these three ids live in THIS bundled default ONLY -- the gearbox project copy `.claude/eval-gates.json` carries `code-review-gate` and the three `llm-review-*` ids and none of the cross-family ones. That is deliberate, not an omission: `shipping._load_registry` merges bundled-then-project, so a bundled-only id resolves everywhere while a project entry still wins where one exists. If a project copy ever DOES add these ids, land the same number in both (see verify-gates.md's two-registries note).",
-    "indeterminate_exit": 2
+    "indeterminate_exit": 2,
+    "land_covered_by": "llm-review-high"
   },
   "llm-review-low-canary": {
     "kind": "argv",
@@ -328,5 +331,30 @@
     },
     "_note": "CANARY 2026-10-10 (review audit, owner-approved direction): the production gate of the same level plus `--stop-after-round 2 --require-repro` (llm_review_policy.py). From attempt 3 a NEW blocking finding in the fix delta is recorded `noted` (policy=followup); a NEW blocking finding with no `repro` is LABELLED policy=unproven and still blocks (label only: reviewer output must never clear a finding). Open priors and original-work findings still block. A plan opts in by naming this gate instead of the production one. Measure before widening: first-attempt pass rate, rounds per session, and how many followup/unproven findings were real.",
     "indeterminate_exit": 2
+  },
+  "adversarial-review": {
+    "kind": "skill",
+    "skill": "adversarial-review",
+    "args": "Review-only gate over the current session working diff and its declared intent. Report a failing verdict for any blocking/material or CRITICAL/HIGH finding; do not edit files.",
+    "timeout": 1800,
+    "success_criteria": "structured adversarial review completes with no blocking/material or CRITICAL/HIGH finding",
+    "_note": "ADDED. sensitive_paths.raise_gates / effective_verify append this id to every session whose change touches a sensitive path (e.g. .github/workflows/*). Without a bundled entry, any repo whose .claude/eval-gates.json lacked it crashed verify-begin with StepResolveError gate-missing (Kuzushi s06b). Copied from your-private-harness's .claude/eval-gates.json; a project entry still wins."
+  },
+  "acceptance-closeout": {
+    "kind": "argv",
+    "argv": [
+      "/bin/sh",
+      "-c",
+      "p=\"$HOME/.claude/skills/plan-execute/scripts/acceptance_closeout_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/acceptance_closeout_gate.py; exec python3 \"$p\""
+    ],
+    "cwd": ".",
+    "timeout": 60,
+    "env_allowlist": [
+      "PLAN_EXECUTE_PLAN_DIR",
+      "PLAN_EXECUTE_SESSION"
+    ],
+    "expect": "/^GATE_RESULT=pass$/m",
+    "success_criteria": "exit 0 and a GATE_RESULT=pass line. A closeout result DONE passes only when the final block of _evidence/acceptance-review.md holds CLOSEOUT: DONE and one ACHIEVED verdict per criterion (an after-landing criterion may be NEVER CHECKED or INSUFFICIENT DATA). PARTIAL and BLOCKED are not checked. With session land it reads no closeout: only the recorded manifest.json, report and prompt under _plans/<plan-dir name>/ in its cwd. It needs exactly one acceptance_review session whose report says CLOSEOUT: DONE and passes the same verdict rules.",
+    "_note": "ADDED, owner pick C1 (plan acceptance-closeout-gate-2026-12-08). Opt in by adding acceptance-closeout to the acceptance session's verify.gates."
   }
 }

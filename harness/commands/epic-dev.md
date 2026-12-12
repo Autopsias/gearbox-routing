@@ -76,9 +76,10 @@ If `--parallel-stories` is NOT present, all stories run serially (the default).
 ## STEP 2: Verify BMAD Project
 
 ```bash
-PROJECT_ROOT=$(pwd)
+PROJECT_ROOT="$PWD"
 while [[ ! -d "$PROJECT_ROOT/_bmad" ]] && [[ "$PROJECT_ROOT" != "/" ]]; do
-  PROJECT_ROOT=$(dirname "$PROJECT_ROOT")
+  PROJECT_ROOT="${PROJECT_ROOT%/*}"
+  PROJECT_ROOT="${PROJECT_ROOT:-/}"
 done
 
 if [[ ! -d "$PROJECT_ROOT/_bmad" ]]; then
@@ -114,7 +115,7 @@ If no pending stories:
 | Phase | Model | Rationale |
 |-------|-------|-----------|
 | create-story | opus | Deep understanding for quality stories |
-| dev-story | sonnet | Balanced speed/quality for implementation |
+| dev-story | opus | Deep implementation accuracy (per `epic-dev-assignments.yaml`) |
 | code-review | opus | Thorough adversarial review |
 
 ---
@@ -134,7 +135,7 @@ IF "--phase-single" in "$ARGUMENTS":
 1. **Story Type Detection** — Detect type (coding, uat, infrastructure, documentation)
 2. **Phase routing based on story status:**
    - `backlog` → Phase: CREATE (opus)
-   - `ready-for-dev` → Phase: DEVELOP (sonnet) + Gate 2.5
+   - `ready-for-dev` → Phase: DEVELOP (opus) + Gate 2.5
    - `review` → Phase: REVIEW (opus) + Gate 3.5 + Status Updates
 3. **Special story types** (UAT, infrastructure, documentation) have distinct workflows
 4. **Verification Gates** 2.5 and 3.5 run tests and auto-fix up to 3 iterations

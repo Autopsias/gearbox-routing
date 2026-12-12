@@ -96,7 +96,11 @@ def holder_fields(kind):
 
 def _pid(info):
     pid = info.get("pid")
-    return pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else None
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return None
+    # land only: a pid_t is a signed 32-bit int, and os.kill reads a larger one as "dead";
+    # a legacy lease keeps that "dead" reading so expiry decides (run_state_io._pid_alive)
+    return None if info.get("holder_kind") == LAND and pid >= 2**31 else pid
 
 
 def _comparable(start):
@@ -130,10 +134,16 @@ def holder_alive(info):
 
 
 def may_take_over(info):
-    """``(allowed, cause, why)`` for a same-host lease (§17.4, §17.6)."""
+    """``(allowed, cause, why)`` for a same-host lease (§17.4, §17.6). A holder kind other
+    than ``land``, a land lease with no positive int ``pid``, or a legacy lease whose ``pid``
+    key holds anything else (JSON null included) is refused: it never proves its holder died."""
+    if "holder_kind" in info and info["holder_kind"] != LAND:  # holder_fields never writes null
+        return False, None, "unknown-holder-kind"
     land = info.get("holder_kind") == LAND
     if not land and info.get("lease_version") is not None:
-        return True, "expired", None          # push:, deploy:, ship-begin, finish: today's rule
+        return True, "expired", None          # push:, deploy:, ship-begin, finish: today's rule (pid informational)
+    if (land or "pid" in info) and _pid(info) is None:  # a land lease always records its pid
+        return False, None, "malformed-pid"   # liveness is keyed on pid from here on
     ident, known = identity(info), land and _comparable(info.get("pid_start"))
     if ident == "dead":
         return True, ("pid-dead" if known else "expired"), None
@@ -142,13 +152,11 @@ def may_take_over(info):
     return False, None, ("live-holder" if known else "legacy-live-pid")
 
 
-def dead_own_land(plan_dir, resource, cur):
-    """An unexpired land lease of THIS plan on this host whose holder died: it is taken
-    over at once through the recorded takeover path, never adopted in place."""
-    import ship_locks as sl  # noqa: PLC0415 — ship_locks imports this module
-    rec = sl.our_lease(plan_dir, resource)
-    return bool(cur.get("holder_kind") == LAND and rec and cur.get("token") == rec.get("token")
-                and rsi.lock_on_this_host(cur) and not holder_alive(cur))
+def dead_land_holder(cur):
+    """An unexpired land lease on this host whose holder died: any contender on this
+    host may take it over at once through the recorded takeover path, never adopted in place."""
+    return bool(cur.get("holder_kind") == LAND and _pid(cur) is not None and rsi.lock_on_this_host(cur)
+                and not holder_alive(cur))
 
 
 def check_takeover(plan_dir, resource, lp, cur, message):
@@ -159,6 +167,9 @@ def check_takeover(plan_dir, resource, lp, cur, message):
     rsi.log_event(plan_dir, "shipping_lease_takeover_refused", resource=str(resource),
                   lock_file=str(lp), holder_pid=cur.get("pid"), holder_host=cur.get("host"),
                   holder_plan=cur.get("plan_dir"), why=why)
+    if why in ("unknown-holder-kind", "malformed-pid"):
+        message += (f"\nlease_guard: lease record unreadable ({why}); waiting will not clear it. "
+                    f"Remove {lp} once that run is over.")
     raise rsi.LockError(message)
 
 

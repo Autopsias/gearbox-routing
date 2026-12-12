@@ -10,5 +10,17 @@
     "why": "The design rules (references/craft.md), the frame-only checklist (verify.md), the blind reviewer brief (review.md), the box-fit checker (scripts/layout.mjs) and the full faux-UI kit, gold examples, teaching pairs and filming tools for product mock-ups. ui-craft reads these in place, so a re-pin brings every upstream improvement.",
     "audit": "Node scripts only, no Python. Runtime egress: none; scripts open the URL you pass and write the report or screenshot you name. Install pulls react, react-dom, lucide-react, vite, typescript, postcss, playwright-core and the optional portless (vercel-labs) from the vendored package-lock.json; ui-craft installs them with npm ci --ignore-scripts into a work copy outside every repo, never into this tree.",
     "caveat": "assets/app-icons.ts artwork and the kit/brands/ marks are NOT covered by the MIT licence (see NOTICE.md and kit/brands/SOURCES.md). Fine inside this private repo; keep this tree out of the public export. Upstream's own workflow writes examples/ and node_modules/ into its folder: never do that here, use the work copy from scripts/stage.sh."
+  },
+  {
+    "name": "jury",
+    "repo": "juliobsz/skills",
+    "path": "jury/scripts",
+    "pin": "3e3f0e22eba2c2a24a16b23e432bba38044a12f1",
+    "tree": "a1c4fd1fa606d7aea9e56e9ebf03e8623e971491",
+    "reviewed": "2026-12-05",
+    "license": "MIT",
+    "why": "The jury capture scripts (shoot.mjs, audit.mjs, browser.mjs, serve.mjs): one run of a page gives desktop, mobile, reduced-motion, keyboard-focus and hover frames plus report.json with axe-core results, tab order, hover reactions and vitals. ui-craft REVIEW reads those measured fields instead of guessing from frames.",
+    "audit": "Node scripts only, no Python. Network: shoot.mjs fetches axe-core from cdn.jsdelivr.net, sha384-pinned, only when axe-core is not installed in the working folder; a changed file is never run. serve.mjs binds 127.0.0.1 only. The scripts open the URL you pass and write the files under --out. Needs playwright or playwright-core resolvable from the working folder: run them from the stage.sh work copy.",
+    "caveat": "Only jury/scripts is vendored; upstream's jury/SKILL.md and references are prompt text and are not copied. shoot.mjs runs axe in the reduced-motion desktop context only, so contrast is measured for that view alone. Run from the stage.sh work copy, never from this tree."
   }
 ]

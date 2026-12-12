@@ -1,5 +1,13 @@
 # TaskList Integration Patterns
 
+## Contents
+
+- TaskList Workflow for Test Orchestration
+- Test Type Task Creation Pattern
+- Agent Dispatch with Task Tracking
+- Cross-Session Task Persistence
+- Progress Summary
+
 Use TaskList tools to track test type fixes and provide visibility into orchestration progress.
 
 ## TaskList Workflow for Test Orchestration
@@ -70,9 +78,9 @@ TaskUpdate(taskId="6", addBlockedBy=["3", "4", "5"])
 ```
 # When dispatching each test fixer agent:
 agent_task = TaskCreate(
-  subject="Agent: unit-test-fixer",
+  subject="Agent: general-purpose (unit tests)",
   description="Fix unit test failures",
-  activeForm="Running unit-test-fixer agent"
+  activeForm="Running general-purpose (unit tests) agent"
 )
 TaskUpdate(taskId=agent_task, status="in_progress")
 

@@ -53,12 +53,12 @@ def shared_modules_restored():
     import compact_reorient
     import compact_safepoint
     import compact_store
-
+    import compact_subagent
     import compact_turn
 
     saved = [(mod, dict(vars(mod)))
              for mod in (compact_store, compact_activation, compact_safepoint,
-                         compact_reorient, compact_turn, kit)]
+                         compact_reorient, compact_subagent, compact_turn, kit)]
     try:
         yield
     finally:

@@ -81,6 +81,17 @@ def test_the_deferral_releases_at_its_ceiling(home, tmp_path):
     assert kit.decisions(home)[-1]["reason"] == "at_ceiling"
 
 
+def test_a_1m_session_compacts_mid_turn_near_330k(home, tmp_path):
+    # Owner pick 2026-12-09: a typical first trigger (~267k on a 1M window) must
+    # not defer a mid-turn compaction much past 330k.
+    kit.prompt(home, "t5", "fix a typo")
+    _age_the_turn(home, "t5")
+    kit.pre_compact(home, "t5", _transcript(tmp_path, "t5a.jsonl", 267_000))  # freezes 267k
+    done = kit.pre_compact(home, "t5", _transcript(tmp_path, "t5b.jsonl", 330_000))
+    assert done.stdout == "", "a normal session must compact mid-turn by 330k"
+    assert kit.decisions(home)[-1]["reason"] == "at_ceiling"
+
+
 def test_the_next_prompt_releases_the_deferral(home, tmp_path):
     kit.prompt(home, "t4", "fix a typo")
     _age_the_turn(home, "t4")

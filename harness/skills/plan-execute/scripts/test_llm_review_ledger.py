@@ -200,7 +200,7 @@ def test_three_attempts_converge_and_the_ledger_records_it(tmp_path, monkeypatch
     answers = [
         [f_a, f_b],                                                   # attempt 1: two findings
         [{"prior_id": id_a, "prior": "fixed", "summary": "guarded"},  # attempt 2: a fixed,
-         {"prior_id": id_b, "prior": "open", "summary": "still bare"},#            b open,
+         {"prior_id": id_b, "prior": "open", "summary": "b is unguarded", "relation": "same"},  # b open,
          {"file": "b.py", "line": 9, "severity": "medium",            #            + new medium
           "summary": "b has a second bare read", "new_in": "outside"}],#            outside delta
         [{"prior_id": id_b, "prior": "fixed", "summary": "guarded now"},   # attempt 3: all fixed,
@@ -707,7 +707,7 @@ def test_an_open_prior_the_owner_declared_is_accepted(tmp_path, echoed, contains
         {"file": "hooks/stopfailure-alert.py", "contains": contains, "reason": "owner s07"}])
     ctx = _AcceptCtx(L.load_accepted(plan, session), attempt=4, delta=())
     ctx.priors = [STALE]
-    parsed = [{"prior_id": STALE["fid"], "prior": "open", "summary": "still there"}] if echoed else []
+    parsed = [{"prior_id": STALE["fid"], "prior": "open", "summary": STALE["summary"], "relation": "same"}] if echoed else []
     fail, counts, recs = L.judge(ctx, parsed)
     assert [r["status"] for r in recs] == [status]
     assert fail is (status == "open")
@@ -783,7 +783,7 @@ def test_a_known_rule_blocked_finding_re_raised_stays_blocking(tmp_path):
 def test_an_open_prior_takes_the_reviewers_current_rule_tag(tmp_path):
     ctx = _ctx(tmp_path, files=("x.py",))
     ctx.priors = [_rule_rec()]
-    still = {"prior_id": "a1", "prior": "open", "summary": "still there", "file": "x.py"}
+    still = {"prior_id": "a1", "prior": "open", "summary": "still there", "file": "x.py", "relation": "same"}
     fail, _, recs = L.judge(ctx, [{**still, "rule": "none"}], rule_on=True)
     assert fail is False and recs[0]["rule"] == "none" and recs[0]["status"] == "noted"
     fail, _, recs = L.judge(ctx, [{**still, "rule": "2"}], rule_on=True)

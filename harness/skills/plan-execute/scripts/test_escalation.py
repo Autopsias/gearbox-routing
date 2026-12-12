@@ -276,6 +276,9 @@ def test_a_declared_non_tier_agent_declines_the_climb_out_loud(tmp_path, capsys)
 # 3. FROZEN v5 fixtures — the old-plan measurement (see fixtures/README.md)
 # --------------------------------------------------------------------------
 def _run_fixture(name, tmp_path, monkeypatch):
+    # The closeout_schema kill switch is off: with it off the bytes are today's, so these goldens keep
+    # proving that nothing else in the dispatch payload moved.
+    monkeypatch.setenv("PLAN_EXECUTE_CLOSEOUT_SCHEMA", "off")
     egress_root = tmp_path / "egress"
     egress_root.mkdir()
     monkeypatch.setenv(egress._EGRESS_ROOT_ENV, str(egress_root))

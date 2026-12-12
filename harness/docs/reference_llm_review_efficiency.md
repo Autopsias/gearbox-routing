@@ -212,3 +212,9 @@ Measured resume degradation on one agent:
 Cost of getting this wrong on that session: five dead attempts.
 
 Measured Monitor wake spam in main sessions: a 60 s "waiting" echo woke one session ~8 times (example-project 2026-11-14) and another ~16 times (Trader 2026-11-16), each answered with "Still running." Main-session until-loops therefore print nothing per pass, and a `run_in_background` command in the main session needs no Monitor at all.
+
+## Incident record moved out of the rule file
+
+- Monitor on a `run_in_background` command: a second waiter held a session 600 s.
+- Monitor `description`: 41 failed calls across 26 sessions in 30 days.
+- "NEVER prescribe a workaround you have not verified" was removed from the rule file: `CLAUDE.md` ("Verify tool, MCP, framework, or substrate behavior"; "Re-measure every number or mechanism claim") carries it with concrete checks.

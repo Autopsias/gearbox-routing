@@ -229,3 +229,12 @@ def test_evals_json_referenced_fixtures_are_manual_eval_not_unreferenced(tmp_pat
     assert et["manual_eval_fixture_dirs"] == cases
     assert et["unreferenced_fixture_dirs"] == []
     assert "unreferenced_fixture_dir" not in {w["code"] for w in data["agentic_surfaces"]["warnings"]}
+
+
+def test_detects_requirements_lock_as_lockfile(tmp_path):
+    mod = _load_module()
+    (tmp_path / "requirements.txt").write_text("beautifulsoup4>=4.12\n", encoding="utf-8")
+    (tmp_path / "requirements.lock").write_text("beautifulsoup4==4.12.3\n", encoding="utf-8")
+    data = mod.scan_repo(tmp_path)
+    assert "requirements.txt" in data["manifests"]["build_and_task"]
+    assert "requirements.lock" in data["manifests"]["lockfiles"]

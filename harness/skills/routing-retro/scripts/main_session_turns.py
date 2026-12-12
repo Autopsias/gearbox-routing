@@ -53,7 +53,7 @@ def read_lines(path, since, include_headless, table):
         c["ledger_missing"] = True
         return kept, c
     valid = []
-    for raw in text.splitlines():
+    for raw in text.split("\n"):
         if not raw.strip():
             continue
         c["lines"] += 1

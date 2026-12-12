@@ -312,6 +312,8 @@ def research_prompt(rec):
             + ub.gate_block("\n".join(carried)))
            if carried else
            f"**repeated exactly** (`{rec['sig']}`, class `{rec['class']}`).")
+    if rec.get("class") == "review-findings":
+        return _review_stuck_prompt(rec, why)
     return f"""
 ## STUCK PROTOCOL — ARMED (attempt {rec['attempts']}, same root cause {rec['consecutive']}x)
 
@@ -340,4 +342,37 @@ to stop. Before you touch the code again:
 
 This research pass is the rung between "retry" and "raise the model" on the
 standing escalation ladder — do not skip past it to a model escalation.
+"""
+
+
+def _review_stuck_prompt(rec, why):
+    """The stuck pass for REVIEW findings. A web search does not find the flaw in a
+    design the reviewer keeps sampling; the design question does (2026-12-03, s01)."""
+    return f"""
+## STUCK PROTOCOL — ARMED (attempt {rec['attempts']}, same root cause {rec['consecutive']}x)
+
+That is **consecutive failure #{rec['consecutive']}** of the review. The root cause {why}
+
+This attempt's findings:
+
+{ub.gate_block(rec['locus'], max_chars=_LOCUS_MAX)}
+
+Each fix round has patched instances, and the review keeps finding the next one. Before
+you touch the code again:
+
+1. **Write down the one design choice that produces these findings** (an allow-by-default
+   rule, a list of known cases, a text match anywhere) and the narrower design that removes
+   the class. Search outside this
+   repository only if you need the platform's facts (for example what a sandbox rule
+   denies); say what you searched and what it changed.
+2. **Then do exactly one of two things:**
+   - **Change the design**, with one negative test per bypass class, and say in your
+     notes which earlier findings the new design closes; or
+   - **Close `BLOCKED`** carrying a `decision_brief` -- what you tried, what you found,
+     at most three options, and your recommendation. A BLOCKED closeout without that
+     brief is REFUSED.
+3. **Do NOT** silence the check, weaken the assertion, or patch one more instance blind.
+
+This pass is the rung between "retry" and "raise the model" on the standing escalation
+ladder -- do not skip past it to a model escalation.
 """

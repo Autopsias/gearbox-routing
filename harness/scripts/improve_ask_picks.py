@@ -82,21 +82,30 @@ def _assistant_question(content, ts, prev):
     return prev
 
 
-def pick_entries(lines, cutoff, repo, session, parse_ts, classify):
-    """Entries for both forms found in one transcript's lines (see module docstring)."""
+DAMAGED = "\x00damaged"  # stands for a line the caller could not decode
+
+
+def pick_entries(lines, cutoff, repo, session, parse_ts, classify, res):
+    """Entries for both forms found in one transcript's lines (see module docstring).
+    A turn line that is not a JSON object is skipped and counted in res["bad_lines"]."""
     out, prev = [], None  # prev = (question, opts, header, question ts) of the last assistant turn
     for line in lines:
+        if line == DAMAGED:
+            prev = None  # it may have asked a new question: never give a later reply to an older one
+            continue
         is_a, is_u = re.search(r'"type": ?"assistant"', line), re.search(r'"type": ?"user"', line)
         if not (is_a or is_u) or is_u and '"tool_result"' in line:
             continue
         try:
             d = json.loads(line)
         except ValueError:
+            d = None
+        if not isinstance(d, dict):
+            res["bad_lines"] += 1
+            prev = None
             continue
         is_a, is_u = d.get("type") == "assistant", d.get("type") == "user"
-        if not (is_a or is_u):
-            continue
-        if not isinstance(d, dict) or d.get("isSidechain") or not isinstance(d.get("message"), dict):
+        if not (is_a or is_u) or d.get("isSidechain") or not isinstance(d.get("message"), dict):
             continue
         content = d["message"].get("content")
         if is_a:
