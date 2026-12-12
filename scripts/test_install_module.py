@@ -27,9 +27,10 @@ MODULES = sorted(p.stem for p in im.CARDS.glob("*.md") if p.stem not in im.NOT_M
 
 
 @pytest.mark.parametrize("name", MODULES)
-def test_card_installs_and_its_python_finds_its_imports(name, tmp_path):
+@pytest.mark.parametrize("with_optional", [False, True])
+def test_card_installs_and_its_python_finds_its_imports(name, with_optional, tmp_path):
     home = tmp_path / "claude"
-    im.install(name, home, dry=False, with_optional=True)
+    im.install(name, home, dry=False, with_optional=with_optional)
     missing = []
     for f in home.rglob("*.py"):
         try:
@@ -61,14 +62,21 @@ def test_install_twice_then_remove_leaves_settings_as_before(name, tmp_path):
     assert json.loads((home / "settings.json").read_text()) == before
 
 
-def test_portable_workflows_run_from_installed_files(tmp_path):
+@pytest.mark.parametrize("with_optional", [False, True])
+def test_portable_workflows_run_from_installed_files(tmp_path, with_optional):
     home = tmp_path / ".claude"
     for module in ("general-commands", "skill-authoring", "investigation", "govrun"):
-        im.install(module, home, dry=False, with_optional=True)
+        im.install(module, home, dry=False, with_optional=with_optional)
     env = {**os.environ, "HOME": str(tmp_path), "CODEX_HOME": str(tmp_path / ".codex")}
-    for script in ("merge_when_green.py", "ontology_cli.py", "govrun.py"):
-        subprocess.run([sys.executable, home / "scripts" / script, "--help"],
-                       cwd=tmp_path, env=env, check=True, capture_output=True)
+    assert (home / "skills/codex-skill-sync/scripts/sync_from_claude.py").is_file() == with_optional
+    assert (home / "scripts/ontology_cli.py").is_file() == with_optional
+    scripts = ["merge_when_green.py", "govrun.py"]
+    if with_optional:
+        scripts.append("ontology_cli.py")
+    for script in scripts:
+        help_text = subprocess.check_output([sys.executable, home / "scripts" / script, "--help"],
+                                            cwd=tmp_path, env=env, text=True)
+        assert "usage:" in help_text
     harness = ROOT / "harness"
     ports = tmp_path / ".codex/skills"
     subprocess.run([sys.executable, harness / "scripts/gearbox-codex.py", "render",
@@ -79,6 +87,28 @@ def test_portable_workflows_run_from_installed_files(tmp_path):
     assert (home / "skills/improve/SKILL.md").is_file()
     assert (home / "scripts/codex_parity.py").is_file()
     assert (home / "scripts/improve_ledger.py").is_file()
+
+
+@pytest.mark.parametrize("with_optional", [False, True])
+def test_installed_routing_report_reads_a_turn(tmp_path, with_optional):
+    home = tmp_path / ".claude"
+    im.install("routing-skills", home, dry=False, with_optional=with_optional)
+    ledger = tmp_path / "turns.ndjson"
+    turn = dict(ts="2026-11-30T10:00:00Z", session="sample", turn=1, task_type="quick",
+                model="claude-haiku-5-5", effort="high", pushback_count=0, effort_source="stop",
+                entrypoint="cli", nudge_shown=False, would_nudge=False)
+    ledger.write_text(json.dumps(turn) + "\n")
+    script = home / "skills/routing-retro/scripts/main_session_turns.py"
+    cmd = [sys.executable, script, "--ledger", ledger, "--now", "2026-12-01T12:00:00Z"]
+    env = {**os.environ, "HOME": str(tmp_path)}
+    report = json.loads(subprocess.check_output(cmd, cwd=tmp_path, env=env))
+    # A missing advice table produces a JSON error even when the process exits zero.
+    assert "error" not in report, report
+    assert report["health"]["lines"] == 1 and report["malformed"] == 0
+
+    missing = json.loads(subprocess.check_output(
+        [*cmd, "--table", tmp_path / "absent.json"], cwd=tmp_path, env=env))
+    assert "advice table" in missing["error"] and missing["display_verdict"] == "broken"
 
 
 def _hook_file(group):
