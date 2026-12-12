@@ -49,6 +49,19 @@ def take_ticket(queue):
     return fd, path
 
 
+def step_aside(path):
+    """Hide a held ticket from ahead() (rename keeps the lock); returns the new path.
+    The name keeps its time_ns, so stepping back restores the original position.
+    shortcut: a kill -9 while aside leaves a stale `.away` file, harmless, never counted."""
+    away = path.with_suffix(".away")
+    os.rename(path, away)
+    return away
+
+
+def step_back(away, path):
+    os.rename(away, path)
+
+
 def drop_ticket(fd, path):
     """Leave the queue: the next waiter becomes the head at its next poll."""
     try:
@@ -59,11 +72,12 @@ def drop_ticket(fd, path):
 
 
 def _alive(path):
-    """True while the ticket's owner holds its lock. Probes with lockf."""
+    """True while the ticket's owner holds its lock, False when it exists unlocked (a dead owner), None when it is
+    missing: stepped aside (overflow) and maybe back by now, or already gone. Probes with lockf."""
     try:
         fd = os.open(path, os.O_RDWR)
     except FileNotFoundError:
-        return False
+        return None
     try:
         fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as exc:
@@ -81,9 +95,10 @@ def ahead(path):
     for other in sorted(path.parent.glob("*.ticket")):
         if other.name >= path.name:
             break
-        if _alive(other):
+        live = _alive(other)
+        if live:
             count += 1
-        else:
+        elif live is False:  # only an unlocked ticket is dead: a missing one may be restored before this unlink
             try:
                 other.unlink()
             except FileNotFoundError:

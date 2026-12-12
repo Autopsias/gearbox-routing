@@ -46,7 +46,7 @@ Repeat until the epic is complete or a hard stop fires:
    check) → STOP.
 2. **Dispatch the phase** exactly as the attended flow does — one Task subagent,
    `subagent_type`/`model`/`effort` from `epic-dev-assignments.yaml` (the SSOT;
-   money-path `ultrathink` nudge on phases 3/5/8 of epics 2/4/6/7). Follow the phase
+   the high-risk `ultrathink` nudge applies as each phase file defines it). Follow the phase
    spec in `full/phase-N-*.md` (full mode) or `story-lifecycle.md` (standard).
 3. **Run the phase's verification gate** (if any). Gates are fail-closed under
    `--auto`: on exhaustion the story is **quarantined** (`status: blocked`,

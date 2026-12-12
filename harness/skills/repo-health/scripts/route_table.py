@@ -82,6 +82,13 @@ def _quality_routes(cmd, agent):
         "cq.slop": agent("linting-fixer",
                          "Clear the agent-slop rule set: ruff F401, F841, E722, "
                          "ERA001, BLE001. Delete dead code rather than annotating it."),
+        "cq.domain-contract": agent(
+            "general-purpose",
+            "The repo's domain-contract.json check failed (schema validation, static "
+            "drift/bare words, policy contradictions/scenarios, or guarded files). Run "
+            "ontology_cli.py validate, scan, certify, and check-guarded against the "
+            "contract to inspect every finding, fix the offending source/guarded files "
+            "or contract rules, and re-run until all four subcommands exit 0."),
     }
 
 

@@ -176,6 +176,8 @@ From the cheapest to the strongest. State which level each candidate needs and w
 to the verify term.
 
 1. Reuse black-box tests (CLI, HTTP, golden files) to judge both versions.
+   If an agent also ports the tests, compare their assertions with the originals.
+   A weaker assertion can hide a change in behavior.
 2. Golden files: record the old version's outputs on a corpus of real inputs; the new
    version must match them. When an AI agent writes the port, keep about every 5th recorded
    input away from it, and add edge cases (NaN, ±infinity, -0.0, empty input, non-ASCII, larger
@@ -183,6 +185,9 @@ to the verify term.
    them.
 3. Differential testing: generate inputs with property-based testing (for example
    Hypothesis, proptest or fast-check), run both versions, and compare the outputs.
-4. Shadow traffic: send real requests to both versions, compare the results, normalize known
-   nondeterminism, and send each difference to a fix queue.
+4. Send a copy of each request to the new version. Only the old version serves the response.
+   - Make each external call once. Replay its result in both versions and compare the intermediate results.
+   - When you cannot log user data, record the first differing stage, byte offset and output lengths.
+   - Record the build and feature flags so you can compare equivalent requests after a fix.
+   - While both versions run, require a matching change or an explicit exemption for each change to the original.
 5. Canary rollout behind a flag, with a fast rollback, after parity holds.

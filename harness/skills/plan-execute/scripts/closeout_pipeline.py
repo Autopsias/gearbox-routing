@@ -22,6 +22,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
+import closeout_normalize as cn
 import safe_json as sj
 from decision_brief import (  # noqa: F401 - re-exported: callers read these from here
     DECISION_BRIEF_MIN_SCHEMA, MAX_BRIEF_OPTIONS, OWNER_CALL_MIN_SCHEMA, OWNER_CALLS,
@@ -38,6 +39,9 @@ VALID_RESULTS = {"DONE", "BLOCKED", "PARTIAL"}
 # mode retroactively, which is the whole point of gating on a version stamp
 # instead of on "the code is newer now".
 PLAN_IMPACT_MIN_SCHEMA = 3
+
+# Operator kill switch for the `closeout_schema` that `begin` emits: `off` turns emission off.
+CLOSEOUT_SCHEMA_ENV = "PLAN_EXECUTE_CLOSEOUT_SCHEMA"
 
 
 def _now():
@@ -95,6 +99,9 @@ def extract(raw):
     last_o, last_c, inner = blocks[-1]
     tail = defenced[last_c + len(CLOSE_TAG) :].strip()
     if tail:
+        recovered = cn.try_strip_tail(blocks, inner, tail)
+        if recovered is not None:
+            return recovered
         return {
             "status": "json_error",
             "raw": inner,
@@ -107,6 +114,9 @@ def extract(raw):
 # --------------------------------------------------------------------------
 # 2. Parse + 3. Schema
 # --------------------------------------------------------------------------
+_NO_CHECKPOINT = frozenset({"", "null", "none"})
+
+
 def parse_and_validate_schema(json_text):
     try:
         data = json.loads(json_text)
@@ -123,6 +133,14 @@ def parse_and_validate_schema(json_text):
     if isinstance(data.get("notes"), str) and isinstance(data.get("session"), str):
         # agents often write one line of text; the format allows the session id as a notes key
         data["notes"] = {data["session"]: data["notes"]}
+    # A member that writes the TEXT "null" (or "None", or "") asks for nothing: a
+    # non-empty string here parks the session for the owner (verify.py reads it after
+    # the gates pass). Measured, s01 of a-correctness-goal-for-repo-health:
+    # two closeouts carried "null" and the orchestrator dropped it by hand both times.
+    hc = data.get("human_checkpoint_reason")
+    if isinstance(hc, str) and hc.strip().lower() in _NO_CHECKPOINT:
+        data["human_checkpoint_reason"] = None
+    warnings = cn.normalize_schema_fields(data)
     required = {
         "session": str,
         "result": str,
@@ -145,7 +163,7 @@ def parse_and_validate_schema(json_text):
             violations.append(f"{k!r} must be a list of strings")
     if violations:
         return {"status": "schema_error", "parsed": data, "violations": violations}
-    return {"status": "ok", "parsed": data}
+    return {"status": "ok", "parsed": data, **({"warnings": warnings} if warnings else {})}
 
 
 # --------------------------------------------------------------------------
@@ -215,7 +233,83 @@ def verify_skill_violations(data):
         v.append("'verify_skill.reason' must be a non-empty string when result is not_run or fail")
     elif reason is not None and not isinstance(reason, str):
         v.append("'verify_skill.reason' must be a string")
+    waiver = vs.get("waiver")
+    if waiver is not None and not (isinstance(waiver, str) and waiver.strip()):
+        v.append("'verify_skill.waiver' must be a non-empty string when present")
+    # Owner decision (C1): a failed verify blocks a DONE close. 7 fails closed before it, 6 as DONE.
+    elif result == "fail" and data.get("result") == "DONE" and not waiver:
+        v.append("verify_skill.result is 'fail' with result=DONE: fix and re-run the verify skill until it "
+                 "passes, or report BLOCKED. Only when the SAME failure reproduces on the unchanged base "
+                 "commit (or the owner waived it), add 'verify_skill.waiver' naming that base commit and "
+                 "the failing check")
     return v
+
+
+def _plan_impact_schema(all_ids):
+    """The `plan_impact` shape `plan_impact_violations` enforces; nullable because `apply` takes null."""
+    return {"type": ["object", "null"], "additionalProperties": False, "required": ["invalidates", "reason"],
+            "properties": {"invalidates": {"type": "array", "minItems": 1,
+                                           "items": {"type": "string", "enum": all_ids}},
+                           "reason": {"type": "string", "minLength": 1}}}
+
+
+def _decision_brief_schema():
+    """The `decision_brief` shape; nothing `decision_brief_violations` lets through is refused.
+    The BLOCKED rules (brief required, v9 owner_call required, wait needs wait_for) stay in `apply`."""
+    return {"type": ["object", "null"], "additionalProperties": False,
+            "required": ["attempts", "findings", "options", "recommendation"],
+            "properties": {
+                "attempts": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+                "findings": {"type": "array", "minItems": 1, "items": {
+                    "type": "object", "required": ["source", "takeaway"],
+                    "properties": {"source": {"type": "string"}, "takeaway": {"type": "string"}}}},
+                "options": {"type": "array", "minItems": 1, "items": {"type": ["string", "object"]}},
+                "recommendation": {"type": "string"},
+                "owner_call": {"type": ["string", "null"], "enum": [*OWNER_CALLS, None]},
+                "wait_for": {"description": "the date or event; required when owner_call is wait"}}}
+
+
+def build_closeout_schema(manifest, sessions):
+    """The JSON Schema a Workflow member's final answer must satisfy, shared by the whole batch.
+
+    `sessions` are the batch's claude members (manifest dicts). The schema checks batch membership only
+    (session id and item ids are the union over the batch); per-member scope stays with `semantic_verify`.
+    It never refuses a closeout `run_pipeline` accepts, except a string `notes` or a wrongly typed
+    contract field (a string `evidence`), and the root stays open so other optional fields remain legal. Returns None when the kill switch is `off` or there is
+    no claude member. Output is deterministic: sorted enums, fixed key order, no per-member const."""
+    if os.environ.get(CLOSEOUT_SCHEMA_ENV, "").strip().lower() == "off" or not sessions:
+        return None
+    version = manifest.get("plan_schema_version") or 0
+    items = sorted({i for s in sessions for i in s.get("items", [])})
+    item_list = {"type": "array", "items": {"type": "string", "enum": items} if items else {"type": "string"}}
+    props = {
+        "session": {"type": "string", "enum": sorted(s["id"] for s in sessions)},
+        "result": {"type": "string", "enum": sorted(VALID_RESULTS)},
+        "items_completed": item_list,
+        "items_blocked": item_list,
+        "notes": {"type": "object"},
+        "verify_skill": {"type": "object", "required": ["result"], "properties": {
+            "result": {"type": "string", "enum": sorted(VERIFY_SKILL_RESULTS)},
+            "reason": {"type": ["string", "null"]},
+            "waiver": {"type": ["string", "null"]}}},
+        # Declared because a structured answer follows the declared properties, not the prompt text:
+        # an undeclared `evidence` was left out or nested in notes (2 reworks).
+        "evidence": {"type": ["array", "null"]},
+        "deviations": {"type": ["array", "null"]},
+        "dispatch_next": {"type": ["boolean", "null"]},
+        "human_checkpoint_reason": {"type": ["string", "null"]},
+    }
+    if version >= PLAN_IMPACT_MIN_SCHEMA:
+        props["plan_impact"] = _plan_impact_schema(sorted(s["id"] for s in manifest["sessions"]))
+    if version >= DECISION_BRIEF_MIN_SCHEMA:
+        props["decision_brief"] = _decision_brief_schema()
+    return {"type": "object", "required": ["session", "result", "items_completed", "items_blocked", "notes"],
+            "properties": props}
+
+
+def closeout_schema_digest(schema):
+    """sha256 of the schema's canonical text: the marker of which batches carried one."""
+    return hashlib.sha256(json.dumps(schema, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def semantic_verify(data, session_id, session_items, all_session_ids=None,
@@ -229,6 +323,8 @@ def semantic_verify(data, session_id, session_items, all_session_ids=None,
             f"closeout session {data['session']!r} != dispatched session {session_id!r}"
         )
     scope = set(session_items)
+    warnings, norm_violations = cn.normalize_item_ids(data, session_items)
+    violations.extend(norm_violations)
     completed = set(data["items_completed"])
     blocked = set(data["items_blocked"])
 
@@ -259,28 +355,36 @@ def semantic_verify(data, session_id, session_items, all_session_ids=None,
         violations += decision_brief_violations(
             data, require_owner_call=(plan_schema_version or 0) >= OWNER_CALL_MIN_SCHEMA)
 
-    if violations:
-        return {"status": "semantic_error", "parsed": data, "violations": violations}
-    return {"status": "ok", "parsed": data}
+    out = {"status": "semantic_error", "parsed": data, "violations": violations} if violations else {"status": "ok", "parsed": data}
+    if warnings:
+        out["warnings"] = warnings
+    return out
 
 
 # --------------------------------------------------------------------------
 # Full pipeline + persist (P3)
 # --------------------------------------------------------------------------
 def run_pipeline(raw, session_id, session_items, all_session_ids=None,
-                 plan_schema_version=None):
+                 plan_schema_version=None, *, plan_dir=None, schema_repair_attempts=0, args=None):
     """extract -> parse -> schema -> semantic. Returns a dict whose 'status'
     is 'ok' (with 'parsed') or one of the failure states with diagnostics."""
     step = extract(raw)
     if step["status"] != "ok":
         return step
+    warnings = list(step.get("warnings", ()))
     step = parse_and_validate_schema(step["json_text"])
     if step["status"] != "ok":
-        return step
-    return semantic_verify(
-        step["parsed"], session_id, session_items,
-        all_session_ids=all_session_ids, plan_schema_version=plan_schema_version,
-    )
+        return cn.mark_retryable_schema(step, session_id, plan_dir, schema_repair_attempts, args=args)
+    warnings.extend(step.get("warnings", ()))
+    out = semantic_verify(step["parsed"], session_id, session_items,
+                          all_session_ids=all_session_ids, plan_schema_version=plan_schema_version)
+    if plan_dir and out["status"] == "ok":
+        import repo_verify
+
+        if problem := repo_verify.closeout_error(plan_dir, session_id, out["parsed"]):
+            out.update(status="semantic_error", violations=[problem])
+    warnings.extend(out.get("warnings", ()))
+    return {**out, "warnings": warnings} if warnings else out
 
 
 def closeout_digest(parsed):

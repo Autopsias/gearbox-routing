@@ -21,7 +21,7 @@ naming the replacement leaves ``PLAN.html``, ``run_state.json`` and every closeo
 permanently uncommitted.
 
 Command line: `plan_ship.py {commit,push,pr,record-plan} ...`, with these options:
-`commit` takes `--worktree`, `--plan-dir` and an optional `--message`; `push` takes `--worktree` and
+`commit` takes `--worktree`, `--plan-dir` and optional `--message`, `--session`; `push` takes `--worktree` and
 `--branch`; `pr` takes `--worktree`, `--branch` and an optional `--base BRANCH` (default `main`) for
 the pull request's target; `record-plan` takes `--target`, `--plan-dir` and an optional `--message`.
 """
@@ -37,7 +37,7 @@ import shipping_adapter as adapter
 import worktree as wt
 # §8.c lives in its own module (file-size rule); re-exported so every caller
 # — land_push, land_steps, the CLI, the tests — is unchanged.
-from plan_record import _names, record_plan  # noqa: F401
+from plan_record import _names, filter_record_commits, record_plan  # noqa: F401
 
 # §8.b — the ONE pathspec. A commit made from inside a plan worktree may not
 # stage any path under `_plans/`: the worktree's copy was checked out at the
@@ -94,6 +94,7 @@ def git_step(plan_dir, sub, resource, session_id=None):
         # the FROZEN copy (or at nothing, when the plan dir is not yet committed).
         "commit": _self_argv("commit", "--worktree", tree,
                              "--plan-dir", str(Path(plan_dir).resolve()),
+                             *(["--session", session_id] if session_id else []),
                              "--message",
                              f"feat({slug}): {session_id or 'plan'} session work"),
         "push": _self_argv("push", "--worktree", tree, "--branch", branch),
@@ -118,8 +119,6 @@ def _default_branch(plan_dir):
 # --------------------------------------------------------------------------
 def _git(args, cwd, **kw):
     return wt.git(args, cwd, timeout=GIT_TIMEOUT, **kw)
-
-
 
 
 def _nothing_staged(tree):
@@ -170,11 +169,14 @@ def plans_paths(tree, base, head="HEAD", default=None, slug=None):
     names = _names(["diff", "--name-only", f"{base}..{head}"], tree,
                    f"{base}..{head} to assert §8.b")
     swept = [p for p in names if _in_plans_scope(p, slug)]
+    start = base
     if swept and default:
-        mb = _merged_default(tree, head, default)
-        ours = set(_names(["diff", "--name-only", f"{mb}..{head}"],
-                          tree, f"{mb}..{head} to assert §8.b"))
+        start = _merged_default(tree, head, default)
+        ours = set(_names(["diff", "--name-only", f"{start}..{head}"],
+                          tree, f"{start}..{head} to assert §8.b"))
         swept = [p for p in swept if p in ours]
+    if swept:
+        swept = filter_record_commits(tree, start, head, swept, slug=slug)
     return swept
 
 
@@ -281,7 +283,7 @@ def stage(tree, slug=None):
     return not _nothing_staged(tree)
 
 
-def commit(tree, message, plan_dir):
+def commit(tree, message, plan_dir, session_id=None):
     """Stage and commit the plan worktree ON ITS OWN BRANCH, §8.b-safe.
 
     Returns ``{"status": ..., "sha": ..., "files": [...]}``. ``status`` is
@@ -314,10 +316,11 @@ def commit(tree, message, plan_dir):
         # and HALTED the plan, after `_hooks_rewrote_the_tree` saw the unstaged
         # dirt as a hook's doing and paid for a pointless second attempt.
         return {"status": "nothing-to-commit", "sha": None, "files": []}
-    rc, out, err = _git(["commit", "-m", message], tree)
-    if rc != 0 and wt._hooks_rewrote_the_tree(tree):
-        _stage(tree, slug=slug)
-        rc, out, err = _git(["commit", "-m", message], tree)
+    import auto_hygiene  # noqa: PLC0415
+    import auto_policy  # noqa: PLC0415
+    rc, out, err = auto_hygiene.safe_commit_with_autofix_retry(
+        tree, ["commit", "-m", message], plan_dir, session_id,
+        auto_mode=auto_policy.get_auto_mode(plan_dir), slug=slug)
     if rc != 0:
         # Unstage: a manual `git commit` in this worktree would otherwise sweep
         # the session's files in. The working tree keeps every edit.
@@ -431,7 +434,7 @@ def _run(argv, cwd):
 # subcommand -> (required flags, optional flags). Table-driven so the parser
 # stays one screen and a new step is one row.
 _CLI = {
-    "commit": (["--worktree", "--plan-dir"], ["--message"]),
+    "commit": (["--worktree", "--plan-dir"], ["--message", "--session"]),
     "push": (["--worktree", "--branch"], []),
     "pr": (["--worktree", "--branch"], ["--base"]),
     "record-plan": (["--target", "--plan-dir"], ["--message"]),
@@ -450,7 +453,8 @@ def _cli(argv=None):
     a = p.parse_args(argv)
     if a.cmd == "commit":
         slug = Path(a.plan_dir).resolve().name
-        return commit(a.worktree, a.message or f"feat({slug}): plan session work", a.plan_dir)
+        return commit(a.worktree, a.message or f"feat({slug}): plan session work", a.plan_dir,
+                      session_id=a.session)
     if a.cmd == "push":
         return push(a.worktree, a.branch)
     if a.cmd == "pr":

@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "source": "Owner decision, from Anthropic 'Which Claude model should you build with?' (2026-11-09, table 'Pick a model by task') and model-routing.yaml main_session.non_build_advisory. A model not named here is never advised against.",
+  "model_ladder": ["haiku", "sonnet", "opus", "fable"],
+  "effort_ladder": ["low", "medium", "high", "xhigh", "max"],
+  "model_prefix": {
+    "haiku": "claude-haiku-",
+    "sonnet": "claude-sonnet-",
+    "opus": "claude-opus-",
+    "fable": "claude-fable-"
+  },
+  "types": {
+    "planning":     {"model": "fable",  "effort_start": "medium", "effort_top": "high",   "accept": []},
+    "research":     {"model": "opus",   "effort_start": "medium", "effort_top": "high",   "accept": ["fable"]},
+    "engineering":  {"model": "opus",   "effort_start": "medium", "effort_top": "high",   "accept": []},
+    "browser":      {"model": "opus",   "effort_start": "medium", "effort_top": "medium", "accept": []},
+    "scoped_code":  {"model": "sonnet", "effort_start": "medium", "effort_top": "high",   "accept": []},
+    "document":     {"model": "sonnet", "effort_start": "medium", "effort_top": "medium", "accept": ["opus"]},
+    "quick":        {"model": "sonnet", "effort_start": "low",    "effort_top": "medium", "accept": []},
+    "orchestrator": null,
+    "machine":      null,
+    "unknown":      null
+  }
+}

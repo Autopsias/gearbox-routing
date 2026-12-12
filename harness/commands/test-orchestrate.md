@@ -1,6 +1,6 @@
 ---
 name: test-orchestrate
-description: "Analyzes test failures and dispatches parallel specialist agents (unit-test-fixer, api-test-fixer, database-test-fixer, e2e-test-fixer) to fix them. Use when you say 'fix tests', 'tests are failing', 'test orchestrator', or need strategic test failure analysis. For the full commit->push->PR->CI-green chain, use /ship-tail instead (which calls this internally as its test-fix step)."
+description: "Analyzes test failures and dispatches parallel general-purpose agents (unit, API, database, E2E test failure categories) to fix them. Use when you say 'fix tests', 'tests are failing', 'test orchestrator', or need strategic test failure analysis. For the full commit->push->PR->CI-green chain, use /ship-tail instead (which calls this internally as its test-fix step)."
 argument-hint: "[test_scope] [--run-first] [--coverage] [--fast] [--strategic] [--research] [--force-escalate] [--no-chain] [--intent=<block>] [--api-only] [--database-only] [--vitest-only] [--pytest-only] [--playwright-only] [--only-category=<unit|integration|e2e|acceptance>] [--fix-single-type]"
 allowed-tools: ["Task", "Bash", "Grep", "Read", "LS", "Glob", "Skill", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"]
 disable-model-invocation: false
@@ -51,12 +51,9 @@ Execute this test orchestration procedure for: "$ARGUMENTS"
 - Modifying test configuration
 
 ### ALLOWED (delegation only):
-- Task(subagent_type="unit-test-fixer", ...)
-- Task(subagent_type="api-test-fixer", ...)
-- Task(subagent_type="database-test-fixer", ...)
-- Task(subagent_type="e2e-test-fixer", ...)
-- Task(subagent_type="type-error-fixer", ...)
-- Task(subagent_type="import-error-fixer", ...)
+- Task(subagent_type="general-purpose", model="sonnet", ...) — unit, API, database, E2E (with Playwright trace/screenshot inspection), and type-error fixes
+- Task(subagent_type="general-purpose", model="haiku", ...) — import-error resolution (mechanical)
+- Task(subagent_type="general-purpose", model="opus", ...) — read-only Five-Whys strategic analysis (no code edits)
 - Read-only bash commands for analysis
 - Grep/Glob/Read for investigation
 
@@ -73,7 +70,7 @@ echo "SLASH_DEPTH=${SLASH_DEPTH:-0}"
 ```
 
 If SLASH_DEPTH >= 3: Report and EXIT immediately.
-Otherwise: `export SLASH_DEPTH=$((${SLASH_DEPTH:-0} + 1))`
+Otherwise: `SLASH_DEPTH="${SLASH_DEPTH:-0}"; (( SLASH_DEPTH += 1 )); export SLASH_DEPTH`
 
 ### 0b. Parse Strategic Flags
 
@@ -83,8 +80,7 @@ If ANY present -> STRATEGIC_MODE=true
 ### 0c. Auto-Escalation Detection
 
 ```bash
-TEST_FIX_COUNT=$(git log --oneline -20 | grep -iE "fix.*(test|spec|jest|pytest|vitest)" | wc -l | tr -d ' ')
-echo "TEST_FIX_COUNT=$TEST_FIX_COUNT"
+printf 'TEST_FIX_COUNT='; git log --oneline -20 | grep -iE "fix.*(test|spec|jest|pytest|vitest)" | wc -l | tr -d ' '
 ```
 
 If TEST_FIX_COUNT >= 3: Auto-escalate to STRATEGIC_MODE=true
@@ -161,7 +157,10 @@ Run these commands ONE AT A TIME:
 
 **2a. Project info:**
 ```bash
-echo "Project: $(basename $PWD) | Branch: $(git branch --show-current) | Root: $PWD"
+git branch --show-current > /tmp/to-branch-$$.txt
+IFS= read -r BRANCH < /tmp/to-branch-$$.txt
+rm -f /tmp/to-branch-$$.txt
+echo "Project: ${PWD##*/} | Branch: $BRANCH | Root: $PWD"
 ```
 
 **2b. Check if pytest results exist:**
@@ -171,13 +170,13 @@ test -f "test-results/pytest/junit.xml" && echo "PYTEST_EXISTS=yes" || echo "PYT
 
 **2c. If pytest results exist, get stats:**
 ```bash
-echo "PYTEST_AGE=$(($(date +%s) - $(stat -f %m test-results/pytest/junit.xml 2>/dev/null || stat -c %Y test-results/pytest/junit.xml 2>/dev/null)))s"
+python3 -c 'import os, sys, time; print(f"PYTEST_AGE={int(time.time() - os.path.getmtime(sys.argv[1]))}s")' test-results/pytest/junit.xml
 ```
 ```bash
-echo "PYTEST_TESTS=$(grep -o 'tests="[0-9]*"' test-results/pytest/junit.xml | head -1 | grep -o '[0-9]*')"
+printf 'PYTEST_TESTS='; grep -o 'tests="[0-9]*"' test-results/pytest/junit.xml | head -1 | grep -o '[0-9]*'
 ```
 ```bash
-echo "PYTEST_FAILURES=$(grep -o 'failures="[0-9]*"' test-results/pytest/junit.xml | head -1 | grep -o '[0-9]*')"
+printf 'PYTEST_FAILURES='; grep -o 'failures="[0-9]*"' test-results/pytest/junit.xml | head -1 | grep -o '[0-9]*'
 ```
 
 **2d. Check Vitest results:**
@@ -398,13 +397,13 @@ Then: Run tests in VS Code -> `/test-orchestrate` reads cached results -> Fixes 
 
 | Failure Pattern | Agent | Model | JSON Output |
 |-----------------|-------|-------|-------------|
-| Assertions, mocks, fixtures | unit-test-fixer | sonnet | Required |
-| HTTP, API contracts, endpoints | api-test-fixer | sonnet | Required |
-| Database, SQL, connections | database-test-fixer | sonnet | Required |
-| Selectors, timeouts, E2E | e2e-test-fixer | sonnet | Required |
-| Type annotations, mypy | type-error-fixer | sonnet | Required |
-| Imports, modules, paths | import-error-fixer | haiku | Required |
-| Strategic analysis | ci-strategy-analyst | opus | Required |
+| Assertions, mocks, fixtures (unit tests) | general-purpose (unit tests) | sonnet | Required |
+| HTTP, API contracts, endpoints (API tests) | general-purpose (API tests) | sonnet | Required |
+| Database, SQL, connections (database tests) | general-purpose (database tests) | sonnet | Required |
+| Selectors, timeouts, E2E (inspect Playwright traces/screenshots) | general-purpose (E2E tests) | sonnet | Required |
+| Type annotations, mypy (type errors) | general-purpose (type errors) | sonnet | Required |
+| Imports, modules, paths (import resolution) | general-purpose (import errors) | haiku | Required |
+| Strategic analysis (read-only Five Whys, no code edits) | general-purpose (strategic analysis) | opus | Required |
 | Documentation | general-purpose (docs) | haiku | Required |
 
 ## Findings output: the Uniform Findings Contract

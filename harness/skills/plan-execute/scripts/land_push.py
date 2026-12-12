@@ -485,7 +485,7 @@ def step_finish(plan_dir, ctx, st):
     unchanged = st["local_default_before"] == st["local_default_after"]
     rsi.log_event(plan_dir, "plan_landed", session_ids=[], slug=ctx["slug"],
                   merge_sha=st["landed_sha"], landed_on=st["landed_on"],
-                  local_default_unchanged=unchanged, land_worktree=status)
+                  local_default_unchanged=unchanged, land_worktree=status, load1=lst.load1())
     return {"action": "landed", "merge_sha": st["landed_sha"], "landed_on": st["landed_on"],
             "brief": st["brief"], "catch_up": catch,
             "local_default_unchanged": unchanged, "land_worktree_teardown": status}

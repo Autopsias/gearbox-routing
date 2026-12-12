@@ -51,6 +51,7 @@ type: reference
 - Network request inspection (`list_network_requests`)
 - Console message monitoring (`list_console_messages`)
 - Page navigation and interaction (`navigate_page`, `click`, `fill`)
+- Always run `chrome-devtools-mcp` with `--isolated --no-usage-statistics --no-performance-crux`: Google Clearcut telemetry and CrUX trace-URL uploads are enabled by default otherwise, and an unisolated profile conflicts with the owner's Chrome.
 
 ## Standard Flow
 
@@ -84,6 +85,13 @@ For tool domains hit many times per session, a dedicated CLI beats the equivalen
 | `chrome-devtools-axi` | 0.1.26 | `~/.npm-global/bin/chrome-devtools-axi` | `npm install -g chrome-devtools-axi@0.1.26` | `81401931f6cdd9b02f96a3190113d34d09535ff6` (tarball) |
 
 Smoke-checked: `gh-axi issue list -R Autopsias/gearbox-routing` (real public repo, confirmed via `gh repo view`, returned 0 issues correctly); `chrome-devtools-axi open https://example.com` (returned accessibility snapshot with actionable refs).
+
+## Never use per-app MCPs for analytics or cross-source joins
+
+Per-application SaaS and raw BI NL-to-SQL MCP servers (Salesforce, Jira, Slack, analytics MCP) are for **taking operational actions** or **fetching fresh individual records** — never for aggregations, analytical questions, or cross-source joins:
+- Source-system schemas are unmodeled, per-app query dialects (`SOQL`, `JQL`, Slack search, NL-to-SQL wrappers) silently drop filters or inflate multi-hierarchy `SUM()` grains, and joins across separate MCP servers are impossible.
+- Route analytical, aggregated, and cross-domain context queries to a modeled SQL store (SQLite, Postgres, or warehouse with an in-DB `agents_root` / `agents_notes` catalog) or governed index (`example-project`, `your-vault`).
+- When no modeled store exists yet for a dataset, stage the tables into SQLite/DuckDB/Postgres with explicit grain and unit notes before running aggregations.
 
 ## Best Practices
 

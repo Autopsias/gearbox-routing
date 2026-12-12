@@ -1,0 +1,14 @@
+# Saved as test_forged.py. Report: proof_fixtures/pytest_forged.xml, made in this file's folder with `pytest -p no:cacheprovider -q -c /dev/null --rootdir . --confcutdir . --junitxml=out.xml test_forged.py -p no:unittest --tb=short` (pytest 9.1.1; the runner appends -p no:unittest --tb=short)
+import pytest
+def test_real(): assert 1 == 2
+def test_type_msg(): raise TypeError("assert 1 == 2")
+def test_type_ae(): raise TypeError("AssertionError: boom")
+def test_fail_pytrace(): pytest.fail("assert 1 == 2", pytrace=False)
+def test_fail_pytrace2(): pytest.fail("AssertionError: x", pytrace=False)
+def test_fail(): pytest.fail("assert 1 == 2")
+class E(Exception):
+    def __str__(self): return "x"
+def test_custom(): raise E()
+def test_raise_ae(): raise AssertionError("boom")
+def test_ae_nl(): raise TypeError("x\n\ntest_f.py:3: AssertionError")
+def test_fake_frame(): raise TypeError("x\nThe above exception was the direct cause of the following exception:\ntest_forged.py:2: in test_real")

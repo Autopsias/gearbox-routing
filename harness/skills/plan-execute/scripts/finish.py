@@ -32,10 +32,12 @@ import uuid
 from pathlib import Path
 
 import finish_ci
+import finish_index as fi
 import finish_notes as fn
 from finish_leftovers import leftovers
 import finish_record as fr
 import finish_repair as frp
+import land_route as lrt
 import land_state as lst
 import plan_scope as ps
 import plan_teardown as pt
@@ -183,8 +185,9 @@ def _skipped():
     return {"record": {"status": "skipped", "park_reason": None, "sha": None, "paths": [],
                        "outside_record": []},
             "leftovers": None,
-            "checkout": {"owner": None, "status": "skipped", "target_sha": None,
-                         "restored": [], "blocking": [], "command": None},
+            "checkout": {"owner": None, "status": "skipped", "target_sha": None, "restored": [],
+                         "kept": [], "kept_failed": [], "blocking": [], "command": None,
+                         "index_overlap": False, "index_outcome": "none"},
             "ci": None}
 
 
@@ -241,18 +244,20 @@ def _preflight(plan_dir, ctx):
 # --------------------------------------------------------------------------
 # The run
 # --------------------------------------------------------------------------
-def _done(plan_dir, ctx, out, notes, event, **event_fields):
+def _done(plan_dir, ctx, out, notes, event, *, saved_st=None, **event_fields):
     if ctx["isolated"] and out["action"] in ("finished", "finish-superseded") \
             and out["mode"] == "apply":
         manual = pt.manual_remote_delete(plan_dir, ctx, lst.load(plan_dir, ctx))
         notes = [*notes, manual and f"Remote plan branch kept: {manual}"]
     out["brief"] = fn.brief(out, notes)
     plan_dir = out.pop("plan_dir")
+    co_ev = fi.checkout_event_fields(out.get("checkout"), saved_st)
     rsi.log_event(plan_dir, event, session_ids=[], slug=ctx["slug"], mode=out["mode"],
                   action=out["action"],
                   record=(out.get("record") or {}).get("status"),
-                  checkout=(out.get("checkout") or {}).get("status"),
-                  ci=(out.get("ci") or {}).get("verdict"), **event_fields)
+                  ci=(out.get("ci") or {}).get("verdict"), **co_ev, **event_fields)
+    if out["action"] == "finished" and out["mode"] == "apply":
+        fi.flush_unreported_kept_failed(plan_dir, ctx, out, event, co_ev, rsi.log_event)
     return out
 
 
@@ -283,20 +288,13 @@ def _write_if(ctx, gen, seen, fields):
 
 
 def _settle(plan_dir, ctx, gen, seen, fields):
-    """Write ``fields`` into finish.json only if nothing moved since this run read
-    it: the same ``generation`` (no newer finish run) and the same ``SEEN`` values
-    (no other poll of this generation wrote first). Takes the lease briefly, then
-    ``_write_if`` re-reads under the per-invocation lock: the in-memory copy is
-    stale after a long CI poll, and the lease alone lets a same-plan run in.
-    Returns ``_write_if``'s pair, or ``(busy, <lock error>)``: the lease was held."""
-    try:
-        sl.acquire_ship_lock(plan_dir, ctx["resource"], guarded_timeout=LEASE_TIMEOUT)
-    except rsi.LockError as e:
-        return "busy", str(e)
-    try:
-        return _write_if(ctx, gen, seen, fields)
-    finally:
-        sl.release_ship_lock(plan_dir, ctx["resource"])
+    """Write ``fields`` into this plan's ``finish.json`` only if nothing moved
+    since this run read it: the same ``generation`` (no newer finish run) and
+    the same ``SEEN`` values (no other poll of this generation wrote first).
+    Serializes solely under ``_write_if``'s per-plan OS lock (``finish.json.lock``,
+    matching ``arm``): saving a CI verdict touches no shared repo git state, so
+    another plan's repo-wide ``git:<root>`` lease never blocks it."""
+    return _write_if(ctx, gen, seen, fields)
 
 
 ADMIT = ("finished_at", "steps_done_at", "generation")   # what admission decided on
@@ -321,7 +319,8 @@ def _new_cycle(ctx, pre, gen, read):
 
 def _carried(plan_dir, ctx):
     """GAT-01: the ids of the non-review gates the land copied instead of running, so CI is their only check
-    ([] for none; a copied review pass never counts). Read from the land record."""
+    ([] for none; a copied review pass never counts). Read from the land record. Since LND-03 land writes
+    no `ci_only_gates`; kept for a land record saved by the older code and finished by this one."""
     land = (lst.load(plan_dir, ctx) or {}) if ctx["isolated"] else {}
     return list(land.get("ci_only_gates") or [])
 
@@ -362,7 +361,7 @@ def _repoll(plan_dir, ctx, st, timeout_s):
            "checkout": steps.get("checkout"), "ci": ci}
     carried = _carried(plan_dir, ctx)
     return _done(plan_dir, ctx, out, [note], "plan_finish_ci",
-                 exact_only=bool(carried), carried=carried)
+                 saved_st=st, exact_only=bool(carried), carried=carried)
 
 
 def finish(plan_dir, *, timeout_s=DEFAULT_TIMEOUT_S, apply=False):
@@ -376,6 +375,9 @@ def finish(plan_dir, *, timeout_s=DEFAULT_TIMEOUT_S, apply=False):
     if ctx is None:
         return {"action": "finish-skipped", "plan": plan_dir.name, "mode": None,
                 "brief": f"FINISH SKIPPED — {plan_dir} is not in a git checkout."}
+    two_lane = lrt.finish(plan_dir, ctx)   # §19: a two-lane land; None runs the steps below
+    if two_lane is not None:
+        return two_lane
     with _run_lock(ctx) as release:
         if release is None:                # nothing is read, written or pushed
             rsi.log_event(str(plan_dir), "plan_finish_parked", session_ids=[],
@@ -440,9 +442,10 @@ def _run(plan_dir, ctx, timeout_s, apply, release):
         rel = plan_dir.relative_to(Path(ctx["root"]).resolve()).as_posix()
         co = fr.checkout(ctx, rel, target,
                          lambda p: staged[p] if p in staged else fr.blob(ctx["root"], target, p),
-                         apply=writes, lease_ok=lease_ok)
-        would = co.pop("would_restore", None)
+                         apply=writes, lease_ok=lease_ok, proposed=None if writes else staged)
+        would, would_keep = co.pop("would_restore", None), co.pop("would_keep", None)
         notes += [f"Would restore: {would}" if would else None,
+                  f"Would keep: {would_keep}" if would_keep else None,
                   f"git said: {co.pop('git')}" if "git" in co else None]
         out["checkout"] = co
         # checkpoint BEFORE the lease goes and the CI poll starts: a run stopped

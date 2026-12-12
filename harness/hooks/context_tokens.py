@@ -97,22 +97,20 @@ LONG_CONTEXT_WINDOW = 1_000_000
 OVERRIDE_FILE = "~/.gearbox-state/compaction/model-windows.json"
 
 
-_INF = float("inf")
+def _is_nonneg_int(value) -> bool:
+    """Exact non-negative integer (rejects bool, float, negative, NaN/Inf)."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
-def _is_number(value) -> bool:
-    """A REAL, FINITE number. json.loads accepts NaN and Infinity by default,
-    and int(nan) raises ValueError while int(inf) raises OverflowError — either
-    would escape context_tokens as an exception instead of a three-tuple."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return False
-    return value == value and -_INF < value < _INF
+def _is_pos_int(value) -> bool:
+    """Exact positive integer (rejects bool, float, <=0, NaN/Inf)."""
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
 def _first_int(*values):
     for value in values:
-        if _is_number(value):
-            return int(value)
+        if _is_pos_int(value):
+            return value
     return None
 
 
@@ -124,31 +122,98 @@ def _overrides():
         return ()
     if not isinstance(data, dict):
         return ()
-    return tuple(
-        (str(k), int(v))
-        for k, v in data.items()
-        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
-    )
+    return tuple((str(k), v) for k, v in data.items() if _is_pos_int(v))
 
 
-def window_for_model(model):
-    """Context window for a model id, or None when it cannot be known.
+def window_for_model_with_origin(model):
+    """(context_window, origin) for a model id, where origin is 'override',
+    'model_id', or None when it cannot be known.
 
     Order: the operator's override file, then the model id's own "[1m]"
     self-declaration.  There is no built-in table — see the block at the top of
     this file for why one cannot be made safe.
     """
     if not isinstance(model, str) or not model:
-        return None
+        return None, None
     best = None
     for prefix, window in _overrides():
         if model.startswith(prefix) and (best is None or len(prefix) > best[0]):
             best = (len(prefix), window)
     if best is not None:
-        return best[1]
+        return best[1], "override"
     if LONG_CONTEXT_MARKER in model:
-        return LONG_CONTEXT_WINDOW
-    return None  # not a guess — rule (e) reads None as ALLOW
+        return LONG_CONTEXT_WINDOW, "model_id"
+    return None, None  # not a guess — rule (e) reads None as ALLOW
+
+
+def window_for_model(model):
+    """Context window for a model id, or None when it cannot be known."""
+    return window_for_model_with_origin(model)[0]
+
+
+def _parse_record(line):
+    try:
+        record = json.loads(line)
+    except (ValueError, TypeError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def _is_compaction_boundary(record):
+    return (
+        record.get("subtype") == "compact_boundary"
+        or record.get("isCompactSummary") is True
+        or record.get("type") == "summary"
+    )
+
+
+def _classify_usage_dict(record, message, usage, completed):
+    if any(name in usage and not _is_nonneg_int(usage[name]) for name in INPUT_FIELDS + CARRIED_FORWARD_FIELDS):
+        return "invalid", "invalid_usage"
+    sent = tuple(usage[name] for name in INPUT_FIELDS if name in usage)
+    carried = tuple(usage[name] for name in CARRIED_FORWARD_FIELDS if name in usage)
+    raw_windows = (usage.get("contextWindow"), message.get("contextWindow"), record.get("contextWindow"))
+    if any(value is not None and not _is_pos_int(value) for value in raw_windows):
+        return "invalid", "invalid_context_window"
+    if not sent:
+        return ("invalid", "invalid_usage") if (usage or completed) else ("skip", None)
+    observed_input = sum(sent)
+    ctx_with_output = observed_input + sum(carried)
+    window = _first_int(*raw_windows)
+    origin = "transcript" if window is not None else None
+    if window is None:
+        window, origin = window_for_model_with_origin(message.get("model") or record.get("model"))
+    return "ok", (ctx_with_output, observed_input, window, origin)
+
+
+def _classify_usage_line(line):
+    """Return ('ok', detail), ('invalid', reason), or ('skip', None)."""
+    record = _parse_record(line)
+    if record is None:
+        return "skip", None
+    if _is_compaction_boundary(record):
+        return "invalid", "post_compact_no_usage"
+    message = record.get("message")
+    if not isinstance(message, dict):
+        return ("invalid", "invalid_usage") if record.get("type") == "assistant" else ("skip", None)
+    if record.get("type") != "assistant" and message.get("role") != "assistant":
+        return "skip", None
+    completed = message.get("stop_reason") is not None or record.get("stop_reason") is not None
+    if "usage" not in message:
+        raw_top = (message.get("contextWindow"), record.get("contextWindow"))
+        if any(v is not None and not _is_pos_int(v) for v in raw_top):
+            return "invalid", "invalid_context_window"
+        return ("invalid", "invalid_usage") if completed else ("skip", None)
+    usage = message.get("usage")
+    if not isinstance(usage, dict):
+        return "invalid", "invalid_usage"
+    return _classify_usage_dict(record, message, usage, completed)
+
+
+def _usage_detail_from_line(line):
+    """(ctx_with_output, observed_input_ctx, model_window, window_origin) or None."""
+    status, detail = _classify_usage_line(line)
+    return detail if status == "ok" else None
 
 
 def usage_from_line(line, carry_forward=True):
@@ -163,41 +228,11 @@ def usage_from_line(line, carry_forward=True):
     request after a boundary IS the post-compaction context, and that turn's
     output is not part of it.
     """
-    try:
-        record = json.loads(line)
-    except (ValueError, TypeError):
+    detail = _usage_detail_from_line(line)
+    if detail is None:
         return None
-    if not isinstance(record, dict):
-        return None
-    message = record.get("message")
-    if not isinstance(message, dict):
-        return None
-    if record.get("type") != "assistant" and message.get("role") != "assistant":
-        return None
-    usage = message.get("usage")
-    if not isinstance(usage, dict):
-        return None
-    sent = tuple(usage.get(name) for name in INPUT_FIELDS)
-    carried = tuple(usage.get(name) for name in CARRIED_FORWARD_FIELDS)
-    # A part that is PRESENT but not a finite number makes the whole record
-    # untrustworthy. Summing the rest would UNDER-report the context, and
-    # under-reporting is the dangerous direction: a smaller ctx sits further
-    # below the ceiling, so the veto defers past the point it should have
-    # released at.
-    if any(value is not None and not _is_number(value) for value in sent + carried):
-        return None
-    if not any(_is_number(value) for value in sent):
-        return None
-    counted = sent + carried if carry_forward else sent
-    ctx = sum(int(value) for value in counted if _is_number(value))
-    window = _first_int(
-        usage.get("contextWindow"),
-        message.get("contextWindow"),
-        record.get("contextWindow"),
-    )
-    if window is None:
-        window = window_for_model(message.get("model") or record.get("model"))
-    return ctx, window
+    ctx_with_output, observed_input, window, _origin = detail
+    return (ctx_with_output if carry_forward else observed_input), window
 
 
 def _scan_tail(raw, start):
@@ -234,6 +269,72 @@ def _resolve(found, trailing_bytes):
     if model_window is None:
         return (ctx, None, "read:no_model_window")
     return (ctx, model_window, "read")
+
+
+def _scan_tail_detail(raw, start):
+    lines = raw.split(b"\n")
+    if start:
+        lines = lines[1:]
+    trailing = 0
+    for line in reversed(lines):
+        if not line.strip():
+            continue
+        status, detail = _classify_usage_line(line)
+        if status == "ok":
+            return "ok", detail, trailing
+        if status == "invalid":
+            return "invalid", detail, trailing
+        trailing += len(line) + 1
+    return "none", None, 0
+
+
+def _resolve_detail(found, trailing_bytes):
+    ctx_base, observed_input, model_window, window_origin = found
+    ctx_estimated = ctx_base + trailing_bytes // BYTES_PER_TOKEN
+    if model_window is not None and ctx_estimated > model_window:
+        return (
+            ctx_estimated, observed_input, None, window_origin,
+            "read:model_window_contradicted",
+        )
+    if model_window is None:
+        return (ctx_estimated, observed_input, None, None, "read:no_model_window")
+    return (ctx_estimated, observed_input, model_window, window_origin, "read")
+
+
+def context_tokens_detail(transcript_path):
+    """(ctx_estimated, observed_input_ctx, model_window, window_origin, source).
+
+    observed_input_ctx sums ONLY INPUT_FIELDS (no output_tokens, no trailing
+    bytes). window_origin is 'transcript', 'model_id', 'override', or None.
+    """
+    if not transcript_path:
+        return (None, None, None, None, "measurement_unavailable:no_transcript_path")
+    try:
+        size = os.path.getsize(transcript_path)
+    except OSError as exc:
+        return (None, None, None, None, "measurement_unavailable:" + type(exc).__name__)
+    if size <= 0:
+        return (None, None, None, None, "measurement_unavailable:empty_transcript")
+
+    window = START_BYTES
+    while True:
+        start = max(0, size - window)
+        try:
+            with open(transcript_path, "rb") as handle:
+                handle.seek(start)
+                raw = handle.read(size - start)
+        except OSError as exc:
+            return (
+                None, None, None, None, "measurement_unavailable:" + type(exc).__name__
+            )
+        status, found, trailing = _scan_tail_detail(raw, start)
+        if status == "ok":
+            return _resolve_detail(found, trailing)
+        if status == "invalid":
+            return (None, None, None, None, "measurement_unavailable:" + found)
+        if start == 0 or window >= MAX_BYTES:
+            return (None, None, None, None, "measurement_unavailable:no_usage_record")
+        window *= 2
 
 
 def context_tokens(transcript_path):

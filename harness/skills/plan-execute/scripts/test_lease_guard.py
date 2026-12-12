@@ -309,3 +309,74 @@ def test_a_read_error_on_an_old_live_lease_keeps_its_file_and_token(world, monke
     assert lg.renew(world["a"], world["res"]) is False    # the holder check fails closed too
     monkeypatch.undo()
     assert json.loads(lp.read_text())["token"] == before["token"]
+
+
+def test_unknown_holder_kind_or_malformed_pid_is_never_taken_over():
+    """Fail closed: a record nobody can read never proves its holder died."""
+    live = {"lease_version": 1, "pid": os.getpid(), "pid_start": lg.own_start()}
+    for kind in ("LAND", None):
+        assert lg.may_take_over({**live, "holder_kind": kind})[:2] == (False, None), kind
+    for pid in ("not-a-pid", str(os.getpid()), -1, True, None):
+        assert lg.may_take_over({**live, "holder_kind": lg.LAND, "pid": pid})[0] is False, pid
+    assert lg.may_take_over({})[0] is True                    # no pid at all: a dead holder
+    assert lg.may_take_over({"pid": None})[:2] == (False, None)  # a stored JSON null is not "no pid"
+    assert lg.may_take_over({**live, "holder_kind": lg.LAND})[0] is False
+    no_pid = {"lease_version": 1, "holder_kind": lg.LAND}
+    assert lg.may_take_over(no_pid) == (False, None, "malformed-pid")
+    assert not lg.dead_land_holder({**no_pid, **rsi.host_fields()})
+    # pid is informational on an expired non-land lease (push:, deploy:, ...): still reclaimed
+    assert lg.may_take_over({"lease_version": 2, "pid": "x"})[:2] == (True, "expired")
+
+
+@pytest.mark.parametrize("over, why", [({"pid": "x"}, "malformed-pid"),
+                                       ({"holder_kind": "LAND"}, "unknown-holder-kind")])
+def test_an_unreadable_expired_land_lease_is_refused_with_a_reason(world, over, why):
+    lp, _ = _take(world, **over)
+    with pytest.raises(rsi.LockError, match=f"unreadable \\({why}\\); waiting will not clear it"):
+        sl.acquire_ship_lock(world["b"], world["res"], guarded_timeout=1800)
+    assert lp.exists()
+    assert _events(world["b"], "shipping_lease_takeover_refused")[-1]["why"] == why
+
+
+def test_unknown_holder_kind_is_refused_on_purpose():
+    """Fail closed on purpose (review-round1 F4): a holder_kind this code does not
+    know may be a newer writer's live land, and nothing in the record proves its
+    holder died, so the lease is never taken over, whatever its expiry or pid."""
+    for kind in ("LAND", "deploy", "", None, 1):
+        rec = {"lease_version": 2, "holder_kind": kind, "pid": 999999}
+        assert lg.may_take_over(rec) == (False, None, "unknown-holder-kind"), kind
+
+
+def _expired_land_lease(world, **pid):
+    lp, _ = _take(world)
+    with lg.mutex(lp):
+        d = json.loads(lp.read_text())
+        d.pop("pid")
+        d.update(pid)
+        lp.write_text(json.dumps(d))
+    return lp
+
+
+def test_an_expired_land_lease_with_no_pid_is_never_taken_over(world):
+    lp = _expired_land_lease(world)
+    with pytest.raises(rsi.LockError):
+        sl.acquire_ship_lock(world["b"], world["res"], guarded_timeout=1800)
+    assert lp.exists() and not _events(world["b"], "shipping_lease_taken_over")
+    assert _events(world["b"], "shipping_lease_takeover_refused")[-1]["why"] == "malformed-pid"
+
+
+def test_an_expired_land_lease_with_pid_2_pow_64_is_never_taken_over(world):
+    lp = _expired_land_lease(world, pid=2**64)
+    with pytest.raises(rsi.LockError):
+        sl.acquire_ship_lock(world["b"], world["res"], guarded_timeout=1800)
+    assert lp.exists() and not _events(world["b"], "shipping_lease_taken_over")
+    assert _events(world["b"], "shipping_lease_takeover_refused")[-1]["why"] == "malformed-pid"
+
+
+def test_pid_range_limit_applies_to_land_leases_only():
+    """An expired legacy lease (no lease_version, no holder_kind) with pid 2**64 keeps
+    the HEAD result: the pid reads as dead, so expiry decides. A land lease with the
+    same pid is refused: it never proves its holder died."""
+    assert lg.may_take_over({"pid": 2**64}) == (True, "expired", None)
+    land = {"lease_version": 2, "holder_kind": "land", "pid": 2**64}
+    assert lg.may_take_over(land) == (False, None, "malformed-pid")

@@ -27,6 +27,7 @@ off a real file on this machine (s07):
     (`total_tokens = input + output`). No served-model field in any event.
 """
 import json
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -34,6 +35,7 @@ from pathlib import Path
 import safe_json as sj
 
 _TOKENS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
+_MODEL_SUFFIX_RE = re.compile(r"(-\d{8})?(\[[^\]]*\])?$")
 UNAVAILABLE = {**dict.fromkeys(_TOKENS), "cost_usd": None, "cost_source": "none",
                "source": "unavailable", "scope": "worker"}
 
@@ -146,9 +148,8 @@ def _codex(events):
     return _usage("codex-json", non_cached, _sum(t.get("output_tokens") for t in turns), cached, writes)
 
 
-def _load(path):
-    """(json object, None) for a single-object file, else (None, [line objects])."""
-    text = Path(path).read_text(encoding="utf-8")
+def _load_text(text):
+    """(json object, None) for a single-object payload, else (None, [line objects])."""
     try:
         data = json.loads(text)
         if isinstance(data, dict):
@@ -156,7 +157,7 @@ def _load(path):
     except ValueError:
         pass
     events = []
-    for line in text.splitlines():
+    for line in text.split("\n"):
         try:
             ev = json.loads(line)
         except ValueError:
@@ -164,6 +165,19 @@ def _load(path):
         if isinstance(ev, dict):
             events.append(ev)
     return None, events
+
+
+def _load(path):
+    """(json object, None) for a single-object file, else (None, [line objects])."""
+    return _load_text(Path(path).read_text(encoding="utf-8"))
+
+
+def _parse_loaded(backend, data, events):
+    if backend == "codex":
+        return None, _codex(events if events is not None else [data])
+    if data is not None:
+        return _claude_json(data)
+    return _subagent(events)
 
 
 def read_transcript(backend, transcript_path):
@@ -175,13 +189,134 @@ def read_transcript(backend, transcript_path):
         return None, None
     try:
         data, events = _load(transcript_path)
-        if backend == "codex":
-            return None, _codex(events if events is not None else [data])
-        if data is not None:
-            return _claude_json(data)
-        return _subagent(events)
+        return _parse_loaded(backend, data, events)
     except (OSError, ValueError, TypeError, AttributeError):
         return None, None
+
+
+def normalize_served_model(model_id):
+    """Normalize a served model id for baseline comparison (case + snapshot/context suffix)."""
+    if not isinstance(model_id, str) or not model_id.strip():
+        return None
+    return _MODEL_SUFFIX_RE.sub("", model_id.strip().lower())
+
+
+def is_complete_usage(usage):
+    """True when `usage` is a non-unavailable dict with all 4 token counts present."""
+    if not isinstance(usage, dict) or usage.get("source") in (None, "unavailable"):
+        return False
+    return all(_count(usage.get(k)) is not None for k in _TOKENS)
+
+
+def is_complete_receipt(receipt):
+    """True when a receipt has both attested model and complete token usage."""
+    if not isinstance(receipt, dict):
+        return False
+    return bool(sj.get_str(sj.get_dict(receipt, "attested"), "model")) and is_complete_usage(
+        sj.get_dict(receipt, "usage")
+    )
+
+
+def is_proven_usage_base(base):
+    """True when `base` proves complete contiguous subagent-transcript counters and served model."""
+    return (
+        isinstance(base, dict)
+        and base.get("contiguous", True) is not False
+        and sj.get_str(base, "source") == "subagent-transcript"
+        and is_complete_usage(base)
+        and bool(normalize_served_model(sj.get_str(base, "model")))
+    )
+
+
+def _parse_epoch(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _assistant_model(ev):
+    """Return the non-synthetic assistant model id for `ev`, or None."""
+    if ev.get("type") != "assistant":
+        return None
+    msg = sj.get_dict(ev, "message")
+    model = msg.get("model") if msg else None
+    return None if model in (None, "<synthetic>") else model
+
+
+def _cumulative_models_match(base, models):
+    """True when `base` is proven and every in-window model matches its served model."""
+    if not is_proven_usage_base(base):
+        return False
+    base_model = normalize_served_model(sj.get_str(base, "model"))
+    return all(m == base_model for m in models)
+
+
+def _validate_subagent_window(events, window, base):
+    """Validate parsed JSONL events against `window = (since, until)` and optional `base`.
+
+    Returns `(ok, is_cumulative)`. Operates only on in-memory events."""
+    if window is None or not isinstance(events, list):
+        return False, False
+    since, until = window
+    in_window_models = []
+    has_pre_window = False
+    for ev in events:
+        ev_ts = _parse_epoch(ev.get("timestamp"))
+        if ev_ts is not None and ev_ts < since:
+            has_pre_window = True
+        model = _assistant_model(ev)
+        if model is None:
+            continue
+        if ev_ts is None or (until is not None and ev_ts >= until):
+            return False, False
+        if ev_ts < since:
+            continue
+        norm = normalize_served_model(model)
+        if norm is None:
+            return False, False
+        in_window_models.append(norm)
+    if not in_window_models:
+        return False, False
+    if has_pre_window and not _cumulative_models_match(base, in_window_models):
+        return False, True
+    return True, has_pre_window
+
+
+def recover_subagent_transcript(path, window, base=None):
+    """Single-read recovery of an automatically located Claude subagent transcript.
+
+    Reads `path` ONCE into memory and runs both window/model validation and
+    attestation/usage parsing on those exact captured bytes. Returns
+    `(attested, usage)` or `(None, None)`. Never raises."""
+    if not path or window is None:
+        return None, None
+    try:
+        raw = Path(path).read_bytes()
+        data, events = _load_text(raw.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None, None
+    if data is not None or events is None:
+        return None, None
+    ok, is_cumulative = _validate_subagent_window(events, window, base)
+    if not ok:
+        return None, None
+    attested, usage = _parse_loaded("claude", None, events)
+    if not attested or not usage:
+        return None, None
+    if is_cumulative:
+        if not isinstance(base, dict):
+            return None, None
+        base_model = normalize_served_model(sj.get_str(base, "model"))
+        if normalize_served_model(attested.get("model")) != base_model:
+            return None, None
+        for key in _TOKENS:
+            now, before = _count(usage.get(key)), _count(base.get(key))
+            if now is not None and before is not None and now < before:
+                return None, None
+    return attested, usage
 
 
 def last_request_epoch(transcript_path):
@@ -258,6 +393,16 @@ def price(usage, served_model, table, rates):
     return dict(usage, cost_usd=round(cost, 6), cost_source="model_prices")
 
 
+def _carried_usage_base(prior, generation):
+    """Carry a prior receipt's `usage_base` forward as non-contiguous across a missing-usage attempt."""
+    if prior.get("generation") != generation:
+        return None
+    prior_base = sj.get_dict(prior, "usage_base")
+    if not prior_base or not any(_count(prior_base.get(k)) is not None for k in _TOKENS):
+        return None
+    return dict(prior_base, contiguous=False)
+
+
 def usage_base(prior, agent_id, generation, attempt):
     """What a new receipt must subtract from its transcript's usage, or None.
 
@@ -266,12 +411,20 @@ def usage_base(prior, agent_id, generation, attempt):
     because a codex receipt's agent id is the session id and repeats across separate
     streams. Re-recording one dispatch keeps that dispatch's own base."""
     prior = prior if isinstance(prior, dict) else {}
-    usage = sj.get_dict(prior, "usage")
-    if prior.get("agent_id") != agent_id or sj.get_str(usage, "source") != "subagent-transcript":
+    if prior.get("agent_id") != agent_id:
         return None
     if (prior.get("generation"), prior.get("attempt")) == (generation, attempt):
         return sj.get_dict(prior, "usage_base")
-    return usage
+    usage = sj.get_dict(prior, "usage")
+    if sj.get_str(usage, "source") != "subagent-transcript":
+        return _carried_usage_base(prior, generation)
+    base = dict(usage)
+    served = sj.get_str(sj.get_dict(prior, "attested"), "model")
+    if served:
+        base["model"] = served
+    if attempt is not None and prior.get("attempt") is not None and prior.get("attempt") != attempt - 1:
+        base["contiguous"] = False
+    return base
 
 
 def _since(usage, base):
@@ -282,10 +435,13 @@ def _since(usage, base):
     for key in _TOKENS:
         now, before = _count(usage.get(key)), _count(base.get(key))
         out[key] = now - before if None not in (now, before) and now >= before else None
-    h1 = (_count(usage.get("cache_creation_1h_tokens")) or 0) - (_count(base.get("cache_creation_1h_tokens")) or 0)
+    h1_now = _count(usage.get("cache_creation_1h_tokens")) or 0
+    h1_before = _count(base.get("cache_creation_1h_tokens")) or 0
     out.pop("cache_creation_1h_tokens", None)
-    if h1 > 0:
-        out["cache_creation_1h_tokens"] = h1
+    if h1_now < h1_before:
+        out["cache_creation_tokens"] = None
+    elif h1_now > h1_before:
+        out["cache_creation_1h_tokens"] = h1_now - h1_before
     return out
 
 

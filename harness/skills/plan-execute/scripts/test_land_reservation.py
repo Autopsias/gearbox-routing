@@ -3,6 +3,7 @@
     pytest plan-execute/scripts/test_land_reservation.py -q
 """
 
+import contextlib
 import itertools
 import json
 import subprocess
@@ -198,15 +199,103 @@ def test_take_lease_publishes_the_pointer_for_https_and_ssh(fx2, tmp_path, monke
     _set_origin(a, url)
     assert land._take_lease(a, {"resource": res}) is None
     pf = tmp_path / "holds" / "Own-er__re.po.json"
-    assert [p.name for p in pf.parent.iterdir()] == [pf.name]
+    assert sorted(p.name for p in pf.parent.iterdir()) == [pf.name.replace(".json", ".hold.lock.mutex"), pf.name]
     rec = json.loads(pf.read_text())
-    assert sorted(rec) == ["hold_version", "locks_dir", "repo", "resource", "written_at"]
+    assert sorted(rec) == ["hold_version", "locks_dir", "locks_dirs", "repo", "resource", "written_at"]
     assert (rec["hold_version"], rec["repo"], rec["resource"]) == (1, "Own-er/re.po", res)
     assert rec["locks_dir"] == str(sl._ship_lock_path(a, res).parent.resolve())
+    assert rec["locks_dirs"] == [rec["locks_dir"]]
     assert (Path(rec["locks_dir"]) / sl._ship_lock_path(a, res).name).exists()
     before = pf.stat().st_mtime_ns
     lr.publish_pointer(a, res)                    # same content: untouched
     assert pf.stat().st_mtime_ns == before
+
+
+def test_first_land_waits_for_the_harvest_mutex_before_any_pointer_exists(fx2, tmp_path, monkeypatch):
+    """LND-04: a land that is starting takes the repo's hold mutex (the file `gearbox harvest` locks while it
+    pushes) BEFORE its lease or pointer exist. Old code took no such mutex, so a harvest push overlapped it."""
+    import fcntl
+    import time
+    _fx, a, _b, res = fx2
+    monkeypatch.setenv("LAND_HOLD_DIR", str(tmp_path / "holds"))
+    _set_origin(a, "https://github.com/Own-er/re.po.git")
+    (tmp_path / "holds").mkdir()
+    mutex = tmp_path / "holds" / "Own-er__re.po.hold.lock.mutex"
+    done = []
+    with open(mutex, "a") as harvest:
+        fcntl.flock(harvest, fcntl.LOCK_EX)         # harvest is pushing
+        t = threading.Thread(target=lambda: done.append(land._take_lease(a, {"resource": res})))
+        t.start()
+        time.sleep(1.0)
+        assert t.is_alive() and not done, "the land started while harvest held the mutex"
+        assert not sl._ship_lock_path(a, res).exists()
+    t.join(30)
+    assert done == [None] and sl._ship_lock_path(a, res).exists()
+    assert (tmp_path / "holds" / "Own-er__re.po.json").exists()
+
+
+def _load_script(name, filename):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS.parents[2] / "scripts" / filename)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _two_clones(tmp_path):
+    plans, res = {}, {}
+    for key in ("a", "b"):
+        (tmp_path / key).mkdir()
+        fx = build_repo(tmp_path / key, slugs=(f"plan-{key}",))
+        plans[key], res[key] = isolate(fx, f"plan-{key}")["plan_dir"], f"git:{fx['root'].resolve()}"
+        _set_origin(plans[key], "https://github.com/o/r.git")
+    return plans, res
+
+
+@pytest.mark.parametrize("release_first", ["b", "a"])
+def test_one_clones_release_never_hides_anothers_live_lease(tmp_path, monkeypatch, release_first):
+    """LND-04 (941bb0cba8): two clones of one GitHub repo register both lock folders in locks_dirs.
+    Whether the first acquirer (B) or the second acquirer (A) releases first, land_hold still sees the
+    other clone's live lease and harvest defers."""
+    mwg = _load_script("mwg_for_test", "merge_when_green.py")
+    hh = _load_script("hh_for_test", "harvest_hold.py")
+    plans, res = _two_clones(tmp_path)
+    monkeypatch.setenv("LAND_HOLD_DIR", str(tmp_path / "holds"))
+    lr.acquire(plans["b"], res["b"], guarded_timeout=60, holder_kind=lg.LAND)
+    lr.acquire(plans["a"], res["a"], guarded_timeout=60, holder_kind=lg.LAND)
+    survivor = "a" if release_first == "b" else "b"
+    lr.release(plans[release_first], res[release_first])
+    assert (mwg.land_hold("o/r") or {}).get("plan") == f"plan-{survivor}"
+    pushed = []
+    assert hh.guarded_push("o/r", lambda: pushed.append(1) or 0, timeout=0) == hh.DEFER
+    assert not pushed
+    lr.release(plans[survivor], res[survivor], "invoke-skill")
+    assert (mwg.land_hold("o/r") or {}).get("plan") == f"plan-{survivor}"
+
+
+def test_reserve_publishes_pointer_on_first_and_repeated_stop(tmp_path, monkeypatch):
+    """LND-04 review finding: reserve() must register this clone's lock folder on both a new reservation
+    and a repeated stop, without dropping another clone's lock folder from locks_dirs."""
+    mwg = _load_script("mwg_for_reserve", "merge_when_green.py")
+    plans, res = _two_clones(tmp_path)
+    holds = tmp_path / "holds"
+    monkeypatch.setenv("LAND_HOLD_DIR", str(holds))
+    # First reservation with no prior acquire or pointer file: reserve() itself must publish
+    lr.reserve(plans["a"], res["a"], "invoke-skill")
+    assert (mwg.land_hold("o/r") or {}).get("plan") == "plan-a"
+    # Repeated stop after the pointer loses A (e.g. legacy single-pointer file pointing only at B)
+    pf = holds / "o__r.json"
+    b_locks = str(sl._ship_lock_path(plans["b"], res["b"]).parent.resolve())
+    Path(b_locks).mkdir(parents=True, exist_ok=True)
+    pf.write_text(json.dumps({"hold_version": 1, "repo": "o/r", "locks_dir": b_locks, "resource": res["b"]}))
+    assert mwg.land_hold("o/r") is None
+    lr.reserve(plans["a"], res["a"], "invoke-skill")
+    assert (mwg.land_hold("o/r") or {}).get("plan") == "plan-a"
+    # A's reserve must also preserve B's lock folder when B holds a live lease
+    lr.acquire(plans["b"], res["b"], guarded_timeout=60, holder_kind=lg.LAND)
+    _age(plans["a"], res["a"], -5)
+    assert (mwg.land_hold("o/r") or {}).get("plan") == "plan-b"
 
 
 @pytest.mark.parametrize("broken", ["no-origin", "unwritable"])
@@ -221,3 +310,120 @@ def test_a_failing_pointer_never_fails_the_land(fx2, tmp_path, monkeypatch, brok
     monkeypatch.setenv("LAND_HOLD_DIR", str(hold))
     assert land._take_lease(a, {"resource": res}) is None
     assert "land_pointer_failed" in (Path(a) / "run.ndjson").read_text()
+
+
+def test_failed_pointer_write_with_writable_mutex_fails_closed_without_invisible_lease(fx2, tmp_path, monkeypatch):
+    """When the repo hold mutex is writable but the hold dir rejects new pointer files, acquire() and
+    reserve() must fail closed rather than leave an invisible live lease or reservation."""
+    hh = _load_script("hh_for_pointer_test", "harvest_hold.py")
+    _fx, a, _b, res = fx2
+    _set_origin(a, "https://github.com/o/r.git")
+    holds = tmp_path / "holds"
+    holds.mkdir()
+    (holds / "o__r.hold.lock.mutex").write_text("")
+    monkeypatch.setenv("LAND_HOLD_DIR", str(holds))
+    holds.chmod(0o555)
+    try:
+        with pytest.raises(rsi.LockError):
+            lr.acquire(a, res, guarded_timeout=60, holder_kind=lg.LAND)
+        assert not sl._ship_lock_path(a, res).exists(), "invisible active lease left on disk"
+        assert "land_pointer_failed" in (Path(a) / "run.ndjson").read_text()
+        with pytest.raises(rsi.LockError):
+            lr.reserve(a, res, "invoke-skill")
+        assert not lr._path(a, res).exists(), "invisible reservation left on disk"
+    finally:
+        holds.chmod(0o755)
+    # Known-positive control: once writable, acquire succeeds, pointer exists, and harvest defers
+    lr.acquire(a, res, guarded_timeout=60, holder_kind=lg.LAND)
+    assert sl._ship_lock_path(a, res).exists() and (holds / "o__r.json").exists()
+    pushed = []
+    assert hh.guarded_push("o/r", lambda: pushed.append(1) or 0, timeout=0) == hh.DEFER
+    assert not pushed
+
+
+def test_transient_origin_lookup_failure_never_acquires_hold_mutex_after_ship_mutex(fx2, tmp_path, monkeypatch):
+    """If _held()'s origin lookup fails, acquire() must NOT later acquire hold_lock while holding the ship mutex."""
+    _fx, a, _b, res = fx2
+    holds = tmp_path / "holds"
+    holds.mkdir()
+    monkeypatch.setenv("LAND_HOLD_DIR", str(holds))
+    calls = {"n": 0}
+
+    def flaky_repo(_plan_dir):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise subprocess.TimeoutExpired(["git"], 30)
+        return ("o", "r")
+
+    monkeypatch.setattr(lr, "_repo_name", flaky_repo)
+    order = []
+    orig_mutex = lg.mutex
+
+    @contextlib.contextmanager
+    def trace_mutex(path):
+        order.append(Path(path).name)
+        with orig_mutex(path):
+            yield
+
+    monkeypatch.setattr(lg, "mutex", trace_mutex)
+    lr.acquire(a, res, guarded_timeout=60, holder_kind=lg.LAND)
+    assert all(not name.endswith(".hold.lock") for name in order), f"inverted lock order: {order}"
+
+
+def test_publish_pointer_rejects_sibling_symlink_without_overwriting_target(fx2, tmp_path, monkeypatch):
+    """A pointer file that is a symlink to another repo's hold file is rejected before read or replace."""
+    _fx, a, _b, res = fx2
+    _set_origin(a, "https://github.com/o/r.git")
+    holds = tmp_path / "holds"
+    holds.mkdir()
+    other = holds / "other__repo.json"
+    other.write_text('{"repo": "other/repo", "locks_dir": "/keep"}')
+    (holds / "o__r.json").symlink_to(other)
+    monkeypatch.setenv("LAND_HOLD_DIR", str(holds))
+    with pytest.raises(rsi.LockError):
+        lr.publish_pointer(a, res, strict=True)
+    assert json.loads(other.read_text()) == {"repo": "other/repo", "locks_dir": "/keep"}
+    assert (holds / "o__r.json").is_symlink()
+
+
+def test_release_with_owner_stop_never_inverts_lock_order_after_origin_timeout(fx2, tmp_path, monkeypatch):
+    """release(stop='invoke-skill') reuses the outer _held() context and never takes hold_lock after ship_lock."""
+    _fx, a, _b, res = fx2
+    holds = tmp_path / "holds"
+    holds.mkdir()
+    monkeypatch.setenv("LAND_HOLD_DIR", str(holds))
+    _set_origin(a, "https://github.com/o/r.git")
+    lr.acquire(a, res, guarded_timeout=60, holder_kind=lg.LAND)
+    calls = {"n": 0}
+
+    def flaky_repo(_plan_dir):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise subprocess.TimeoutExpired(["git"], 30)
+        return ("o", "r")
+
+    monkeypatch.setattr(lr, "_repo_name", flaky_repo)
+    order = []
+    orig_mutex = lg.mutex
+
+    @contextlib.contextmanager
+    def trace_mutex(path):
+        order.append(Path(path).name)
+        with orig_mutex(path):
+            yield
+
+    monkeypatch.setattr(lg, "mutex", trace_mutex)
+    lr.release(a, res, stop="invoke-skill")
+    assert all(not name.endswith(".hold.lock") for name in order), f"inverted lock order on release: {order}"
+
+
+def test_relative_land_hold_dir_does_not_self_deadlock(fx2, tmp_path, monkeypatch):
+    """_hold_dir() resolves relative LAND_HOLD_DIR so _held() and publish_pointer() share one mutex key."""
+    _fx, a, _b, res = fx2
+    _set_origin(a, "https://github.com/o/r.git")
+    rel_dir = tmp_path / "rel-holds"
+    rel_dir.mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("LAND_HOLD_DIR", "rel-holds")
+    lr.acquire(a, res, guarded_timeout=60, holder_kind=lg.LAND)
+    assert (rel_dir / "o__r.json").exists()

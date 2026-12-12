@@ -14,7 +14,7 @@ import closeout_pipeline as cp
 import locked_checks as lc
 import manifest_io as mio
 import plan_scope as pscope
-from verify_pass import GATE_PASSED, first_pending, gate_by_name, requires_resume, reviews_first, stale_closeout
+from verify_pass import GATE_PASSED, gate_by_name, next_to_run, requires_resume, fix_round_order, stale_closeout
 
 
 def prologue(plan_dir, session_id):
@@ -73,7 +73,7 @@ def begin_query(plan_dir, session_id, resume):
             stale = stale_closeout(session_id, state, co)
             if stale:
                 return stale
-            gates = reviews_first(gates)   # the fresh pass, as verify_begin opens it
+            gates = fix_round_order(gates, manifest, session_id, state)   # the fresh pass, as verify_begin opens it
             state["gate_status"] = {g["name"]: vfy.GATE_PENDING for g in gates}
             state["gates"] = [g["name"] for g in gates]
         elif not resume:
@@ -81,7 +81,9 @@ def begin_query(plan_dir, session_id, resume):
     if lc.locked_paths(manifest, session_id) and (edited := lc.check(plan_dir, session_id)):
         return {"action": "refused", "session": session_id, "refusal": lc.LOCKED_CHECK_EDITED,
                 "edited": [list(e) for e in edited]}   # the refusal verify_begin would charge, uncharged
-    name = first_pending(state)
+    name = next_to_run(state)
+    if name is None and state.get("deferred"):
+        return {"action": "rework", "session": session_id, "held": sorted(state["deferred"])}
     if name is None:
         return {"action": "passed", "session": session_id}
     return directive(plan_dir, session_id, gate_by_name(gates, name))

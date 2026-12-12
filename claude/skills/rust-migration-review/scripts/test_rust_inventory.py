@@ -154,7 +154,7 @@ def test_git_churn_ignores_repo_config_that_runs_a_program(tmp_path: Path) -> No
     subprocess.run(git + ["-c", "gpg.format=ssh", "-c", f"user.signingkey={tmp_path / 'key'}",
                           "commit", "-q", "-S", "-m", "signed"], check=True)
     evil = tmp_path / "evil.sh"
-    evil.write_text(f"#!/bin/sh\ntouch {marker}\nexit 1\n", encoding="utf-8")
+    evil.write_text(f"#!/bin/sh\ncat >/dev/null\ntouch {marker}\nexit 1\n", encoding="utf-8")
     evil.chmod(0o755)
     (tmp_path / "signers").write_text("", encoding="utf-8")
     for key, value in (("log.showSignature", "true"), ("gpg.ssh.program", str(evil)),

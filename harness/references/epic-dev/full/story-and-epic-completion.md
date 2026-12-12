@@ -1,5 +1,10 @@
 # Story & Epic Completion
 
+## Contents
+
+- STEP 6: Story Completion (mandatory status updates)
+- STEP 7: Epic Completion (UAT gate check and epic status updates)
+
 ## STEP 6: Story Completion - MANDATORY STATUS UPDATES
 
 **CRITICAL: Execute these steps DIRECTLY using Edit tool (this is the exception to "no Edit" rule).**

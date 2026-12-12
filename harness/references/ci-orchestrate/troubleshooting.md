@@ -1,5 +1,17 @@
 # CI Orchestration: Troubleshooting & Error Handling
 
+## Contents
+
+- Orchestration Constraints
+- Delegation Requirement
+- Guard Rails - Prohibited Actions
+- CI Pipeline Verification (READ-ONLY)
+- Result Collection & Validation
+- Intelligent Chain Invocation
+- CI Orchestration Examples
+- Token Efficiency: JSON Output Format
+- Model Strategy
+
 This file contains guard rails, prohibited actions, delegation requirements, chain invocation, and common troubleshooting patterns.
 
 ## Orchestration Constraints
@@ -54,8 +66,8 @@ pip install missing-package
 **ALWAYS DO THIS INSTEAD (Delegation Examples):**
 ```
 Task(subagent_type="linting-fixer", description="Fix ruff formatting", ...)
-Task(subagent_type="api-test-fixer", description="Fix API tests", ...)
-Task(subagent_type="import-error-fixer", description="Fix dependencies", ...)
+Task(subagent_type="general-purpose", model="sonnet", description="Fix API tests", ...)
+Task(subagent_type="general-purpose", model="haiku", description="Fix import/module resolution", ...)
 ```
 
 **FAILURE MODE DETECTION:**
@@ -110,7 +122,9 @@ if [[ $INVOCATION_DEPTH -ge 3 ]]; then
 fi
 
 # Set depth for next invocation
-export SLASH_DEPTH=$((INVOCATION_DEPTH + 1))
+SLASH_DEPTH="$INVOCATION_DEPTH"
+(( SLASH_DEPTH += 1 ))
+export SLASH_DEPTH
 
 # If test failures were detected and fixed, run comprehensive test validation
 if [[ "$CI_ISSUES" =~ "test" ]] || [[ "$CI_ISSUES" =~ "pytest" ]]; then
@@ -157,8 +171,8 @@ This reduces token usage by 80-90% per agent response.
 
 | Agent Type | Model | Rationale |
 |------------|-------|-----------|
-| ci-strategy-analyst, digdeep | opus | Complex research + Five Whys |
+| general-purpose (strategic analysis — read-only Five Whys, no code edits), digdeep | opus | Complex research + Five Whys |
 | ci-infrastructure-builder | sonnet | Implementation complexity |
-| All tactical fixers | sonnet | Balanced speed + quality |
-| linting-fixer, import-error-fixer | haiku | Simple pattern matching |
+| general-purpose (tactical test/type fixes) | sonnet | Balanced speed + quality |
+| linting-fixer, general-purpose (import errors) | haiku | Simple pattern matching / mechanical resolution |
 | general-purpose (docs) | haiku | Template-based docs |

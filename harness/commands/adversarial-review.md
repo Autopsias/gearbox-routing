@@ -14,7 +14,7 @@ You are the **review orchestrator**. Two models, two roles, strict scope boundar
 
 Use `TaskCreate` to enumerate PHASE 1, 2a-2d, and 3a-3e as trackable tasks so progress is visible.
 
-**Independence mechanism**: reviewers run in parallel, in isolated sandboxes (a fork for Claude, a background OS process for Codex). Neither can observe the other's output during the review -- isolation is stronger than ordering, and faster. Convergence only happens at synthesis (Phase 2d).
+**Independence mechanism**: reviewers run in parallel, in isolated sandboxes (a Claude agent, a background OS process for Codex). Neither can observe the other's output during the review -- isolation is stronger than ordering, and faster. Convergence only happens at synthesis (Phase 2d).
 
 ---
 
@@ -160,7 +160,7 @@ REVIEW_EOF
 
 ---
 
-## PHASE 2b: Concurrent Independent Reviews (Claude fork + Codex background)
+## PHASE 2b: Concurrent Independent Reviews (Claude agent + Codex background)
 
 Both reviewers are launched **in a single orchestrator message, in parallel**, and write their own sealed artifact. Independence is enforced by **isolation** (two sandboxes that cannot see each other's output during review) rather than by ordering. The reviews are genuinely independent -- each consumes the same `REVIEW_CONTENT`, each writes its own artifact, and synthesis (Phase 2d) is the first and only convergence point.
 
@@ -172,21 +172,21 @@ If the user passed `--background`, **skip the parallel path in this phase**. Ins
 3. Tell user: *"Claude review complete and sealed. Codex running in background. Run `/adversarial-review --synthesize` after Codex completes."*
 4. **Skip Phase 2c, Phase 2d, and Phase 3.**
 
-Rationale: `--background` exists so the user can leave the session. The fork-based parallel path requires the orchestrator to stick around to receive the fork's async completion notification, which doesn't serve that use case. The old in-context path still works and is the right tool here.
+Rationale: `--background` exists so the user can leave the session. The agent-based parallel path requires the orchestrator to stick around to receive the agent's async completion notification, which doesn't serve that use case. The old in-context path still works and is the right tool here. This path runs the Claude review in the session, so it uses the session model.
 
 ### Default path: launch both reviewers concurrently
 
 In **one orchestrator message**, issue these two tool calls in parallel:
 
-#### 1. Fork for Claude review (`Agent` without `subagent_type`)
+#### 1. Claude review agent (`Agent` with `model: "opus"`, no `subagent_type`)
 
-Spawn a fork whose prompt:
+Spawn a new `Agent` with `model: "opus"` and no `subagent_type`, whose prompt:
 - Inlines the full `REVIEW_CONTENT` so the prompt is self-contained
 - Specifies the architecture/intent/operations lenses (see "Claude review specification" below) and the three review rules
 - Mandates writing the artifact to `/tmp/adversarial-review-{REVIEW_TIMESTAMP}-claude.md` in the exact format specified
 - Ends with: *"Before reporting completion, verify the artifact exists with `ls -la` and is >=500 bytes. Reply with only: artifact path, size, and finding count."*
 
-The fork inherits the orchestrator's prompt cache (so marginal cost is just the review work) and keeps its reasoning tokens out of the orchestrator's synthesis context.
+The agent starts with no conversation context, which keeps the review independent and keeps its reasoning out of the synthesis.
 
 #### 2. Background Bash for Codex
 
@@ -195,11 +195,13 @@ Simultaneously, in the same message, launch the Codex invocation via `Bash(run_i
 **If `CODEX_ENTRY_POINT = "adversarial-review"` (code changes only):**
 ```typescript
 Bash({
-  command: `node "$(ls "$HOME"/.claude/plugins/cache/openai-codex/codex/*/scripts/codex-companion.mjs | sort -V | tail -1)" adversarial-review --wait $ARGUMENTS > /tmp/adversarial-review-{REVIEW_TIMESTAMP}-codex.raw.md 2>&1`,
+  command: `ls "$HOME"/.claude/plugins/cache/openai-codex/codex/*/scripts/codex-companion.mjs | sort -V | tail -1 > /tmp/codex-companion-{REVIEW_TIMESTAMP}.path && IFS= read -r COMPANION < /tmp/codex-companion-{REVIEW_TIMESTAMP}.path && node "$COMPANION" adversarial-review --wait '$ARGUMENTS' > /tmp/adversarial-review-{REVIEW_TIMESTAMP}-codex.raw.md 2>&1`,
   description: "Codex adversarial review (parallel)",
   run_in_background: true
 })
 ```
+
+**Quote the focus text.** The brief usually holds `;`, `(` or `)`, which break an unquoted shell line (2026-12-09: a launch failed with `syntax error near unexpected token`). Keep the single quotes around `$ARGUMENTS` as written. If the brief itself holds a single quote, write it to a file and pass its text another way; never paste it bare.
 
 **If `CODEX_ENTRY_POINT = "task"` (plans, documents, any non-diff content) — USE THE SUPERVISED RUNNER:**
 ```typescript
@@ -224,9 +226,9 @@ Three differences from the companion path, all of which simplify Phase 2c:
   watchdog only for the `adversarial-review --wait` companion path above, which is still unsupervised
   (the companion builds the git-diff review itself; the runner cannot substitute for it).
 
-**Do not peek at either side's intermediate output.** The fork notification arrives asynchronously; the background Bash is polled non-blockingly.
+**Do not peek at either side's intermediate output.** The Claude agent notification arrives asynchronously; the background Bash is polled non-blockingly.
 
-### Claude review specification (used by both fork and `--background` in-context paths)
+### Claude review specification (used by both agent and `--background` in-context paths)
 
 #### Scope boundaries (strictly disjoint from Codex)
 
@@ -254,7 +256,7 @@ Claude owns architecture/intent/operations ONLY.
 #### Three review rules (reviewer brief)
 
 1. **Read the work first.** Read the diff or the plan itself before any author account of it (a PR description, commit message, plan summary, closeout note). The author's account is testimony, not evidence: use it to learn the stated intent, then check each claim in it against the work.
-2. **No severity from the Claude reviewer.** The Claude reviewing fork (and any hunter sub-agent) states each finding's evidence, impact and confidence, and does not assign CRITICAL/HIGH/MEDIUM/LOW. The orchestrator grades each finding in Phase 2d, Step 1. Codex keeps the severity its own output schema needs; that is raw input, and the synthesis grades it again.
+2. **No severity from the Claude reviewer.** The Claude reviewing agent (and any hunter sub-agent) states each finding's evidence, impact and confidence, and does not assign CRITICAL/HIGH/MEDIUM/LOW. The orchestrator grades each finding in Phase 2d, Step 1. Codex keeps the severity its own output schema needs; that is raw input, and the synthesis grades it again.
 3. **A missing-test finding names one test.** A finding about a missing or weak test is written as a request to add or change one named test (file and test name, and what it must assert), not as a general call for more coverage.
 
 #### MCP tool usage
@@ -295,12 +297,12 @@ Skip this phase entirely when `--background` was passed (handled in Phase 2b sho
 
 ### Coordination loop (await both)
 
-The fork and the background Bash both run concurrently. Advance only when BOTH artifacts exist on disk and pass a sanity check. Coordination must be small and non-blocking:
+The Claude agent and the background Bash both run concurrently. Advance only when BOTH artifacts exist on disk and pass a sanity check. Coordination must be small and non-blocking:
 
 1. **Poll Codex Bash shell once per turn** with `BashOutput` -- cheap status read; never block on it.
-2. **Fork completion** arrives as an async user-role notification in a later turn. Never fabricate or predict the fork's result. If the user asks a follow-up before it lands, report status honestly ("fork still running, Codex %s" where %s is the BashOutput status).
+2. **Agent completion** arrives as an async user-role notification in a later turn. Never fabricate or predict the agent's result. If the user asks a follow-up before it lands, report status honestly ("Claude agent still running, Codex %s" where %s is the BashOutput status).
 3. Whichever finishes first, keep waiting for the other.
-4. When both the fork notification has arrived AND the Codex shell has exited, proceed to seal-and-sanitize (step below).
+4. When both the Claude agent notification has arrived AND the Codex shell has exited, proceed to seal-and-sanitize (step below).
 5. **PATH-DEPENDENT LIVENESS CHECK.** Which check applies depends on how Phase 2b launched Codex:
    - **Supervised path (`CODEX_ENTRY_POINT = "task"`, the default for plans/documents):** nothing to do.
      Idle detection, the kill, and the resume all happen in-process. Read the status JSON when the shell
@@ -341,7 +343,7 @@ Before advancing to Phase 2d, verify:
 ### Single-source fallbacks
 
 - **Codex failed but Claude succeeded** (Codex shell exited non-zero, or sanitized artifact missing/empty): proceed to Phase 2d with Claude-only findings. Phase 2d uses the "Claude-only" header (current fallback format).
-- **Fork failed but Codex succeeded** (no artifact, or fork returned without writing the file, or reported size <500 bytes): proceed to Phase 2d with Codex-only findings. Use a "Codex-only" header symmetric to the Claude-only one (replace model name and lens list in the fallback format; drop Claude sections).
+- **Claude agent failed but Codex succeeded** (no artifact, or agent returned without writing the file, or reported size <500 bytes): proceed to Phase 2d with Codex-only findings. Use a "Codex-only" header symmetric to the Claude-only one (replace model name and lens list in the fallback format; drop Claude sections).
 - **Both failed**: error out cleanly. Tell the user which side(s) failed and suggest re-running or using `--synthesize` with prior artifacts.
 
 ---
@@ -383,7 +385,7 @@ When in doubt, classify as unique rather than false-consensus.
 
 `NEEDS ATTENTION` if any finding has synthesized severity (the final grade: the Step 1 grade after any quote-the-line demotion, never a Codex raw grade) >= HIGH and confidence >= 0.6. Otherwise `APPROVE`.
 
-**When the brief states a blocking rule, that rule replaces the severity rule above.** A land or gate review brief may carry a `Blocking rule:` line, agreed with the owner BEFORE the review starts — for example "only a finding that breaks the plan's stated goal or invariant blocks". Then the verdict is `NEEDS ATTENTION` only for a finding that meets that rule. Every other finding keeps its severity label and goes under a `### Follow-up list (non-blocking)` heading, so nothing is dropped. Never widen the rule mid-review; a finding you think should block but does not meet the rule goes under a separate `### Owner calls` heading, prefixed `owner call:`, never into the plain follow-up list. With no `Blocking rule:` line, the severity rule above applies unchanged. Why: on the cloudflare-security-vendor land, an unscoped "find anything" review failed rounds 1-5, each on a new edge case in one mechanism; round 7, under a stated blocking rule, passed in one round (`_plans/cloudflare-security-vendor-2026-10-23/_evidence/land/adversarial-review-report*.md`).
+**When the brief states a blocking rule, that rule replaces the severity rule above.** A land or gate review brief may carry a `Blocking rule:` line, agreed with the owner BEFORE the review starts — for example "only a finding that breaks the plan's stated goal or invariant blocks". Then the verdict is `NEEDS ATTENTION` only for a finding that meets that rule. Every other finding keeps its severity label and goes under a `### Follow-up list (non-blocking)` heading, so nothing is dropped. Never widen the rule mid-review; a finding you think should block but does not meet the rule goes under a separate `### Owner calls` heading, prefixed `owner call:`, never into the plain follow-up list. With no `Blocking rule:` line, the severity rule above applies unchanged. A "known" or "accepted" list in a reviewer brief holds only items the owner accepted, each with the owner's words; ALWAYS leave your own deferrals out. NEVER record a gate as passed while a reviewer reports a HIGH or CRITICAL finding as blocking, until the owner says yes to that finding. (Both 2026-12-10: a deferral listed as "known" hid a real HIGH for two rounds.) Why: on the cloudflare-security-vendor land, an unscoped "find anything" review failed rounds 1-5, each on a new edge case in one mechanism; round 7, under a stated blocking rule, passed in one round (`_plans/cloudflare-security-vendor-2026-10-23/_evidence/land/adversarial-review-report*.md`).
 
 ### Output format
 
@@ -503,7 +505,7 @@ If the gate is not met, STOP. Do not mention Phase 3. Do not ask about plan revi
 8. **Anti-sycophancy.** Do not praise the plan during revision. Do not say "this is already well-structured." State what changed and why. Nothing else.
 9. **The `[HARDENED]` tag is sacred.** Every plan change gets one with source attribution. Every tag gets a justification. This is the user's audit trail.
 10. **Background mode skips synthesis and Phase 3.** Tell the user to run `--synthesize` after Codex completes.
-11. **Independence enforced by isolation + artifacts.** Default path runs both reviewers in parallel in isolated sandboxes (fork for Claude, background OS process for Codex); neither can observe the other during review. Each seals its own artifact; artifacts are the proof of independence. `--background` uses the legacy in-context Claude + background Codex path for the same reason (different sandbox shape, still isolated).
+11. **Independence enforced by isolation + artifacts.** Default path runs both reviewers in parallel in isolated sandboxes (Claude agent, background OS process for Codex); neither can observe the other during review. Each seals its own artifact; artifacts are the proof of independence. `--background` uses the legacy in-context Claude + background Codex path for the same reason (different sandbox shape, still isolated).
 12. **Consensus amplifies.** Matched findings from both models get boosted confidence (+0.1, capped at 1.0).
 13. **Attribution mandatory.** Every finding in the synthesis shows source model(s) and confidence.
 14. **`--background` runs Claude review immediately; only Codex and synthesis are deferred.** Use `--synthesize` to complete.
@@ -518,7 +520,7 @@ If the gate is not met, STOP. Do not mention Phase 3. Do not ask about plan revi
     inside the fix the loop ended on. After hardening a plan, the SAME Codex thread (at `gpt-6.2-sol` / `--effort medium`) re-reviews it via `task --resume-last` until it confirms its own fixes, converges to minor-only findings after round 2 (the convergence gate — round 3 skipped), or hits the 3-round cap (deadlock). No flag enables this -- it runs whenever a plan was hardened and Codex was available (foreground, non-`--synthesize` path).
 17. **Read-only every round; deadlock is honest; a blocked resume is not a round.** Verify-loop Codex calls never pass `--write` (the companion enforces a read-only sandbox without it). A `VERDICT: REVISE` at the round cap is reported as a DEADLOCK with its unresolved findings -- never silently upgraded to an approval. A missing or garbled verdict *from a genuine review* is read as REVISE. But a resume refused because a prior task is stuck (`still running` / `/codex:status`) is NOT a verdict at all -- never score it REVISE; fall back to a fresh reviewer thread per Phase 3d step 2 so the loop still gets a real second opinion.
 18. **Review log is the audit trail.** Every verify round is appended to `*-REVIEW-LOG.md` (round, verdict, resolved/unresolved, actions taken). It is the "why" record beside the plan's "what".
-19. **Never hardcode the plugin version in the companion path.** The codex cache dir is version-stamped (`…/openai-codex/codex/<ver>/scripts/codex-companion.mjs`) and keeps a single version, so a plugin update deletes the old path. Always resolve it at call time: `"$(ls "$HOME"/.claude/plugins/cache/openai-codex/codex/*/scripts/codex-companion.mjs | sort -V | tail -1)"` (never re-introduce a literal version anywhere in this file). `installed_plugins.json` is the source of truth for the currently-installed version — check it (`python3 -c "import json;print(json.load(open('$HOME/.claude/plugins/installed_plugins.json'))['plugins'].get('codex@openai-codex'))"`) if the glob ever returns nothing.
+19. **Never hardcode the plugin version in the companion path.** The codex cache dir is version-stamped (`…/openai-codex/codex/<ver>/scripts/codex-companion.mjs`) and keeps a single version, so a plugin update deletes the old path. Always resolve it at call time via temp file + `read` (never command substitution, which the egress guard refuses): `ls "$HOME"/.claude/plugins/cache/openai-codex/codex/*/scripts/codex-companion.mjs | sort -V | tail -1 > /tmp/codex-companion-$$.path && IFS= read -r COMPANION < /tmp/codex-companion-$$.path; rm -f /tmp/codex-companion-$$.path` (never re-introduce a literal version anywhere in this file). `installed_plugins.json` is the source of truth for the currently-installed version — check it (`python3 -c "import json;print(json.load(open('$HOME/.claude/plugins/installed_plugins.json'))['plugins'].get('codex@openai-codex'))"`) if the glob ever returns nothing.
 21. **Long Codex calls run under the SUPERVISED runner (`scripts/codex_supervised.py`).** Rule 20's watchdog only fires if the ORCHESTRATOR is polling every turn -- and the orchestrator's own Bash wrapper was killed, so nothing polled while two `xhigh` verify jobs hung for 28 and 20 minutes with `codex-companion status` still reporting `running`. `codex_supervised.py` closes that gap: it supervises the `--json` event stream IN-PROCESS, kills the process GROUP on `--idle-timeout` of zero growth, and RESUMES rather than restarts, bounded by `--max-attempts`/`--total-deadline`. Use it for Phase 2b (wired 2026-07-26 — that call is the longest the command makes) and every verify round. The `adversarial-review --wait` companion path for git diffs stays unsupervised because the companion builds that review itself; the watchdog still covers it. **Never respond to a stall by shrinking the prompt or lowering `--effort`** -- that degrades the review to dodge a transport bug (upstream openai/codex #31376: dead pooled connection, `stream_idle_timeout_ms` never fires), and it does not even help: the smallest prompt tried, 5 KB, hung too. Robustness comes from the supervisor, never from a weaker call. The standing pin is `--model gpt-6.2-sol --effort medium --service-tier fast` (operator decision: the newest model, on the Fast tier to cut wall time at 2x allowance; `gpt-6.1-sol` was the pin from 2026-10-01 and `gpt-6-astra` from 2026-09-16). Fast changes speed, not the model or the effort. Never pass a tier that `codex debug models` does not list for the model: Codex drops it with one warning line and runs at standard speed (measured with `ultrafast` on a plan without it) -- a deliberate default, not a stall response; this rule still forbids dropping BELOW it mid-run, and the full document stays inlined. Never switch these headless calls to Astra: `~/.claude/model-routing.yaml` flags it as interactive-only (its misalignment monitor can pause a tool-using run with nobody to answer). Never run these calls bare either -- the supervisor's `--idle-timeout` is what survives the transport stall.
 
 20. **Codex no-OUTPUT watchdog (OR-02).** The old failure mode was a live-but-silent Codex process (1h43m observed) that a plain "did the shell exit" check can't see. Phase 2c step 5 runs `codex_watchdog.py check` on every poll turn against the raw-output file's growth, not just its existence — 10 minutes of zero-byte growth is treated as hung: kill the shell, degrade to Claude-only findings, notify the user in-stream. Never silently wait past the window "just in case it's still working" — a live-but-silent process for >10 minutes at 0% CPU IS the definition of hung here.

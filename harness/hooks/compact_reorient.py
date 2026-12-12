@@ -25,6 +25,13 @@ from compact_store import (
     write_deferred,
     write_version_file,
 )
+from compact_subagent import (
+    clear_subagent_policy,
+    is_subagent_payload,
+    subagent_kill_switch,
+    take_subagent_pending,
+    valid_agent_id,
+)
 from context_tokens import compact_summary_chars, context_after_compaction
 
 
@@ -51,6 +58,22 @@ def cmd_post_compact(payload):
     """
     session = payload.get("session_id")
     trigger = str(payload.get("trigger") or "unknown")
+    if is_subagent_payload(payload):
+        agent_id = payload.get("agent_id")
+        is_valid = valid_agent_id(agent_id)
+        pending = take_subagent_pending(session, agent_id) if is_valid else None
+        if is_valid:
+            clear_subagent_policy(session, agent_id)
+        if kill_switch() or subagent_kill_switch() or not is_valid:
+            return 0
+        ctx_before = _int_or_none((pending or {}).get("ctx"))
+        ledger(
+            "compacted", session, "trigger:%s" % trigger,
+            type="subagent", agent_id=agent_id, agent_type=payload.get("agent_type"),
+            trigger=trigger, ctx_before=ctx_before, ctx_after=None,
+            ctx_after_deferred=False, compact_summary_chars=None,
+        )
+        return 0
     # take_pending() runs FIRST, unconditionally — the one choke point every
     # PostCompact call passes through no matter what happens after. A pending
     # record answers only "what did the LAST PreCompact call see", and once
@@ -142,7 +165,13 @@ def _last_compacted_line(session):
             continue
         # 'compaction-measured' carries the REAL ctx_after and is written
         # after 'compacted', so the last row of either kind is the best one.
-        if isinstance(row, dict) and row.get("session") == session and row.get("event") in COMPACTED_EVENTS:
+        if (
+            isinstance(row, dict)
+            and row.get("session") == session
+            and not row.get("agent_id")
+            and row.get("type") != "subagent"
+            and row.get("event") in COMPACTED_EVENTS
+        ):
             return row
     return None
 
@@ -169,6 +198,8 @@ def cmd_session_start(payload):
     this design writes them, and an empty labelled section is worse than none.
     A field with no source is OMITTED, never printed as a placeholder.
     """
+    if is_subagent_payload(payload):
+        return 0
     session = payload.get("session_id")
     if kill_switch():
         return 0

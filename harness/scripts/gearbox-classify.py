@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
 import os
 import re
 import stat
@@ -132,6 +133,14 @@ def is_churn_key(keypath, churn_keys):
     return any(_pattern_matches(pattern, parts) for pattern in churn_keys)
 
 
+def _sound(value, limit=100):
+    """Read-time check of parsed JSON: finite numbers (not inf/nan), UTF-8 strings, nesting <= limit."""
+    if isinstance(value, str):
+        return not any("\ud800" <= c <= "\udfff" for c in value)
+    kids = list(value) + list(value.values()) if isinstance(value, dict) else value if isinstance(value, list) else ()
+    return limit >= 0 and not (isinstance(value, float) and not math.isfinite(value)) and all(_sound(k, limit - 1) for k in kids)
+
+
 def classify_settings(old_text, new_text, churn_keys, errors, relpath="settings.json"):
     """-> ('churn'|'harness', {'churn': [...], 'harness': [...]})  fail-closed.
 
@@ -141,6 +150,10 @@ def classify_settings(old_text, new_text, churn_keys, errors, relpath="settings.
         if old_text is None or new_text is None:
             raise FileNotFoundError("no text on one side")
         old, new = json.loads(old_text), json.loads(new_text)
+        if not (_sound(old) and _sound(new)):  # each document on its own, before any comparison
+            raise ValueError("nested too deep, non-finite or not UTF-8")
+        if not (isinstance(old, dict) and isinstance(new, dict)):  # one non-object on both sides read as churn
+            raise ValueError("not a JSON object")
     except Exception as exc:  # noqa: BLE001 — fail closed: any read or parse error classifies the file as harness
         errors.append(f"{relpath}: cannot compare against HEAD ({exc.__class__.__name__}: {exc})")
         return "harness", {"churn": [], "harness": ["<uninspectable>"]}
@@ -337,6 +350,52 @@ def restore_orca_hook_timeout(claude_dir):
     return (new_t, old_t)
 
 
+def _iter_antigravity_hook_dicts(orca):
+    for entries in orca.values():
+        if not isinstance(entries, list):
+            continue
+        for item in entries:
+            hooks = item.get("hooks", [item]) if isinstance(item, dict) else None
+            if isinstance(hooks, list):
+                for h in hooks:
+                    if isinstance(h, dict):
+                        yield h
+
+
+def restore_antigravity_orca_hook_timeout(claude_dir):
+    """Raise Orca's antigravity-hook.sh entries (<30s -> 30s) in sibling .gemini/config/hooks.json."""
+    abs_cd = os.path.abspath(claude_dir)
+    hooks_path = os.path.join(os.path.dirname(abs_cd), ".gemini", "config", "hooks.json")
+    if os.path.basename(abs_cd) != ".claude" or not os.path.isfile(hooks_path):
+        return 0
+    try:
+        with open(hooks_path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception:  # noqa: BLE001 — fail closed on unparseable JSON
+        return 0
+    orca = data.get("orca-status") if isinstance(data, dict) else None
+    if not isinstance(orca, dict):
+        return 0
+    count = 0
+    for h in _iter_antigravity_hook_dicts(orca):
+        t, cmd = h.get("timeout"), h.get("command")
+        if isinstance(cmd, str) and "antigravity-hook.sh" in cmd and type(t) is int and t < 30:
+            h["timeout"] = 30
+            count += 1
+    if count:
+        fd, tmp = tempfile.mkstemp(prefix=".hooks.", suffix=".tmp", dir=os.path.dirname(hooks_path))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, indent=2)
+                fh.write("\n")
+            os.replace(tmp, hooks_path)
+        except Exception:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
+    return count
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     ap.add_argument("--claude-dir", default=os.environ.get("CLAUDE_DIR") or os.path.expanduser("~/.claude"))
@@ -353,6 +412,9 @@ def main(argv=None):
         restored = restore_orca_hook_timeout(args.claude_dir)
         if restored:
             print(f"[gearbox] restored Orca PreToolUse timeout {restored[0]} -> {restored[1]} (reinstall regression)")
+        agy_n = restore_antigravity_orca_hook_timeout(args.claude_dir)
+        if agy_n:
+            print(f"[gearbox] restored {agy_n} Antigravity Orca hook timeout(s) -> 30s (reinstall regression)")
         return 0
 
     spec = load_pathspec(args.pathspec)

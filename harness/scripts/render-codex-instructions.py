@@ -7,7 +7,7 @@ renders CLAUDE.md + rules/*.md into codex/global-instructions.md (committed);
 the ordinary deploy moves it to ~/.claude/codex/, and ~/.codex/AGENTS.md is a
 symlink to it. One source, no hand-kept twin to drift.
 
-Markers in CLAUDE.md (each on a line of its own; anything else is plain text):
+Markers in CLAUDE.md and rules/*.md (one per line):
     <!-- claude-only --> ... <!-- /claude-only -->   dropped from the render
     <!-- BEGIN ROUTING ... --> ... <!-- END ROUTING -->  dropped (Claude tier table)
     <!-- codex-only                                  inner lines rendered;
@@ -49,7 +49,7 @@ class RenderError(Exception):
     pass
 
 
-def render_claude_md(text: str) -> str:
+def render_claude_md(text: str, *, replace_title: bool = True) -> str:
     out: list[str] = []
     mode = None  # None | "drop" | "codex"
     closer = None
@@ -76,7 +76,7 @@ def render_claude_md(text: str) -> str:
             out.append(line)
     if mode is not None:
         raise RenderError(f"unclosed {mode} block at end of file")
-    lines = out[1:] if out and out[0].startswith("# ") else out  # BANNER replaces the H1
+    lines = out[1:] if replace_title and out and out[0].startswith("# ") else out
     body = "\n".join(lines)
     body = body.replace("(why: docs/", "(why: ~/.claude/docs/")
     return re.sub(r"\n{3,}", "\n\n", body).strip() + "\n"
@@ -84,7 +84,7 @@ def render_claude_md(text: str) -> str:
 
 def render(repo: Path) -> str:
     parts = [BANNER, render_claude_md((repo / "CLAUDE.md").read_text())]
-    parts += [p.read_text().strip() + "\n" for p in sorted((repo / "rules").glob("*.md"))]
+    parts += [render_claude_md(p.read_text(), replace_title=False) for p in sorted((repo / "rules").glob("*.md"))]
     return "\n".join(parts)
 
 

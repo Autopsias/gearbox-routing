@@ -119,6 +119,17 @@ def test_a_clean_tree_that_matches_says_nothing(tmp_path):
     assert _stale_line(d) == ""
 
 
+def test_clean_tree_render_has_no_trailing_whitespace(tmp_path):
+    """Empty {{STALE}} on an indented template line must not trip trailing-whitespace hooks."""
+    d = _fixture(tmp_path)
+    _stamp(d, tree=_git_repo(tmp_path))
+    r = _run(str(tmp_path))
+    assert r.returncode == 0, r.stderr
+    lines = (d / "HEALTH.html").read_text().splitlines()
+    bad = [i + 1 for i, ln in enumerate(lines) if ln != ln.rstrip()]
+    assert bad == [], f"trailing whitespace on HEALTH.html lines {bad}"
+
+
 def test_a_dirty_tree_says_so(tmp_path):
     """The case a commit-sha check is BLIND to: HEAD never moved, the code did.
 

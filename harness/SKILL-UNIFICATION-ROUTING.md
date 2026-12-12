@@ -41,7 +41,7 @@ the file and ignores its `name:` field (Claude Code skills docs, checked).
 ## CP-01 — Code review: ~8 front doors → 2 canonical
 
 **Canonical (keepers):**
-- **Deep / dual-model** → `/adversarial-review` (Claude Opus + Codex, synthesis, plan-hardening loop)
+- **Deep / dual-model** → `/adversarial-review` (`commands/adversarial-review.md` on Claude; `skills/adversarial-review/codex/SKILL.md` on Codex — same split as `/plan-harden` at `commands/plan-harden.md` vs `skills/plan-harden/codex/SKILL.md`, so neither `skills/` dir has a top-level `SKILL.md`)
 - **Fast / diff** → native `/code-review` (built-in harness skill; correctness bugs + cleanups; effort low→ultra)
 
 A review of a whole repo, not a diff, has its own door: `/repo-health` — see
@@ -73,12 +73,13 @@ project's `.claude/eval-gates.json`.
 
 ### Testing (~14 → 1 canonical)
 
-**Canonical:** `/test-orchestrate` (already the hub: dispatches the fixer family as
-**workers** via `Task(subagent_type=...)`, supports `--no-chain`, `--intent`, scope flags).
+**Canonical:** `/test-orchestrate` (already the hub: dispatches `general-purpose` workers
+with explicit `model:` pins via `Task(subagent_type="general-purpose", model=...)`,
+supports `--no-chain`, `--intent`, scope flags).
 
 | Demoted entry | Kind | Routes to | Method |
 |---|---|---|---|
-| `unit-test-fixer`, `api-test-fixer`, `database-test-fixer`, `e2e-test-fixer`, `type-error-fixer`, `import-error-fixer` | user agents (workers) | `/test-orchestrate` | Already workers — dispatched by `/test-orchestrate`, never typed as a front door. No change needed; documented here. |
+| Retired zero-dispatch specialist agents (10 test/type/import/CI/PR/code-quality/UAT playbooks) | retired user agents | `general-purpose` (explicit `model:` pin) or inline steps | Intentionally retired; `/test-orchestrate`, `/ci-orchestrate`, `/pr`, `/code-quality`, and `/epic-dev --uat` route to `general-purpose` with explicit `model:` pins or inline steps. |
 | `/bmad-tea-testarch-atdd`, `-automate`, `-ci`, `-framework`, `-nfr`, `-test-design`, `-test-review`, `-trace` (`commands/bmad-tea-testarch-*.md`) | user-owned BMAD overlay wrappers | `/test-orchestrate` (as **presets**) | Deprecation/routing header added to each; body preserved (still loads the `_bmad` tea workflow for the preset). `/test-orchestrate` is the obvious typed entry; these are presets behind it. |
 | `bmad-tea-teach-me-testing`, `bmad-qa-generate-e2e-tests`, `create-test-plan`, `coverage`, `usertestgates` | mixed | `/test-orchestrate` | Specialized modes/presets; `/test-orchestrate` is the front door. Documented; not retyped. `bmad-qa-generate-e2e-tests` is not installed at user level: it exists only as a project skill in the example-project repo (`~/DeveloperFolder/example-project/.claude/skills/`). |
 
@@ -100,7 +101,7 @@ the compaction policy keeps the 1M window.
 | `/bmad-bmm-domain-research` (`bmad-bmm-domain-research.md`) | user-owned BMAD overlay wrapper | the tool guide | Routing header points to the guide; body preserved (still loads the `_bmad` workflow). |
 | `/bmad-bmm-market-research` (`bmad-bmm-market-research.md`) | user-owned BMAD overlay wrapper | the tool guide | Routing header points to the guide; body preserved (still loads the `_bmad` workflow). |
 | `/bmad-bmm-technical-research` (`bmad-bmm-technical-research.md`) | user-owned BMAD overlay wrapper | the tool guide | Routing header points to the guide; body preserved (still loads the `_bmad` workflow). |
-| `exa:search`, `mcp__exa__*` research tools | plugin/MCP | the tool guide | The `exa` plugin is disabled (`"exa@claude-plugins-official": false`). The `mcp__exa__*` tools come from an MCP server, not the plugin, and are still listed in sessions. |
+| `exa:search`, `mcp__exa__*` research tools | plugin/MCP | the tool guide | The `exa` plugin is enabled (`"exa@claude-plugins-official": true`), and `mcp__exa__*` tools are listed in sessions. |
 
 ### Diagnosis (3 → 1 canonical)
 
@@ -119,14 +120,7 @@ and a skill that hands work to it tells Claude to follow its `SKILL.md`.
 
 ## Whole-repo review
 
-**Added 2026-09-26. Canonical:** `/repo-health` — the one door for reviewing a whole
-repo, not a diff. Its arguments name the goals: `health`, `security`, `refactoring`,
-`over-engineering`, `performance` or `all`. With no argument it asks which goals to run,
-with `health` recommended; a headless run does `health` only. Every run ends with one
-decision card, and a run that includes a review also writes a summary
-(`.claude/health/REVIEW.md`). It routes each fix to an existing specialist. It sets
-`disable-model-invocation: true`, so only the user can start it; other commands tell the
-user to type it.
+**Added 2026-09-26. Canonical:** `/repo-health` — the primary door for deterministic + multi-pass whole-repo review (not a diff). Its arguments name the seven goals (`all` runs all seven): three **preset checks** (`health`, `security`, `performance`) and four **design reviews** (`refactoring`, `over-engineering`, `trust-ladder`, `test-value`). With no argument it runs the three preset checks without asking and asks one multi-select question for the design reviews; a headless run does `health` only. Every run ends with one decision card, and a run that includes a review writes `.claude/health/REVIEW.md`. It sets `disable-model-invocation: true`, so only the user starts it; for a standalone candid Good / Bad / Ugly architectural, agentic-readiness, evals, and ways-of-working readout without running the `/repo-health` probe suite, `skills/repo-review` (`/repo-review`) covers that angle.
 
 | Part | Kind | Role under `/repo-health` |
 |---|---|---|
@@ -156,7 +150,7 @@ three pointers and the three review goals landed on `main` in 79b0fafd.
 | `agents/epic-code-reviewer.md` | `Skill(skill='bmad-bmm-code-review')` | PRESERVED — wrapper body intact |
 | `references/epic-dev/full/phase-5-code-review.md` | "Execute the bmad-bmm-code-review workflow" | PRESERVED |
 | `commands/ci-orchestrate.md` + `references/ci-orchestrate/strategic-mode.md` | `Task(subagent_type="digdeep")` / digdeep routing rows | PRESERVED — digdeep stays a worker |
-| `commands/test-orchestrate.md` | `Task(subagent_type="unit-test-fixer" ...)` etc. | PRESERVED — fixers are canonical workers |
+| `commands/test-orchestrate.md` | `Task(subagent_type="general-purpose", model=...)` | MIGRATED — zero-dispatch test/type/import specialist playbooks retired; dispatches `general-purpose` with explicit `model:` pins |
 
 Line numbers are left out on purpose: they drift. The s08 verify script checks that each
 target exists (`commands/bmad-bmm-code-review.md`, `agents/digdeep.md`); it does not read

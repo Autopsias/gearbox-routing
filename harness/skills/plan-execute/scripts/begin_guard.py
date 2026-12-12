@@ -54,6 +54,19 @@ def _closeout_done(plan_dir, sid):
     return bool(co) and co.get("result") == "DONE"
 
 
+def anchor_preflight(by_id, html, sessions):
+    """Every batch member's anchors, checked BEFORE any mutation (H7-lite).
+
+    An unknown session or a missing anchor has to stop the batch while the
+    dashboard is still untouched."""
+    for sid in sessions:
+        if sid not in by_id:
+            raise SystemExit(f"unknown session {sid!r}")
+        ab.preflight(html, sid)
+        for iid in by_id[sid].get("items", []):
+            ab.preflight(html, iid)
+
+
 def refusal(plan_dir, session, status):
     """Refusal text for beginning ``session`` (a manifest dict) at ``status``, or None."""
     sid = session["id"]
@@ -88,13 +101,21 @@ def refusal(plan_dir, session, status):
     return f"refusing to begin {sid}: it waits for the owner's answer. Run {resume}"
 
 
-def check(plan_dir, by_id, statuses, sessions):
+def check(plan_dir, by_id, statuses, sessions, *, auto_mode=None):
     """First refusal text over ``sessions``, or None."""
     for sid in sessions:
         text = refusal(plan_dir, by_id[sid], statuses.get(sid))
         if text:
             return text
-    return None
+    import auto_dispatch as ad  # noqa: PLC0415
+    import run_state_io as rsi  # noqa: PLC0415
+    eff_auto = auto_mode
+    if eff_auto is None:
+        try:
+            eff_auto = rsi.get_auto_mode(plan_dir)
+        except Exception:  # noqa: BLE001 — fail closed on corrupt run_state
+            return f"refusing to begin {', '.join(sessions)}: unreadable run_state.json"
+    return ad.begin_auto_guard(plan_dir, by_id, statuses, sessions, auto_mode=bool(eff_auto))
 
 
 def main(argv):

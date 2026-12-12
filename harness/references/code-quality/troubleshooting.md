@@ -135,7 +135,9 @@ TARGET_FILE="{file_from_agent_result}"
 if git diff --name-only | grep -q "$TARGET_FILE"; then
     echo "VERIFIED: $TARGET_FILE was actually modified by git diff"
     # Also verify file size actually changed
-    ACTUAL_LOC=$(wc -l < "$TARGET_FILE" 2>/dev/null | tr -d ' ')
+    wc -l < "$TARGET_FILE" 2>/dev/null | tr -d ' ' > /tmp/cq-loc-$$.txt
+    IFS= read -r ACTUAL_LOC < /tmp/cq-loc-$$.txt
+    rm -f /tmp/cq-loc-$$.txt
     echo "Actual LOC after refactor: $ACTUAL_LOC"
 
     if [ "$ACTUAL_LOC" -ge "{agent_claimed_original_loc}" ]; then
@@ -200,12 +202,13 @@ This prevents Cross-Batch Destruction where Batch N+1's git operations destroy B
 Before committing, verify shellcheck compatibility:
 ```bash
 # Check all new lib files have shellcheck directive
-NEW_SH_FILES=$(git diff --name-only --diff-filter=A | grep '\.sh$')
-for FILE in $NEW_SH_FILES; do
-    if ! head -1 "$FILE" | grep -q "shellcheck"; then
+git diff --name-only --diff-filter=A | grep '\.sh$' > /tmp/cq-new-sh-$$.txt || true
+while IFS= read -r FILE; do
+    if [ -n "$FILE" ] && ! head -1 "$FILE" | grep -q "shellcheck"; then
         echo "# shellcheck shell=bash" | cat - "$FILE" > temp && mv temp "$FILE"
     fi
-done
+done < /tmp/cq-new-sh-$$.txt
+rm -f /tmp/cq-new-sh-$$.txt
 ```
 
 ### Commit Procedure
@@ -219,13 +222,15 @@ for FILE in $BATCH_FILES; do
     git add "$FILE"
 
     # Stage the script-specific lib dir (not the parent lib/)
-    SCRIPT_NAME=$(basename "$FILE" .sh)
-    SCRIPT_DIR=$(dirname "$FILE")
+    FILE_BASE="${FILE##*/}"
+    SCRIPT_NAME="${FILE_BASE%.sh}"
+    if [[ "$FILE" == */* ]]; then SCRIPT_DIR="${FILE%/*}"; else SCRIPT_DIR="."; fi
+    SCRIPT_STEM="${SCRIPT_NAME%-runner}"
 
     # Check common lib locations for this specific script
     for LIB_CANDIDATE in \
         "$SCRIPT_DIR/lib/$SCRIPT_NAME" \
-        "$SCRIPT_DIR/lib/$(echo $SCRIPT_NAME | sed 's/-runner$//')" \
+        "$SCRIPT_DIR/lib/$SCRIPT_STEM" \
         "$SCRIPT_DIR/lib"; do
         if [ -d "$LIB_CANDIDATE" ]; then
             git add "$LIB_CANDIDATE/"
@@ -234,7 +239,9 @@ for FILE in $BATCH_FILES; do
     done
 done
 
-FILE_COUNT=$(echo "$BATCH_FILES" | wc -w | tr -d ' ')
+printf '%s\n' "$BATCH_FILES" | wc -w | tr -d ' ' > /tmp/cq-file-count-$$.txt
+IFS= read -r FILE_COUNT < /tmp/cq-file-count-$$.txt
+rm -f /tmp/cq-file-count-$$.txt
 git commit -m "refactor: code-quality batch $BATCH_NUM — $FILE_COUNT files split
 
 Co-Authored-By: Claude Code <noreply@anthropic.com>"
@@ -245,14 +252,15 @@ Co-Authored-By: Claude Code <noreply@anthropic.com>"
 ```bash
 # Most likely: shellcheck errors on new lib files
 # Fix: add missing directives, re-stage, retry
-FAILED_FILES=$(shellcheck scripts/lib/**/*.sh 2>&1 | grep "^In " | sed 's/In //' | sed 's/ line.*//' | sort -u)
-for FILE in $FAILED_FILES; do
+shellcheck scripts/lib/**/*.sh 2>&1 | grep "^In " | sed 's/In //' | sed 's/ line.*//' | sort -u > /tmp/cq-failed-sh-$$.txt || true
+while IFS= read -r FILE; do
     # Add shellcheck shell=bash if missing
-    if ! head -1 "$FILE" | grep -q "shellcheck"; then
+    if [ -n "$FILE" ] && ! head -1 "$FILE" | grep -q "shellcheck"; then
         sed -i '' '1i\
 # shellcheck shell=bash' "$FILE"
     fi
-done
+done < /tmp/cq-failed-sh-$$.txt
+rm -f /tmp/cq-failed-sh-$$.txt
 git add -A && git commit -m "refactor: code-quality batch $BATCH_NUM — $FILE_COUNT files split
 
 Co-Authored-By: Claude Code <noreply@anthropic.com>"
@@ -342,12 +350,12 @@ Research from the hallucination incident showed:
 
 ```bash
 # Check for orphaned safe-refactor or mikado stashes
-ORPHANED_STASHES=$(git stash list | grep -E "safe-refactor|mikado-" | head -5)
+git stash list | grep -E "safe-refactor|mikado-" | head -5 > /tmp/cq-orphaned-stashes-$$.txt || true
 
-if [ -n "$ORPHANED_STASHES" ]; then
+if [ -s /tmp/cq-orphaned-stashes-$$.txt ]; then
     echo "WARNING: Orphaned stash detected - agent did not cleanup properly"
     echo "Orphaned stashes:"
-    echo "$ORPHANED_STASHES"
+    cat /tmp/cq-orphaned-stashes-$$.txt
 
     # Check agent's stash_cleanup field
     AGENT_STASH_STATE="{from agent JSON: stash_cleanup field}"
@@ -361,29 +369,35 @@ if [ -n "$ORPHANED_STASHES" ]; then
     # AUTO-RECOVERY: Pop the stash if it contains the refactored work
     echo ""
     echo "Checking if stash contains the expected changes..."
-    STASH_REF=$(git stash list | grep "safe-refactor-baseline" | head -1 | cut -d: -f1)
+    git stash list | grep "safe-refactor-baseline" | head -1 | cut -d: -f1 > /tmp/cq-stash-ref-$$.txt || true
+    IFS= read -r STASH_REF < /tmp/cq-stash-ref-$$.txt
+    rm -f /tmp/cq-stash-ref-$$.txt
     if [ -n "$STASH_REF" ]; then
         # Show what's in the stash
         git stash show "$STASH_REF" 2>/dev/null || true
 
         # If working tree has NO changes but stash exists, the work is likely hidden
-        if [ -z "$(git diff --name-only)" ]; then
+        git diff --name-only > /tmp/cq-diff-names-$$.txt
+        if [ ! -s /tmp/cq-diff-names-$$.txt ]; then
             echo "ALERT: Working tree is clean but stash exists - work may be hidden in stash"
             echo "Attempting auto-recovery with git stash pop..."
             git stash pop "$STASH_REF"
 
             # Verify recovery worked
-            if [ -n "$(git diff --name-only)" ]; then
+            git diff --name-only > /tmp/cq-diff-names-$$.txt
+            if [ -s /tmp/cq-diff-names-$$.txt ]; then
                 echo "SUCCESS: Recovered hidden work from stash"
                 AGENT_STATUS="fixed"  # Upgrade status since work was recovered
             else
                 echo "WARNING: Stash pop succeeded but still no changes detected"
             fi
         fi
+        rm -f /tmp/cq-diff-names-$$.txt
     fi
 else
     echo "Git stash state is clean (no orphaned stashes)"
 fi
+rm -f /tmp/cq-orphaned-stashes-$$.txt
 ```
 
 **Stash State Recording Rules:**
@@ -471,12 +485,13 @@ After completing high-priority clusters, check if user wants to terminate early:
 
 ```bash
 # Calculate completed vs remaining priority
-COMPLETED_PRIORITY=$(sum of completed cluster priorities)
-REMAINING_PRIORITY=$(sum of remaining cluster priorities)
-TOTAL_PRIORITY=$((COMPLETED_PRIORITY + REMAINING_PRIORITY))
+COMPLETED_PRIORITY="<sum of completed cluster priorities>"
+REMAINING_PRIORITY="<sum of remaining cluster priorities>"
+(( TOTAL_PRIORITY = COMPLETED_PRIORITY + REMAINING_PRIORITY ))
+(( PCT_COMPLETE = COMPLETED_PRIORITY * 100 / TOTAL_PRIORITY ))
 
 # If 80%+ of priority work complete, offer early exit
-if [ $((COMPLETED_PRIORITY * 100 / TOTAL_PRIORITY)) -ge 80 ]; then
+if [ "$PCT_COMPLETE" -ge 80 ]; then
     # Prompt user
     AskUserQuestion(
       questions=[{

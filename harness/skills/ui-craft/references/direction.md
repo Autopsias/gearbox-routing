@@ -49,8 +49,9 @@ illustration (the same rule as `craft.md` § "Icons and logos" for logos).
 
 ## 4. Two blind reviewers, one structural brief
 
-Run a fresh Sonnet agent and Codex (`bash $K/scripts/codex_review.sh`) at the same time, on the
-same brief and frames. Each gets the jobs, the reference lines, the frame paths and this brief,
+Run the `ui-craft-reviewer` agent and Codex (`bash $K/scripts/codex_review.sh`) at the same time,
+on the same brief and frames. Copy the frames into the checked scratch folder of REVIEW step 1
+and give the agent only those copies. Each gets the jobs, the reference lines, the frame paths and this brief,
 and nothing else: not the plan, the code, the earlier reviews or the other reviewer's answer.
 
 > You are judging the structure of these pages, not their details. For each page:
@@ -70,7 +71,8 @@ Merge the two answers:
   decision created goes to the owner as a question, never into a direction as a fact.
 
 In Codex, skip the script: Codex is already one reviewer. Say that the second model was
-skipped.
+skipped. Codex has no `ui-craft-reviewer`: say that the first reviewer was skipped. The Codex
+reviewer still loads its own AGENTS.md, so this is one blind Claude reviewer and a Codex reviewer.
 
 ## 5. Directions with mock-ups
 

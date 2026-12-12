@@ -1,0 +1,20 @@
+# Saved as conftest.py. Report: proof_fixtures/pytest_hooks.xml, made in this file's folder with `pytest -p no:cacheprovider -q -c /dev/null --rootdir . --confcutdir . --junitxml=out.xml test_hooks.py -p no:unittest --tb=short` (pytest 9.1.1; the runner appends -p no:unittest --tb=short)
+import pytest
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_call(item):
+    if item.name.startswith("test_before"):
+        assert 1 == 2                       # around the body: the body never runs
+    outcome = yield
+    if item.name == "test_after" and outcome.excinfo:
+        raise AssertionError("converted") from outcome.excinfo[1]
+
+
+def pytest_pyfunc_call(pyfuncitem):
+    if pyfuncitem.name == "test_pyfunc":
+        assert 0, "pyfunc hook"
+
+
+def helper():
+    assert 1 == 3

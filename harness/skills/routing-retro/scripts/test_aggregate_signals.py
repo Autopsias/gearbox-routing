@@ -68,12 +68,29 @@ def test_cost_per_success_computed_when_present(tmp_path, ssot_path):
     assert out["cells"][0]["facts"]["cost_per_success"] == 3.0
 
 
-def test_cost_per_success_is_na_when_any_attempt_is_unpriced(tmp_path, ssot_path):
-    """A priced subset would read cheap: one unpriced attempt makes the cell n/a."""
+def test_cost_per_success_partial_pricing_and_coverage_fields(tmp_path, ssot_path):
+    """Partial-cohort pricing computes cost_per_success over priced complete cohorts
+    with priced_cohorts, priced_share, and low_cost_coverage beside it; zero priced
+    successful cohorts stays 'n/a' (never $0.00)."""
     recs = (_cohort("s01", result="passed", usage={"cost_usd": 2.0})
-            + _cohort("s02", result="passed", usage={"cost_usd": None}))
+            + _cohort("s02", result="passed", usage={"cost_usd": None})
+            + _cohort("s03", result="passed", usage={"cost_usd": None}))
     out = _run(tmp_path, ssot_path, recs)
-    assert out["cells"][0]["facts"]["cost_per_success"] == "n/a"
+    facts = out["cells"][0]["facts"]
+    assert facts["cost_per_success"] == 2.0
+    assert facts["priced_cohorts"] == 1
+    assert facts["priced_share"] == 0.3333
+    assert facts["low_cost_coverage"] is True
+
+    # Zero priced successful cohorts -> 'n/a' (never 0.0), even when a failed cohort is priced.
+    recs2 = (_cohort("f01", result="exhausted", verified=False, usage={"cost_usd": 3.0})
+             + _cohort("p01", result="passed", usage={"cost_usd": None}))
+    out2 = _run(tmp_path, ssot_path, recs2)
+    facts2 = out2["cells"][0]["facts"]
+    assert facts2["cost_per_success"] == "n/a"
+    assert facts2["priced_cohorts"] == 1
+    assert facts2["priced_share"] == 0.5
+    assert facts2["low_cost_coverage"] is False
 
 
 # --------------------------------------------------------------------------
@@ -291,13 +308,15 @@ def test_malformed_line_mid_file_on_small_ledger_still_aborts(tmp_path, ssot_pat
 # cost_per_success — its n/a rule stated in the output, not hidden
 # --------------------------------------------------------------------------
 def test_cost_per_success_caveat_is_surfaced_in_output(tmp_path, ssot_path):
-    # Reviewer finding 6: a metric that reads "n/a" for most cells is
-    # indistinguishable from "no cost this run" unless the output says why.
-    # Since s07 the writer emits usage.cost_usd; the caveat names that field
-    # and the reason most attempts stay unpriced.
+    # Reviewer finding 6 / C-03: partial-cohort cost_per_success explains its
+    # denominator and coverage fields (priced_cohorts, priced_share, low_cost_coverage).
     out = _run(tmp_path, ssot_path, _cohort("s01", result="passed"))
-    assert "usage.cost_usd" in out["cost_per_success_caveat"]
-    assert "cache-creation" in out["cost_per_success_caveat"]
+    caveat = out["cost_per_success_caveat"]
+    assert "usage.cost_usd" in caveat
+    assert "priced_cohorts" in caveat
+    assert "priced_share" in caveat
+    assert "low_cost_coverage" in caveat
+    assert "cache-creation" in caveat
 
 
 # --------------------------------------------------------------------------

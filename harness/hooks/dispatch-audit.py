@@ -97,17 +97,38 @@ def is_unpinned_generic(model, sub):
 # Purpose tag: a fixed word list over agent type + description, first match wins, no model
 # call. Unknown stays "other" — never a guess. scripts/pyramid_metrics.py reuses this to
 # classify old records at read time.
+def _bound(words):
+    return (
+        r"(?:(?<![A-Za-z])|(?<=[a-z])(?=[A-Z]))"
+        r"(?i:(?:re|auto|un)?(?:" + words + r"))"
+        r"(?:(?![A-Za-z])|(?<=[a-z])(?=[A-Z]))"
+    )
+
+
 _PURPOSE_WORDS = (
-    ("verify", r"review|verif|test[- ]?fix|gate|check|audit|adversarial|validat"),
-    ("research", r"explore|search|read|web|research|investigat|scan"),
-    ("build", r"build|implement|fix|refactor|create|write|scaffold|migrat"),
+    ("verify", _bound(
+        r"review(?:er|ers|s|ed|ing)?|verif(?:y|ies|ied|ier|iers|ying|ications?)?|"
+        r"test[- ]?fix(?:er|ers|es|ed|ing)?|gates?|(?:type|pre|post|self|cross|sanity|spot|health|double)?check(?:er|ers|s|ed|ing)?|"
+        r"audit(?:or|ors|s|ed|ing)?|adversarial|validat(?:e|es|ed|ing|or|ors|ions?)?"
+    )),
+    ("research", _bound(
+        r"explor(?:e|es|ed|er|ers|ing|ations?)|search(?:es|ed|er|ers|ing)?|"
+        r"read(?:s|er|ers|ing)?|web|research(?:es|ed|er|ers|ing)?|"
+        r"investigat(?:e|es|ed|or|ors|ing|ions?)|scan(?:s|ner|ners|ned|ning)?"
+    )),
+    ("build", _bound(
+        r"(?:pre|post)?build(?:s|er|ers|ing)?|implement(?:s|ed|er|ers|ing|ations?)?|"
+        r"(?:hot|bug|quick)?fix(?:es|ed|er|ers|ing)?|refactor(?:s|ed|ing)?|"
+        r"creat(?:e|es|ed|or|ors|ing|ions?)|writ(?:e|es|er|ers|ing)|"
+        r"scaffold(?:s|ed|ing)?|migrat(?:e|es|ed|ing|ions?)"
+    )),
 )
 
 
 def purpose_of(sub, desc):
     text = "%s %s" % (sub or "", desc or "")
     for name, words in _PURPOSE_WORDS:
-        if re.search(words, text, re.I):
+        if re.search(words, text):
             return name
     return "other"
 

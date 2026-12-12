@@ -5,8 +5,9 @@ The retro proposes. The owner approves. Nothing in the skill changes without a y
 
 ## 1. Read the record
 
-Read all of `<target>/docs/worth-adopting/LEDGER.md`: the table, and the section "Owner
-overrides". Work only on rows and overrides after the last row whose source is `retro`.
+Read the whole ledger, `<target>/docs/worth-adopting/ledger/`: the row files, and the owner
+overrides in `ledger/overrides/` (`wa_ledger.py overrides --all`). Work only on rows and overrides dated after the last row whose source is `retro`.
+`wa_ledger.py retro-due --list` prints those rows, one short line each.
 
 First run `git -C ~/your-private-harness status --short docs/worth-adopting`, and work in a worktree on
 `origin/main`, never with a pull in the edit clone. The clone can hold another run's lines that

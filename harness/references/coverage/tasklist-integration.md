@@ -43,15 +43,15 @@ TaskCreate(subject="Generate Quality Report", description="Comprehensive quality
 ### Agent Coordination Tracking
 
 ```python
-# When spawning specialist agents in "improve" mode
-for agent_type in ["unit-test-fixer", "api-test-fixer", "database-test-fixer"]:
+# When spawning general-purpose agents (model: sonnet) in "improve" mode
+for domain in ["unit", "api", "database"]:
     TaskCreate(
-        subject=f"Agent: {agent_type}",
+        subject=f"Agent: general-purpose ({domain} tests)",
         description=f"Fix {domain} test coverage gaps",
-        activeForm=f"Running {agent_type}",
-        metadata={"agent_type": agent_type, "target_domain": domain}
+        activeForm=f"Running general-purpose ({domain} tests)",
+        metadata={"agent_type": "general-purpose", "model": "sonnet", "target_domain": domain}
     )
-    TaskUpdate(taskId=task_id, status="in_progress", owner=agent_type)
+    TaskUpdate(taskId=task_id, status="in_progress", owner=f"general-purpose:{domain}")
 
 # After agent completes
 TaskUpdate(
@@ -122,9 +122,9 @@ COVERAGE TASK PROGRESS
   Tasks:
     Pre-flight Validation:    Completed
     Learn Patterns:           Completed
-    Agent: unit-test-fixer:   +3.2% coverage
-    Agent: api-test-fixer:    In Progress
-    Agent: database-fixer:    Pending
+    Agent: general-purpose (unit tests):     +3.2% coverage
+    Agent: general-purpose (API tests):      In Progress
+    Agent: general-purpose (database tests): Pending
     Post-flight Validation:   Pending
 
   Coverage: 68% -> 71.2% (+3.2%)

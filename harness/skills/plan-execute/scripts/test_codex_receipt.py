@@ -26,12 +26,20 @@ from codex_helpers import (
 )
 import codex_command
 import ssot_policy
+import uv_envs
 
 
 # The emitted command must hold in the operator's real shells. zsh is the macOS
 # default and bash is what CI runs; GitHub's Ubuntu runner has no /bin/zsh at all,
 # and hard-coding it there is 9 failures that say nothing about the command.
 SHELLS = [sh for sh in ("/bin/bash", "/bin/zsh") if Path(sh).exists()]
+
+
+@pytest.fixture(autouse=True)
+def _no_temp_roots(monkeypatch):
+    """conftest.py puts every uv root under the temp folder, which uv_root() refuses.
+    These tests check everything else, so no folder counts as temp here."""
+    monkeypatch.setattr(uv_envs, "temp_roots", lambda: ())
 
 
 @pytest.mark.parametrize("shell", SHELLS)
@@ -269,8 +277,17 @@ def test_claude_harness_payload_is_byte_identical(tmp_path, capsys, ssot):
     assert implicit == explicit                            # byte for byte
 
     out = json.loads(implicit)
-    assert set(out) == {"action", "active_provider", "batch", "plan_url"}
+    # A claude member now brings the batch's closeout_schema (see test_closeout_schema.py).
+    assert set(out) == {"action", "active_provider", "batch", "closeout_schema", "plan_url"}
     assert set(out["batch"][0]) == _CLAUDE_MEMBER_KEYS
+
+
+def test_codex_only_payload_keeps_todays_keys(tmp_path, capsys, ssot):
+    ssot("anthropic")
+    plan_dir = make_plan(tmp_path, _codex_session())
+    _, out = _begin(plan_dir, ["s01"], capsys)
+    assert set(out) == {"action", "active_provider", "batch", "plan_url"}
+    run.cmd_release(plan_dir)
 
 
 # --------------------------------------------------------------------------

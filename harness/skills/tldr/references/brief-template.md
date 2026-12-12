@@ -46,6 +46,8 @@ truly give it nothing, and then say "not stated" rather than deleting it.
 **Conflicts in the sources.** <One line, or "none".>
 
 Sources: S1 <title, date> · S2 <title, date> · S3 …
+
+Full document: <title> (<File_vNN.pdf>, <N> pages), <where the reader finds it>.
 ```
 
 ## Rules
@@ -53,10 +55,10 @@ Sources: S1 <title, date> · S2 <title, date> · S3 …
 - **Under 300 words of body.** One count, this command, nothing else:
 
   ```bash
-  sed -e '/^#/d' -e '/^Sources:/d' brief.md | sed -E 's/\[C[0-9][^]]*\]//g' | wc -w
+  sed -e '/^#/d' -e '/^Sources:/d' -e '/^Full document:/d' brief.md | sed -E 's/\[C[0-9][^]]*\]//g' | wc -w
   ```
 
-  The title, the headings and the sources line are out; ledger ids are
+  The title, the headings, the sources line and the full-document line are out; ledger ids are
   stripped; the table, the bold labels and the conflicts line count. Three
   eval runs each counted a different way, reported 282–329, and
   all three were over 300 by this command. A brief that needs two pages has

@@ -44,8 +44,10 @@ from pathlib import Path
 from typing import Any
 
 import article_block as ab
+import auto_land as al
 import land_flaky as lfk
 import land_gate as lgt
+import land_round as lrd
 import land_start as lsg
 import land_state as lst
 import manifest_io as mio
@@ -83,8 +85,9 @@ def _failing(rec, base_outcome):
     """The directive's failure entry, plus ``fingerprint``: a sha256 of the FULL
     log (the excerpt only when the log cannot be read) with run-to-run noise and
     whitespace stripped. ``_round`` keeps it out of the directive."""
+    src = rec.get("log") or rec.get("result_file")
     try:
-        text = Path(rec["log"]).read_text(errors="replace") if rec.get("log") else None
+        text = Path(src).read_text(errors="replace") if src else None
     except OSError:
         text = None
     tests = lfk.tests(text or rec.get("excerpt"))
@@ -93,8 +96,8 @@ def _failing(rec, base_outcome):
     # The same failure names the land tree on one side and the base tree on the other.
     full = full.replace(rec["cwd"], "#") if rec.get("cwd") else full
     return {"gate": rec["gate_id"], "outcome": rec["outcome"], "base_outcome": base_outcome,
-            "tests": tests, "excerpt": (head + (rec.get("excerpt") or "")[-1500:])[:2000],
-            "log": rec.get("log"), "fingerprint": hashlib.sha256(
+            "tests": tests, "excerpt": (head + (rec.get("excerpt") or full)[-1500:])[:2000],
+            "log": src, "findings_count": rec.get("findings_count"), "fingerprint": hashlib.sha256(
                 " ".join(_VOLATILE.sub("#", full).split()).encode()).hexdigest()}
 
 
@@ -115,10 +118,12 @@ def _same_failures(cand, base):
     return bool(cand["excerpt"].strip()) and cand["fingerprint"] == base["fingerprint"]
 
 
-def _repairable(st, gates, rec):
+def _repairable(st, gates, rec, plan_dir=None):
     gid = rec["gate_id"]
-    return (rec["outcome"] == "fail" and gid in (st.get("at_land") or [])
-            and gates.get(gid, {}).get("kind") == "argv")
+    if (rec["outcome"] == "fail" and gid in (st.get("at_land") or [])
+            and gates.get(gid, {}).get("kind") == "argv"):
+        return True
+    return bool(plan_dir and al.is_auto_repairable_gate(plan_dir, st, gates, rec))
 
 
 def _base_outcomes(plan_dir, ctx, st, gates, gids):
@@ -187,7 +192,7 @@ def repair(plan_dir, ctx, st, results, gates):
     """The ``land-repair`` directive, a repair park, or None (``_verdict`` decides)."""
     red = [r for r in results if r["outcome"] not in lgt._SETTLED]
     gates = dict(gates)
-    if not red or not all(_repairable(st, gates, r) for r in red):
+    if not red or not all(_repairable(st, gates, r, plan_dir) for r in red):
         return None
     red, flaky, again = _rerun(plan_dir, ctx, st, red, gates)
     undecided = {r["gate_id"] for r in red if again[r["gate_id"]]["outcome"] not in DECIDED}
@@ -202,7 +207,7 @@ def repair(plan_dir, ctx, st, results, gates):
     # A review gate never runs on the base: land hands it PLAN_EXECUTE_REVIEW_BASE =
     # the base, so its findings are about the plan's diff by construction, and on the
     # base that diff is empty (an indeterminate exit, or its ledger's old findings).
-    runs = {g: ("pass", None, None) for g in gids if vp.is_review_gate(gates[g])}
+    runs = {g: ("pass", None, None) for g in gids if vp.is_review_gate(gates[g]) or g == "adversarial-review"}
     runs.update(_base_outcomes(plan_dir, ctx, st, gates, [g for g in gids if g not in runs]))
     base = {g: runs[g][0] for g in gids}
     if "fail" in base.values():
@@ -240,7 +245,7 @@ def _rerun(plan_dir, ctx, st, red, gates):
         g = r["gate_id"]
         if (memo["gates"].get(g) or {}).get("outcome") not in DECIDED:  # undecided: again
             cwd = lgt.gate_cwd(gates[g].get("cwd"), ctx["plan_tree"], st["land_path"])
-            review = vp.is_review_gate(gates[g])
+            review = vp.is_review_gate(gates[g]) or g == "adversarial-review"
             rec = {"outcome": "not-rerun", "wall_s": None} if cwd is None or review else \
                 lgt._run_argv_gate(plan_dir, ctx, st, g, gates[g], cwd, log=".rerun")
             again = _failing(rec, None)["tests"] if rec["outcome"] == "fail" else []
@@ -273,14 +278,34 @@ def cost_note(st):
         for r in (st.get("repair") or {}).get("rounds", [])) or None
 
 
+def _apply_land_round(st, directive):
+    """Apply round-2+ land-round stamp to a ``land-repair`` directive and ``st['brief']``."""
+    if lrd.round_number(st) < 2:
+        return False
+    if st.get("brief"):
+        st["brief"] = lrd.stamp_text(st, st["brief"])
+        directive["brief"] = st["brief"]
+    lrd.stamp(st, directive)
+    return True
+
+
+def _stamp_reentry(plan_dir, ctx, st, directive):
+    if _apply_land_round(st, directive):
+        save(plan_dir, ctx, st)
+        if st.get("brief"):
+            lst.write_notice(plan_dir, st["brief"])
+    return directive
+
+
 def _round(plan_dir, ctx, st, failing, walls):
     rounds = st.setdefault("repair", {}).setdefault("rounds", [])
     cand = _cand(st)
     fset = sorted([f["gate"], _signature(f)] for f in failing)
-    failing = [{k: v for k, v in f.items() if k != "fingerprint"} for f in failing]
+    failing_raw = failing
+    failing = [{k: v for k, v in f.items() if k not in ("fingerprint", "findings_count")} for f in failing]
     if rounds and rounds[-1]["candidate"] == cand:
         _pending(plan_dir, ctx, st, rounds[-1]["directive"])
-        return rounds[-1]["directive"]       # same candidate, no repair yet: same round
+        return _stamp_reentry(plan_dir, ctx, st, rounds[-1]["directive"])  # same candidate: same round
     # LND-13: a round whose session never started is REPLACED, not counted.
     sid = rounds[-1]["directive"]["add_session"]["sid"] if rounds else None
     replace = sid if sid and lsg.unstarted(plan_dir, st, sid) else None
@@ -296,6 +321,9 @@ def _round(plan_dir, ctx, st, failing, walls):
                     f"the plan branch, then run `{lsg.land_cmd(plan_dir)}`.",
                     failed=[f["gate"] for f in failing], rounds=len(rounds),
                     tests=sorted({t for f in failing for t in f["tests"]}))
+    if not replace:
+        if blocked := al.gate_repair_allowed(plan_dir, ctx, st, failing_raw, rounds):
+            return blocked
     n = len(rounds) + (0 if replace else 1)
     directive = _directive(plan_dir, ctx, n, cand, failing, replace)
     bad = _dry_run(plan_dir, directive["add_session"], "amend_session" in directive)
@@ -303,12 +331,13 @@ def _round(plan_dir, ctx, st, failing, walls):
         kind, err = bad
         return park(plan_dir, ctx, st, kind,
                     f"LAND PARKED — the repair session for {[f['gate'] for f in failing]} "
-                    f"would not pass add-session's checks: {err}\n\nNothing was pushed and "
+                    f"would not pass add-session's checks: {err}\n\n"
+                    f"Failing:\n{_named(failing)}\n\nNothing was pushed and "
                     "nothing was added. "
                     + (f"Pull the registry into {pm.project_root_for(plan_dir)}, then re-run "
                        f"land: `{lsg.land_cmd(plan_dir)}`." if kind == "repair-gate-unresolvable"
                        else f"Fix the plan, then run `{lsg.land_cmd(plan_dir)}`."),
-                    failed=[f["gate"] for f in failing], error=err)
+                    failed=[f["gate"] for f in failing], error=err, failing=failing)
     del rounds[n - 1:]                      # a replaced round goes; nothing else does
     rounds.append({"round": n, "candidate": cand, "failing_set": fset, "wall_s": walls,
                    "directive": directive, "at": lst.now()})
@@ -318,6 +347,7 @@ def _round(plan_dir, ctx, st, failing, walls):
                    f"is green, so this plan broke:\n{_named(failing)}\n\nSession "
                    f"{directive['add_session']['sid']} repairs it; then land runs again.\n\n"
                    f"{cost_note(st)}")
+    _apply_land_round(st, directive)
     save(plan_dir, ctx, st)
     lst.write_notice(plan_dir, st["brief"])
     rsi.log_event(plan_dir, "plan_land_repair", session_ids=[], slug=ctx["slug"], round=n,
@@ -325,11 +355,17 @@ def _round(plan_dir, ctx, st, failing, walls):
     return directive
 
 
+def _repair_base(cand):
+    """Commit to fast-forward the plan branch to: merge_sha (code merge) so the land record commit's _plans/ stays off the plan branch."""
+    return cand.get("merge_sha") or cand["head"]
+
+
 def _pending(plan_dir, ctx, st, d):
     """LND-13: what the repair session needs before it may start, saved with the
     round. Each directive rewrites it; ``land_start.settle`` ends it with its session."""
     st["start_pending"] = {"sid": d["add_session"]["sid"], "round": d["round"],
                            "candidate_head": d["candidate"]["head"],
+                           "repair_base": _repair_base(d["candidate"]),
                            "plan_tree": d["start"]["plan_tree"], "command": d["start"]["command"]}
     save(plan_dir, ctx, st)
 
@@ -343,7 +379,7 @@ def _source_item(plan_dir, spec):
     done = [s["id"] for s in sessions if statuses.get(s["id"]) == "DONE"]
     last = done[-1] if done else (sessions[0]["id"] if sessions else None)
     log = Path(plan_dir) / "run.ndjson"
-    for line in (log.read_text().splitlines() if log.is_file() else []):
+    for line in (log.read_text().split("\n") if log.is_file() else []):
         e = sj.load_dict(line)
         if e is None:
             continue
@@ -381,7 +417,7 @@ def _directive(plan_dir, ctx, n, cand, failing, sid=None):
             **({"amend_session": {"sid": sid, "prompt": prompt}} if existing else {}),
             "failing": failing,
             "start": {"plan_tree": tree, "command": f"git -C {shlex.quote(tree)} merge "
-                                                    f"--ff-only {cand['head']}"},
+                                                    f"--ff-only {_repair_base(cand)}"},
             "add_session": {
                 "sid": sid, "title": title, "task_class": TASK_CLASS, "gates": gids,
                 "depends_on": [],
@@ -401,7 +437,7 @@ def _fenced(f):
 def _prompt(n, cand, failing):
     return (
         "FIRST, before anything else, run this in your working copy:\n\n"
-        f"    git merge-base --is-ancestor {cand['head']} HEAD\n\n"
+        f"    git merge-base --is-ancestor {_repair_base(cand)} HEAD\n\n"
         "If it exits non-zero, this tree does not hold the merged candidate. Close "
         "BLOCKED and say so; repair nothing.\n\n"
         f"Land's re-gate is red on the merged tree (repair round {n} of {MAX_ROUNDS}). "

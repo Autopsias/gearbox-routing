@@ -1,4 +1,4 @@
-# Plan-isolation contract — FROZEN 2026-08-21 (~~contract v1~~ ~~contract v2~~ ~~contract v3~~ contract v4, amended by R1–R5, 2026-11-14 by R6 and 2026-11-15 by R7, see §16)
+# Plan-isolation contract — FROZEN 2026-08-21 (~~contract v1~~ ~~contract v2~~ ~~contract v3~~ ~~contract v4~~ ~~contract v5~~ contract v6, amended by R1–R5, 2026-11-14 by R6, 2026-11-15 by R7, 2026-11-27 by R8 and 2026-11-30 by R9, see §16)
 
 **This file is the single statement of record for how `/plan-execute` isolates a
 plan into its own git branch and worktree, and how that work lands.** Sessions
@@ -33,6 +33,7 @@ design the probes disproved is the failure this document exists to prevent.
 - [16. Supersession](#16-supersession)
 - [17. Keeping a land's results, its turn and its lock (R6)](#17-keeping-a-lands-results-its-turn-and-its-lock-r6-2026-11-14)
 - [18. The two-phase land (R7)](#18-the-two-phase-land-r7-2026-11-15)
+- [19. Two-Lane PR Land (R8)](#19-two-lane-pr-land-r8-2026-11-27)
 
 ---
 
@@ -529,19 +530,40 @@ Everything in §4.2's forbidden list stays forbidden. The new `finish` step
 `merge --ff-only <target_sha>` (a sha pinned after its own push, never a
 moving ref) **only when the owner's `HEAD` is an ancestor of that sha, and
 every dirty path there is this plan's own record (`_plans/<slug>/**` or
-`_plans_index.md`) or `.gitignore`, unstaged, and byte-identical to that sha's
-copy**. All of that is proven before any restore; an owner that is ahead or
-diverged blocks (`owner-not-behind`). It then restores exactly those paths. If
+~~`_plans_index.md`) or `.gitignore`, unstaged, and byte-identical to that sha's
+copy~~ `.gitignore`), unstaged, and byte-identical to that sha's copy, OR a
+dirty `_plans_index.md` that passes R9's guarded keep rule**. All of that is
+proven before any restore; an owner that is ahead or diverged blocks
+(`owner-not-behind`). It then restores exactly those paths. If
 the merge still fails after a restore, it reports `ff-failed` and prints the
 commands; it never retries or resets. An untracked
 `LAND_NOTICE.txt` or `_worktrees/` file of this plan (R4) is left in place and
 does not block. Otherwise it changes nothing and prints this section's command,
-naming each blocking path and the plan that owns it. Another plan in flight is
+naming each blocking path and the plan that owns it. ~~Another plan in flight is
 such a blocker, so with concurrent plans the fast-forward is expected not to
-fire. The
+fire.~~ Another plan's `_plans/<other>/` directory still blocks when incoming;
+a dirty `_plans_index.md` with other plans' rows is governed by R9 below. The
 `dirty-plan-record-only` advice in `land_brief.catch_up`
 (`git checkout -- _plans/<slug>`, no byte check) is superseded by this rule: a
 record path that differs from origin is never discarded.
+
+#### R9 — `finish` keeps a safe dirty `_plans_index.md` through the fast-forward
+
+**Revised through §14 (owner decision A2).** The measurement:
+during `plan-execute-closeout-schema-2026-11-29`, `run.py finish`
+step 3 parked about 10 times (~25 min of retries) with `status: "blocked"` on
+`_plans_index.md` (`why: "other-plan"`) for 6 concurrent plans, even though
+`origin/main` added only this plan's own row which the local file already held.
+The superseded R1 sentences above are struck in place. When `_restorable()` is
+false for `_plans_index.md`, `finish` may quarantine the local bytes under
+`<git-dir>/finish-quarantine/<slug>/<attempt>/`, restore `_plans_index.md` to
+`HEAD`, run `git merge --ff-only <target_sha>`, and atomically write the saved
+bytes back with byte and mode verification, subject to the full subsequence,
+mode, unstaged, EOL, restart-recovery, and three-window rules in
+`finish-contract.md` (step 3b). Any other index state — including a deleted or
+reordered row, an out-of-build-order row sitting above an already-committed
+row, a missing target line, a mode change, a staged edit, or checkout EOL
+conversion — still blocks as before.
 
 ### 4.4 — ONE merge strategy: ALWAYS `--no-ff`, ALWAYS re-gate
 
@@ -713,6 +735,9 @@ the full status removes a file nobody decided to remove.
   durable ref exists.
 
 ### 4.8 — Land in a repo with NO REMOTE (a first-class path, not an exception)
+
+> **R8:** this is now the Local Lane's no-remote case. §19.1 picks
+> the lane; §19.7 moves the merge and the gates before the publish step.
 
 A remote with only `DISABLED://` push URLs is fetch-only for plan closeout.
 Land and finish exclude it when choosing a remote. If no writable remote
@@ -1503,8 +1528,10 @@ up quietly; §15.2 is the only way one leaves.
 
 ~~This is contract **v1**, frozen 2026-08-21.~~ ~~This is contract **v2**, amended
 2026-10-01 by the operator's decisions recorded in `finish-contract.md`.~~ ~~This is
-contract **v3**, amended by R6 (§17).~~ This is contract **v4**, amended
-2026-11-15 by R7 (§18). v3 was amended by R6 (§17). v2 was amended by the
+contract **v3**, amended by R6 (§17).~~ ~~This is contract **v4**, amended
+2026-11-15 by R7 (§18).~~ ~~This is contract **v5**, amended by R8 (§19).~~
+This is contract **v6**, amended by R9 (§4.3).
+v5 was amended by R8 (§19). v4 was amended by R7 (§18). v3 was amended by R6 (§17). v2 was amended by the
 operator's decisions recorded in `finish-contract.md`. v1 was
 frozen 2026-08-21. "Frozen" means an implementer may not
 change it; it does not mean a later decision cannot. Amendments arrive by §14 or
@@ -1531,6 +1558,19 @@ specified in `finish-contract.md`, which governs where the two overlap.
 §5.2, §15, §17.1, §17.3 and §17.5.3, each marked in place. It comes from plan
 `_plans/two-phase-land-2026-11-15/`, after main moved three times during one
 land of `_plans/land-keeps-approval-2026-11-14/`.
+
+**v5 revision:** R8 adds §19 (Two-Lane PR Land). From the cutover it
+replaces §4.2's land-side push, §4.5's re-sync loop, §8.c2's separate record push
+and §18 for new lands; §4.8 gains the Local Lane's merge-first order (§19.7). It
+comes from plan `_plans/two-lane-pr-land-2026-11-27/`, after lands took 40 to 130
+minutes under the custom engine.
+
+**v6 revision:** R9 amends §4.3 R1 so `finish` keeps a safe dirty
+`_plans_index.md` through the fast-forward instead of blocking on other plans'
+uncommitted rows (`finish-contract.md` step 3b). It comes from plan
+`_plans/finish-keeps-index-edits-2026-11-30/` (owner decision A2) after
+`plan-execute-closeout-schema-2026-11-29` parked ~10 times (~25 min) on
+concurrent index rows.
 
 ---
 
@@ -1561,7 +1601,7 @@ migration rule.
 
 - **Gate set key**: `land_gate._gate_set_digest` (land_gate.py:288-308). It hashes
   what is being run: gate ids, kind, argv, cwd, skill, `indeterminate_exit`,
-  timeout, `env_allowlist`, `expect` and `rerun_tests`.
+  skill `args`, timeout, `env_allowlist`, `expect` and `rerun_tests`.
 - **Result digest**: `land_state.gate_digest` (land_state.py:194-212), the §5.1c
   `gate_digest`. It hashes what came out: gate id, outcome and findings count.
   The two are never interchangeable, and the text below never says "gate digest"
@@ -1974,10 +2014,10 @@ from a live holder is never logged as a takeover.
    while its holder is alive with the same `pid_start`, however long after
    `expires_at`. There is no time cap. A dead holder is taken over: pid not alive
    (`cause: pid-dead`), or invariant 5. That takeover is recorded on both sides
-   as §3.5 requires. A lease that has not expired is retaken at once only by the
-   plan that wrote it (`lease_guard.dead_own_land`). Another plan's dead holder
-   is taken over after the lease expires, as before; owner decision,
-   open follow-up: let any plan retake a lease whose same-host holder is proven dead.
+   as §3.5 requires. An unexpired same-host land lease whose holder is proven
+   dead or reused (`lease_guard.dead_land_holder`) is taken over at once by any
+   contender on this host through the recorded takeover path (never adopted in
+   place), while a live holder is still refused.
 5. **pid reuse is death.** A live pid with a different `pid_start` is a dead
    holder (`cause: pid-reused`).
 6. **A hung live holder waits for the owner.** The contender gets today's
@@ -2008,6 +2048,13 @@ from a live holder is never logged as a takeover.
    passes. Another plan may publish in the gap. It then wins, and the taker retries
    (4 passes at most). Exclusivity holds, because the create is one atomic link.
    Open follow-up: one mutex hold across delete and create.
+1a. **Repo hold mutex (LND-04).** Everything that can start a land hold (the land lease and the reservation:
+   `land_reservation._held`) also takes `<LAND_HOLD_DIR>/<owner>__<repo>.hold.lock.mutex`, first, then the lease
+   mutex. The file exists before any lease, pointer or reservation, so even the first land of a repo is seen.
+   `harvest_hold.py` takes the same file around its last hold check and its push, so a hold that starts between the
+   read and the push waits for the push. Worst case a land waits: the push timeout of `harvest_hold.py`
+   (`--push-timeout`, default 120 s) plus the lock poll. A land whose hold folder cannot be used goes on (the
+   pointer never fails a land); harvest then defers.
 2. **Per-plan run lock, taken once per process.** `lease_guard.run_lock(plan_dir)`
    is a context manager. It holds `fcntl.flock(LOCK_EX | LOCK_NB)` on
    `<plan_dir>/.land-run.lock`. It is taken ONCE, at the CLI entry of `land`,
@@ -2456,6 +2503,7 @@ never takes, renews or writes the lease.
 | Writer | Command that moves main | Covered |
 |---|---|---|
 | `gearbox harvest` in `~/.claude` | `git -C ~/.claude push` (scripts/gearbox:267) | only after `gearbox deploy` brings the hook to `~/.claude` |
+| `gearbox harvest` and `gearbox deploy`, second guard (LND-04) | every push goes through `guarded_push` -> `scripts/harvest_hold.py` | **covered at once, no hook needed**: waits for a live land hold (pointer in `~/.gearbox-state/land-holds`), pushes under the repo hold mutex, defers (exit 7, commit stays local) otherwise |
 | `gearbox deploy` in `~/.claude` | `git -C ~/.claude push` (scripts/gearbox:434, :449) | as above |
 | Plan additions and harvested plan state | the harvest push above | as above |
 | An operator's `git push` to main in `~/your-private-harness` | `git push` | once the primary checkout holds the merged hook |
@@ -2464,6 +2512,16 @@ never takes, renews or writes the lease.
 | Plan-branch pushes (`plan_ship.push`, `plan_teardown`) | push a non-default ref | never held (`other-branch`) |
 | Session commits, the janitor | commit only, no push | nothing to hold |
 | Pull request merges on GitHub (`merge_when_green.py`, `gh pr merge`) | server side | **not covered**, and cannot be |
+
+**The second guard (LND-04).** The pre-push hook above reaches only clones that hold it, and only while the
+phase-2 marker is set. `scripts/harvest_hold.py` guards the `~/.claude` pushes of `gearbox harvest` and
+`gearbox deploy` without a hook: it reads the land hold (reservation or land lease, §17.2) that
+`merge_when_green.py` also reads, and pushes under the repo hold mutex (§17.5.1). It is a second mechanism by
+design: the hook is per checkout and fails open on a missing marker; this guard is per host. Its wait is
+`GEARBOX_HARVEST_HOLD_WAIT_S`, default 500 s, not the hook's 300 s: a hold lasts up to 60 minutes and a
+harvest that gives up earlier only defers (nothing is lost, the commit stays local), while 500 s stays under the
+540 s a dispatched agent or Bash call survives. It fails open only on a hold file that cannot be read or an origin
+that names no GitHub repo, and prints one line each time; it defers on any mutex error.
 
 **The coverage gap.** `core.hooksPath` is per checkout. `~/.claude` points at its
 own `githooks`, which changes only on deploy, and deploy stays the owner's
@@ -2754,3 +2812,510 @@ Each is marked in place with "R7".
   code-route carry pushes like a runtime-only move.
 - **§4.5 / §4.5a**: exhaustion resets to phase 1 in `on` (§18.4).
 - **§17.5.3**: one deadline and one retry owner (§18.4).
+
+---
+
+## 19. Two-Lane PR Land (R8)
+
+**Who reads this:** whoever builds or reviews sessions s02–s07 of
+`_plans/two-lane-pr-land-2026-11-27/`, and anyone who later changes `land`.
+Their function, field and event names come from here.
+
+**What it replaces.** A plan lands through one of two lanes. The **PR Lane**
+pushes `plan/<slug>` and opens a GitHub pull request. `scripts/merge_when_green.py`
+merges it, the same gate single sessions already use. The **Local Lane** merges
+with `--no-ff` in a temporary worktree, gates the merged tree, then publishes.
+From the cutover session (s05) on, §19 governs every new two-lane land.
+*Amended 2026-12-07 (owner decision): two-lane land is the default
+(`land_route.py`). `PLAN_EXECUTE_TWO_LANE=0` or `--legacy-land` opts out;
+`PLAN_EXECUTE_TWO_LANE=1` and `--two-lane` stay accepted. A land whose `land.json`
+holds `lane` continues two-lane; one with a `land.json` and no `lane` stays on the
+old path.*
+§4.2's land-side
+CAS push of the merge, §4.5's re-sync loop, §8.c2's separate final-record push and
+§18's two-phase carry apply only to a land that started before the cutover.
+§4.0, §4.3 (R1), §4.4's repair (R2), §4.6, §4.7 and §4.8 stay in force, as
+amended below.
+
+**Terms.** *Changed files*: `git diff --no-renames --name-only <base>...HEAD` on
+the plan branch, both sides of a rename included. *PR workflow*: a top-level
+`.github/workflows/*.yml` or `*.yaml` file whose trigger `land_lane.read_trigger`
+reads as a `pull_request` event, or cannot read (then it parks, row 9a).
+*Matched*: `land_lane.trigger_verdict(filters, changed, target)` returns `"runs"`
+for it, on the changed files minus `_plans/<slug>/`.
+
+### 19.1 — The lane rule (decisions 1 and 2) [HARDENED:p0+codex-r1]
+
+`skills/plan-execute/scripts/land_lane.py` `classify(root, changed, slug, target=)` applies
+this rule, in this order. The first line that holds wins.
+
+| # | Condition | Lane | `reason` |
+|---|---|---|---|
+| 1 | `root` is not inside a git checkout | `non-git`: skip git land (§7.2) | `non-git` |
+| 2 | git fails any other way, or `root` does not exist | `park` | `git-error` |
+| 3 | Any workflow file, or `.github` or the workflow folder, cannot be read or decoded as UTF-8 on disk, or git cannot read a committed one from `HEAD` (only "does not exist" means no workflows; a permission error parks) | `park` | `unreadable-workflow` |
+| 3b | The workflow folder on disk can differ from `HEAD` (item 7) | `park` | `workflow-not-committed` |
+| 4 | No remote at all | `local` | `no-remote` |
+| 5 | Remotes exist, but each has a `DISABLED://` push URL | `local` | `push-disabled` |
+| 6 | Several writable remotes and none is `origin` | `park` | `remote-ambiguous` |
+| 7a | The chosen remote is not recognised as one GitHub repo, and PR workflows exist (it may be GitHub under an SSH host alias) | `park` | `remote-unrecognised` |
+| 7b | The same, and no PR workflow | `local` | `not-github` |
+| 8 | No PR workflow | `local` | `no-pr-workflow` |
+| 9a | A PR workflow's trigger is not one of the plain shapes in item 5 | `park` | `unsupported-filter` |
+| 9b | A PR workflow has a `branches` filter and the pull request's target branch is unknown | `park` | `target-branch-unknown` |
+| 9e | A PR workflow has a `paths` or `paths-ignore` filter and the diff holds more than 3000 files (item 8) | `park` | `diff-too-large` |
+| 9c | PR workflows exist; none runs for these changed files and this target | `local` | `no-matching-pr-workflow` |
+| 9d | For this diff, the merge helper would expect a different set of workflows than GitHub runs (item 6) | `park` | `helper-disagrees` |
+| 10 | Otherwise | `pr` | `pr-workflow-matched` |
+| 11 | After row 10 (`classify_range`, the entry the CLI and the land use): GitHub lists a matched workflow with a state other than `active`. A switched-off workflow is never triggered. One that GitHub does not list yet is new and counts | `park` | `workflow-disabled` |
+| 12 | The same question gets no readable answer | `park` | `workflow-state-unknown` |
+
+1. **PR Lane runs iff** the repo has a writable GitHub remote AND at least one
+   matched PR workflow. Writable means no push URL starts with `DISABLED://`.
+   One such URL among several makes the whole remote push-disabled: a push would
+   fail part-way. The chosen remote is `origin` when writable, else the sole
+   writable remote.
+2. **Unreadable workflow files fail closed.** An unread file could hold the
+   workflow that matches. So the land parks and names the file; the Local Lane
+   is never a fallback for it. The operator fixes the file and re-runs `land`.
+3. **Local Lane runs automatically** when push is disabled or no remote exists
+   (`profile-a-brain`, push URL `DISABLED://export-only`). It also runs when no
+   PR workflow matches: a repo with no CI (`td-transcripts`), or a docs-only diff
+   on a `paths:`-filtered repo. A pull request there would wait forever on zero
+   checks. **A non-git folder skips git land.**
+4. **The plan's own record is left out of the match.** Files under
+   `_plans/<slug>/` are removed from the changed list first. If that leaves
+   nothing, the full list is used, because the pull request GitHub sees holds
+   those files. Another plan's `_plans/<other>/` is never removed.
+5. **A strict reader, separate from the helper.** `land_lane.read_trigger`
+   (defined in `land_trigger.py`) reads
+   only these shapes, and raises `Unsupported` on anything else, which parks
+   `unsupported-filter` and names the file. It uses no YAML parser.
+   - `on:` is one top-level key (`on`, `'on'` or `"on"`) whose value is a
+     plain word (`on: pull_request`), a one-line list of plain words
+     (`on: [push, pull_request]`), or a block mapping of plain `event:` keys.
+   - A block-mapping `pull_request:` has an empty value, and under it only the
+     keys `paths`, `paths-ignore`, `branches`, `branches-ignore` and `types`,
+     each a non-empty block list (`- item` lines, indented under the key).
+     `branches` and `branches-ignore` may also be a one-line list of plain names
+     (`branches: [main, master]`), with no glob and no trailing comment.
+   - An item is plain, or wholly in one pair of quotes with no quote or backslash
+     inside. A path uses only letters, digits, `. _ / * -`, holds no `**/` and
+     does not end in `/`. A branch or a type has no glob at all.
+   - `types` must hold both `opened` (the land opens the pull request) and
+     `synchronize` (a repair pushes to it).
+   - If the `on:` value has no `pull_request`, no `*` and no `\`, it is read
+     as having no pull_request event without further parsing, so an odd
+     push-only trigger such as `on: {push: {...}}` does not park every land.
+   - A branch or a path that is named `pull_request` is not the event.
+   - Every line above `on:` must be one that leaves nothing open (a plain or
+     one-line-quoted key, no block scalar, no unclosed quote or bracket, no
+     escaped key). Else a column-zero `on:` could be a nested line, and a file
+     that holds `pull_request` or a `\` parks.
+   - A `.github` or workflow folder that is a dangling symlink is unreadable
+     (row 3), never "no workflows".
+   So other inline lists (`paths: ['src/**']`, `types: [opened]`), flow mappings, `!` exclusions,
+   `?`/`[]`/`+` patterns, anchors, aliases, a UTF-8 BOM, tabs and compact
+   sequences all park. `trigger_verdict` then applies GitHub's rules to the
+   accepted shapes: branch filters against the target branch, then `paths` (any
+   changed file matches a pattern) or `paths-ignore` (any changed file matches
+   none). A path filter with no changed files parks.
+6. **The merge helper's trigger reading is unchanged, and where it differs every
+   case parks.** The only change to `scripts/merge_when_green.py` is
+   `--expect-head` (§19.4). `land_lane`
+   calls its original `is_expected(text, changed)` and never edits or widens it.
+   The helper lists only the new path of a renamed file, so both the full list
+   and the list without the old paths must give one answer, from the helper and
+   from `trigger_verdict`; else `helper-disagrees`.
+   That function is looser than GitHub: it treats any `pull_request` word in the
+   `on:` block as a PR workflow (even `push: branches: [pull_request]`), reads
+   only block-list `paths:` under a `pull_request:` line, ignores
+   `paths-ignore`, `branches`, `types` and `!` patterns, and splits the pull
+   request's file list on whitespace. On a PR Lane pick, `classify` therefore
+   checks every workflow file for this exact diff: the helper's
+   `is_expected(text, helper_changed(changed))` must equal "GitHub runs it" by
+   `trigger_verdict` on the full changed list (the plan record included, as the
+   pull request carries it). Any difference parks `helper-disagrees` and lists
+   the files in `helper_disagrees`. Without this check the helper would wait to
+   its timeout on a workflow GitHub never starts, or merge past one it does.
+   Where the two can still differ, they differ only in ways that park: the
+   classifier refuses a shape it cannot read, and refuses a diff on which the
+   helper's answer and its own differ. Outside the PR Lane the helper is not
+   called, so a difference there changes nothing. One limit is not caught by
+   this check: `trigger_verdict` is the classifier's own model of GitHub for the
+   accepted shapes (it matches globs with the helper's `_glob_match`, which is
+   why `**/`, `?`, `[]` and `!` are refused). Its tests pin each accepted shape.
+7. **Where the files are read: `HEAD`, the commit that is pushed.** `classify`
+   lists the workflow files with `git ls-tree HEAD` and reads each with
+   `git show HEAD:<path>`, never from the folder on disk. GitHub, and the helper
+   through the GitHub API, read the same files at the pushed head. Run it in the
+   plan worktree after `origin/<default>` was merged in (s02 step 2). It also
+   parks `workflow-not-committed`, listing the files in `workflow_drift`, when
+   the disk and `HEAD` can differ: `git status --porcelain` shows any entry under
+   `.github/workflows`; a workflow is on one side only (deleted on disk, missing
+   in a sparse checkout, or new and uncommitted); the two texts differ; or
+   `git ls-files -v` shows an entry git hides from `git status`
+   (skip-worktree, assume-unchanged) or an unmerged one. It still reads the disk
+   copy first, so every unreadable-file park of row 3 holds. A checkout with no
+   `HEAD` commit parks `git-error`. `classify` itself contacts no network;
+   `classify_range` asks GitHub for the workflow states (rows 11 and 12).
+8. **A diff over 3000 files with a path filter parks.** GitHub matches `paths`
+   and `paths-ignore` against the first 3000 files of the diff only, so a
+   matching file past that cut may not start the workflow. The count is of the
+   full changed list, before the plan record is left out (item 4), because the
+   pull request carries those files.
+
+`classify` returns a JSON-safe dict with `lane`, `reason`, `toplevel`, `remote`,
+`github_repo`, `push_disabled_remotes`, `workflows`, `pr_workflows`,
+`matched_workflows`, `unreadable_workflows`, `workflow_drift` (the files that parked
+`workflow-not-committed`), `unreadable_filters` (the files that parked
+`unsupported-filter`, `target-branch-unknown` or `diff-too-large`), `helper_disagrees`, `target_branch` and
+`changed` (the list it judged),
+plus `error` on `git-error`. The CLI is `land_lane.py <root> --base <ref> [--slug
+<slug>] [--target <branch>]` (the target defaults to `origin/main` -> `main`): it prints that dict, exit 0, or a `git-error` park, exit 2.
+
+**`park` is a fourth outcome, not a lane.** `land` reports it as `land-parked`
+with the reason, and lands nothing (s05 wires it). A park never becomes a lane
+by itself.
+
+### 19.2 — The PR Lane, step by step
+
+`scripts/land_pr.py <plan_dir> [--auto]` runs these steps (s05 wires it to
+`run.py land`).
+
+1. Take the per-plan run lock only. No repo-wide `git:` land lease is held
+   across CI polling. Emit `plan_land_start` (§19.5) once the lane is known,
+   which is after step 3: GitHub reads `pull_request` workflows from the merge
+   ref, so the lane is picked on the plan branch with `<default>` merged in.
+2. Merge `origin/<default>` into `plan/<slug>`. A conflict parks
+   `sync-conflict` with the conflicted paths (§4.6).
+3. Commit `_plans/<slug>/` onto `plan/<slug>` in one commit, minus
+   `RUNTIME_LOCAL` and `.land-run.lock`. **`reviewed_sha` is `HEAD` after this
+   commit.** The record rides the pull request, so no separate record push exists.
+   **What is final at `reviewed_sha`, and what is not.** The committed record
+   holds every session closeout, the plan's dashboard and manifest as they stood
+   before the merge, and any `lr1`–`lr3` repair (each repair is a new commit and
+   a new `reviewed_sha`). Main's copy therefore shows the plan as "landing" by
+   design. Four things exist only after the merge: `landed_sha`, the merge time,
+   the final `landed` status and the `plan_land_complete` row. They are written
+   to `land.json` and `run.ndjson` in the outer plan folder and are never
+   pushed by `land` or `finish`. `finish` names them in `LAND_NOTICE.txt`; the
+   repo's next record commit carries them. s05 tests that after a PR Lane land,
+   `git status` under `_plans/<slug>/` lists only those files.
+4. Push `plan/<slug>`, so CI starts at once. Push to the classifier result's
+   `remote` and open the pull request on its `github_repo`. Reuse an open pull request only
+   when its base is `<default>` and it is not a draft; otherwise park. Else run
+   `gh pr create`. Write `pr_url`, `pr_number` and `reviewed_sha` to `land.json`
+   before any merge call.
+5. Run every local gate (§19.3) on `reviewed_sha`, while
+   CI runs. Before and after each gate the plan worktree must be exactly
+   `reviewed_sha`, or the land parks `head-moved` and caches no pass. Review gates get `PLAN_EXECUTE_REVIEW_BASE=<base_sha>` and an
+   exclude list holding `_plans/<slug>/`.
+6. A gate's `VERIFIER: on_box_human` parks `on-box`, as today. No later model
+   gate of that run starts; the other gates still run. **Nothing calls
+   `merge_when_green.py` until every local gate has passed.**
+7. Then the merge step of §19.4 runs. A red merge-helper result goes to the
+   repair loop (§19.6).
+
+### 19.3 — CI gate coverage (decision 3) [HARDENED:codex-3]
+
+**The PR Lane skips no local gate because of CI.** Every gate of the land is
+answered for `reviewed_sha`, while CI runs on the pull request. Test gates,
+`ci-check` and PR CI always run fresh.
+
+**One exception: review carry.** Eligible LLM review gates can carry their pass
+across a base move whose paths are disjoint from the plan's (§19.10).
+
+- **Why.** Decision 3 allowed a skip when the gate's mapped PR workflow matched
+  the diff. A workflow's name says nothing about what it runs: a plan, or main,
+  can drop the gate's command and keep the name. No simple, honest check of that
+  exists, so the skip was removed (s02 review).
+- **Cost.** The land waits for the slower of its local gates and CI.
+
+### 19.4 — Auto-merge and SHA binding (decision 4) [HARDENED:codex-1+r1-2]
+
+- **`--auto`** is a flag on `run.py land` and `run.py land-resume`. The skill
+  passes it when `/plan-execute --auto` is active.
+- **With `--auto`**, the order is: push the pull request, then the local
+  gates, then
+  `merge_when_green.py --expect-head <reviewed_sha> --expect-base <default> <pr-url>`. **It never passes
+  `--no-land-wait`** (owner decision: "Do not pass `--no-land-wait`
+  ... the land hold is another plan's lock on the repo"). A PR Lane land holds no
+  repo-wide lease (§19.2 step 1), so the wait only ever blocks on another land,
+  a Local Lane publish or an owner-stop reservation, which is the case it exists for.
+  This holds unless a human checkpoint or an `on-box` park fired; then nothing
+  merges.
+- **Without `--auto`**, `land` exits 0 with `action: "pr-ready"` and prints the
+  pull request URL. A person merges, or a later `land-resume --auto` does.
+- **SHA binding.** `--expect-head` refuses at once,
+  exit 1, `NO MERGE: head commit moved`, when the pull request's `headRefOid` is
+  not `reviewed_sha`. The merge call always carries
+  `--match-head-commit <reviewed_sha>`. Any new commit, such as a repair round,
+  makes a new `reviewed_sha` and re-runs the local gates on it, except the
+  review passes that §19.10 carries.
+- **Base binding.** `--expect-base` refuses `base branch moved` when the pull
+  request no longer merges into `<default>`, also after a land-hold wait; `land`
+  parks `pr-unusable`. With `--auto`, `--expect-base-sha <base_sha>` refuses
+  `base commit moved` at every settled read when the base branch's tip is not
+  the commit the local gates ran on; the lane re-gates (§19.5). The helper reads
+  the tip from the branch, not from `baseRefOid`, which can hold an older commit.
+  The helper also refuses a draft. GitHub cannot bind the merge call to a base,
+  so a retarget or a push after the helper's last read is not seen.
+  This is a GitHub limit; the window left is from that read to the merge call.
+- **Merge method.** The helper's own choice: the first of squash, merge and
+  rebase the repo allows. That is `--squash` on `your-private-harness`.
+- **A person merges** also after any gate of this land said no model may review
+  the diff, or any session of the plan has a human checkpoint. `land` then
+  answers `pr-ready`. The on-box hold is saved as `on_box_hold` in `land.json`
+  and stays for the rest of the land, also when a later run's reviewer passes.
+  A review gate no model is asked after such a gate counts as on-box too: the
+  park names it, and the owner's `land-verify` answer must cover it.
+- **Resume.** Each run commits the record again, so `reviewed_sha` changes. A
+  gate answer is keyed on the base, the branch's files outside
+  `_plans/<slug>/`, and the gate set (skill arguments included); it holds while all
+  three do. A gate that is not given the exclude list may read the plan record,
+  which every land changes (its `run.ndjson` grows): its pass is never reused.
+- **A merged pull request** is accepted only when its head is the commit this
+  lane pushed; any other head parks `pr-merged-unexpected`.
+- **Owner answers.** After `land-record` or `land-verify` on a PR Lane land, the
+  land continues in the PR Lane, with the same `--auto`.
+- **PR Lane parks** besides the lane reasons: `sync-conflict`, `fetch-failed`,
+  `record-plan-failed`, `push-failed`, `pr-lookup-failed`, `pr-create-failed`,
+  `pr-unusable`, `review-gate-unscoped`, `head-moved`, `pr-not-merged`,
+  `base-moved`, `lane-changed` and the gate parks of the Local Lane.
+- **Flaky gates (LND-12).** Both lanes record every failing local gate run with
+  `land_flaky`, as the old path does. Before the lane itself merges (PR Lane,
+  `--auto`) or publishes (Local Lane, `--auto`), a held check that failed,
+  then passed, on the same tree parks `gate-flaky`. A land that leaves the
+  merge to a person (`pr-ready`, `merge-needs-person`) is not held.
+- **Exit 0 outcomes.** `landed` (helper exit 0), `pr-ready` (no `--auto`) and
+  `pr-queued` (helper exit 4). `run.py plan` never loops back into `land` on
+  `pr-ready` or `pr-queued`.
+- **A merge queue** merges onto a base it picks, not the one the gates ran on.
+  So with `--expect-base-sha`, a merge call that leaves the pull request unmerged
+  is NO MERGE (helper exit 1, "needs a person"), and the land parks `pr-not-merged`.
+  The lane always passes that flag when it merges, so its own merge never gives `pr-queued`.
+
+### 19.5 — Telemetry (decision 5) [HARDENED:codex-8+r1-7]
+
+Two events go to the plan's `run.ndjson`. `scripts/land_restart_count.py` reads
+them (s05) beside the legacy `land_carry` and `land_phase2` events.
+
+**`plan_land_start`** — written once per `land` or `land-resume` invocation,
+after the lane is known.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `ts`, `event` | str | ISO-8601 UTC stamp; `"plan_land_start"` |
+| `plan` | str | plan slug |
+| `lane` | str | `pr` or `local` (a classifier park writes no start; see below) |
+| `reason` | str | the classifier's `reason` |
+| `attempt` | int | 1 for the first invocation of this land, then +1 each |
+| `auto` | bool | `--auto` was passed |
+| `base_sha` | str | `origin/<default>` (Local Lane: local `<default>`) as merged in |
+
+**`plan_land_complete`** — written once when that invocation ends, whatever
+the outcome. The `landed` row is written when finalization starts, once per
+merge commit, so a run after a killed one adds no second row.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `ts`, `event` | str | ISO-8601 UTC stamp; `"plan_land_complete"` |
+| `plan`, `lane` | str | as in the start event; `park` when the classifier parked before any lane |
+| `wall_s` | number | seconds from this land's FIRST `plan_land_start` (`land.json` `started_at`) to now; `0` when no start exists |
+| `restarts` | int | times this land re-ran its local gates on a new `reviewed_sha` |
+| `restart_reason` | str or null | the reason for the last restart, null when `restarts` is 0 |
+| `outcome` | str | `landed`, `pr-ready`, `pr-queued`, `repair`, `parked` or `error` |
+| `reviewed_sha` | str or null | the head the gates passed on |
+| `landed_sha` | str or null | the commit on `<default>` after the merge, when known |
+| `pr_url` | str or null | PR Lane only |
+| `park_reason` | str or null | set when `outcome` is `parked` |
+
+**A park before a lane** (`unreadable-workflow`, `unsupported-filter`, `helper-disagrees`,
+`target-branch-unknown`, `remote-ambiguous`, `remote-unrecognised`, `git-error`)
+writes no `plan_land_start` and does not set `started_at`. It still writes one
+`plan_land_complete` with `lane: "park"`, `outcome: "parked"`, `park_reason` set
+to the classifier's `reason`, `wall_s: 0`, `restarts: 0` and every sha field
+null. So park rates by reason are countable, and a later lane-taking invocation
+still counts as `attempt` 1.
+
+**`restart_reason` values:** `base-moved` (a new `origin/<default>` was merged
+in), `repair-round` (an `lr1`–`lr3` commit), `head-moved` (the branch changed
+outside the land) and `resumed` (a crash or a stop, then `land-resume`).
+`land_restart_count.py` counts a land by its `plan_land_complete` row with
+`outcome: landed`. It reports the median `wall_s` and the restarts per reason.
+Any new commit on `main` after the local gates, a routine harvest too, restarts
+the PR Lane (owner decision, "B1"). The helper gets
+`--expect-base-sha <base_sha>` and refuses `base commit moved` when the base
+branch's tip is another commit. The lane then merges the new `origin/<default>`
+in, commits the record, pushes, runs its gates again and asks the helper again.
+That is `restart_reason: base-moved`, within the same invocation, so it writes
+no second `plan_land_start`. Test gates and PR CI always rerun; eligible LLM
+review gates can carry (§19.10). The land parks `base-moved` when uncarried
+restarts exceed `MAX_BASE_RESTARTS` (2) OR total restarts exceed
+`MAX_CARRIED_BASE_RESTARTS` (5), whichever comes first. The plan clock still
+applies under `--auto`.
+
+### 19.6 — What stays: repair and the checkout fast-forward
+
+- **Decision 1 of `finish-contract.md` stays: repair before the merge.** A
+  plan-caused red gate, or a red PR check, yields bounded repair sessions
+  `lr1`, `lr2`, `lr3` on `plan/<slug>` itself, then a park. A check red on the base
+  too parks `gate-inherited`, or `gate-base-differs` when it fails differently.
+  A PR job with no test id is never proof: when the base fails a job of the same
+  name, the land parks `gate-base-unknown`. Jobs that share one display name
+  have no test ids.
+  Non-CI refusals (draft, conflict, review) and helper exits 2, 3 and 4 never
+  start a repair (s03).
+- **Decision 2 stays: fast-forward only when provably safe.** After a merge, the
+  two-lane land fast-forwards the default-branch owner.
+  When the fetch before it fails, nothing is compared: the land reports
+  `fetch-failed` and prints the manual command.
+- **What blocks it (owner decision A1).** Only a path the incoming
+  commits change can block. Any other local edit stays: git keeps it through
+  `merge --ff-only`. An incoming plan file (`_plans/**`, any plan), unstaged or
+  untracked, is replaced when it equals the target's copy; a grown `run.ndjson`
+  keeps its extra lines. `_plans_index.md` and `evals/routing/outcomes.ndjson`
+  keep the lines of both sides when both sides only added lines. Everything else
+  blocks. The old rule (this plan's own record only) left a shared checkout 108
+  commits behind in one day. The legacy `finish` path (§4.3 R1, R9) is unchanged.
+- **A killed finalization is finished by the next run.** A PR Lane `land` first
+  asks whether its pull request is merged. `finished_at` is written last. When
+  the checkout holds other edits, only `run.ndjson` is put back; the other saved
+  copies stay, and the land's message names their folder. A saved copy never
+  replaces a file that someone made again since: only a missing file, a part of
+  the copy, or HEAD's own copy is replaced.
+- **§4.3 stays.** `land` itself never moves the operator's local `<default>`.
+  One exception: the Local Lane with no writable remote, where the local branch
+  is the publish target (§19.7).
+
+### 19.7 — The Local Lane, in brief
+
+It keeps §4.4's `--no-ff` and §4.8's durable ref, with one change of order.
+The merge onto a pinned `<default>` commit happens FIRST, in a temporary
+worktree. The local gates run on the merged tree. Publishing is atomic: a
+compare-and-swap push when a writable remote exists, plus
+`refs/plan-lands/<slug>`. **It never pushes to a `DISABLED://` remote.**
+`land_local.py` is the lane. A push that landed is looked for at the fetch
+address and at the push addresses.
+
+- **No writable remote** (push disabled, or none): publishing moves the local
+  `<default>`, only while it still is the pinned commit. A checkout that holds
+  `<default>` is fast-forwarded under the §19.6 safety check, never moved by
+  `update-ref` (§4.2); when that check refuses, the land parks `publish-blocked`
+  and publishes nothing. A plain run needs `--auto` to reach this step.
+- **No `--auto`, a human checkpoint or an on-box review:** the land parks
+  `merge-needs-person`, keeps the gated commit at `refs/plan-ready/<slug>` and
+  prints the command that publishes it. The next land finishes the record.
+- **Exactly the pinned commit:** an older commit of `<default>` is a move too.
+  The printed command also refuses unless `<default>` still is that commit.
+- **Read again before publishing:** the remote, its push URLs and the default
+  branch's name. A change parks `remote-changed` or `default-renamed`.
+- **Other parks:** `default-moved`, `publish-blocked`, `push-failed`,
+  `sync-conflict`, `record-plan-failed`, `durable-ref-failed`.
+- **Repair:** the base is merged into the plan branch first, so the repair
+  session sees the tree that failed.
+
+### 19.8 — Invariants
+
+1. A push-disabled remote, a GitHub repo with no PR workflow, and a diff for
+   which GitHub would start no PR workflow run never take the PR Lane. A
+   trigger the strict reader cannot read parks; it never takes a lane.
+2. An unreadable workflow never takes a lane; it parks.
+3. On a PR Lane pick, the unchanged helper's `is_expected` holds for exactly
+   the workflows GitHub runs on this diff; any other case parks
+   `helper-disagrees` (item 6 of §19.1). The helper is never edited for this.
+4. Nothing merges before every local gate passed on `reviewed_sha`, or, for a
+   review gate only, carried its pass under §19.10. The merge is bound to that sha.
+5. Without `--auto`, or after a human checkpoint or an `on-box` park, nothing
+   merges.
+6. No local gate is skipped because CI has a workflow of some name.
+
+### 19.9 — Operating assumptions (owner decision)
+
+During one land run, nobody else changes the pull request's base or head, the
+branch a checkout holds, the default branch's name, or the remote URLs. The
+script reads each of these once, right before the step that cannot be undone
+(push, merge, publish, update-ref), and parks when it differs. The PR Lane
+picks its remote once, at the start (`land_pr_merged.one_repository`), and
+parks there when that remote's fetch and push addresses name different
+repositories; every later stage uses that one value. A fault that needs one of
+these to change between that last read and the next git or gh command is out
+of scope: the land adds no guard for it.
+
+### 19.10 — Review carry and the publish slot
+
+A **land lane** is where a land publishes: the PR land lane (the PR Lane above)
+or the local land lane (the Local Lane). It is not a model-provider lane.
+
+#### Review carry (`land_pr_carry.py`)
+
+`PLAN_EXECUTE_PR_REVIEW_CARRY` is `on` (default; also `1`), `shadow` (log what
+would carry, run everything) or `off` (also `0`). Any other value means `off`.
+Both land lanes use it.
+
+- **Allowlist, strictly positive.** Skill gates `adversarial-review` and
+  `review-adversarial-general`. Argv gates named `llm-review-*` or
+  `cross-family-review-*` that run `llm_review_gate.py` and allow both
+  review-scope variables in `env_allowlist`. Only a pass with no findings carries.
+- **Test gates never carry.** Neither does PR CI. Both rerun on the new tree.
+- **A carry needs all of these.** A clean tree; a basis saved for the prior gate
+  key; the new base descends from the old one; no moved path is one of the plan's
+  or under `_plans/<slug>/`; and the plan's paths, patch id, blobs, gate set,
+  excludes, harness, verifier opt-in, routing file and gate registry are unchanged.
+- **Force reset.** Any of these in the moved commits reruns every review:
+  workflows and actions, `githooks`, `scripts/quality`, review skills,
+  `commands`, `agents`, `_bmad`, any `rules` folder, `.claude` skills, commands and
+  agents, `skills/plan-execute/scripts` and `references`, build and dependency
+  files (`Makefile`, `conftest.py`, `pyproject.toml`, lockfiles,
+  `requirements*.txt`), `CLAUDE.md`, `AGENTS.md`, `.review-exclude`,
+  `settings*.json`, `eval-gates*.json` and the review, routing and gate modules.
+  The exact list is `force_reset_hits`.
+- **Fail closed.** Any git or read error reruns the reviews. Event: `land_pr_carry`.
+
+#### Publish slot (`scripts/_merge_publish_queue.py`, `_merge_publish_window.py`, `_merge_publish_pr.py`)
+
+The **publish slot** is a short FIFO turn to publish, taken only after that
+publish's own checks pass. A ticket lasts 240 s and is renewed up to a hard cap
+of 300 s. Two entry points join: `merge_when_green.py` (every real merge, by
+default; `--dry-run` takes none) and `land_local._publish`.
+
+**Publish window protocol.**
+
+1. Wait for CI to settle green and for any `land_hold` to clear. `land_hold`
+   itself is unchanged.
+2. Enqueue and wait for the slot.
+3. Take the harvest hold mutex AFTER the slot, never under the queue's own file
+   lock (`repo_lock`). Read `land_hold` again inside it; a live hold releases the
+   slot and waits again.
+4. Re-check the pull request (or the base tip), renew the ticket, then merge or push.
+5. Release. At most 3 loop-backs, then the publish gives up.
+
+- **Doomed waiter.** With `--expect-base-sha`, a waiter whose base moved leaves
+  the queue at once with `base commit moved` (exit 3).
+- **"Base branch was modified".** Without `--expect-base-sha` the helper reads the
+  pull request again and retries (3 rounds). With it, the helper exits 3 and
+  the PR land lane maps that to a `base-moved` restart (§19.5).
+- **Flags.** `merge_when_green.py --publish-plan <label>` names the ticket (the
+  land passes the plan slug; default `manual`). `--publish-ticket <id>` is for a
+  caller that already holds the head ticket; a missing or expired one exits 2.
+- **Local land lane parks.** `publish-timeout`, `publish-slot-expired`,
+  `publish-uncertain`.
+- **Fails open.** If the queue modules or files are unusable, the publish goes on
+  without a slot and says so (except with `--publish-ticket`).
+
+**What it does and does not cut.** The slot prevents merge collisions and harvest
+pushes inside a publish window. It does NOT cut base-moved restarts for PR land
+lane lands: a waiter whose base moved restarts its CI. The review carry is what
+cuts wasted review re-runs. Speculative CI on the queued head is out of scope.
+
+**Scope.** One queue per repository per machine, under `~/.gearbox-state/land-holds`
+(`LAND_HOLD_DIR`). A repository with no GitHub remote keeps its queue in
+`<git-common-dir>/plan-publish-queue`. Merges from another host, the GitHub UI,
+or any publish through neither entry point bypass it; the window then sees a
+moved base.
+
+**Rollback and view.** `PLAN_EXECUTE_PUBLISH_QUEUE` is `1` by default; `0` turns
+the queue off for one process. The file `<LAND_HOLD_DIR>/publish-queue.off` turns
+it off for the whole machine. `python3 scripts/_merge_publish_window.py --status
+<owner/repo>` shows the head ticket and the waiters.

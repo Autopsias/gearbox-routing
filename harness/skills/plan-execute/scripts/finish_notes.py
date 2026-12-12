@@ -80,6 +80,10 @@ def brief(out, notes):
                   + (f" — {r['reason']}" if r["reason"] else "") for r in left["retried"]]
     if co:
         lines.append(f"Checkout {co['owner']}: {co['status']}.")
+        lines += [f"  kept your edits to {p}" for p in co.get("kept") or []]
+        lines += [f"  could not restore your edits to {kf['path']}: saved copy at "
+                  f"{kf['quarantine']} (restore: {kf['command']})"
+                  for kf in co.get("kept_failed") or []]
         lines += [f"  blocked by {b['path'] or '(owner)'}: {b['why']}"
                   + (f" (plan {b['plan']})" if b["plan"] else "") for b in co["blocking"]]
         if co["command"]:

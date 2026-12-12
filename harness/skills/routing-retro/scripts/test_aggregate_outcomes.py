@@ -441,3 +441,287 @@ def test_stamp_records_boundary_not_live_file_size(tmp_path, ssot_path):
     assert stamp["offset"] == ledger.stat().st_size
 
 
+# --------------------------------------------------------------------------
+# C-03: per-backend superseded_cell + adoptions suppression + quoted prices
+# --------------------------------------------------------------------------
+def test_superseded_cell_preserves_codex_backend_default_proposal(tmp_path):
+    ssot = tmp_path / "model-routing.yaml"
+    ssot.write_text("""version: 99
+active_provider: anthropic
+
+prices:
+  sonnet: { in: 2.00, out: 10.00 }
+  "gpt-6.2-sol": { in: 2.00, out: 10.00 }
+  gpt-6-sol: { in: 2.00, out: 10.00 }
+
+task_classes:
+  agentic_build: { tier: workhorse, effort: standard }
+
+providers:
+  anthropic:
+    models:
+      workhorse: sonnet
+    effort:
+      control: effort
+      map:
+        workhorse: { light: low, standard: medium, thorough: high }
+  openai:
+    models:
+      workhorse: gpt-6.2-sol
+    effort:
+      control: model_reasoning_effort
+      map:
+        workhorse: { light: medium, standard: xhigh, thorough: max }
+""", encoding="utf-8")
+
+    # Quoted and hyphenated keys parse; absent gpt-5.6-luna stays unpriced (None).
+    prices = ao.prices_from_ssot(ssot)
+    assert prices["gpt-6.2-sol"] == (2.0, 10.0)
+    assert prices["gpt-6-sol"] == (2.0, 10.0)
+    assert "gpt-5.6-luna" not in prices
+
+    recs = []
+    for i in range(6):
+        # Old Claude default (sonnet@low) -> superseded (cfb8c7dbca83)
+        recs += _cohort(f"old{i}", result="exhausted", verified=False,
+                        model_authored="sonnet", reasoning_authored="low", backend="claude")
+        # Current Claude default (sonnet@medium) -> active (000927696502)
+        recs += _cohort(f"cur{i}", result="exhausted", verified=False,
+                        model_authored="sonnet", reasoning_authored="medium", backend="claude")
+        # Current Codex default (gpt-6.2-sol@xhigh) -> active (91ec998aa7e9)
+        recs += _cohort(f"cdx{i}", result="exhausted", verified=False,
+                        model_authored="gpt-6.2-sol", reasoning_authored="xhigh", backend="codex")
+        # Unpriced Codex model (gpt-5.6-luna) -> price_per_mtok stays None
+    recs += _cohort("luna0", result="passed", model_authored="gpt-5.6-luna",
+                    reasoning_authored="max", backend="codex")
+
+    (tmp_path / "adoptions.ndjson").write_text(json.dumps({
+        "proposal_id": "cfb8c7dbca83", "ssot_version": 45, "date": "2026-11-26",
+        "class": "agentic_build", "old_rung": "sonnet@low", "new_rung": "sonnet@medium",
+        "action": "adopt",
+    }) + "\n", encoding="utf-8")
+
+    out = _run(tmp_path, ssot, recs)
+    by_cell = {(c["model_authored"], c["reasoning_authored"], c["backend"]): c for c in out["cells"]}
+    assert by_cell[("sonnet", "low", "claude")]["status"] == "superseded"
+    assert by_cell[("sonnet", "low", "claude")]["proposal"] is None
+    assert by_cell[("sonnet", "medium", "claude")]["proposal"]["proposal_id"] == "000927696502"
+    assert by_cell[("gpt-6.2-sol", "xhigh", "codex")]["proposal"]["proposal_id"] == "91ec998aa7e9"
+    assert by_cell[("gpt-6.2-sol", "xhigh", "codex")]["price_per_mtok"] == {"in": 2.0, "out": 10.0}
+    assert by_cell[("gpt-5.6-luna", "max", "codex")]["price_per_mtok"] is None
+    prop_ids = {p["proposal_id"] for p in out["proposals"]}
+    assert prop_ids == {"000927696502", "91ec998aa7e9"}
+
+    # Even if an SSOT still lists the old default, adoptions.ndjson suppresses an adopted pid.
+    ssot_old = tmp_path / "ssot-old.yaml"
+    ssot_old.write_text(ssot.read_text(encoding="utf-8").replace(
+        "standard: medium", "standard: low", 1
+    ), encoding="utf-8")
+    out_old = _run(tmp_path, ssot_old, [
+        r for i in range(6) for r in _cohort(
+            f"ad{i}", result="exhausted", verified=False,
+            model_authored="sonnet", reasoning_authored="low", backend="claude"
+        )
+    ])
+    assert out_old["cells"][0]["status"] == "adopted"
+    assert out_old["cells"][0]["proposal"] is None
+
+
+def test_evcc_canary_requires_comparable_priced_coverage(tmp_path, ssot_path):
+    """Multi-class 36-task fixture (12 standard_build + 14 agentic_build + 10 deep_reasoning = 36,
+    where no single class has >=32 tasks) gates [CANARY-CANDIDATE] on core36_all
+    shared_priced_n >= 32, token_list_price, unresolved_rungs == [], EVCC <= 0.85x,
+    pass_rate >= incumbent - 0.03, and non-catastrophic class_subset (> -0.15 when n >= 5)."""
+    def _entry(ladder_id, provider, rungs, *, unresolved=None, vs=None):
+        return {
+            "ladder_id": ladder_id, "provider": provider, "rungs": rungs,
+            "unresolved_rungs": [] if unresolved is None else unresolved,
+            "vs_incumbent": vs,
+        }
+
+    def _vs(task_class, cs_n, *, pop="core36_all", basis="token_list_price", shared_n=34,
+            inc_evcc=10.0, ch_evcc=8.0, inc_pr=0.80, ch_pr=0.78,
+            cs_inc=0.80, cs_ch=0.78, ci95=None, mde_pp=16.33):
+        return {
+            "population": pop, "incumbent_id": "incumbent_default", "cost_basis": basis,
+            "shared_priced_n": shared_n, "incumbent_evcc_usd": inc_evcc,
+            "challenger_evcc_usd": ch_evcc, "incumbent_pass_rate": inc_pr,
+            "challenger_pass_rate": ch_pr,
+            "pass_rate_delta_ci95": [-0.14, 0.10] if ci95 is None else ci95,
+            "mde_pp": mde_pp,
+            "class_subset": {
+                "task_class": task_class, "shared_priced_n": cs_n,
+                "incumbent_pass_rate": cs_inc, "challenger_pass_rate": cs_ch,
+            },
+        }
+
+    scorecard = {
+        "tasks_by_class": {"standard_build": 12, "agentic_build": 14, "deep_reasoning": 10},
+        "evcc_by_class": {
+            "standard_build": {"entries": [
+                _entry("std_low_n", "anthropic", ["haiku@low", "sonnet@low"],
+                       vs=_vs("standard_build", 12, shared_n=28)),
+                _entry("std_unpriced", "openai", ["gpt-6-luna@low"],
+                       vs=_vs("standard_build", 12, basis="unpriced")),
+                _entry("std_unresolved", "anthropic", ["sonnet@low"],
+                       unresolved=["sonnet@low"], vs=_vs("standard_build", 12)),
+            ]},
+            "agentic_build": {"entries": [
+                _entry("ag_winner", "anthropic", ["sonnet@low", "sonnet@medium"],
+                       vs=_vs("agentic_build", 14, shared_n=34, inc_evcc=10.0, ch_evcc=8.2,
+                              inc_pr=0.80, ch_pr=0.77, cs_inc=0.79, cs_ch=0.71)),
+                _entry("ag_wrong_pop", "anthropic", ["sonnet@low"],
+                       vs=_vs("agentic_build", 14, pop="agentic_only")),
+            ]},
+            "deep_reasoning": {"entries": [
+                _entry("dr_catastrophic_slice", "openai", ["gpt-6.2-sol@high"],
+                       vs=_vs("deep_reasoning", 10, shared_n=34, inc_evcc=10.0, ch_evcc=7.5,
+                              inc_pr=0.80, ch_pr=0.79, cs_inc=0.80, cs_ch=0.60)),
+            ]},
+        },
+    }
+    sc_path = tmp_path / "scorecard.json"
+    sc_path.write_text(json.dumps(scorecard), encoding="utf-8")
+    out = _run(tmp_path, ssot_path, _cohort("s01", result="passed"), scorecard_path=sc_path)
+    cands = out["evcc_canary_candidates"]
+    assert [c["ladder_id"] for c in cands] == ["ag_winner"]
+    c = cands[0]
+    assert c["tag"] == "[CANARY-CANDIDATE]"
+    assert c["provider"] == "anthropic"
+    assert c["rungs"] == ["sonnet@low", "sonnet@medium"]
+    assert c["mde_pp"] == 16.33
+    assert c["pass_rate_delta_ci95"] == [-0.14, 0.10]
+    md = out["markdown"]
+    assert "[CANARY-CANDIDATE]" in md
+    assert "ag_winner" in md
+    assert "16.33 pp" in md
+    assert "-0.03" in md
+    assert "[-0.1400, +0.1000]" in md
+    assert "directional canary screen (not statistical equivalence)" in md
+    for rejected_id in ("std_low_n", "std_unpriced", "std_unresolved", "ag_wrong_pop", "dr_catastrophic_slice"):
+        assert rejected_id not in md
+
+
+def test_prices_from_ssot_inline_comment_and_reversed_key_order(tmp_path, monkeypatch):
+    ssot = tmp_path / "model-routing.yaml"
+    ssot.write_text("""\
+version: 47
+prices: # USD per MTok
+  "gpt-6.2-sol":
+    in: 2.00 # block mapping + inline comment
+    out: 10.00
+  'gpt-6.2-rev': # reversed block mapping
+    out: 8.0
+    cached_in: 0.25
+    in: 1.5
+  gpt-6-sol: {out: 12.5, cached_in: 0.5, in: 2.5} # reversed flow mapping
+  'sonnet': { in: 3.0, out: 15.0 }
+task_classes:
+  agentic_build: { tier: workhorse, effort: standard }
+""", encoding="utf-8")
+    expected = {
+        "gpt-6.2-sol": (2.0, 10.0),
+        "gpt-6.2-rev": (1.5, 8.0),
+        "gpt-6-sol": (2.5, 12.5),
+        "sonnet": (3.0, 15.0),
+    }
+    assert ao.prices_from_ssot(ssot) == expected
+    # No-PyYAML fallback must parse both block-form and flow-form rates identically.
+    monkeypatch.setattr(ao, "yaml", None)
+    assert ao.prices_from_ssot(ssot) == expected
+
+
+def test_id_only_adoption_record_suppresses_cell_proposal(tmp_path, ssot_path):
+    """ID-only adoption suppresses proposal; reverted/rolled_back/rejected does not
+    (even when action=='adopt' and status=='reverted'), and is excluded from did_it_help."""
+    recs = [r for i in range(6) for r in _cohort(f"bad{i}", result="exhausted", verified=False)]
+    base_out = _run(tmp_path, ssot_path, recs)
+    pid = base_out["cells"][0]["proposal"]["proposal_id"]
+
+    (tmp_path / "adoptions.ndjson").write_text(json.dumps({"proposal_id": pid}) + "\n", encoding="utf-8")
+    out_adopted = _run(tmp_path, ssot_path, recs)
+    assert out_adopted["cells"][0]["status"] == "adopted"
+    assert out_adopted["cells"][0]["proposal"] is None
+
+    (tmp_path / "adoptions.ndjson").write_text(
+        json.dumps({
+            "proposal_id": pid, "action": "adopt", "status": "reverted",
+            "class": "agentic_build", "ssot_version": 40,
+        }) + "\n",
+        encoding="utf-8",
+    )
+    out_reverted = _run(tmp_path, ssot_path, recs)
+    assert out_reverted["cells"][0]["status"] == "upgrade"
+    assert out_reverted["cells"][0]["proposal"]["proposal_id"] == pid
+    assert not any(d["proposal_id"] == pid for d in out_reverted["did_it_help"])
+
+
+def test_evcc_canary_rejects_non_finite_and_small_class_regression(tmp_path, ssot_path):
+    """Non-finite values, zero-evidence class_subset (n==0), small-class regressions,
+    and malformed scorecard entries must not abort or emit false [CANARY-CANDIDATE]."""
+    def _mk(lid, **vi_overrides):
+        vi = {
+            "population": "core36_all", "incumbent_id": "inc", "cost_basis": "token_list_price",
+            "shared_priced_n": 32, "incumbent_evcc_usd": 10.0, "challenger_evcc_usd": 7.0,
+            "incumbent_pass_rate": 0.80, "challenger_pass_rate": 0.80,
+            "pass_rate_delta_ci95": [-0.10, 0.10], "mde_pp": 16.0,
+            "class_subset": {
+                "task_class": "agentic_build", "shared_priced_n": 4,
+                "incumbent_pass_rate": 1.0, "challenger_pass_rate": 1.0,
+            },
+        }
+        vi.update(vi_overrides)
+        return {"ladder_id": lid, "provider": "anthropic", "rungs": ["sonnet@low"],
+                "unresolved_rungs": [], "vs_incumbent": vi}
+
+    scorecard = {
+        "evcc_by_class": {
+            "bad_block": "not-a-dict",
+            "bad_entries": {"entries": "not-a-list"},
+            "agentic_build": {"entries": [
+                None,
+                "malformed-entry",
+                {"ladder_id": "bad_rungs", "provider": "anthropic", "rungs": 123,
+                 "unresolved_rungs": [], "vs_incumbent": _mk("x")["vs_incumbent"]},
+                _mk("inf_n", shared_priced_n=float("inf")),
+                _mk("nan_pr", challenger_pass_rate=float("nan")),
+                _mk("inf_evcc", incumbent_evcc_usd=float("inf")),
+                _mk("bool_n", shared_priced_n=True),
+                _mk("zero_class_n", class_subset={
+                    "task_class": "agentic_build", "shared_priced_n": 0,
+                    "incumbent_pass_rate": 1.0, "challenger_pass_rate": 0.75,
+                }),
+                _mk("small_class_regressed", class_subset={
+                    "task_class": "agentic_build", "shared_priced_n": 4,
+                    "incumbent_pass_rate": 1.0, "challenger_pass_rate": 0.75,
+                }),
+                _mk("small_class_missing_pr", class_subset={
+                    "task_class": "agentic_build", "shared_priced_n": 4,
+                    "incumbent_pass_rate": None, "challenger_pass_rate": 0.75,
+                }),
+                _mk("wrong_subset_class", class_subset={
+                    "task_class": "standard_build", "shared_priced_n": 4,
+                    "incumbent_pass_rate": 1.0, "challenger_pass_rate": 1.0,
+                }),
+                _mk("missing_subset_class", class_subset={
+                    "shared_priced_n": 4,
+                    "incumbent_pass_rate": 1.0, "challenger_pass_rate": 1.0,
+                }),
+                {**_mk("empty_rungs"), "rungs": []},
+                {**_mk("blank_rung"), "rungs": ["  "]},
+                {**_mk(""), "ladder_id": ""},
+                {k: v for k, v in _mk("missing_lid").items() if k != "ladder_id"},
+                _mk("small_class_ok", class_subset={
+                    "task_class": "agentic_build", "shared_priced_n": 4,
+                    "incumbent_pass_rate": 1.0, "challenger_pass_rate": 0.90,
+                }),
+            ]},
+        },
+    }
+    sc_path = tmp_path / "scorecard.json"
+    sc_path.write_text(json.dumps(scorecard).replace("Infinity", "1e999"), encoding="utf-8")
+    out = _run(tmp_path, ssot_path, _cohort("s01", result="passed"), scorecard_path=sc_path)
+    assert [c["ladder_id"] for c in out["evcc_canary_candidates"]] == ["small_class_ok"]
+
+
+

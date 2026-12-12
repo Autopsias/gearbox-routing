@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -60,6 +61,70 @@ def payload(tmp_path, **kw):
     return p
 
 
+def _codex_stop(root, **kw):
+    p = payload(root, turn_id="turn", **kw)
+    return subprocess.run([sys.executable, str(HOOK), "--codex"], input=json.dumps(p), text=True,
+                          capture_output=True, timeout=10,
+                          env={"PATH": os.defpath + ":/usr/sbin", "TURNEND_GUARD_STATE": str(root / "state")})
+
+
+def codex_plan(root):
+    p = plant(root)
+    (p / "run_state.json").write_text(json.dumps({"last_batch": {
+        "orchestrator_session_id": SID, "orchestrator_client": "codex", "session_ids": ["s03"]}}))
+    return p
+
+
+def test_codex_stop_is_scoped_and_bounded(tmp_path):
+    plant(tmp_path)
+    assert _codex_stop(tmp_path).stdout == ""  # untagged old Claude batch
+    plan = codex_plan(tmp_path)
+    assert run(tmp_path, payload(tmp_path)).returncode == 0
+    for fields in ({"session_id": "unrelated"}, {"agent_id": "child"}):
+        assert _codex_stop(tmp_path, **fields).stdout == ""
+    for attempt in range(1, 4):
+        r = _codex_stop(tmp_path)
+        assert r.returncode == 0 and not r.stderr
+        out = json.loads(r.stdout)
+        assert out["decision"] == "block" and f"Block {attempt} of 3" in out["reason"]
+    assert _codex_stop(tmp_path).stdout == ""
+    (plan / "_closeouts/s03.json").write_text("{}")
+    assert _codex_stop(tmp_path).stdout == ""
+
+
+def test_codex_stop_after_resume_checks_only_this_batch(tmp_path):
+    p = codex_plan(tmp_path)
+    state = json.loads((p / "run_state.json").read_text())
+    state["last_batch"].update(orchestrator_session_id="resumed", session_ids=["s01"])
+    (p / "run_state.json").write_text(json.dumps(state))
+    assert _codex_stop(tmp_path, session_id="resumed").stdout == ""  # s03 belongs to the old batch
+    state["last_batch"].update(session_ids=["s03"])
+    (p / "run_state.json").write_text(json.dumps(state))
+    assert _codex_stop(tmp_path).stdout == ""
+    r = _codex_stop(tmp_path, session_id="resumed")
+    assert "s03" in json.loads(r.stdout)["reason"]
+
+
+@pytest.mark.skipif(not shutil.which("lsof"), reason="no lsof on this host")
+@pytest.mark.parametrize("fallback", [False, True])
+def test_stop_sees_an_active_codex_worker_until_it_exits(tmp_path, fallback):
+    plan = codex_plan(tmp_path)
+    lm = plan / "s03.1-1.last-message.txt"
+    key = "fallback_last_message_file" if fallback else "last_message_file"
+    (plan / "run.ndjson").write_text(json.dumps({
+        "event": "codex_dispatch", "session_ids": ["s03"], key: str(lm)}) + "\n")
+    with Path(str(lm) + ".events.jsonl").open("w") as log:
+        with subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=log) as worker:
+            try:
+                running = _codex_stop(tmp_path)
+            finally:
+                worker.communicate(timeout=5)
+        assert running.returncode == 0 and not running.stdout
+        assert json.loads(_codex_stop(tmp_path).stdout)["decision"] == "block"
+    (plan / "_closeouts/s03.json").write_text("{}")
+    assert _codex_stop(tmp_path).stdout == ""
+
+
 # json.loads raises RecursionError on this on every Python from 3.11 to 3.15 (3.11 already at about 1,200 levels).
 DEEP = "[" * 1_000_000 + "]" * 1_000_000
 BROKEN = ["[]", '"x"', "1", DEEP]  # a row that is not a dict, or too deep to parse
@@ -103,7 +168,7 @@ SHAPED_ROWS = {
     "taskstop-input-string": _blocks({"type": "tool_use", "name": "TaskStop", "id": "s", "input": "x"}),
     "too-deep": "[" * 1_000_000 + '"tool_use"' + "]" * 1_000_000,
 }
-OPEN_REPLY = "The cleanup is still open.\nNext: x. Needs you: nothing"
+OPEN_REPLY = "Still open: the cleanup.\nNext: x. Needs you: nothing"
 
 
 @pytest.mark.parametrize("row", SHAPED_ROWS.values(), ids=SHAPED_ROWS)
@@ -290,22 +355,52 @@ def reply_transcript(tmp_path, text):
 
 
 @pytest.mark.parametrize("text,expected", [
-    ("Done.\nThe four follow-ups are not filed.\nNext: x. Needs you: nothing", 2),
+    # Open work counts only from a labelled line; the same words in prose pass.
+    ("Done.\nNot filed: the four follow-ups.\nNext: x. Needs you: nothing", 2),
+    ("Done.\nThe four follow-ups are not filed.\nNext: x. Needs you: nothing", 0),
+    ("Done.\nStill open:\n- the cleanup\nNext: x. Needs you: nothing", 2),
+    ("Done.\nNot checked: none.\nNext: x. Needs you: nothing", 0),
+    ("**Not checked**\nNext: x. Needs you: nothing", 0),
+    # The two false blocks of 2026-12-08 (sessions 81616aa4 and b97d6fa6).
+    ("The other session, in terminal ttys015, is still open.\nNext: x. Needs you: nothing", 0),
+    ("Your staged and uncommitted files are still uncommitted.\nNext: x. Needs you: nothing", 0),
     ("Done.\nNext: x. Needs you: nothing", 0),
     ("Still open: the cleanup.\nNext: x. Needs you: the OAuth key", 0),
     ("Done.\nNext: x. Needs you: nothing\nState: committed no (uncommitted until the gate passes)", 0),
-    ("The cleanup is still open.\nNext: x. Needs you: nothing\nState: committed no", 2),
+    ("Still open: the cleanup.\nNext: x. Needs you: nothing\nState: committed no", 2),
     ("Deployed.\n**Not checked**\n- The fill rate in the owner's apps.\nNext: a timer. Needs you: nothing", 2),
-    # Past tense still blocks, but the message names the words (2026-11-27: a guess cost a turn).
-    ("I ran the two checks that my last reply left open.\nNext: x. Needs you: nothing", 2),
+    # An open line that names its dated follow-up is already in a dated timer (2026-12-12: blocked once).
+    ("Done.\nNot checked: the first Monday run. Follow-up f3b346 reads it, due 2026-12-14.\nNext: x. Needs you: nothing", 0),
+    ("Done.\n**Not checked**\n- The Monday run (follow-up f3b346, due 2026-12-14).\nNext: x. Needs you: nothing", 0),
+    # Past tense in prose is no open work (it blocked a finished item before 2026-12-09).
+    ("I ran the two checks that my last reply left open.\nNext: x. Needs you: nothing", 0),
+    # A check the agent itself skipped is open work; another actor's "did not check" is not.
+    ("I did not check those commits, because they belong to that plan.\nNext: nothing. Needs you: nothing", 2),
+    ("The first audit did not check the cache.\nNext: x. Needs you: nothing", 0),
+    # 2026-12-11: "I did not run <a 5-second check>" beside Next: nothing passed the guard.
+    ("I did not run the suite.\nNext: nothing. Needs you: nothing", 2),
+    ("The first audit did not run the cache check.\nNext: x. Needs you: nothing", 0),
+    ('The guard matched the word "uncommitted" and `left open`.\nNext: x. Needs you: nothing', 0),
+    ('The "State" file is uncommitted.\nNext: x. Needs you: nothing', 0),
+    ('I checked it, but "I did not check" was quoted.\nNext: x. Needs you: nothing', 0),
+    ("Your uncommitted `x.py` is unchanged.\nNext: x. Needs you: nothing", 0),
+    ("I did not touch your own uncommitted files.\nNext: x. Needs you: nothing", 0),
+    ("The fix is uncommitted.\nNext: x. Needs you: nothing", 0),
+    ('My "Needs you: nothing" was wrong: the lines are uncommitted. My pick: B1.\nNeeds you: B1 or B2.', 0),
     # A decision in 'Needs you' with no pick blocks; the same with a pick, or "nothing, unless … or …", passes.
     ("Done.\nNext: wait. Needs you: run the plan now, both, or neither?", 2),
     ("Done.\nNext: wait. Needs you: run the plan now, or wait? My pick: run it now.", 0),
+    # A card line opening with "Pick: D1" names the pick; a mid-line "to pick: D1 or D2?" does not.
+    ("**D. When.**\n- D1: now.\n- D2: later.\n- **Pick: D1.** It stands alone.\nNext: x. Needs you: decision D (pick D1 or D2).", 0),
+    ("Which one to pick: D1 or D2?\nNext: x. Needs you: decision D (pick D1 or D2).", 2),
     ("Done.\nNext: x. Needs you: nothing, unless you want the PR or a look at the failure.", 0),    # A merge a gate script runs, handed to the owner, blocks (the 2026-11-18 13:35 reply).
     ("## What you can do\n1. Merge example-project PR 886 with `scripts/merge-pr.sh 886`.\n"
      "Next: on your yes, I deploy. Needs you: the deploy card and the two example-project merges (the numbered list above).", 2),
     ("I merged PR 886 with `scripts/merge-pr.sh 886`.\nNext: x. Needs you: the deploy card", 0),
     ("PR 890 waits on `merge_when_green.py 890`.\nNext: x. Needs you: nothing", 0),
+    # A dated Next: line is the dated timer the message asks for; undated still blocks.
+    ("Left open: the glossary, until the hold lifts.\nNext: I ask by 2026-12-13. Needs you: nothing", 0),
+    ("Left open: the glossary, until the hold lifts.\nNext: later, I ask. Needs you: nothing", 2),
 ])
 def test_reply_contradiction_blocks_once(tmp_path, text, expected):
     t = reply_transcript(tmp_path, text)
@@ -320,7 +415,7 @@ def test_reply_contradiction_blocks_once(tmp_path, text, expected):
 
 def test_reply_guard_reads_the_hook_input_before_a_lagging_transcript(tmp_path):
     """The transcript can still hold the previous reply when Stop fires; the input has this one."""
-    bad, good = "The cleanup is still open.\nNext: x. Needs you: nothing", "Done.\nNext: x. Needs you: nothing"
+    bad, good = "Still open: the cleanup.\nNext: x. Needs you: nothing", "Done.\nNext: x. Needs you: nothing"
     old_bad = payload(tmp_path, transcript_path=str(reply_transcript(tmp_path, bad)), last_assistant_message=good)
     assert run(tmp_path, old_bad).returncode == 0      # the old reply in the file is not this turn's
     old_good = payload(tmp_path, transcript_path=str(reply_transcript(tmp_path, good)), last_assistant_message=bad)
@@ -329,7 +424,7 @@ def test_reply_guard_reads_the_hook_input_before_a_lagging_transcript(tmp_path):
 
 def test_reply_guard_waits_while_background_work_runs(tmp_path):
     """The reply names open work, but a background command still runs: a wait, not an end."""
-    t = reply_transcript(tmp_path, "The gate run is not done.\nNext: x. Needs you: nothing")
+    t = reply_transcript(tmp_path, "Not done: the gate run.\nNext: x. Needs you: nothing")
     bg = [{"type": "assistant", "message": {"content": [
               {"type": "tool_use", "id": "toolu_bg", "name": "Bash", "input": {"run_in_background": True}}]}},
           {"type": "user", "message": {"content": [
@@ -344,7 +439,7 @@ def test_reply_guard_waits_while_background_work_runs(tmp_path):
 
 def test_a_background_command_taskstop_ended_does_not_hold_the_guard_open(tmp_path):
     """A stopped launch gets no task-notification; it must not count as running."""
-    reply = reply_transcript(tmp_path, "The gate run is not done.\nNext: x. Needs you: nothing").read_text()
+    reply = reply_transcript(tmp_path, "Not done: the gate run.\nNext: x. Needs you: nothing").read_text()
     launch = [{"type": "assistant", "message": {"content": [
                   {"type": "tool_use", "id": "toolu_bg", "name": "Bash", "input": {"run_in_background": True}}]}},
               {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_bg",
@@ -361,7 +456,7 @@ def test_a_background_command_taskstop_ended_does_not_hold_the_guard_open(tmp_pa
 
 def test_a_notification_with_only_the_task_id_ends_the_agent(tmp_path):
     """A final notification can carry the task id and no tool-use-id; it still ends the launch."""
-    reply = reply_transcript(tmp_path, "The gate run is not done.\nNext: x. Needs you: nothing").read_text()
+    reply = reply_transcript(tmp_path, "Not done: the gate run.\nNext: x. Needs you: nothing").read_text()
     launch = [{"type": "assistant", "message": {"content": [
                   {"type": "tool_use", "id": "toolu_ag", "name": "Agent", "input": {}}]}},
               {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_ag",
@@ -374,3 +469,78 @@ def test_a_notification_with_only_the_task_id_ends_the_agent(tmp_path):
     assert run(tmp_path, pl).returncode == 0           # control: no notification yet, a wait
     t.write_text("".join(json.dumps(x) + "\n" for x in launch + note) + reply)
     assert run(tmp_path, pl).returncode == 2
+
+
+def _bang_transcript(tmp_path, ran_before_prompt: bool, ran_after_prompt: bool):
+    call = {"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "toolu_k", "name": "Bash", "input": {"command": "kill 6379"}}]}}
+    rows: list[dict] = [call] if ran_before_prompt else []
+    rows.append({"type": "user", "message": {"role": "user", "content": "anything else?"}})
+    rows += [call] if ran_after_prompt else []
+    rows.append({"type": "assistant", "message": {"content": [{"type": "text", "text": BANG_REPLY}]}})
+    t = tmp_path / "bang.jsonl"
+    t.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return t
+
+
+BANG_REPLY = "A guard blocked me.\n1. Type `! kill 6379` in the prompt.\nNext: x. Needs you: step 1 above."
+
+
+@pytest.mark.parametrize("before,after,expected", [
+    (False, False, 2),  # handed over, never run (the 2026-12-06 reply)
+    (True, False, 2),   # run in an earlier turn only: a refusal then does not predict now
+    (False, True, 0),   # run in this turn: may be handed over
+])
+def test_a_bang_command_must_run_this_turn_before_it_is_handed_over(tmp_path, before, after, expected):
+    pl = payload(tmp_path, transcript_path=str(_bang_transcript(tmp_path, before, after)))
+    r = run(tmp_path, pl)
+    assert r.returncode == expected
+    if expected:
+        assert "! kill 6379" in r.stderr
+        assert run(tmp_path, pl).returncode == 0  # once per reply
+
+
+@pytest.mark.parametrize("denied_cmd,expected", [
+    ("kill 6379", 0),   # the same command was refused by the permission check: no retry asked
+    ("kill 1234", 2),   # a refusal of another command does not count
+])
+def test_a_bang_command_refused_earlier_by_the_permission_check_may_be_handed_over(tmp_path, denied_cmd, expected):
+    """2026-12-07: the guard asked twice for a retry the permission check had already refused."""
+    rows = [{"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": "toolu_d", "name": "Bash", "input": {"command": denied_cmd}}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_d", "is_error": True,
+                "content": "Permission for this action was denied by the Claude Code auto mode classifier."}]}},
+            {"type": "user", "message": {"role": "user", "content": "anything else?"}},
+            {"type": "assistant", "message": {"content": [{"type": "text", "text": BANG_REPLY}]}}]
+    t = tmp_path / "denied.jsonl"
+    t.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert run(tmp_path, payload(tmp_path, transcript_path=str(t))).returncode == expected
+
+
+def test_a_bang_command_that_reads_a_secret_is_the_owners_to_run(tmp_path):
+    """The agent never reads secrets, so the guard must not ask it to run one."""
+    secret = reply_transcript(tmp_path, 'Run `! ssh h "cat /srv/example-project/credentials/x_secret"`.\nNext: x. Needs you: step 1')
+    assert run(tmp_path, payload(tmp_path, transcript_path=str(secret))).returncode == 0
+    plain = reply_transcript(tmp_path, 'Run `! ssh h "ls /opt"`.\nNext: x. Needs you: step 1')
+    assert run(tmp_path, payload(tmp_path, transcript_path=str(plain))).returncode == 2
+
+
+def test_a_bang_command_on_a_closed_path_is_the_owners_to_run(tmp_path):
+    """~/.ssh and ~/.aws/credentials are closed to the agent, so their commands are the owner's."""
+    for cmd in ["! sed -i.bak -e 's/i-0a/i-0b/' ~/.ssh/config", "! cat ~/.aws/credentials"]:
+        t = reply_transcript(tmp_path, f"Run `{cmd}`.\nNext: x. Needs you: step 1")
+        assert run(tmp_path, payload(tmp_path, transcript_path=str(t))).returncode == 0
+    near = reply_transcript(tmp_path, "Run `! ssh h 'uptime'`.\nNext: x. Needs you: step 1")
+    assert run(tmp_path, payload(tmp_path, transcript_path=str(near))).returncode == 2
+
+
+def test_a_bang_sign_in_command_is_the_owners_to_run(tmp_path):
+    """Only the owner can approve a sign-in, and running it opens their browser."""
+    t = reply_transcript(tmp_path, "Run `! claude auth login`.\nNext: x. Needs you: step 1")
+    assert run(tmp_path, payload(tmp_path, transcript_path=str(t))).returncode == 0
+
+
+def test_a_bang_placeholder_is_a_description_not_a_command(tmp_path):
+    """'`! <command>`' names the shape; the reply of 2026-12-06 was blocked for it."""
+    t = reply_transcript(tmp_path, "The guard blocks a reply with `! <command>` that no call ran.\nNext: x. Needs you: nothing")
+    assert run(tmp_path, payload(tmp_path, transcript_path=str(t))).returncode == 0

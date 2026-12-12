@@ -147,8 +147,9 @@ def load_spec(plan_dir):
             "hand edits corrupted the page."
         )
     try:
-        spec = json.loads(p.read_text())
-    except json.JSONDecodeError as e:
+        spec = json.loads(p.read_bytes().decode("utf-8"))
+        json.dumps(spec, ensure_ascii=False, allow_nan=False).encode("utf-8")  # no NaN, 1e999, lone surrogate
+    except ValueError as e:
         raise MutationError(f"{p} is not valid JSON: {e}") from e
     if sj.as_dict(spec) is None:
         raise MutationError(f"{p} is not a JSON object (got {type(spec).__name__})")
@@ -172,7 +173,7 @@ def read_changelog(plan_dir):
     out = []
     # errors="replace": this feeds only the PLAN.html renderer; a bad byte must not
     # stop a record_change. Non-object values (`[]`, `null`) are skipped likewise.
-    for line in p.read_bytes().decode("utf-8", errors="replace").splitlines():
+    for line in p.read_bytes().decode("utf-8", errors="replace").split("\n"):
         line = line.strip()
         if not line:
             continue
@@ -235,18 +236,16 @@ def _statuses(plan_dir):
 # Rendering one complete generation
 # --------------------------------------------------------------------------
 def _validate(spec, plan_dir, *, baseline_ok):
-    """plan-builder's own build-time guards. `validate_spec` (pure schema: ids,
-    categories, dispatch cycles, model/reasoning tiers) is ALWAYS hard. The
-    registry-resolving guards are downgraded to warnings when the plan already
-    failed them BEFORE this mutation — a gate id that drifted months ago is not
-    this command's to fix, and refusing would strand the plan."""
+    """plan-builder's build-time guards; pre-existing failures warn instead of stranding the plan."""
+    warnings = []
     try:
         bp.validate_spec(spec)
     except ValueError as e:
-        # Every refusal leaves this module as a MutationError, so the CLI prints
-        # one clear line instead of a traceback from inside the builder.
-        raise MutationError(f"the resulting plan would be invalid: {e}") from e
-    warnings = bp.pl.plan_risk_warnings(spec, bp._declared_writes(spec))
+        if ("validate_spec", str(e)) in baseline_ok:
+            warnings.append(f"validate_spec (pre-existing, not caused by this mutation): {e}")
+        else:
+            raise MutationError(f"the resulting plan would be invalid: {e}") from e
+    warnings.extend(bp.pl.plan_risk_warnings(spec, bp._declared_writes(spec)))
     root = project_root_for(plan_dir)
     for name in ("validate_shipping_resolves", "validate_verify_resolves"):
         try:
@@ -261,12 +260,20 @@ def _validate(spec, plan_dir, *, baseline_ok):
         if "validate_peer_triggers" in baseline_ok:
             raise MutationError(f"validate_peer_triggers: {e}") from e
         warnings.append(f"validate_peer_triggers (pre-existing): {e}")
+    for sid, g, msg in bp.acceptance_gate_violations(spec):
+        if ("acc", sid, g) not in baseline_ok:
+            raise MutationError(f"validate_acceptance_gates: {msg}")
+        warnings.append(f"validate_acceptance_gates (pre-existing): {msg}")
     return warnings
 
 
 def _baseline_ok(spec, plan_dir):
-    """Which registry guards the plan passes BEFORE the mutation."""
+    """Guards the plan passes (or already fails with the same message) BEFORE the mutation."""
     ok = set()
+    try:
+        bp.validate_spec(spec)
+    except ValueError as e:
+        ok.add(("validate_spec", str(e)))
     root = project_root_for(plan_dir)
     for name in ("validate_shipping_resolves", "validate_verify_resolves"):
         try:
@@ -279,6 +286,7 @@ def _baseline_ok(spec, plan_dir):
         ok.add("validate_peer_triggers")
     except ValueError:
         pass
+    ok.update(("acc", sid, g) for sid, g, _ in bp.acceptance_gate_violations(spec))
     return ok
 
 
@@ -379,7 +387,7 @@ def build_generation(plan_dir, spec, *, touched_sessions, status_ops, log_entry)
             project_root=project_root_for(plan_dir),
         ).encode("utf-8")
         targets[f"sessions/{sid}.context.md"] = bp.gen_session_context_md(
-            s, items_by_id
+            s, items_by_id, spec=spec
         ).encode("utf-8")
 
     prior_log = (plan_dir / CHANGELOG_FILE)
@@ -419,21 +427,19 @@ def _read_json(path):
 
 
 def in_flight_state(plan_dir):
-    """Sessions whose recorded state is mid-write. `{"verify": [...], "closeout": [...]}`.
-
-    An unreadable record counts as in-flight: it is exactly the state we must
-    not mutate underneath, and guessing "probably fine" is how paid work gets
-    stranded.
-    """
-    verify, closeouts = [], []
-    for p in _live_state_files(plan_dir, VERIFY_STATE_DIR):
-        state = _read_json(p)
-        if state is None or state.get("outcome") not in SETTLED_VERIFY:
-            verify.append(p.name.split(".")[0])
-    for p in _live_state_files(plan_dir, CLOSEOUT_DIR):
-        rec = _read_json(p)
-        if rec is None or not rec.get("replayed", True):
-            closeouts.append(p.name.split(".")[0])
+    """Sessions mid-write (`{"verify": [...], "closeout": [...]}`); unreadable JSON counts, terminal sessions do not."""
+    terminal = (
+        {sid for sid, st in _statuses(plan_dir).items() if st in dsp.TERMINAL_STATES}
+        if (Path(plan_dir) / "PLAN.html").is_file() else set()
+    )
+    verify = [
+        p.name.split(".")[0] for p in _live_state_files(plan_dir, VERIFY_STATE_DIR)
+        if (st := _read_json(p)) is None or (p.name.split(".")[0] not in terminal and st.get("outcome") not in SETTLED_VERIFY)
+    ]
+    closeouts = [
+        p.name.split(".")[0] for p in _live_state_files(plan_dir, CLOSEOUT_DIR)
+        if (rec := _read_json(p)) is None or (p.name.split(".")[0] not in terminal and not rec.get("replayed", True))
+    ]
     return {"verify": verify, "closeout": closeouts}
 
 
@@ -899,9 +905,9 @@ def amend_session(plan_dir, sid, *, depends_on=None, prompt=None, model=None,
     )
 
 
-# --------------------------------------------------------------------------
-# retire-session
-# --------------------------------------------------------------------------
+def requeue_blocked_for_triage(plan_dir, sid, **kwargs):
+    from auto_triage_requeue import requeue_blocked_for_triage_impl  # noqa: PLC0415
+    return requeue_blocked_for_triage_impl(plan_dir, sid, **kwargs)
 _DEP_DROPPED_NOTE = (
     "\n\n> **Plan change ({at}):** session `{gone}` was retired — {reason}\n"
     "> This session no longer depends on it and will NOT receive its output. "

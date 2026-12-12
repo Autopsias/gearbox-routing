@@ -228,7 +228,7 @@ def _steal_expired(plan_dir, lp, resource):
     is live or foreign."""
     cur = _read_lock(lp)
     state = _lease_state(cur)
-    if state == "foreign-host" or (state == "live" and not lg.dead_own_land(plan_dir, resource, cur)):
+    if state == "foreign-host" or (state == "live" and not lg.dead_land_holder(cur)):
         raise rsi.LockError(_locked_message(resource, lp, cur, state))
     if state == "unreadable" and _unreadable_is_young(lp):
         raise rsi.LockError(

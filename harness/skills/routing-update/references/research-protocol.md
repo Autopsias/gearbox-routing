@@ -49,11 +49,14 @@ in the changeset's Confidence section.
 Trigger: the `claude` binary version changed (effort honoring is binary-version-dependent
 and unobservable post-hoc — it has flipped inert→live between adjacent versions before).
 
-1. Run `~/.claude/evals/routing/harness/preflight.sh --live` (the effort-canary; costs real
-   trials). Its per-(model,effort) verdicts are the research output.
+1. Run `python3 evals/historical/run_ladder.py run --run-name <name> --phase core36_anthropic --repeats 1 --core36 evals/historical/core36.json --provider anthropic --model sonnet --levels low medium high`
+   (or substitute the target `--model`; for gateway providers `bedrock`/`openrouter`/`orca`,
+   `python3 evals/historical/run_ladder.py probe-model --provider <provider> --model <model>`
+   probes effort-dial support; costs real trials). Its per-(model,effort) verdicts are the
+   research output.
 2. If the dial is inert anywhere it matters: that's the changeset content — document which
-   pairs are inert on this binary (`harness/canary-status-<version>.json`), and propose
-   whatever the SSOT should say about it. Do not silently keep effort pins the binary ignores.
+   pairs are inert on this binary, and propose whatever the SSOT should say about it. Do
+   not silently keep effort pins the binary ignores.
 3. No web research needed unless the bump ALSO shipped new models.
 
 ## What "done researching" means

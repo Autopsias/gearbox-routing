@@ -1,5 +1,15 @@
 # Code Quality Analysis Rules
 
+## Contents
+
+- Scope: the ratchet is canonical
+- Quality Check Scripts
+- Violation Categories
+- Quality Report Format
+- Verify Results and Update Exceptions (after --fix)
+- Conflict Detection Quick Reference
+- Parallel-Safe Operations (Linting, Type Errors)
+
 Thresholds, detection rules, violation categories, and quality reporting.
 
 ---
@@ -38,7 +48,7 @@ Execute quality check scripts (portable centralized tools with backward compatib
 if [ -f ~/.claude/scripts/quality/check_file_sizes.py ]; then
     echo "Running file size check (centralized)..."
     if command -v uv &> /dev/null; then
-        uv run python ~/.claude/scripts/quality/check_file_sizes.py --project "$PWD" 2>&1 || true
+        uv run --no-project python ~/.claude/scripts/quality/check_file_sizes.py --project "$PWD" 2>&1 || true
     else
         python3 ~/.claude/scripts/quality/check_file_sizes.py --project "$PWD" 2>&1 || true
     fi
@@ -154,7 +164,7 @@ After agents complete, re-run analysis to verify fixes AND update stale exceptio
 # Re-run file size check
 if [ -f ~/.claude/scripts/quality/check_file_sizes.py ]; then
     if command -v uv &> /dev/null; then
-        uv run python ~/.claude/scripts/quality/check_file_sizes.py --project "$PWD"
+        uv run --no-project python ~/.claude/scripts/quality/check_file_sizes.py --project "$PWD"
     else
         python3 ~/.claude/scripts/quality/check_file_sizes.py --project "$PWD"
     fi
@@ -185,13 +195,16 @@ This prevents the exceptions file from becoming outdated with functions that hav
 echo "=== REFRESHING EXCEPTION BASELINES ==="
 
 # Count exceptions BEFORE refresh
-BEFORE_FILE=$(cat .file-size-exceptions 2>/dev/null | grep -c '"file":' || echo "0")
-BEFORE_FUNC=$(cat .function-length-exceptions 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); print(len(d.get('exceptions',{})))" 2>/dev/null || echo "0")
+grep -c '"file":' .file-size-exceptions 2>/dev/null > /tmp/cq-before-file-$$.txt || printf '0\n' > /tmp/cq-before-file-$$.txt
+IFS= read -r BEFORE_FILE < /tmp/cq-before-file-$$.txt
+python3 -c "import json; print(len(json.load(open('.function-length-exceptions')).get('exceptions',{})))" 2>/dev/null > /tmp/cq-before-func-$$.txt || printf '0\n' > /tmp/cq-before-func-$$.txt
+IFS= read -r BEFORE_FUNC < /tmp/cq-before-func-$$.txt
+rm -f /tmp/cq-before-file-$$.txt /tmp/cq-before-func-$$.txt
 
 # Regenerate file size exceptions (if script supports it)
 if [ -f ~/.claude/scripts/quality/check_file_sizes.py ]; then
     if command -v uv &> /dev/null; then
-        uv run python ~/.claude/scripts/quality/check_file_sizes.py --project "$PWD" --generate-baseline 2>/dev/null || true
+        uv run --no-project python ~/.claude/scripts/quality/check_file_sizes.py --project "$PWD" --generate-baseline 2>/dev/null || true
     else
         python3 ~/.claude/scripts/quality/check_file_sizes.py --project "$PWD" --generate-baseline 2>/dev/null || true
     fi
@@ -201,21 +214,26 @@ fi
 if [ -f ~/.claude/scripts/quality/check_function_lengths.py ]; then
     # Use uv if available (for Python 3.10+ syntax), otherwise python3
     if command -v uv &> /dev/null; then
-        uv run python ~/.claude/scripts/quality/check_function_lengths.py --project "$PWD" --generate-baseline
+        uv run --no-project python ~/.claude/scripts/quality/check_function_lengths.py --project "$PWD" --generate-baseline
     else
         python3 ~/.claude/scripts/quality/check_function_lengths.py --project "$PWD" --generate-baseline
     fi
 fi
 
 # Count exceptions AFTER refresh
-AFTER_FILE=$(cat .file-size-exceptions 2>/dev/null | grep -c '"file":' || echo "0")
-AFTER_FUNC=$(cat .function-length-exceptions 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); print(len(d.get('exceptions',{})))" 2>/dev/null || echo "0")
+grep -c '"file":' .file-size-exceptions 2>/dev/null > /tmp/cq-after-file-$$.txt || printf '0\n' > /tmp/cq-after-file-$$.txt
+IFS= read -r AFTER_FILE < /tmp/cq-after-file-$$.txt
+python3 -c "import json; print(len(json.load(open('.function-length-exceptions')).get('exceptions',{})))" 2>/dev/null > /tmp/cq-after-func-$$.txt || printf '0\n' > /tmp/cq-after-func-$$.txt
+IFS= read -r AFTER_FUNC < /tmp/cq-after-func-$$.txt
+rm -f /tmp/cq-after-file-$$.txt /tmp/cq-after-func-$$.txt
 
 # Report changes
+(( REMOVED_FILE = BEFORE_FILE - AFTER_FILE )) || true
+(( REMOVED_FUNC = BEFORE_FUNC - AFTER_FUNC )) || true
 echo ""
 echo "Exception file updates:"
-echo "  File size:      $BEFORE_FILE -> $AFTER_FILE ($(($BEFORE_FILE - $AFTER_FILE)) stale entries removed)"
-echo "  Function length: $BEFORE_FUNC -> $AFTER_FUNC ($(($BEFORE_FUNC - $AFTER_FUNC)) stale entries removed)"
+echo "  File size:      $BEFORE_FILE -> $AFTER_FILE ($REMOVED_FILE stale entries removed)"
+echo "  Function length: $BEFORE_FUNC -> $AFTER_FUNC ($REMOVED_FUNC stale entries removed)"
 ```
 
 **Why this is mandatory:**
@@ -253,12 +271,13 @@ Task(
 )
 ```
 
-**For type errors -> delegate to existing `type-error-fixer`:**
+**For type errors -> delegate to `general-purpose` (`model: sonnet`):**
 ```
 Task(
-    subagent_type="type-error-fixer",
+    subagent_type="general-purpose",
+    model="sonnet",
     description="Fix type errors",
-    prompt="Fix all type errors found by mypy and tsc."
+    prompt="Fix all type errors found by mypy and tsc. Preserve quality limits (files <=500 LOC, functions <=100 lines, cyclomatic complexity <=15) and re-run mypy/tsc to verify."
 )
 ```
 

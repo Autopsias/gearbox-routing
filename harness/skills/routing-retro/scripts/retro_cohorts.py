@@ -292,7 +292,8 @@ def _stats(cohorts):
     if n == 0:
         return {"n": 0, "first_attempt_pass_rate": None, "first_attempt_pass_rate_ignoring_review": None,
                 "escalation_rate": None,
-                "attempts_per_success": None, "successful": 0, "cost_per_success": "n/a"}
+                "attempts_per_success": None, "successful": 0, "cost_per_success": "n/a",
+                "priced_cohorts": 0, "priced_share": 0.0, "low_cost_coverage": True}
     passes = sum(1 for c in cohorts if c["records"][0].get("result") == "passed")
     review_only = sum(1 for c in cohorts if _review_only_rework(c["records"][0]))
     escalated = sum(1 for c in cohorts if any(r.get("escalated_from") for r in c["records"]))
@@ -304,10 +305,20 @@ def _stats(cohorts):
     # throughput/waste metric ("attempts burned per success delivered"), not a
     # "how many tries does a WINNING session usually take" average.
     attempts_per_success = round(total_attempts / len(successful), 3) if successful else None
-    costs = [_cost(r) for c in cohorts for r in c["records"]]
-    # Every attempt must carry a cost: a sum over the priced subset would read cheap.
-    cost_per_success = (round(sum(costs) / len(successful), 4)
-                        if successful and costs and None not in costs else "n/a")
+    priced_complete = [
+        (c, sum(_cost(r) for r in c["records"]))
+        for c in cohorts
+        if c["records"] and all(_cost(r) is not None for r in c["records"])
+    ]
+    priced_cohorts = len(priced_complete)
+    priced_share = round(priced_cohorts / n, 4)
+    priced_successful = sum(
+        1 for c, _ in priced_complete if c["terminal"].get("result") == "passed"
+    )
+    cost_per_success = (
+        round(sum(cost for _, cost in priced_complete) / priced_successful, 4)
+        if priced_successful >= 1 else "n/a"
+    )
     return {
         "n": n,
         "first_attempt_pass_rate": round(passes / n, 4),
@@ -316,6 +327,9 @@ def _stats(cohorts):
         "attempts_per_success": attempts_per_success,
         "successful": len(successful),
         "cost_per_success": cost_per_success,
+        "priced_cohorts": priced_cohorts,
+        "priced_share": priced_share,
+        "low_cost_coverage": priced_share < 0.5,
     }
 
 
@@ -364,29 +378,73 @@ def _still_rejected(pid, n, rejected, min_n, full_cell_ok=True):
     return rec is not None and (n < (rec.get("n_at_rejection") or 0) + min_n or not full_cell_ok)
 
 
-def cell_proposal(key, agg, epoch, existing_canary_pids, dropped_pids=frozenset(), rejected=None):
-    """(proposal | None, status). status is always set, proposal only on fire.
-
-    rejected: {proposal_id: record} from rejections.ndjson. A rejected proposal
-    reports status "rejected" (no proposal) until new evidence re-opens it.
-
-    dropped_pids: downgrade proposal_ids whose canary smoke-FAILED. The id is
-    epoch-free, so re-opening one reuses the failed id: new tagged records join
-    the failed cohorts and the canary can never leave smoke-failed. A dropped
-    downgrade therefore stays closed (status "downgrade-dropped", no proposal)."""
+def superseded_cell(key, class_defaults_by_backend):
+    """True when the cell's authored (model, reasoning) no longer matches the
+    current SSOT default for its (task_class, backend)."""
+    if not class_defaults_by_backend:
+        return False
     task_class, model, reasoning, backend = key
-    if agg["proposal_pool_n"] == 0:
-        return None, "below_min_n"
+    current = (class_defaults_by_backend.get(backend) or {}).get(task_class)
+    if not current:
+        return False
+    return (model, _norm_reasoning(reasoning)) != (
+        current.get("model"),
+        _norm_reasoning(current.get("reasoning")),
+    )
+
+
+_UNADOPTED_VALUES = frozenset({
+    "rollback", "revert", "reverted", "reject", "rejected", "rolled_back",
+})
+
+
+def _already_adopted(pid, adoptions):
+    rec = (adoptions or {}).get(pid)
+    if not isinstance(rec, dict):
+        return False
+    action = str(rec.get("action") or "").strip().lower()
+    status = str(rec.get("status") or "").strip().lower()
+    return action not in _UNADOPTED_VALUES and status not in _UNADOPTED_VALUES
+
+
+def _build_downgrade(key, pid, epoch, n, pass_rate, esc_rate, cell_label, already):
+    task_class, _, _, backend = key
+    rec = (
+        f"canary already underway for proposal_id {pid} — see canaries[]" if already else
+        f"STAGE 1 SMOKE: route the next {SMOKE_N} sessions of {task_class} one rung below "
+        f"{cell_label}, gates on, tagging routing_experiment: {{kind: 'canary', proposal_id: '{pid}'}}. "
+        "Any failure aborts the experiment. A passing smoke alone NEVER adopts (rule of three) — "
+        f"stage 2 needs N>={ADOPTION_MIN_N}, pass>={ADOPTION_PASS_MIN}, "
+        f"attempts-per-success<={ADOPTION_ATTEMPTS_PER_SUCCESS_MAX}."
+    )
+    return {
+        "proposal_id": pid, "kind": "downgrade", "stage": "smoke-in-progress" if already else "open",
+        "class": task_class, "backend": backend, "current_cell": cell_label,
+        "ssot_version": epoch, "n": n, "first_attempt_pass_rate": pass_rate,
+        "escalation_rate": esc_rate, "recommendation": rec, "apply_path": "/routing-update",
+    }
+
+
+def cell_proposal(
+    key, agg, epoch, existing_canary_pids, dropped_pids=frozenset(),
+    rejected=None, defaults_by_backend=None, adoptions=None,
+):
+    """(proposal | None, status). status is always set, proposal only on fire."""
+    task_class, model, reasoning, backend = key
+    if superseded_cell(key, defaults_by_backend):
+        return None, "superseded"
     stats = agg["attested_stats"]
     n = stats["n"]
-    if n < min(MIN_N_UPGRADE, MIN_N_DOWNGRADE_OPEN):
+    if agg["proposal_pool_n"] == 0 or n < min(MIN_N_UPGRADE, MIN_N_DOWNGRADE_OPEN):
         return None, "below_min_n"
     pass_rate = stats["first_attempt_pass_rate"] or 0.0
     esc_rate = stats["escalation_rate"] or 0.0
-    cell_label = f"{model}@{reasoning or 'unset'}"    # 'unset' matches escalation.py's rung_key convention (haiku has no dial)
+    cell_label = f"{model}@{reasoning or 'unset'}"
 
     if n >= MIN_N_UPGRADE and (pass_rate < UPGRADE_PASS_MAX or esc_rate >= UPGRADE_ESCALATION_MIN):
         pid = _proposal_id(task_class, model, reasoning, backend, "upgrade")
+        if _already_adopted(pid, adoptions):
+            return None, "adopted"
         if _still_rejected(pid, n, rejected or {}, MIN_N_UPGRADE):
             return None, "rejected"
         return {
@@ -402,27 +460,17 @@ def cell_proposal(key, agg, epoch, existing_canary_pids, dropped_pids=frozenset(
     if (n >= MIN_N_DOWNGRADE_OPEN and pass_rate >= DOWNGRADE_OPEN_PASS_MIN
             and esc_rate <= DOWNGRADE_OPEN_ESCALATION_MAX):
         pid = _proposal_id(task_class, model, reasoning, backend, "downgrade")
+        if _already_adopted(pid, adoptions):
+            return None, "adopted"
         if pid in dropped_pids:
             return None, "downgrade-dropped"
         full_pass = agg["recent_stats"]["first_attempt_pass_rate"] or 0.0
         if _still_rejected(pid, n, rejected or {}, MIN_N_DOWNGRADE_OPEN,
                            full_pass >= DOWNGRADE_OPEN_PASS_MIN):
             return None, "rejected"
-        already = pid in existing_canary_pids
-        return {
-            "proposal_id": pid, "kind": "downgrade", "stage": "smoke-in-progress" if already else "open",
-            "class": task_class, "backend": backend, "current_cell": cell_label,
-            "ssot_version": epoch, "n": n, "first_attempt_pass_rate": pass_rate, "escalation_rate": esc_rate,
-            "recommendation": (
-                f"canary already underway for proposal_id {pid} — see canaries[]" if already else
-                f"STAGE 1 SMOKE: route the next {SMOKE_N} sessions of {task_class} one rung below "
-                f"{cell_label}, gates on, tagging routing_experiment: {{kind: 'canary', proposal_id: '{pid}'}}. "
-                "Any failure aborts the experiment. A passing smoke alone NEVER adopts (rule of three) — "
-                f"stage 2 needs N>={ADOPTION_MIN_N}, pass>={ADOPTION_PASS_MIN}, "
-                f"attempts-per-success<={ADOPTION_ATTEMPTS_PER_SUCCESS_MAX}."
-            ),
-            "apply_path": "/routing-update",
-        }, "downgrade-open"
+        return _build_downgrade(
+            key, pid, epoch, n, pass_rate, esc_rate, cell_label, pid in existing_canary_pids
+        ), "downgrade-open"
 
     return None, "healthy"
 

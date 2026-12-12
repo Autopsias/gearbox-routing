@@ -5,10 +5,13 @@ run.py so the orchestrator's apply path stays one screen: which harness last
 dispatched the session, whether a codex dispatch left its receipt, and — in
 `escalation.undispatched_rework` — whether `begin` ran since the last failure.
 """
+import html
+import re
 import sys
 from pathlib import Path
 
 import attestation
+import closeout_pipeline
 import safe_json as sj
 import touch_guard
 import transcript_find
@@ -23,9 +26,29 @@ INTERIM_OPENINGS = (
 )
 
 
+_INTERIM_OPENING_RE = re.compile(
+    r"^\s*(?:" + "|".join(re.escape(s) for s in INTERIM_OPENINGS) + r")(?=$|[^\w])"
+)
+_OPEN_TAG_RE = r"<plan-execute-closeout(?=>|\s)[^>]*>"
+_CLOSE_TAG_RE = r"</plan-execute-closeout\s*>"
+_CLOSEOUT_BLOCK_RE = re.compile(
+    rf"{_OPEN_TAG_RE}.*?{_CLOSE_TAG_RE}|^[ \t]*{_OPEN_TAG_RE}",
+    re.S | re.M,
+)
+
+
+def _has_closeout_block(raw):
+    """Align with closeout_pipeline.extract: unescape HTML-encoded tags and strip ``` fences."""
+    text = raw
+    if closeout_pipeline.OPEN_TAG not in text and "&lt;plan-execute-closeout&gt;" in text:
+        text = html.unescape(text)
+    defenced = closeout_pipeline._strip_code_fences(text)  # noqa: SLF001 — same module family
+    return bool(_CLOSEOUT_BLOCK_RE.search(defenced))
+
+
 def is_interim_stop(raw):
-    """True when `raw` has no closeout block and OPENS with an app interim sentence."""
-    return "<plan-execute-closeout" not in raw and raw.lstrip().startswith(INTERIM_OPENINGS)
+    """True when `raw` has no closeout block/line-start and OPENS with an app interim sentence."""
+    return isinstance(raw, str) and not _has_closeout_block(raw) and bool(_INTERIM_OPENING_RE.match(raw))
 
 
 def refuse_if_interim(raw, plan_dir, session_id, log_event, out):
@@ -64,7 +87,7 @@ def inline_fix_refusal(plan_dir, session_id, agent_id, transcript, backend):
 def unlabelled_inline_fix(plan_dir, session_id):
     """The reason of a refused receipt that no later receipt or `begin` replaced, or None."""
     try:
-        lines = (Path(plan_dir) / "run.ndjson").read_text().splitlines()
+        lines = (Path(plan_dir) / "run.ndjson").read_text().split("\n")
     except OSError:
         return None
     refused = None
@@ -105,8 +128,14 @@ def last_dispatch_harness(plan_dir, session_id):
     `harness: "codex"` only on the codex one, so the newest such event naming this
     session is the whole answer — and, unlike a one-way `codex_dispatch` marker,
     it moves back when the session is next run on Claude."""
+    record = last_dispatch(plan_dir, session_id)
+    return (record.get("harness") or "claude") if record else None
+
+
+def last_dispatch(plan_dir, session_id):
+    """The latest begin record, including that attempt's project checks."""
     try:
-        lines = (Path(plan_dir) / "run.ndjson").read_text().splitlines()
+        lines = (Path(plan_dir) / "run.ndjson").read_text().split("\n")
     except OSError:
         return None
     seen = None
@@ -115,7 +144,7 @@ def last_dispatch_harness(plan_dir, session_id):
         if rec is None:
             continue
         if rec.get("event") == "dispatch_started" and session_id in sj.get_list(rec, "session_ids", []):
-            seen = rec.get("harness") or "claude"
+            seen = rec
     return seen
 
 
@@ -127,7 +156,7 @@ def last_codex_dispatch(plan_dir, session_id):
     to have produced output. An older attempt's file still sitting on disk must
     not vouch for a newer one that never ran."""
     try:
-        lines = (Path(plan_dir) / "run.ndjson").read_text().splitlines()
+        lines = (Path(plan_dir) / "run.ndjson").read_text().split("\n")
     except OSError:
         return None
     last = None

@@ -116,10 +116,13 @@ def pytest_sessionfinish(session, exitstatus):
 
 
 def main(argv):
-    if "--scan" not in argv or "--since" not in argv:
+    try:
+        since = datetime.strptime(argv[argv.index("--since") + 1], "%Y-%m-%d").timestamp() if "--scan" in argv else None
+    except (ValueError, IndexError):   # --since missing, with no value, or not YYYY-MM-DD
+        since = None
+    if since is None:
         print("usage: dyno_guard.py --scan --since YYYY-MM-DD", file=sys.stderr)
         return 2
-    since = datetime.strptime(argv[argv.index("--since") + 1], "%Y-%m-%d").timestamp()
     hits = scan_since(Path.home(), since)
     for p in hits:
         print(f"GEARBOX_STATE-LEAK: {p}")

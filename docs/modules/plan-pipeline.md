@@ -61,7 +61,7 @@ Optional add-ons:
 ```bash optional
 # Plan helpers and /plan-harden
 mkdir -p ~/.claude/references ~/.claude/commands
-cp harness/scripts/repo-profile-cache.py ~/.claude/scripts/
+cp harness/scripts/harvest_hold.py harness/scripts/repo-profile-cache.py ~/.claude/scripts/
 cp -R harness/references/shared harness/references/plan-harden ~/.claude/references/
 cp harness/commands/plan-harden.md ~/.claude/commands/
 
@@ -70,7 +70,7 @@ cp harness/scripts/codex_supervised.py harness/scripts/codex_watchdog.py ~/.clau
 
 # Guard hooks
 mkdir -p ~/.claude/hooks
-cp harness/hooks/turnend-guard.py harness/hooks/verify-state-guard.py ~/.claude/hooks/
+cp harness/hooks/shared_file.py harness/hooks/turnend-guard.py harness/hooks/verify-state-guard.py ~/.claude/hooks/
 ```
 
 For the guard hooks: `./install-module plan-pipeline` adds this to `~/.claude/settings.json` for you. By hand: add each entry to the matching list under `"hooks"`, and keep your own entries.
@@ -82,7 +82,7 @@ For the guard hooks: `./install-module plan-pipeline` adds this to `~/.claude/se
       {"hooks": [{"type": "command", "command": "p=\"$HOME/.claude/hooks/turnend-guard.py\"; [ -f \"$p\" ] || exit 0; exec python3 \"$p\"", "timeout": 10, "statusMessage": "Turn-end guard: open plan work?"}, {"type": "command", "command": "p=\"$HOME/.claude/hooks/agent-elapsed-nag.py\"; [ -f \"$p\" ] || exit 0; python3 \"$p\" stopbg", "timeout": 5}]}
     ],
     "PreToolUse": [
-      {"matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit", "hooks": [{"type": "command", "command": "p=\"$HOME/.claude/hooks/verify-state-guard.py\"; [ -f \"$p\" ] || exit 0; exec python3 \"$p\"", "timeout": 10}]}
+      {"matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit", "hooks": [{"type": "command", "command": "p=\"$HOME/.claude/hooks/verify-state-guard.py\"; [ -f \"$p\" ] || exit 0; in=$(cat) || { echo \"verify-state-guard: the check itself failed (could not read the call) - refusing this call.\" >&2; exit 2; }; case \"$in\" in *'\"agent_id\"'*) ;; *) exit 0;; esac; m(){ local LC_ALL=C; case \"$in\" in *[!\\ -~]*|*_[vV][eE][rR][iI][fF][yY]_[sS][tT][aA][tT][eE]*|*'\\u'*) return 0;; esac; return 1; }; m || exit 0; { printf '%s %s %s start\\n' \"$(date +%s)\" \"${p##*/}\" $$ >> \"$HOME/.gearbox-state/hook-timing.log\"; } 2>/dev/null; printf '%s' \"$in\" | python3 \"$p\"; s=$?; { printf '%s %s %s end %s\\n' \"$(date +%s)\" \"${p##*/}\" $$ $s >> \"$HOME/.gearbox-state/hook-timing.log\"; } 2>/dev/null; [ $s -eq 0 ] && exit 0; [ $s -eq 2 ] && exit 2; echo \"verify-state-guard: $p exited $s without a decision - refusing this call. Fix or remove $p.\" >&2; exit 2", "timeout": 30, "onFailure": "block"}]}
     ]
   }
 }

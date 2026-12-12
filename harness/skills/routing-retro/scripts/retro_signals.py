@@ -10,17 +10,20 @@ Canaries are keyed by proposal_id and NEVER inferred from the cell shape — an
 inferred key silently merges two experiments that happened to share a cell.
 """
 import json
+import math
 import os
 from collections import Counter, defaultdict
 from datetime import timedelta
 from pathlib import Path
 
-from retro_cohorts import _as_epoch, _parse_ts, _stats, _touches_fable
+from retro_cohorts import _already_adopted, _as_epoch, _parse_ts, _stats, _touches_fable
 from retro_common import (
     ADOPTION_ATTEMPTS_PER_SUCCESS_MAX, ADOPTION_MIN_N, ADOPTION_PASS_MIN,
-    APEX_REVIEWED_THROUGH, APEX_REVISIT_THRESHOLD, EXCLUDED_TERMINAL_RESULTS,
-    MIN_N_DOWNGRADE_OPEN, MIN_N_UPGRADE, PROPOSAL_ELIGIBLE_RESULTS, SMOKE_N,
-    default_adoptions_path, stamp_path,
+    APEX_REVIEWED_THROUGH, APEX_REVISIT_THRESHOLD, EVCC_CLASS_SUBSET_DELTA_MIN,
+    EVCC_CLASS_SUBSET_MIN_N, EVCC_COST_BASIS, EVCC_COST_RATIO_MAX,
+    EVCC_MIN_SHARED_PRICED_N, EVCC_PASS_DELTA_MIN, EVCC_POPULATION,
+    EXCLUDED_TERMINAL_RESULTS, MIN_N_DOWNGRADE_OPEN, MIN_N_UPGRADE,
+    PROPOSAL_ELIGIBLE_RESULTS, SMOKE_N, default_adoptions_path, stamp_path,
 )
 
 # --------------------------------------------------------------------------
@@ -86,19 +89,11 @@ def aggregate_canaries(experimental_cohorts, adoptions, cells=None):
         if off_cell:
             excluded["cell_not_canary"] = len(off_cell)
         stats = _stats(eligible)
-        # DELIBERATE CHOICE [HARDENED finding 1]: the smoke batch is drawn from
-        # `eligible` (gate-checked passed/exhausted only), never `cohorts_sorted`
-        # (which also holds blocked/done_unverified/wontfix). A `blocked` session
-        # is administrative absence of evidence, not a failure of the model
-        # under test — it must not be able to flip a canary to smoke-failed. It
-        # simply doesn't count toward the 3-cohort smoke batch at all.
+        # [HARDENED finding 1] Draw smoke batch from gate-checked `eligible`
+        # cohorts only: blocked/done_unverified/wontfix never flip smoke-failed.
         first_batch = eligible[:SMOKE_N]
-        # [S06 finding 2] "any failure aborts the experiment" (plan text) means
-        # the MOMENT a failure appears in the smoke batch, not once 3 gate-
-        # checked cohorts have accumulated — requiring len(first_batch)>=SMOKE_N
-        # let a cohort-1 or cohort-2 failure report "smoke-in-progress" (this
-        # skill's own SKILL.md defines that as "no action") instead of the
-        # documented immediate abort.
+        # [S06 finding 2] Any failure in the smoke batch aborts immediately
+        # rather than waiting for SMOKE_N cohorts to accumulate.
         smoke_failed = any(c["terminal"].get("result") != "passed" for c in first_batch)
         n = stats["n"]
         adoption_ready = (
@@ -130,7 +125,7 @@ def aggregate_canaries(experimental_cohorts, adoptions, cells=None):
             "adoption_ready": adoption_ready,
             "stats": stats,
             "excluded": dict(excluded),
-            "adopted": pid in adoptions,
+            "adopted": _already_adopted(pid, adoptions),
             "apply_path": "/routing-update",
         })
     return out
@@ -189,21 +184,10 @@ def time_to_signal(class_defaults, provider, cells_by_key, now):
     for task_class, cell in sorted(class_defaults.items()):
         key = (task_class, cell["model"], cell["reasoning"], backend)
         agg = cells_by_key.get(key)
-        # [S06 finding 3] proposals gate on the attested/default-current-epoch
-        # pool (see cell_proposal, which compares MIN_N_UPGRADE/
-        # MIN_N_DOWNGRADE_OPEN against attested_pool_n), not the FACTS pool —
-        # facts.n also counts pinned_override/prior-epoch cohorts that can
-        # never feed a proposal. Using facts.n here made a cell with 8
-        # pinned_override cohorts report "sample-size floor already met" while
-        # its status stayed below_min_n forever (proposal_pool_n: 0).
+        # [S06 finding 3 + round-3 finding 2] Gate both N and cadence on the
+        # attested/default-current-epoch pool (not facts.n, which includes
+        # pinned_override/prior-epoch cohorts that never feed a proposal).
         n = agg["attested_pool_n"] if agg else 0
-        # [S06 round-3 finding 2] the cadence MUST come from the same pool as
-        # `n`. Taking N from the attested pool but the rate from the facts pool
-        # projects a date that can never arrive: if nothing is ever attested the
-        # attested pool stays at 0 while the facts pool keeps growing, so the
-        # projection promised "earliest 2026-09-19 at 5.218/mo" against a
-        # current_n frozen at 0. A zero-growth pool must read as "never at the
-        # current cadence", which is the honest answer.
         cadence = _cadence_per_month(agg["attested_pool_ts"]) if agg else None
         out.append({
             "class": task_class,
@@ -284,22 +268,15 @@ def did_it_help(non_experimental_cohorts, adoptions):
 
     out = []
     for pid, rec in sorted(adoptions.items()):
-        if rec.get("action") != "adopt":
-            continue  # a rollback record supersedes the adopt above via dict overwrite
+        if not _already_adopted(pid, adoptions) or str(rec.get("action") or "").strip().lower() != "adopt":
+            continue  # reverted/rolled-back/rejected records are not active adoptions
         task_class = rec.get("class")
         boundary = _as_epoch(rec.get("ssot_version"))
         if task_class is None or boundary is None:
             continue  # unusable adoption record -- skip IT, never the whole run
         pool = by_class.get(task_class, [])
-        # NO `default=` here, deliberately. An absent/null ssot_version_ran is an
-        # UNKNOWN version, not version 0: outcomes._ssot_version_ran() returns None
-        # whenever the routing file is unreadable or carries no `version:` line, and
-        # that condition is GLOBAL, not per-record. Defaulting it to 0 put every
-        # cohort written during such a period into "before" -- counting new-routing
-        # outcomes as evidence for the old routing, which inflates the before pass
-        # rate into a false "no_improvement", or leaves "after" at N=0 reporting
-        # "underpowered" forever with no sign that data is missing. Unknown means
-        # unplaceable: excluded from BOTH buckets, so the reported Ns are honest.
+        # Absent/null ssot_version_ran is UNKNOWN, not 0: exclude from BOTH
+        # before/after buckets so reported Ns stay honest.
         placed = [(c, _as_epoch(c["attempt1"].get("ssot_version_ran"))) for c in pool]
         before = [c for c, v in placed if v is not None and v < boundary]
         after = [c for c, v in placed if v is not None and v >= boundary]
@@ -337,7 +314,7 @@ def read_adoptions(path=None):
         text = path.read_text(encoding="utf-8")
     except OSError:
         return ids
-    for ln in text.splitlines():
+    for ln in text.split("\n"):
         ln = ln.strip()
         if not ln:
             continue
@@ -345,8 +322,8 @@ def read_adoptions(path=None):
             rec = json.loads(ln)
         except ValueError:
             continue
-        pid = rec.get("proposal_id")
-        if pid:
+        pid = rec.get("proposal_id") if isinstance(rec, dict) else None
+        if isinstance(pid, str) and pid.strip():
             ids[pid] = rec
     return ids
 
@@ -380,44 +357,131 @@ def write_stamp(ledger_path, boundary, total_lines, now):
 
 
 # --------------------------------------------------------------------------
+# EVCC scorecard [CANARY-CANDIDATE] screening (core36_all + class_subset)
+# --------------------------------------------------------------------------
+def _is_num(val):
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)
+
+
+def _class_subset_ok(cs, task_class):
+    if not isinstance(cs, dict) or cs.get("task_class") != task_class:
+        return False
+    n = cs.get("shared_priced_n")
+    if not isinstance(n, int) or isinstance(n, bool) or n < max(1, EVCC_CLASS_SUBSET_MIN_N):
+        return False
+    inc_p, ch_p = cs.get("incumbent_pass_rate"), cs.get("challenger_pass_rate")
+    return _is_num(inc_p) and _is_num(ch_p) and ch_p >= inc_p + EVCC_CLASS_SUBSET_DELTA_MIN - 1e-9
+
+
+def _valid_ladder(entry):
+    lid, rungs = entry.get("ladder_id"), entry.get("rungs")
+    return (
+        isinstance(lid, str) and bool(lid.strip())
+        and isinstance(rungs, list) and bool(rungs)
+        and all(isinstance(r, str) and bool(r.strip()) for r in rungs)
+    )
+
+
+def _evcc_candidate(task_class, entry):
+    if not isinstance(entry, dict) or entry.get("unresolved_rungs") != [] or not _valid_ladder(entry):
+        return None
+    rungs = list(entry["rungs"])
+    vi = entry.get("vs_incumbent")
+    if not isinstance(vi, dict) or vi.get("population") != EVCC_POPULATION or vi.get("cost_basis") != EVCC_COST_BASIS:
+        return None
+    shared_n, inc_c, ch_c, inc_p, ch_p = (
+        vi.get("shared_priced_n"), vi.get("incumbent_evcc_usd"), vi.get("challenger_evcc_usd"),
+        vi.get("incumbent_pass_rate"), vi.get("challenger_pass_rate"),
+    )
+    if (not isinstance(shared_n, int) or isinstance(shared_n, bool)
+            or not all(_is_num(x) for x in (inc_c, ch_c, inc_p, ch_p))):
+        return None
+    if shared_n < EVCC_MIN_SHARED_PRICED_N or inc_c <= 0 or ch_c < 0:
+        return None
+    if ch_c > EVCC_COST_RATIO_MAX * inc_c + 1e-9 or ch_p < inc_p + EVCC_PASS_DELTA_MIN - 1e-9:
+        return None
+    if not _class_subset_ok(vi.get("class_subset"), task_class):
+        return None
+    return {
+        "tag": "[CANARY-CANDIDATE]", "task_class": task_class,
+        "ladder_id": entry["ladder_id"].strip(), "provider": entry.get("provider"),
+        "rungs": rungs, "population": vi["population"],
+        "incumbent_id": vi.get("incumbent_id"), "cost_basis": vi["cost_basis"],
+        "shared_priced_n": shared_n, "incumbent_evcc_usd": inc_c, "challenger_evcc_usd": ch_c,
+        "evcc_ratio": round(ch_c / inc_c, 4), "incumbent_pass_rate": inc_p,
+        "challenger_pass_rate": ch_p, "pass_rate_delta": round(ch_p - inc_p, 4),
+        "pass_rate_delta_ci95": vi.get("pass_rate_delta_ci95"), "mde_pp": vi.get("mde_pp"),
+        "point_delta_screen": EVCC_PASS_DELTA_MIN, "class_subset": vi.get("class_subset"),
+        "screening_note": "directional canary screen (not statistical equivalence)",
+        "apply_path": "/routing-update",
+    }
+
+
+def evcc_canary_candidates(scorecard):
+    if not isinstance(scorecard, dict):
+        return []
+    evcc_by_class = scorecard.get("evcc_by_class")
+    if not isinstance(evcc_by_class, dict):
+        return []
+    out = []
+    for task_class, block in sorted(evcc_by_class.items(), key=lambda kv: str(kv[0])):
+        if not isinstance(task_class, str) or not isinstance(block, dict):
+            continue
+        entries = block.get("entries")
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            cand = _evcc_candidate(task_class, entry)
+            if cand is not None:
+                out.append(cand)
+    return out
+
+
+# --------------------------------------------------------------------------
 # Markdown proposal block
 # --------------------------------------------------------------------------
-def render_markdown(cell_entries, canaries, apex, epoch):
-    lines = [
-        "# Routing outcome proposals",
-        "",
-        f"SSOT epoch v{epoch}. **Apply path: `/routing-update` only** — this script "
-        "never edits model-routing.yaml.",
+def _render_evcc_card(ev):
+    rungs = " -> ".join(str(r) for r in ev["rungs"])
+    ci = ev.get("pass_rate_delta_ci95")
+    ci_s = (
+        f"[{ci[0]:+.4f}, {ci[1]:+.4f}]"
+        if isinstance(ci, (list, tuple)) and len(ci) == 2 and _is_num(ci[0]) and _is_num(ci[1])
+        else str(ci)
+    )
+    mde_s = f"{ev['mde_pp']} pp" if ev.get("mde_pp") is not None else "n/a"
+    cs = ev.get("class_subset") or {}
+    return [
+        f"## [CANARY-CANDIDATE] — {ev['task_class']} — `{ev['ladder_id']}` ({ev['provider']}: {rungs})",
+        f"- population={ev['population']}, cost_basis={ev['cost_basis']}, shared_priced_n={ev['shared_priced_n']}, EVCC=${ev['challenger_evcc_usd']:.4f} vs `{ev['incumbent_id']}` ${ev['incumbent_evcc_usd']:.4f} ({ev['evcc_ratio']:.1%})",
+        f"- pass_rate={ev['challenger_pass_rate']:.4f} vs {ev['incumbent_pass_rate']:.4f} (delta={ev['pass_rate_delta']:+.4f}, point-delta screen >= {EVCC_PASS_DELTA_MIN:.2f}, CI95={ci_s}, MDE={mde_s}) — {ev['screening_note']}",
+        f"- class_subset ({cs.get('task_class', ev['task_class'])}): shared_priced_n={cs.get('shared_priced_n')}, pass_rate={cs.get('challenger_pass_rate')} vs {cs.get('incumbent_pass_rate')}",
         "",
     ]
+
+
+def render_markdown(cell_entries, canaries, apex, epoch, evcc_canaries=()):
+    lines = ["# Routing outcome proposals", "", f"SSOT epoch v{epoch}. **Apply path: `/routing-update` only** — this script never edits model-routing.yaml.", ""]
     fired = [c for c in cell_entries if c.get("proposal")]
     canary_calls = [c for c in canaries if c["stage"] in ("adoption-ready", "smoke-failed")]
-    if not fired and not canary_calls and not apex.get("callout"):
-        lines.append("No proposals this run — every cell is either below its minimum sample "
-                      "size or within the healthy range. See `time_to_signal` for when that "
-                      "could next change.")
-        lines.append("")
+    if not fired and not canary_calls and not apex.get("callout") and not evcc_canaries:
+        lines.extend(["No proposals this run — every cell is either below its minimum sample size or within the healthy range. See `time_to_signal` for when that could next change.", ""])
     for c in fired:
-        p = c["proposal"]
-        lines.append(f"## {p['kind'].upper()} — {p['class']} ({p['current_cell']}) "
-                      f"— proposal_id `{p['proposal_id']}`")
-        lines.append(f"- N={p['n']}, first-attempt pass={p['first_attempt_pass_rate']} "
-                      f"(ignoring review-only reworks: {p.get('first_attempt_pass_rate_ignoring_review')}), "
-                      f"escalation={p['escalation_rate']}")
-        lines.append(f"- {p['recommendation']}")
-        lines.append("")
+        p, f = c["proposal"], c.get("facts") or {}
+        cps = f"${f['cost_per_success']}" if isinstance(f.get("cost_per_success"), (int, float)) else "n/a"
+        cov = f" (priced_share={f.get('priced_share')}{', low_cost_coverage' if f.get('low_cost_coverage') else ''})" if "priced_share" in f else ""
+        lines.extend([
+            f"## {p['kind'].upper()} — {p['class']} ({p['current_cell']}) — proposal_id `{p['proposal_id']}`",
+            f"- N={p['n']}, first-attempt pass={p['first_attempt_pass_rate']} (ignoring review-only reworks: {p.get('first_attempt_pass_rate_ignoring_review')}), escalation={p['escalation_rate']}, cost/success={cps}{cov}",
+            f"- {p['recommendation']}", "",
+        ])
     for cn in canary_calls:
-        lines.append(f"## CANARY {cn['stage'].upper()} — {cn['class']} ({cn['cell']}) "
-                      f"— proposal_id `{cn['proposal_id']}`")
         st = cn["stats"]
-        lines.append(f"- N={st['n']}, pass={st['first_attempt_pass_rate']}, "
-                      f"attempts/success={st['attempts_per_success']}")
-        lines.append("")
+        lines.extend([
+            f"## CANARY {cn['stage'].upper()} — {cn['class']} ({cn['cell']}) — proposal_id `{cn['proposal_id']}`",
+            f"- N={st['n']}, pass={st['first_attempt_pass_rate']}, attempts/success={st['attempts_per_success']}", "",
+        ])
+    for ev in evcc_canaries or ():
+        lines.extend(_render_evcc_card(ev))
     if apex.get("callout"):
-        lines.append(f"## APEX REVISIT DUE — {apex['message']}")
-        lines.append("")
+        lines.extend([f"## APEX REVISIT DUE — {apex['message']}", ""])
     return "\n".join(lines)
-
-
-# --------------------------------------------------------------------------
-# Orchestration

@@ -1,5 +1,18 @@
 # Agent Dispatch & Dependency-Aware Batching
 
+## Contents
+
+- CRITICAL: Parallel Execution Safety
+- PHASE 0: Warm-Up (Check Dependency Cache)
+- PHASE 1: Dependency Graph Construction
+- PHASE 2: Cluster Identification
+- PHASE 3: Calculate Cluster Priority
+- PHASE 3.5: Determine Agent Mode and Segregate Batches
+- PHASE 4: Execute Batched Refactoring
+- Dry Run Plan Format
+- Observability & Logging
+- Worktree Isolation: Merge-Back Protocol (If Used)
+
 ## CRITICAL: Parallel Execution Safety
 
 **Three rules that prevent change loss:**
@@ -16,7 +29,7 @@
 
 ---
 
-Routing to `safe-refactor` agents (file-size and function-length work; `code-quality-analyzer` is dispatched only for the complexity rule, from chaining-logic.md), dependency analysis, cluster identification, and batched execution.
+Routing to `safe-refactor` agents (file-size and function-length work; `general-purpose` with `model: sonnet` is dispatched for the complexity rule, from chaining-logic.md), dependency analysis, cluster identification, and batched execution.
 
 ---
 
@@ -28,13 +41,7 @@ CACHE_FILE=".claude/cache/dependency-graph.json"
 CACHE_AGE=900  # 15 minutes
 
 if [ -f "$CACHE_FILE" ]; then
-    MODIFIED=$(stat -f %m "$CACHE_FILE" 2>/dev/null || stat -c %Y "$CACHE_FILE" 2>/dev/null)
-    NOW=$(date +%s)
-    if [ $((NOW - MODIFIED)) -lt $CACHE_AGE ]; then
-        echo "Using cached dependency graph (age: $((NOW - MODIFIED))s)"
-    else
-        echo "Cache stale, will rebuild"
-    fi
+    python3 -c 'import os, sys, time; age = int(time.time() - os.path.getmtime(sys.argv[1])); limit = int(sys.argv[2]); print(f"Using cached dependency graph (age: {age}s)" if age < limit else "Cache stale, will rebuild")' "$CACHE_FILE" "$CACHE_AGE"
 else
     echo "No cache found, will build dependency graph"
 fi
@@ -50,10 +57,13 @@ echo "Analyzing imports for violation files..."
 
 # For each violating file, find its test dependencies
 for FILE in $VIOLATION_FILES; do
-    MODULE_NAME=$(basename "$FILE" .py)
+    FILE_BASE="${FILE##*/}"
+    MODULE_NAME="${FILE_BASE%.py}"
 
     # Find test files that import this module
-    TEST_FILES=$(grep -rl "$MODULE_NAME" tests/ --include="test_*.py" 2>/dev/null | sort -u)
+    grep -rl "$MODULE_NAME" tests/ --include="test_*.py" 2>/dev/null | sort -u | paste -sd' ' - > /tmp/cq-test-files-$$.txt
+    IFS= read -r TEST_FILES < /tmp/cq-test-files-$$.txt
+    rm -f /tmp/cq-test-files-$$.txt
 
     echo "  $FILE -> tests: [$TEST_FILES]"
 done
@@ -288,17 +298,20 @@ If worktree IS used, the orchestrator MUST copy files back before cleanup:
 WORKTREE_PATH=".claude/worktrees/{agent_id}"
 
 # Copy changed files
-CHANGED=$(cd "$WORKTREE_PATH" && git diff --name-only HEAD)
-for FILE in $CHANGED; do
-    cp "$WORKTREE_PATH/$FILE" "$FILE"
-done
+git -C "$WORKTREE_PATH" diff --name-only HEAD > /tmp/cq-changed-$$.txt
+while IFS= read -r FILE; do
+    [ -n "$FILE" ] && cp "$WORKTREE_PATH/$FILE" "$FILE"
+done < /tmp/cq-changed-$$.txt
 
 # Copy new files
-NEW=$(cd "$WORKTREE_PATH" && git ls-files --others --exclude-standard)
-for FILE in $NEW; do
-    mkdir -p "$(dirname $FILE)"
-    cp "$WORKTREE_PATH/$FILE" "$FILE"
-done
+git -C "$WORKTREE_PATH" ls-files --others --exclude-standard > /tmp/cq-new-$$.txt
+while IFS= read -r FILE; do
+    if [ -n "$FILE" ]; then
+        if [[ "$FILE" == */* ]]; then mkdir -p "${FILE%/*}"; fi
+        cp "$WORKTREE_PATH/$FILE" "$FILE"
+    fi
+done < /tmp/cq-new-$$.txt
+rm -f /tmp/cq-changed-$$.txt /tmp/cq-new-$$.txt
 
 # NOW safe to clean up
 git worktree remove "$WORKTREE_PATH" --force

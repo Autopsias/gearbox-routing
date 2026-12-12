@@ -74,7 +74,7 @@ def _recent_shipping_events(plan_dir, tail):
     if not p.exists():
         return []
     out = []
-    for line in p.read_text().splitlines():
+    for line in p.read_text().split("\n"):
         rec = sj.load_dict(line)
         if rec is None:
             continue

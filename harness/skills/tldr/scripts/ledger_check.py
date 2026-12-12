@@ -35,6 +35,8 @@ TRIVIAL = re.compile(r"^\d$")
 
 
 def html_text(s: str) -> str:
+    # the full-document card (embed_full_doc.py) states file facts, not ledger claims
+    s = re.sub(r"(?s)<!-- tldr:full-doc -->.*?<!-- /tldr:full-doc -->", " ", s)
     s = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", s)
     s = re.sub(r"(?s)<[^>]+>", " ", s)  # drops attributes with the tag
     return _html.unescape(s)
@@ -57,8 +59,12 @@ def json_text(s: str) -> str:
     return "\n".join(out)
 
 
+# The full-document pointer names a file (title, file name, pages): file facts, not claims.
+FULLDOC = re.compile(r'<p class="fulldoc">.*?</p>|^[ \t>*_#-]*Full document:[^\n]*$', re.S | re.M)
+
+
 def load(path: Path) -> str:
-    raw = path.read_text(encoding="utf-8", errors="replace")
+    raw = FULLDOC.sub(" ", path.read_text(encoding="utf-8", errors="replace"))
     if path.suffix.lower() in {".html", ".htm", ".svg"}:
         return html_text(raw)
     if path.suffix.lower() == ".json":

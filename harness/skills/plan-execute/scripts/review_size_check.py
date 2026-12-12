@@ -64,8 +64,9 @@ def changed_lines(cwd, base, changed, new_files) -> int:
 
 
 def size_acceptance(plan_dir, session):
-    """The reason of the first `{"size": true, "reason": ...}` entry in the accept files."""
-    for p in accepted_paths(plan_dir, session):
+    """The reason of the first `{"size": true, "reason": ...}` entry in the accept files.
+    An ancestor session's waiver is about its own diff, so it is never carried."""
+    for p in accepted_paths(plan_dir, session, carry=False):
         try:
             entries = sj.get_list(sj.load_dict(p.read_bytes()), "accepted") or []
         except OSError:

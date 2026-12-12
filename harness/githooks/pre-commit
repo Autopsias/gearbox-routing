@@ -39,7 +39,7 @@ fi
 _ratchet_root="$(git rev-parse --show-toplevel 2>/dev/null)"
 _ratchet_failed=0  # every ratchet runs and prints its failures, so one commit attempt shows them all
 if [[ -n "$_ratchet_root" && -f "$_ratchet_root/scripts/quality/check_file_sizes.py" ]]; then
-  for _check in check_file_sizes check_function_lengths check_complexity check_subprocess_results check_shared_append; do
+  for _check in check_file_sizes check_function_lengths check_complexity check_subprocess_results check_shared_append check_lock_lifecycle check_path_containment check_bare_noqa check_decode_guard check_shell_path_quoting; do
     # A worktree cut before a checker existed has no such file: skip it. A checker that git tracks
     # (in HEAD or the index) but that is missing from disk is a broken tree: block, never skip.
     if [[ ! -f "$_ratchet_root/scripts/quality/$_check.py" ]]; then
@@ -62,6 +62,30 @@ if [[ -n "$_ratchet_root" && -f "$_ratchet_root/scripts/quality/check_file_sizes
      ! python3 "$_ratchet_root/scripts/quality/check_context_size.py" --staged --project "$_ratchet_root"; then
     echo "COMMIT BLOCKED: check_context_size — this commit grows an always-loaded file past its bound. Prune first." >&2
     _ratchet_failed=1
+  fi
+  # Operating-docs path and flag check (0.24 s, measured). CI runs it as `make docs`;
+  # here a renamed script or flag fails at commit, not after the push.
+  # It reads the working tree, so it runs only when this commit stages a doc or a script it checks.
+  if [[ -f "$_ratchet_root/scripts/doc_check.py" ]] && \
+     git diff --cached --name-only | grep -qE '\.md$|^(scripts|hooks|skills|githooks)/' && \
+     ! python3 "$_ratchet_root/scripts/doc_check.py" --repo-root "$_ratchet_root" --strict >&2; then
+    echo "COMMIT BLOCKED: doc_check — an operating doc names a path or flag that does not exist (see above)." >&2
+    _ratchet_failed=1
+  fi
+  # Repo-wide scan, about 1 s: a new JSON reader uses safe_json or carries a waiver. It first ran at push
+  # or land, so a plan session found it only there (2026-12-07 and 2026-12-10). It reads the working tree.
+  _sj_test="skills/plan-execute/scripts/test_safe_json_adoption.py"
+  if [[ -x "$_ratchet_root/scripts/pytest-m" && -f "$_ratchet_root/$_sj_test" ]] && \
+     [[ -n "$(git diff --cached --name-only --diff-filter=ACMR -- '*.py')" ]]; then
+    # git hands a hook its own index variables; a test that makes a temporary repo must not see them.
+    (cd "$_ratchet_root" && env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE \
+      scripts/pytest-m -q -p no:cacheprovider "$_sj_test") >&2; _rc=$?
+    if [[ $_rc -eq 1 ]]; then
+      echo "COMMIT BLOCKED: test_safe_json_adoption — a JSON reader does not use safe_json (see above)." >&2
+      _ratchet_failed=1
+    elif [[ $_rc -ne 0 ]]; then
+      echo "WARNING: test_safe_json_adoption did NOT run (pytest exit $_rc). The push check runs it too." >&2
+    fi
   fi
   # Type-error ratchet for the staged files (1.5 s whole-tree, measured). CI runs it
   # too, but only after the push: a miss cost one failed CI run. Exit 2 (ty missing, or the script rejected its arguments) only warns, with the script's own message above.
@@ -287,6 +311,17 @@ _head_after="$(git rev-parse HEAD 2>/dev/null || echo none)"
 if [[ "$_head_before" != "$_head_after" ]]; then
   _routing_log "FATAL: HEAD moved during routing-guard validation ($_head_before -> $_head_after) — a concurrent commit landed mid-guard. Refusing to commit against a moved HEAD; re-run."
   exit 1
+fi
+
+# Fast (<1s) duplicate-row guard when a docs/worth-adopting/ledger/ file is staged
+# (catches manual rebase conflict duplicates before CI — 2026-12-08 PR #457).
+if printf '%s\n' "$STAGED_FILES" | grep -q '^docs/worth-adopting/ledger/'; then
+  if [[ -x "$CLAUDE_DIR/scripts/pytest-m" && -f "$CLAUDE_DIR/skills/worth-adopting/scripts/test_wa_ledger.py" ]]; then
+    if ! PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 "$CLAUDE_DIR/scripts/pytest-m" -q "$CLAUDE_DIR/skills/worth-adopting/scripts/test_wa_ledger.py"; then
+      echo "FATAL: docs/worth-adopting/ledger/ failed test_wa_ledger.py (likely a duplicate row from a rebase conflict) — commit blocked." >&2
+      exit 1
+    fi
+  fi
 fi
 # ============================================================================
 # end routing drift guard

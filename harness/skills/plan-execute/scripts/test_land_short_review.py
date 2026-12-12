@@ -74,3 +74,35 @@ def test_a_reviewer_that_never_answers_keeps_the_rerun_advice(fx):
     brief = _land(fx, "I looked and it seems fine.")["brief"]
     assert "Re-run `run.py land" in brief, brief
     assert "reviewed " not in brief.split("---")[0], brief
+
+
+def test_pure_deletions_do_not_inflate_diff_stat_and_summarize_in_diff(tmp_path):
+    """Retiring many fixture files should not inflate REVIEWED_FILES or dump deletion hunks."""
+    import llm_review_surface as surf
+
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(["init", "-q"], repo, check=True)
+    git(["config", "user.email", "t@t"], repo, check=True)
+    git(["config", "user.name", "t"], repo, check=True)
+    for i in range(15):
+        p = repo / f"old/f{i}.txt"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(f"SENSITIVE_OLD_LINE_{i}\n")
+    (repo / "keep.py").write_text("X = 1\n")
+    git(["add", "."], repo, check=True)
+    git(["commit", "-q", "-m", "base"], repo, check=True)
+    base = git(["rev-parse", "HEAD"], repo, check=True)[1].strip()
+
+    for i in range(15):
+        (repo / f"old/f{i}.txt").unlink()
+    (repo / "keep.py").write_text("X = 2\n")
+    git(["add", "-A"], repo, check=True)
+    git(["commit", "-q", "-m", "retire"], repo, check=True)
+
+    assert surf.diff_stat(str(repo), base=base) == ["keep.py"]
+    out = tmp_path / "review.diff"
+    assert surf.write_diff_file(str(repo), base, str(out)) == str(out)
+    text = out.read_text()
+    assert "=== DELETED FILES (15) ===" in text and "old/f0.txt" in text
+    assert "SENSITIVE_OLD_LINE_0" not in text

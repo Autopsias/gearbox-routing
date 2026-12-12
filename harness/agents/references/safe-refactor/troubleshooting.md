@@ -4,6 +4,12 @@
 
 # Common Refactoring Issues
 
+## Contents
+
+- PHASE FINAL: Git cleanup (run on every exit)
+- Anti-hallucination requirements
+- INVOCATION
+
 ## PHASE FINAL: Git cleanup (run on every exit)
 
 This phase runs before the agent returns any result, on success and on failure.

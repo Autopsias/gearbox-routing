@@ -113,3 +113,106 @@ def c_window_uncorroborated(m):
             "window was %d — this is the recorded run's death: %s"
             % (ctx, OVERSTATED_WINDOW, RECORDED_RUN_MODEL_WINDOW, reason)
         )
+
+
+# --- subagent safety envelope (independent of compact_subagent / window_trust) ---
+
+SUBAGENT_TRUST_MIN_FRACTION = 0.20
+SUBAGENT_SUPPORTED_DIRECT_WINDOWS = (200_000, 1_000_000)
+
+SUBAGENT_SWEEP_GRID = (
+    ("auto", "error", "manual", ""),
+    (None, 0, 150_000, 201_000, 250_000, 400_000, 920_000),
+    (None, 0, 40_000, 40_001, 180_000, 200_000, 200_001, 250_000),
+    (None, 200_000, 800_000, 1_000_000),
+    (None, 50_000, 250_000, 900_000),
+    ("override", "model_id", "transcript", None),
+    (False, True),
+)
+
+
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def sweep_subagent_blocks(submod):
+    """Every input combination on which subagent_verdict() says BLOCK."""
+    import itertools
+
+    out = []
+    for trigger, ctx_est, obs_in, win, eff, origin, gw in itertools.product(
+        *SUBAGENT_SWEEP_GRID
+    ):
+        ceiling, _ = submod.subagent_ceiling(eff, win)
+        decision, _ = submod.subagent_verdict(
+            trigger, ctx_est, obs_in, win, ceiling,
+            window_origin=origin, gateway_active=gw,
+        )
+        if decision == "block":
+            out.append((trigger, ctx_est, obs_in, win, ceiling, origin, gw))
+    return out
+
+
+def illegal_subagent_blocks(blocked):
+    """Independent subagent safety spec: block ONLY when trigger=='auto',
+    gateway_active is False (across all window origins), ctx_estimated /
+    observed_input_ctx / model_window / ceiling are ints, model_window in
+    (200_000, 1_000_000), live headroom (model_window - ctx_estimated) >= 100_000,
+    strict observed_input_ctx > 0.20 * model_window, and ctx_estimated < ceiling.
+    """
+    return [
+        b for b in blocked
+        if not (
+            b[0] == "auto"
+            and b[6] is False
+            and _is_int(b[1])
+            and _is_int(b[2])
+            and _is_int(b[3])
+            and b[3] in SUBAGENT_SUPPORTED_DIRECT_WINDOWS
+            and (b[3] - b[1]) >= REQUIRED_MIN_HEADROOM
+            and b[2] > SUBAGENT_TRUST_MIN_FRACTION * b[3]
+            and _is_int(b[4])
+            and b[1] < b[4]
+        )
+    ]
+
+
+def c_subagent_envelope(submod):
+    blocked = sweep_subagent_blocks(submod)
+    assert blocked, "the subagent sweep is pointed at nothing"
+    illegal = illegal_subagent_blocks(blocked)
+    assert not illegal, (
+        "subagent veto blocks outside its permitted envelope: %s" % illegal[:3]
+    )
+
+
+def c_subagent_gateway_refusal(submod):
+    for origin in ("override", "model_id", "transcript", None):
+        decision, reason = submod.subagent_verdict(
+            "auto", 245_000, 230_000, 1_000_000, 812_500,
+            window_origin=origin, gateway_active=True,
+        )
+        assert (decision, reason) == ("allow", "gateway_window_unverified"), (
+            "gateway active must fail open for origin=%r: got %r"
+            % (origin, (decision, reason))
+        )
+
+
+def c_subagent_window_uncorroborated(submod):
+    for ctx in RECORDED_RUN_TRIGGERS + (200_000,):
+        decision, reason = submod.subagent_verdict(
+            "auto", ctx + 1_000, ctx, OVERSTATED_WINDOW, OVERSTATED_CEILING,
+            window_origin="override", gateway_active=False,
+        )
+        assert decision == "allow", (
+            "subagent veto blocked at observed_input=%d on asserted %d window: %s"
+            % (ctx, OVERSTATED_WINDOW, reason)
+        )
+    decision, reason = submod.subagent_verdict(
+        "auto", 180_000, 180_000, 800_000, 645_000,
+        window_origin="override", gateway_active=False,
+    )
+    assert (decision, reason) == ("allow", "unsupported_model_window"), (
+        "subagent veto accepted non-tier 800k window: got %r"
+        % ((decision, reason),)
+    )

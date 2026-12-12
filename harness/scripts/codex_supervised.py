@@ -171,8 +171,10 @@ NO_REF_PLANS_WRITES = ["-c", 'mcp_servers.Plans={url="https://api.plan.ref.tools
 def build_flags(a, out):
     """Flags legal on both the fresh and the resume path (see the sandbox note in main)."""
     flags = ["--json", "--skip-git-repo-check", "-o", str(out),
-             "-c", f'sandbox_mode="{a.sandbox}"',
-             "-c", f"stream_idle_timeout_ms={a.idle_timeout * 1000}"] + NO_REF_PLANS_WRITES
+             "-c", f'sandbox_mode="{a.sandbox}"'] + NO_REF_PLANS_WRITES
+    # codex-cli 0.176.0 refuses -c stream_idle_timeout_ms ("unknown configuration field") and
+    # every call exited in 10 s; the key never fired on the hang path anyway (#31376), and the
+    # idle kill in this script is the real guard.
     if a.model:
         flags += ["-m", a.model]
     if a.effort:

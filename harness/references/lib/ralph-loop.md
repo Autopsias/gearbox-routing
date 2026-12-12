@@ -2,6 +2,16 @@
 
 # Ralph Loop Pattern Library
 
+## Contents
+
+- Why This Library Exists
+- Architecture
+- Runner Script
+- Standard Signals
+- Usage in Commands
+- Troubleshooting
+- Attribution
+
 Provides the fresh-context loop pattern for unattended/overnight command execution.
 
 ## Why This Library Exists
@@ -64,7 +74,7 @@ Claude returns immediately with:
 **Critical**: `claude -p` (non-interactive mode) **cannot execute slash commands/skills**.
 Skills are interactive-only. The spawned Claude instance receives literal text, not a skill invocation.
 
-**Solution**: The runner script uses `--append-system-prompt "$(cat command-file.md)"` to inject
+**Solution**: The runner script reads `command-file.md` into `$COMMAND_PROMPT` and passes `--append-system-prompt "$COMMAND_PROMPT"` to inject
 the full command markdown as system context, then sends a natural language prompt telling Claude
 to execute the workflow described in its system prompt.
 
@@ -103,7 +113,7 @@ The script resolves command files from `~/.claude/commands/`:
 
 For each iteration, the script:
 1. Builds a natural language prompt describing the workflow
-2. Spawns `claude -p` with `--append-system-prompt "$(cat command-file.md)"`
+2. Spawns `claude -p` with `--append-system-prompt "$COMMAND_PROMPT"` (contents of `command-file.md`)
 3. Applies `timeout` protection (exit code 124 on timeout)
 4. Checks output for completion regex -> exit 0
 5. Checks output for blocking regex -> exit 1

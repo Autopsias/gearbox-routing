@@ -15,7 +15,7 @@ Usage:
 
 Selection: the N most-recently-modified session files (default 20), newest first,
 optionally floor-bounded by --since (file mtime). With --until the window is by date
-instead: sessions chosen by their first valid timestamp (UTC), and only replies dated
+instead: sessions chosen by their first valid timestamp (UTC), and only replies and events dated
 inside [--since, --until] (UTC, inclusive) are counted; the mtime floor is not applied. Sessions whose records carry
 `entrypoint: sdk-py` (headless Agent-SDK runs) and any --exclude-session id
 (pass the CURRENT session's id!) are skipped and reported in `skipped`.
@@ -164,17 +164,18 @@ def _finalize_session(s, ts_first, ts_last):
     return s
 
 
-def _scan_user_turn(d, msg, s):
-    """A user turn: tool errors, the first prompt, and any model/effort switch it announces."""
+def _scan_user_turn(d, msg, s, counted):
+    """A user turn: tool errors, the first prompt, and any model/effort switch it announces.
+    counted False (record outside the dates): only the first prompt is kept."""
     content = msg.get("content")
     if isinstance(content, list):
         for blk in content:
             if isinstance(blk, dict) and blk.get("type") == "tool_result" and blk.get("is_error"):
-                s["tool_errors"] += 1
+                s["tool_errors"] += counted
     for text in iter_text_blocks(content):
         if s["first_prompt"] is None and text.strip() and not d.get("isSidechain"):
             s["first_prompt"] = text.strip()[:300]
-        for mo in SWITCH_RX.finditer(text):
+        for mo in SWITCH_RX.finditer(text) if counted else ():
             s["model_effort_switches"].append((mo.group(1) + " " + mo.group(2)).strip())
 
 
@@ -282,10 +283,10 @@ def _scan_assistant_content(msg, s):
                 })
 
 
-def _scan_assistant_message(d, msg, prices, rtype, s, model_rates=None):
+def _scan_assistant_message(d, msg, prices, rtype, s, model_rates=None, counted=True):
     """One assistant message: model attribution, token accounting, cost, and the dispatches it carries."""
     if rtype == "user":
-        _scan_user_turn(d, msg, s)
+        _scan_user_turn(d, msg, s, counted)
 
     elif rtype == "assistant":
         _scan_assistant_turn(d, msg, prices, s, model_rates)
@@ -307,28 +308,29 @@ def _scan_line(line, prices, s, ts_first, ts_last, model_rates=None, window=None
         ts_last = ts
     # bounded mode: a record dated outside the window cannot set the entrypoint
     # (it decides session selection, so it must not depend on data past --until)
-    if s["entrypoint"] is None and d.get("entrypoint") and in_window(ts, window):
+    counted = in_window(ts, window)
+    if s["entrypoint"] is None and d.get("entrypoint") and counted:
         s["entrypoint"] = d["entrypoint"]
     if s["git_branch"] is None and d.get("gitBranch"):
         s["git_branch"] = d["gitBranch"]
     if d.get("type") == "ai-title" and d.get("aiTitle"):
         s["ai_title"] = d["aiTitle"]
-    if d.get("isApiErrorMessage"):
+    if d.get("isApiErrorMessage") and counted:
         s["api_errors"] += 1
     # ONE compaction writes TWO records: a `type: system` record carrying
     # subtype `compact_boundary`, and a separate `type: user` record carrying
     # `isCompactSummary`. Measured over 10061 local transcripts: 107 boundaries,
     # 107 summaries, ZERO records carrying both. Counting either marker therefore
     # doubled every session's count. The boundary is the event; count only it.
-    if d.get("subtype") == "compact_boundary":
+    if d.get("subtype") == "compact_boundary" and counted:
         s["compactions"] += 1
 
     rtype = d.get("type")
     msg = d.get("message") or {}
 
-    if rtype == "assistant" and not in_window(ts, window):  # bounded mode: a reply outside the dates does not count
+    if rtype == "assistant" and not counted:  # bounded mode: a reply outside the dates does not count
         return ts_first, ts_last
-    _scan_assistant_message(d, msg, prices, rtype, s, model_rates)
+    _scan_assistant_message(d, msg, prices, rtype, s, model_rates, counted)
     return ts_first, ts_last
 
 

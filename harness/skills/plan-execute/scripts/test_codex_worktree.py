@@ -10,6 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(SCRIPTS.parent.parent / "plan-builder" / "scripts"))
@@ -18,9 +20,17 @@ import build_plan  # noqa: E402
 import egress  # noqa: E402
 import plan_version_gate as pvg  # noqa: E402
 import run  # noqa: E402
+import uv_envs  # noqa: E402
 import worktree as wt  # noqa: E402
 from codex_helpers import _CLOSEOUT, SSOT_TEMPLATE  # noqa: E402
 from verify_paths import _feedback_path  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_temp_roots(monkeypatch):
+    """conftest.py puts every uv root under the temp folder, which uv_root() refuses.
+    These tests check everything else, so no folder counts as temp here."""
+    monkeypatch.setattr(uv_envs, "temp_roots", lambda: ())
 
 
 def _git(root, *args):
@@ -234,3 +244,37 @@ def test_codex_omits_archived_feedback_from_a_repeated_nonisolated_dispatch(tmp_
     repeated, _, _ = run._codex_worktree_files(plan_dir, {"id": "s01"}, source, None, "two")
     assert repeated == str(source)
     assert Path(repeated).read_text() == "original prompt\n"
+
+
+def test_codex_worktree_locked_member_grants_only_worker_uv_roots(
+    tmp_path, monkeypatch, capsys
+):
+    import locked_checks as lc
+
+    _write_ssot(tmp_path, monkeypatch)
+    monkeypatch.delenv(run._CODEX_SANDBOX_ENV, raising=False)
+    plan_dir = _make_plan(tmp_path)
+    mpath = plan_dir / "manifest.json"
+    manifest = json.loads(mpath.read_text())
+    manifest["plan_schema_version"] = 8
+    for s in manifest["sessions"]:
+        s.update(task_class="deep_reasoning", reasoning="high", why_model="fixture pin")
+    manifest["sessions"][0]["verify"] = {"gates": [], "locked": ["src/alpha.py"]}
+    mpath.write_text(json.dumps(manifest, indent=2))
+    root = plan_dir.parents[1]
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "v8 locked member")
+
+    run.cmd_begin(plan_dir, ["s01"], harness="codex")
+    member = json.loads(capsys.readouterr().out)["batch"][0]
+    worktree = Path(member["worktree"])
+    base = lc.uv_venv_base(plan_dir, "s01", write_root=worktree)
+
+    assert member["codex_shell_grant"]["writable_roots"] == [
+        str(base / "worker"), str(base / "worker-cache")
+    ]
+    body = Path(member["prompt_file"]).read_text()
+    assert f"UV_PROJECT_ENVIRONMENT={lc.uv_venv_path(plan_dir, 's01', write_root=worktree, role='worker')}" in body
+    assert "/gate/" not in body and "gate-cache" not in body
+    assert wt._porcelain(worktree) == []
+    run.cmd_release(plan_dir)

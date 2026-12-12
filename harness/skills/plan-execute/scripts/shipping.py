@@ -1,49 +1,27 @@
 """Post-session shipping state machine (the deterministic core).
 
-The ORCHESTRATOR (Claude, following SKILL.md) drives this between Task
-dispatches, exactly like the closeout pipeline. A plain Python process cannot
-call the Skill tool, so for ``skill``-kind sub-steps this module returns a
-DIRECTIVE ("invoke /commit-orchestrate now") and the orchestrator runs it via
-the Skill tool, then records the outcome back. ``argv``-kind sub-steps
-(``deploy_argv`` / argv registry targets+gates) are executed here directly.
+The ORCHESTRATOR drives this between Task dispatches, exactly like the closeout
+pipeline. For ``skill``-kind sub-steps this module returns a DIRECTIVE; ``argv``
+sub-steps (``deploy_argv`` / argv registry targets+gates) run here directly.
 
-Ordering of the safety gates (the adversarial hardenings):
-
-  Step 0  checkpoint precedence — a human checkpoint ALWAYS outranks shipping.
-  Step 1  acquire resource LEASES first (before the idempotency read — closes the
-          read-then-lock TOCTOU). ``git:``/``push:`` leases are repo-scoped, so a
-          second plan in the same checkout genuinely waits; ownership is a token
-          with an explicit expiry, because run.py exits before the skill it
-          authorised runs (ship_state_io.py has the measurements).
-  Step 2  idempotency read + digest reconciliation — a manifest/closeout digest
-          mismatch refuses as ``state-drift`` rather than skipping as shipped.
-  Step 3  runtime guard (deploy target re-resolve) + execution-time adapter
-          probe + deploy-authorization staleness gate.
-  Step 4  ordered sub-steps with running->done/failed durable writes + redaction.
-  Step 5  finalize (release locks).
-
-Orchestrator protocol (run.py subcommands):
-  ship-begin   -> first directive | noop | deferred | already-shipped | skipped
-                  | failed | confirm-required
-  ship-record  -> record a skill step's outcome, return next directive. Re-verifies
-                  the lease first: a step whose lease was taken over or expired
-                  mid-directive REFUSES (`reason: lease-lost`) with a decision
-                  brief instead of recording anything.
-  ship-run     -> run an argv step here, return next directive
-  ship-finalize / ship-release -> finalize / release locks
-  ship-status  -> read-only computed plan + state (no lock; dashboard/dry-run)
+Safety gates: Step 0 checkpoint precedence; Step 1 resource leases; Step 2
+idempotency + digest reconciliation; Step 3 runtime guard (adapter probe,
+auto safety rail, deploy-auth staleness); Step 4 ordered sub-steps; Step 5 finalize.
 """
 
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 
 import article_block as ab
+import auto_policy as ap
 import closeout_pipeline as cp
 import gate_expect as gx
 import manifest_io as mio
 import plan_scope as pscope
 import plan_ship as pship
+import queue_clock as qc
 import run_state_io as rsi
 import safe_json as sj
 import ship_state_io as ssio
@@ -157,6 +135,8 @@ def _resolve_gate(plan_dir, gate_id, session_id=None):
 
 
 def gate_descriptor(gate_id, g, cwd):  # cwd: a thunk, argv only. Shared with land_at_land.
+    if why := qc.registry_problem(g):
+        raise StepResolveError("gate-queue-rule", f"gate {gate_id!r}: {why}")
     name = f"gate:{gate_id}"
     if g.get("kind") == "skill":
         return {"name": name, "kind": "skill", "resource": name, "skill": g["skill"],
@@ -166,21 +146,23 @@ def gate_descriptor(gate_id, g, cwd):  # cwd: a thunk, argv only. Shared with la
             "cwd": cwd(), "env_allowlist": g.get("env_allowlist", []),
             "timeout": g.get("timeout", 1200), "failure_mode": "fail-halt",
             "fixture_fake": g.get("fixture_fake"), "indeterminate_exit": g.get("indeterminate_exit"),
-            "expect": g.get("expect"), "land_covered_by": g.get("land_covered_by"),
-            "rerun_tests": g.get("rerun_tests"), "phase2": g.get("phase2")}
+            **({"expect": g["expect"]} if "expect" in g else {}),  # no key vs null: gate_miss tells them apart
+            "land_covered_by": g.get("land_covered_by"),
+            "rerun_tests": g.get("rerun_tests"), "phase2": g.get("phase2"),
+            "retry_on_timeout": g.get("retry_on_timeout"),
+            **{k: g[k] for k in ("remote", "remote_timeout", "remote_pin", "remote_args", "remote_rerun_local",
+                                 "queue_wait_max", "path_bound") if g.get(k)}}
 
 
 # Public alias: session verify gates (verify.py) resolve through the SAME registry
 # entry as a pre_deploy gate of the same id, so the two never diverge. Translates
 # `_resolve_cwd`'s vanished-worktree refusal for callers outside compute_steps.
 #
-# `session_id` is REQUIRED for that promise to hold. Without it `plan_cwd` cannot
-# see a member worktree or a group's merge target, so the same registry entry
-# resolved by `verify.compute_gates` (which passes it) and by a `pre_deploy_gates`
-# step (which did not) landed in DIFFERENT trees for a group member and for an
-# integration session -- the integration gate testing the plan worktree the merge
-# never reached, and passing vacuously. Defaulted rather than positional so a
-# non-session caller keeps working; every in-tree caller passes it.
+# `session_id` is REQUIRED for that promise: without it `plan_cwd` cannot see a member
+# worktree or a group's merge target, so the same registry entry landed in DIFFERENT
+# trees for `verify.compute_gates` and a `pre_deploy_gates` step, and the integration
+# gate passed vacuously on a tree the merge never reached. Defaulted rather than
+# positional so a non-session caller keeps working; every in-tree caller passes it.
 def resolve_gate(plan_dir, gate_id, session_id=None):
     try:
         return _resolve_gate(plan_dir, gate_id, session_id)
@@ -227,17 +209,13 @@ def _resolve_cwd(plan_dir, cwd, session_id=None):
     #
     # `session_id` is what makes that true for the two nested cases, and passing
     # it is the whole point: `plan_cwd` resolves a group MEMBER to its own
-    # worktree and a group's INTEGRATION session to the tree `merge_group`
-    # merged into — neither of which is the plan worktree. Resolved without it
-    # (as this did until 2026-08-22) an integration session's pre_deploy gate
-    # ran in the plan worktree, which never received the merge, while
-    # `verify.gate_cwd` — passing session_id — ran the SAME registry entry in
-    # the merge target. Same id, two trees, and the gate that saw neither the
-    # merge nor the members passed anyway.
+    # worktree and a group's INTEGRATION session to the tree `merge_group` merged
+    # into, neither of which is the plan worktree. Without it (until 2026-08-22) an
+    # integration pre_deploy gate ran in the plan worktree while `verify.gate_cwd` ran
+    # the same entry in the merge target, and passed on a tree without the merge.
     #
-    # A plan that CLAIMS a worktree which is gone refuses (`require_live`)
-    # instead of silently degrading to the shared tree; compute_steps and
-    # compute_gates translate that refusal into `plan-worktree-missing`.
+    # A plan that CLAIMS a worktree which is gone refuses (`require_live`), never degrades
+    # to the shared tree; compute_steps and compute_gates answer `plan-worktree-missing`.
     pscope.require_live(plan_dir)
     root = Path(pscope.plan_cwd(plan_dir, session_id) or find_project_root(plan_dir))
     if not cwd or cwd == ".":
@@ -398,7 +376,7 @@ def _lease_budget(steps):
     budget = {}
     for s in steps:
         res = s["resource"]
-        budget[res] = max(budget.get(res, 0), s.get("timeout") or 0)
+        budget[res] = max(budget.get(res, 0), qc.lease_seconds(s))
     return budget
 
 
@@ -481,8 +459,10 @@ def _runtime_guard(plan_dir, manifest, session_id, steps, ps, resume, confirm_st
                 return {"reason": "adapter-contract-drift",
                         "message": f"skill {s['skill']!r} missing {res['missing']} "
                                    f"(located: {res['located']})"}
-    # Deploy staleness gate (downgrade pre-authorization to confirm on drift).
+    # Deploy auto-safety rail + staleness gate (downgrade pre-authorization to confirm on drift).
     deploy = next((s for s in steps if s["name"] == "deploy"), None)
+    if deploy and (rail_hit := ap.check_shipping_deploy_rail(plan_dir, deploy)):
+        return rail_hit
     if deploy and ps.get("deploy_auth_digest") and not (resume or confirm_stale):
         if runtime_auth_digest(plan_dir, manifest, session_id) != ps["deploy_auth_digest"]:
             return {"reason": "deploy-auth-stale",
@@ -667,17 +647,25 @@ def ship_run_argv(plan_dir, session_id, step):
     refusal = _refuse_if_lease_lost(plan_dir, session_id, steps, step)
     if refusal is not None:
         return refusal
+    if sd["name"] == "deploy" and (rail_hit := ap.check_shipping_deploy_rail(plan_dir, sd)):
+        return _fail(plan_dir, session_id, rail_hit["reason"], rail_hit["message"], False,
+                     halt=True, extra=rail_hit.get("extra"))
 
     state["steps"][step] = STEP_RUNNING
     _persist_state(plan_dir, session_id, state)
 
-    fake = sd.get("fixture_fake")
+    # A canned result stands in for a real run only under the test suite: a live registry row that
+    # carries one must never turn a real ship step green without running it (repo review).
+    fake = sd.get("fixture_fake") if os.environ.get("PLAN_EXECUTE_FIXTURE_FAKES") == "1" else None
     if fake is not None:
         res = {"returncode": fake.get("returncode", 0), "stdout": fake.get("stdout", ""),
                "stderr": fake.get("stderr", ""), "timed_out": False}
+    elif sd.get("queue_wait_max"):
+        res = qc.run_ship_step(plan_dir, session_id, sd)
+        if res.get("stop"):
+            return qc.ship_undecided(plan_dir, session_id, state, step, res, _persist_state)
     else:
-        res = ssio.run_deploy_argv(sd["argv"], cwd=sd["cwd"],
-                                   env_allowlist=sd.get("env_allowlist"),
+        res = ssio.run_deploy_argv(sd["argv"], cwd=sd["cwd"], env_allowlist=sd.get("env_allowlist"),
                                    timeout=sd.get("timeout", 1800))
 
     failure_mode = sd.get("failure_mode", "fail-halt")

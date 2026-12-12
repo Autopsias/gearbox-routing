@@ -33,7 +33,7 @@ MANIFEST_NAMES = (
 )
 
 LOCKFILE_NAMES = (
-    "uv.lock", "poetry.lock", "Pipfile.lock", "package-lock.json",
+    "uv.lock", "poetry.lock", "Pipfile.lock", "requirements.lock", "package-lock.json",
     "pnpm-lock.yaml", "yarn.lock", "bun.lockb", "bun.lock", "Cargo.lock",
     "go.sum", "Gemfile.lock", "composer.lock",
 )

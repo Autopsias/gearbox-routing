@@ -104,7 +104,7 @@ def open_floor(repo, status, detail):
     warn, and the detail names them. Nothing open: unchanged."""
     try:
         items, _ = open_set(repo)
-    except ValueError as e:
+    except (ValueError, OSError) as e:
         return "pending", SEP.join(x for x in (detail, f"open-set state unreadable: {e}") if x)
     if not items:
         return status, detail

@@ -59,8 +59,10 @@ CTX_PAIR_EVENTS = ("compacted", "compaction-measured")
 
 
 def ctx_pair_rows(records):
-    """THE accessor for rows that may carry a ctx_before/ctx_after pair."""
-    return [r for r in records if r.get("event") in CTX_PAIR_EVENTS]
+    """THE accessor for main-session rows that may carry a ctx_before/ctx_after pair.
+    Excludes subagent rows (truthy `agent_id`) while preserving all historical rows
+    that lack `agent_id`."""
+    return [r for r in records if r.get("event") in CTX_PAIR_EVENTS and not r.get("agent_id")]
 
 # What the ONE writer (hooks/compact-policy.py verdict()) actually emits on a
 # compaction decision. "veto" appears nowhere in the writer; a reader counting
@@ -78,10 +80,47 @@ REASON_HOOK_ERROR = "hook-error"
 
 
 def compaction_rows(records):
-    """THE accessor for compaction decision rows — the only way any consumer may
-    select them. A prompt-classification line is not a compaction; three modules
-    each re-filtering by hand is how 150 prompt rows entered the Allows column."""
-    return [r for r in records if r.get("event") in COMPACTION_EVENTS]
+    """THE accessor for main-session compaction decision rows — the only way any
+    consumer may select them. Excludes prompt-classification lines and subagent
+    rows (truthy `agent_id`), preserving all historical rows without `agent_id`."""
+    return [r for r in records if r.get("event") in COMPACTION_EVENTS and not r.get("agent_id")]
+
+
+def subagent_compaction_rows(records):
+    """Compaction rows emitted by subagents (truthy `agent_id`)."""
+    return [r for r in records if r.get("event") in COMPACTION_EVENTS and r.get("agent_id")]
+
+
+def subagent_decision_counts(records):
+    """Summary counts over subagent compaction rows ONLY."""
+    out = {
+        "pre_compact_blocks": 0,
+        "pre_compact_allows": 0,
+        "compacted": 0,
+        "hook_errors": 0,
+        "measurement_unavailable": 0,
+        "unrecognized_decisions": 0,
+        "unique_agents": 0,
+    }
+    agents = set()
+    for r in subagent_compaction_rows(records):
+        agents.add((r.get("session") or "", r["agent_id"]))
+        if r.get("reason") == REASON_HOOK_ERROR:
+            out["hook_errors"] += 1
+            continue
+        if measurement_unavailable(r):
+            out["measurement_unavailable"] += 1
+        if r.get("event") == "compacted":
+            out["compacted"] += 1
+        d = r.get("decision")
+        if d == DECISION_BLOCK:
+            out["pre_compact_blocks"] += 1
+        elif d == DECISION_ALLOW:
+            out["pre_compact_allows"] += 1
+        elif d is not None:
+            out["unrecognized_decisions"] += 1
+    out["unique_agents"] = len(agents)
+    return out
 
 
 def decision_counts(records):

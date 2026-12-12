@@ -85,6 +85,19 @@ NO_CMD_README = "# demo\n\n" + "\n".join(f"paragraph {i}" for i in range(24)) + 
 NB_CLEAN = json.dumps({"cells": [{"cell_type": "code", "source": [], "outputs": []}]})
 NB_DIRTY = json.dumps({"cells": [{"cell_type": "code", "source": [],
                                   "outputs": [{"text": "secret"}]}]})
+DOMAIN_CONTRACT = json.dumps({
+    "meta": {"schema_version": 1, "repo": "demo"},
+    "forbidden_bare_words": [
+        {"term": "widget", "allowed_qualified_forms": ["widget_id"],
+         "scan_globs": ["src/**/*.py"], "status": "certified"},
+    ],
+})
+INVALID_DOMAIN_CONTRACT = json.dumps({
+    "meta": {"schema_version": 1, "repo": "demo"},
+    "lifecycles": {
+        "ticket": {"states": ["open"], "transitions": {"open": ["typo"]}, "status": "certified"},
+    },
+})
 
 BASE = {
     "README.md": README,
@@ -381,6 +394,20 @@ CASES = [
       {"scripts/quality/check_file_sizes.py": None, "tools/check_file_sizes.py": "print('ok')\n"},
       ("pending", r"run: python3 tools/check_file_sizes\.py"), kind="control",
       clean_expect=("pending", r"run: python3 scripts/quality/check_file_sizes\.py")),
+    C("cq.domain-contract", "schema-invalid domain-contract.json fails validate",
+      {"domain-contract.json": INVALID_DOMAIN_CONTRACT},
+      ("fail", r"validate:.*schema error.*lifecycles\.ticket"),
+      clean={"domain-contract.json": DOMAIN_CONTRACT},
+      clean_expect=("pass", r"validate, scan, certify.*check-guarded.*passed")),
+    C("cq.domain-contract", "planted bare-word violation against domain-contract.json",
+      {"domain-contract.json": DOMAIN_CONTRACT, "src/app.py": "widget = 1\n"},
+      ("fail", r"scan:.*1 bare-word"),
+      clean={"domain-contract.json": DOMAIN_CONTRACT},
+      clean_expect=("pass", r"validate, scan, certify.*check-guarded.*passed")),
+    C("cq.domain-contract", "gate: no domain-contract.json in repo",
+      {}, ("na", r"no domain-contract\.json"),
+      clean={"domain-contract.json": DOMAIN_CONTRACT},
+      clean_expect=("pass", r"validate, scan, certify.*check-guarded.*passed")),
     C("ai.verify-command", "no suite to collect: the row fails, it does not pend",
       {"Makefile": None, ".pre-commit-config.yaml": None},
       ("fail", r"suite: none; lint gate: none found"),

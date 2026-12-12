@@ -1,0 +1,16 @@
+---
+name: trust-run
+description: Runs the Office trust review for a board or steering group document. Use for “is this board-ready” or a full trust review.
+---
+
+# Trust Run in Codex
+
+Follow `~/.claude/skills/trust-run/SKILL.md` with the requested arguments.
+Resolve relative files beside that source. Apply the Codex instructions below.
+
+Preserve the audience, evidence checks and review gates. Use `$adversarial-review`
+for the independent review when available and authorized. Identify the actual reviewer
+and provider. A second Codex run alone cannot satisfy a cross-vendor check.
+
+If the workflow requires a different provider and none is available, follow the shared
+manual review path. State which check remains open. Do not claim a cross-vendor verdict.

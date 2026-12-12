@@ -14,8 +14,7 @@ Strategic mode is triggered when recurring test failures are detected or explici
 
 Check git history for recurring test fix attempts:
 ```bash
-TEST_FIX_COUNT=$(git log --oneline -20 | grep -iE "fix.*(test|spec|jest|pytest|vitest)" | wc -l | tr -d ' ')
-echo "TEST_FIX_COUNT=$TEST_FIX_COUNT"
+printf 'TEST_FIX_COUNT='; git log --oneline -20 | grep -iE "fix.*(test|spec|jest|pytest|vitest)" | wc -l | tr -d ' '
 ```
 
 If TEST_FIX_COUNT >= 3:
@@ -29,10 +28,12 @@ If STRATEGIC_MODE=true:
 ### 7a. Launch Test Strategy Analyst
 
 ```
-Task(subagent_type="ci-strategy-analyst",
+Task(subagent_type="general-purpose",
      model="opus",
      description="Analyze recurring test failures",
-     prompt="Analyze test failures in this project using Five Whys methodology.
+     prompt="Perform READ-ONLY Five Whys root-cause analysis of test failures in this project.
+
+CONSTRAINT: Read-only diagnosis ONLY — do NOT edit any code, test, or configuration files.
 
 Git history shows $TEST_FIX_COUNT recent test fix attempts.
 Current failures: [FAILURE SUMMARY]

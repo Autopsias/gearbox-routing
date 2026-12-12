@@ -313,7 +313,117 @@ DECIDED-HERE (plan-harden grill).
   (`sys.pycache_prefix`), so no cache in the tree or from an earlier attempt is
   read. Probe, Python 3.14.6: a stale cache with a matching
   header loaded the old code; a fresh prefix loaded the edited source.
+- **External uv environments.** DECIDED-HERE (locked-checks-uv-venv-isolation
+  s01). An in-tree `.venv/` stays protected: its `pyvenv.cfg` and `*.pth` files
+  are startup files, so a worker that builds one fails as `LOCKED_CHECK_EDITED`.
+  Python environments live outside the write root instead, in two separate
+  places per session:
+  - Layout: `<root>/<key>/gate/<pkg>` for the verify gate, with ONE gate cache
+    per plan at `<root>/gate-cache/<plan hash>` that the plan's sessions share
+    and no other plan uses; `<root>/<key>/worker/<pkg>` and
+    `<root>/<key>/worker-cache` for the worker; `<root>/<key>/owner.json` (0o600:
+    plan folder, session, write root, created) names the folder's owner.
+    `<root>` is `$PLAN_EXECUTE_UV_VENV_ROOT`, else `~/.gearbox-state/worktree-venvs`.
+    The override is refused when it is relative, holds a `..` part, or sits
+    inside a temp folder (`/tmp`, `/var/tmp`, `/var/folders`, `/dev/shm`,
+    `$TMPDIR`), because a Codex worker can write every temp folder. `<key>` is the first 16 hex characters of the
+    sha256 of `<plan dir>|<session>|<write root>`. `<pkg>` is the first 16 hex
+    characters of the sha256 of the gate folder's path relative to the write
+    root (`.` for the root itself; the absolute path for a folder outside it).
+    Fixed-length keys never collide the way slugs do (`apps/api` against
+    `apps__api`) and never pass the 255-byte limit for one path part.
+  - `gate_env` hands every argv gate of a locked session the GATE side:
+    `UV_PROJECT_ENVIRONMENT` and `UV_CACHE_DIR`, beside `PYTHONPYCACHEPREFIX`.
+    The worker's notice (`uv_preamble_note`) names only the WORKER side. So a
+    worker cannot plant a `.pth` file in the environment the gate runs, and
+    neither side shares the other's cache.
+  - `VIRTUAL_ENV` is kept out of the gate: verify_pass removes it from the
+    gate's allowlist. Probe, uv 0.11.0: with `VIRTUAL_ENV` set to
+    an in-tree `.venv`, `uv run --active` ran that `.venv` and ignored
+    `UV_PROJECT_ENVIRONMENT`; unset or empty, it ran the external one.
+  - Trust check, before any path is used: `os.lstat` on every existing part
+    from the anchor down to the package folder (the anchor is `~/.gearbox-state` by
+    default, or `$PLAN_EXECUTE_UV_VENV_ROOT` itself). A symlink (dangling ones
+    too), a part owned by another user, a group- or world-writable part, or a
+    target inside the write root raises `LockRefused`. It never walks above the
+    anchor, because `/Users`, `/private` and `/var` would fail it on macOS.
+    Folders that do not exist yet are fine; uv creates them.
+  - Where a refusal lands: `begin` checks the root and refuses the batch. At
+    gate time, verify_pass returns the gate as unanswered (`returncode` None,
+    `error: lock-refused`), so it is `indeterminate` and never charged to the
+    worker.
+  - Codex grants: a `dispatch.codex_shell.writable_roots` entry that equals,
+    contains or sits inside the uv root is refused at dispatch, because it would
+    hand the worker the gate's environment. Grant a narrower folder instead, for
+    example `~/.gearbox-state/<subfolder>`, never `~/.gearbox-state` itself.
+  - Lifecycle locks (s02/s03 of harden-the-external-uv-environments). Lock files
+    live in `<root>/locks/` and are never deleted. `<plan hash>.lock`: a local
+    gate run and every setup hold it shared, teardown exclusive. `<key>.lock`:
+    held exclusive by a local gate run, and by a setup while it checks for and
+    writes `owner.json`. `<plan hash>.retired` is the tombstone: while it exists
+    every setup refuses, and the refusal names the file and how to remove it.
+    Every lock is non-blocking: busy is a refusal, never a wait. At gate time a
+    refusal is `indeterminate` (`error: lock-refused`), never charged as rework.
+    The plan hash comes from the folder the file system stores, so every
+    spelling of one plan folder (case, firmlink, symlink) names one lock.
+  - Cleanup at teardown. Land cleanup and `retire-plan` (also for a plan that
+    was never isolated) write the tombstone first, then take the plan lock
+    exclusive without waiting. They remove each `<key>` folder whose
+    `owner.json` is a regular file (opened without following links) holding
+    three strings, whose key recomputes to the folder name, and whose plan is
+    this plan; then the plan's gate cache. A folder is renamed to
+    `.<key>.deleting` inside the root, checked to be the same folder, and
+    removed by a symlink-safe `rmtree`; the validated marker is first saved to
+    `<root>/locks/<key>.deleting.json` with the folder's st_dev and st_ino, so a
+    retry of an interrupted removal can check it after `owner.json` is gone. A
+    retry removes `.<key>.deleting` only when that copy names its st_dev and
+    st_ino; a copy without them never authorizes removal. The rename never
+    replaces an existing `.deleting` folder, and a folder swapped in before the
+    rename is renamed back to its name. The anchor, the root, `locks/` and
+    every lock file stay. The result is recorded as `uv_cleanup` (`done`,
+    `incomplete`, `pending` when the plan lock is busy, `failed`) in the record
+    teardown already writes: the land state's `cleanup`, or the `retired` entry.
+    Anything but `done` prints the retry, `plan_teardown.py --prune-plan-uv
+    <plan dir>`, which refuses unless the plan is recorded as landed or retired
+    (a `retired` entry must hold the keys `retire_plan` writes: `reason`, `at`
+    and `worktree`, which is `"none"` in `run_state.json`; a land record that
+    names a plan folder must name this one).
+  - Folders made before `owner.json` existed: `plan_teardown.py
+    --prune-unmarked-uv` lists every key folder with no marker, its size and
+    its last change (a dry run). With `--apply` it removes one only when,
+    holding its `<key>.lock` exclusive, it still has no marker, nothing inside
+    changed for 7 days (the later of mtime and ctime, so a copy that keeps an
+    old mtime still counts), and `lsof +D` lists no file open by another
+    process. A folder with any part it cannot read is never idle. After the
+    rename to `.<key>.deleting` it checks everything inside again (not the
+    folder itself, whose ctime the rename sets); a recent change, or any change
+    since the first check, renames it back.
+    Stop runners deployed before this change first: they take no key lock.
+  - uv commands that ignore `UV_PROJECT_ENVIRONMENT` (probe, uv
+    0.11.0): `uv run --no-project` runs a managed Python; `uv venv` outside a
+    project creates `.venv` in the working folder; `uv pip` targets that
+    `.venv` or `VIRTUAL_ENV`. A gate that uses them does not get the external
+    environment.
+  - A gate that runs on the AWS test lane does not use the gate environment;
+    only a local run (no `remote`, the lane fallback, the local re-run) does.
+  - A uv failure inside a gate's argv (a resolve or download error) is that
+    gate's exit code, so it is charged as rework unless the registry declares
+    that exit as `indeterminate_exit`.
+  - The gate/worker boundary is enforced only for sandboxed (Codex) workers.
+    A Claude worker runs unsandboxed and could write the gate's folders. Each
+    local run empties `<base>/gate/<pkg>` and the bytecode folder first, which
+    limits this; the plan's gate cache is not emptied per run.
+  - Residual scope: the worker's own shell. Nothing stops a worker from running
+    `uv venv` or `uv pip` against some other folder outside the tree, or from
+    exporting other variables in its own commands. The gate never reads those
+    folders, so this can only break the worker's own runs. The tests set
+    `PLAN_EXECUTE_UV_VENV_ROOT` to a temporary folder, so no test touches the
+    real `~/.gearbox-state`.
 - **Out of scope, stated rather than hidden:**
+  - `uv.lock`, `setup.py` and build hooks. They are project files the worker
+    may edit; uv runs them while it builds the gate environment.
+  - uv configuration outside the tree: a `uv.toml` in a parent folder or the
+    user folder, `/etc/uv/uv.toml`, and a file named by `UV_CONFIG_FILE`.
   - Environment variables (`PYTHONSTARTUP`, `PYTHONPATH`, `PYTEST_ADDOPTS`,
     `PYTEST_PLUGINS`). They are not files in the write folder. The orchestrator
     sets the gate environment, and `PYTHONSTARTUP` runs only in interactive

@@ -1,0 +1,3 @@
+name = "review"
+render = ["SKILL.md", "agents"]
+shadows = ["~/.agents/skills/review"]

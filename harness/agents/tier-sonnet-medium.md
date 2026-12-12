@@ -1,6 +1,6 @@
 ---
 name: tier-sonnet-medium
-description: plan-execute dispatch tier — sonnet at medium effort, for standard build work — CRUD, wiring, templated features, scaffolds. Invoked explicitly by /plan-execute from the plan manifest's per-session model+reasoning pair. Not for auto-delegation — do not select this agent yourself.
+description: plan-execute dispatch tier — sonnet at medium effort, the agentic_build default — multi-file changes, integration, non-obvious debugging. Invoked explicitly by /plan-execute from the plan manifest's per-session model+reasoning pair. Not for auto-delegation — do not select this agent yourself.
 model: sonnet
 effort: medium
 ---

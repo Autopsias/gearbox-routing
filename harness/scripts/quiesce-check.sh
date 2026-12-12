@@ -48,7 +48,7 @@ SID="${CLAUDE_CODE_SESSION_ID:-__none__}"
 WINDOW="${QUIESCE_WINDOW:-60}"          # seconds for the churn sample
 MODE="${QUIESCE_MODE:-narrow}"          # narrow | strict
 # D3 runtime surface. Keep in lockstep with [live-state] in scripts/deploy.pathspec.
-RUNTIME_RE="${QUIESCE_RUNTIME_RE:-^(projects/[^/]+/memory/|_plans/|evals/routing/(MISROUTES\.md|results/|outcomes\.ndjson|\.last-aggregated|adoptions\.ndjson|rejections\.ndjson)|evals/shadow/results/|improve-ledger\.json|improve-learnings\.md)}"
+RUNTIME_RE="${QUIESCE_RUNTIME_RE:-^(projects/[^/]+/memory/|_plans/|evals/routing/(MISROUTES\.md|results/|outcomes\.ndjson|\.last-aggregated|adoptions\.ndjson|rejections\.ndjson)|evals/shadow/results/|evals/skill-evals/history\.ndjson|improve-ledger\.json|improve-learnings\.md)}"
 TOLERATE_FILE="${QUIESCE_TOLERATE_FILE:-/dev/null}"
 FF_FILE="${QUIESCE_FF_FILE:-}"
 FAIL=0

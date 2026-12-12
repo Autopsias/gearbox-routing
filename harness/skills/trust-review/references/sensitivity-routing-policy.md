@@ -16,9 +16,9 @@
   - [8.1 Required keys (what the gate enforces)](#81-required-keys-what-the-gate-enforces)
 - [9. How components use this policy](#9-how-components-use-this-policy)
 
-**This file governs what sensitive material may be seen by which model, what stays on the local machine, what gets redacted, how long anything is kept, and — through the per-run manifest — what each model actually saw on each round.** It is the security half of the Trust Layer's front door; the [travel-class router](../commands/travel-class-router.md) is the other half. Together they decide *how hard to review* a file and *who is allowed to read it*.
+**This file governs what sensitive material may be seen by which model, what stays on the local machine, what gets redacted, how long anything is kept, and — through the per-run manifest — what each model actually saw on each round.** It is the security half of the Trust Layer's front door; the [travel-class router](../../travel-class-router/SKILL.md) is the other half. Together they decide *how hard to review* a file and *who is allowed to read it*.
 
-It reads its shared vocabulary, the command I/O contract, and the manifest's reserved keys from [`conventions.md`](conventions.md) (§3.2 reserves the manifest; this file defines it in full). The machine-readable manifest schema is [`manifest.schema.json`](manifest.schema.json); the runnable gate that enforces it is [`scripts/manifest_gate.py`](scripts/manifest_gate.py).
+It reads its shared vocabulary, the command I/O contract, and the manifest's reserved keys from [`conventions.md`](conventions.md) (§3.2 reserves the manifest; this file defines it in full). The machine-readable manifest schema is [`manifest.schema.json`](manifest.schema.json); the runnable gate that enforces it is `skills/trust-review/references/scripts/manifest_gate.py`.
 
 > **Acceptance gate (the reason this session blocks all later model-run loops).** No model-run loop — the two-context review, any reviewer subagent, any escalation that sends content to a model — may start until **sensitivity is classified AND model-routing is decided AND both are recorded in the run's `manifest.json`.** A loop that starts without them returns `blocked` (not `failed`) per the conventions status enum. The gate is mechanical (`manifest_gate.py`), not a matter of remembering.
 
@@ -85,7 +85,7 @@ Where the toolchain can complete a step without a model, the policy requires it 
 
 - **File inspection & conversion** — `markitdown`, `openpyxl`, `python-pptx`, the `pdf` skill.
 - **Formula recalculation** — `xlsx/scripts/recalc.py` via LibreOffice (the "checks tab is a smoke alarm" path).
-- **Content-signal scanning** — the router's local scanner (`commands/scripts/content_signals.py`): formulas, financial/legal/investor terms, external-recipient hints are all detected by local regex/parse, never by asking a model.
+- **Content-signal scanning** — the router's local scanner (`skills/travel-class-router/scripts/content_signals.py`): formulas, financial/legal/investor terms, external-recipient hints are all detected by local regex/parse, never by asking a model.
 - **Hashing & manifest assembly** — SHA-256 over the artifact, source packet, excerpts, and prompts.
 
 A run may also be put in **whole-run local-only mode** (e.g. air-gapped handling of `restricted` material). In that mode the two-context model review cannot run; the harness returns `blocked` with the reason `local-only-mode: model review not permitted`, and the human either grants a routing waiver (§6) or accepts a local-only verdict with the model-review limitation recorded.
@@ -124,7 +124,7 @@ v2 adds a verification step (`conventions.md` §2.2) that can reach **outside** 
 
 - **Confidential / restricted claim text is never egressed.** Only a **sanitised / abstracted query** may leave: named entities masked (per the §3 `mask` placeholders), monetary magnitudes coarsened, source labels removed, and a banned-token check applied. The manifest records the **raw-claim → egressed-query diff** so "what left the machine" is auditable after the fact.
 - **Restricted Board/Regulatory defaults to `skipped-egress`** — the external check does **not** run (the eligible claims are recorded `not-checked-budget`, `conventions.md` §2.2) **unless a named-owner routing waiver with signoff** (§6) explicitly permits a sanitised query. Internal verification (no egress) still runs regardless.
-- **The gate enforces it.** `scripts/manifest_gate.py` blocks an egressing verification step whose manifest lacks the required routing record / waiver — `blocked`, not `failed`, the same mechanical precondition that gates a model-run loop. Egress happens on a **recorded decision**, never on trust.
+- **The gate enforces it.** `skills/trust-review/references/scripts/manifest_gate.py` blocks an egressing verification step whose manifest lacks the required routing record / waiver — `blocked`, not `failed`, the same mechanical precondition that gates a model-run loop. Egress happens on a **recorded decision**, never on trust.
 
 ### 5.2 Run outputs are themselves sensitive (v2, finding #15)
 
@@ -237,7 +237,7 @@ A manifest **passes the acceptance gate** only when all of the following are pre
 
 Each completed model round must additionally carry `model.name`, `model.version`, `timestamp`, `inputs_seen` (with a `sha256` per exposure), and `prompt_hashes`. A round missing any of these makes the manifest **non-compliant** for release even if the gate let the loop start.
 
-`gate.status` is `ok` when sensitivity and routing are recorded, else `blocked` with the missing key named. The gate is checked by `scripts/manifest_gate.py` and is the precondition every model-run skill calls before its first round.
+`gate.status` is `ok` when sensitivity and routing are recorded, else `blocked` with the missing key named. The gate is checked by `skills/trust-review/references/scripts/manifest_gate.py` and is the precondition every model-run skill calls before its first round.
 
 ---
 

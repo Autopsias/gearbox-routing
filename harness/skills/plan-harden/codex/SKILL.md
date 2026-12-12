@@ -1,9 +1,9 @@
 ---
 name: plan-harden
-description: Harden a plan-builder plan from Codex before it ships — Codex-only adversarial review, premortem, model + parallelization lints, severity-tagged synthesis, applied and backported to spec.json; not the Claude+Codex dual-model round (that's the Claude-side /plan-harden).
+description: Harden a plan-builder plan from Codex before it ships — independent adversarial review, premortem, model + parallelization lints, severity-tagged synthesis, applied and backported to spec.json.
 ---
 
-# Plan Harden (Codex harness — Codex-only review)
+# Plan Harden (Codex harness)
 
 **Ponytail does not apply to this task.** This is plan-hardening work, not a code change. Ignore the ponytail plugin's rules here (smallest change, skip what nobody asked for, a short reply): be thorough, cover the whole question, and report in full. Ponytail applies again when you write code. (Owner decision, `docs/worth-adopting/2026-10-19-ponytail-v5.md`.)
 
@@ -18,30 +18,19 @@ Settled contract, with a cited probe behind every claim:
 `~/.claude/skills/plan-execute/references/dual-harness-contract.md` (§ 6.4
 names this port explicitly). It wins over this file on any disagreement.
 
-**Explicitly OUT OF SCOPE: the dual-model Claude+Codex round.** The Claude-side
-`/plan-harden` runs `/adversarial-review` as a Claude fork *and* a background
-Codex pass, then a Codex verify loop that checks the Claude fork's fixes. This
-port runs the Codex reviewer **once**, Codex-only — there is no second model to
-cross-check the first, so there is no verify loop either. If the operator wants
-cross-model verification, hand the plan directory to Claude Code and run
-`/plan-harden` there — say so, don't improvise a substitute.
+Checklist
+- [ ] Check the directory and available tools.
+- [ ] Gather evidence and resolve open decisions.
+- [ ] Run independent reviews and the premortem.
+- [ ] Apply, verify, rebuild and report coverage.
 
-There is **no Task tool and no Workflow tool here**. Every enrichment step
-that the Claude version spawns as a parallel fork, you do yourself, inline,
-sequentially — the same "you are the worker" shape `plan-execute`/codex
-already establishes for session dispatch.
-
----
+Use the current session’s tools. Keep research and review independent of the proposed fixes.
+Only use external providers when the project and user permit sending the source.
 
 ## Preconditions
 
-1. **Launch mode.** Phase 2 nests `codex exec` (dispatching the reviewer), so
-   this session's shell commands must run **unsandboxed** — identical
-   constraint to `plan-execute`/codex, same proof (contract P2/P3):
-
-   ```
-   codex --sandbox danger-full-access -C <repo-root>
-   ```
+1. **Launch mode.** Use the current permissions. If a nested review cannot
+   run, report the constraint and the missing review. Never widen permissions.
 
 2. **The plan must be a plan-builder directory.** A sibling `spec.json` +
    `manifest.json` + `sessions/*.prompt.md` must exist. If not, this port
@@ -54,17 +43,10 @@ already establishes for session dispatch.
 
 ## Phase 0 — Enrichment (inline, sequential — no forks)
 
-Two of the Claude version's four forks apply here; two don't, and you say why
-in the summary rather than silently dropping them:
-
-| Fork | This port |
-|---|---|
-| A — project memory | **Kept.** `~/.claude/projects/<cwd-slug>/memory/MEMORY.md` is a plain markdown file, not a Claude-tool dependency — read it yourself (`cat` + grep for 3–7 keywords from the plan's title/sessions). If it doesn't exist, note the path you looked at and move on. |
-| B — external research | **Dropped.** Perplexity/Exa are Claude Code MCP servers not present in this harness. Note: `research: n/a (Claude-only MCPs)`. |
-| C — edge cases | **Kept, inline only.** No `bmad-review-edge-case-hunter` skill exists here — use the **inline edge-case prompt** template verbatim from `~/.claude/references/plan-harden/fork-prompts.md` § Fork C, but run it as your own reasoning (no subagent to spawn it to). ≤5 cases, each with boundary / failure path / severity. |
-| D — territory blindspot | **Dropped.** `blindspot` is a Claude-only skill. Note: `blindspot: n/a (Claude-only skill)`. |
-
-Read the plan (`PLAN.html` + `spec.json`) once before either step.
+Read `PLAN.html` and `spec.json`. Use the shared prompts in `~/.claude/references/plan-harden/fork-prompts.md`.
+Check relevant project decisions and apply the inline edge-case prompt.
+Check material external claims with available research tools such as Ref, Exa or web search.
+Use the `blindspot` skill when available. Record sources, omissions and actual failures separately.
 
 **Early model-lint pass (advisory)**: run § 4.0's model-lint NOW as
 well — it is deterministic and near-free, and this port's expensive step is the
@@ -78,16 +60,23 @@ risk declarations, not the model pick (see § 4.0).
 
 ---
 
-## Phase 1 — SKIPPED (structurally, not conditionally)
+## Phase 1 — SKIPPED only for quick mode or no open decisions
 
-There is no Codex port of `/grill-with-docs`. This is not `--quick` mode's
-skip (which is conditional and user-chosen) — it is a permanent absence in
-this port. Record it in the summary as `grill: n/a (no Codex port)`, never as
-`⊘ skipped`.
+Otherwise use `grill-with-docs` when available to resolve pending decisions.
+If absent, check the project documents directly and ask only about unresolved choices.
 
 ---
 
-## Phase 2 — Adversarial review (Codex-only, single pass)
+## Phase 2 — Independent adversarial review
+
+If the user or plan requires a second provider, use the authorized independent reviewer
+on the same source, with no first-review output. For a Claude review authorized for this project,
+use `claude -p --no-session-persistence --tools Read` with the review-only prompt in §2.1,
+naming the Claude adversarial review instructions and the same plan files.
+Check the returned findings against the source. Record each reviewer that completed, any failure,
+and the reason for any omission. A missing required review blocks readiness.
+After changes, have the independent reviewer verify the revised source against the acceptance criteria.
+Never count a handoff, self-review or unavailable reviewer as a second review.
 
 ### 2.1 Dispatch the reviewer as a nested, isolated `codex exec`
 
@@ -101,15 +90,12 @@ multi-file / non-obvious" rung (the `openai` ladder in
 consequence-heavy. Don't crank to `max` by default — that's the linchpin rung,
 reserved for one-shot irreversible work, not a standing review setting.
 
-Command shape (mirrors `run.py::_codex_cmd`, the same flags `plan-execute`
-already proved — `--ignore-user-config --ignore-rules --sandbox
-workspace-write`, `-c project_doc_max_bytes=262144` so the repo's whole
-AGENTS.md loads rather than Codex's default first 32 KiB, `rm -f` the output file first, `-o` for last-message):
+Create the output directory first. Use a fresh name for each attempt.
+Run in the repository under the current policy with a read-only reviewer.
 
 ```bash
-cd <repo-root> && \
-  rm -f <plan-dir>/_codex/adversarial-review.<stamp>.last-message.txt && \
-  codex exec --ignore-user-config --ignore-rules --sandbox workspace-write \
+cd <repo-root> && mkdir -p <plan-dir>/_codex && \
+  codex exec --sandbox read-only \
   -c project_doc_max_bytes=262144 \
   -m gpt-6.2-sol -c model_reasoning_effort=xhigh \
   -o <plan-dir>/_codex/adversarial-review.<stamp>.last-message.txt - <<'PROMPT'
@@ -217,7 +203,11 @@ suppressor, the session-split patterns, and the verdict + decision-card contract
 Runs HERE, after Phase 2's hardenings are known, because they can change the DAG.
 Hold `PARALLEL_LINT = {verdict, blockers, options}`. Port-specific notes: the
 ≤3-option decision card is presented to the operator **in this interactive
-session** (there is no separate chat surface); **never auto-apply**
+session** (there is no separate chat surface) only with `--interactive`; by default
+it takes the card's recommended option, logs `- <card>: chose <option> because <reason>`
+under `## Auto decisions`, and parks with one card (`- PARKED rail=<n>`) when
+`auto_edit_allowed(plan_dir, proposed_spec)` in `rebuild_drift_guard.py` says `park`
+(a Rails 1-4 item: checkpoint move, started-session edit, core scope cut); **never auto-apply**
 `parallel_group` — the operator elects, and an elected change lands via the
 normal spec-edit → rebuild path (§ 4.4). Also honour the reference's caveat that
 the concurrency-safety facts cite `plan-execute`'s Claude-side dispatch machinery
@@ -227,11 +217,45 @@ adopt later), so grouping bought here pays out under the
 Claude harness or only if the operator deliberately backgrounds the batch; say
 that in the option trade-offs.
 
+### 4.0c Ontology Sync (domain-touching plans only)
+
+Phase 1 is structurally skipped in this port (`## Phase 1 — SKIPPED`), so ontology synchronization runs here in Phase 4. **Skip cleanly** on non-domain plans (plans that do not introduce, rename, or modify domain entities, enums, lifecycles, policies, relations, measures, data notes, or `runtime_guards`) and record `ontology-sync ⊘ (non-domain plan)` in `PLAN-HARDEN.md`.
+
+For every domain-touching plan, run this deterministic sync sequence against the target repository root `$REPO`:
+
+1. **Resolve `$CONTRACT` once (two-path, non-symlink, inside `$REPO`):**
+   - Check `$REPO/domain-contract.json` first: if it exists and is a regular file (not a symlink, resolved realpath inside `$REPO`), select it.
+   - Else check `$REPO/.claude/domain-contract.json`: if it exists and is a regular file (not a symlink, resolved realpath inside `$REPO`), select it — never shadow an existing `.claude/domain-contract.json`.
+   - Else (absent at both paths), select `$REPO/domain-contract.json` for initialization.
+   - Reject any symlink at either candidate path (especially symlinks pointing outside `$REPO`) and record a 🔴 finding if encountered.
+2. **Discover or merge and inspect diffs:**
+   - If `$CONTRACT` does not exist yet:
+     ```bash
+     python3 "$HOME/.claude/scripts/ontology_discover.py" --repo "$REPO" --output "$CONTRACT"
+     ```
+   - If `$CONTRACT` already exists, merge in place and write a diff report to a scratch path `$REPORT` (not `$CONTRACT`):
+     ```bash
+     python3 "$HOME/.claude/scripts/ontology_discover.py" --repo "$REPO" --merge "$CONTRACT" --output "$CONTRACT" --report "$REPORT"
+     ```
+   - Inspect `$REPORT` (`discovered_counts`, `source_changes`, `unmapped_sources`, `skipped_rejected`, `unresolved_dependencies`) and explicitly reconcile every diff against existing `status: "certified"` records before promoting.
+3. **Stage promoted records with scenarios to `$CANDIDATE` (do not write `status: "certified"` into `$CONTRACT` yet):**
+   - Read `$CONTRACT` and record its pre-edit SHA-256 digest (`expected_sha256`).
+   - Stage the promoted contract into a temporary candidate file `$CANDIDATE` (not `$CONTRACT`): promote every approved entity, enum, lifecycle, policy, and `runtime_guard` touched by the plan from `status: "draft"` to `status: "certified"` with positive + counterexample `scenarios`.
+   - Keep unapproved guard candidates in `data_notes` — never write unapproved candidates into `runtime_guards`.
+4. **Validate, certify, and scan `$CANDIDATE` (all three must pass before publishing to `$CONTRACT`):**
+   ```bash
+   python3 "$HOME/.claude/scripts/ontology_cli.py" validate --contract "$CANDIDATE"
+   python3 "$HOME/.claude/scripts/ontology_cli.py" certify --contract "$CANDIDATE" --json
+   python3 "$HOME/.claude/scripts/ontology_cli.py" scan --repo "$REPO" --contract "$CANDIDATE"
+   ```
+   - **ALL THREE** checks MUST pass on `$CANDIDATE` before publishing `$CANDIDATE` to `$CONTRACT`: `validate` exits 0; `certify --json` exits 0 with `certified == true` and `scenarios.passed_count > 0` (with zero unpromoted `status: "draft"` entries remaining among the plan's approved domain records); AND `scan` exits 0. If ANY of the three exits non-zero, do NOT publish `$CANDIDATE` — leave `$CONTRACT` unchanged and surface the failure in `PLAN-HARDEN.md` (fix `$CANDIDATE` or the repo violation and re-run; never publish an unverified candidate into `$CONTRACT`, which would activate `domain-contract-guard.py` before all three checks pass).
+5. **Publish `$CANDIDATE` into `$CONTRACT` via locked CAS write (only after step 4 passes):**
+   - Write the verified `$CANDIDATE` bytes into `$CONTRACT` through `lib.ontology.spec_extract.write_contract_locked(path, text, expected_sha256, repo_root=repo)` CAS under the same parent-directory `flock` lock used by `ontology_discover.py`, passing the pre-edit SHA-256 digest recorded in step 3 so concurrent merges cannot be lost between read and publish (on `ContractConflictError`, re-read `$CONTRACT`, re-stage `$CANDIDATE`, re-run step 4, and retry).
+
 ### 4.1 Build the summary block
 
 Same severity rule as the Claude version (§ 4.1 there): 🔴 requires quoted
-evidence or downgrades to 🟡. Pull findings from Phase 0 (memory + inline edge
-cases), Phase 2's `## Findings` (translated per § 2.2), Phase 3's premortem,
+evidence or downgrades to 🟡. Pull findings from Phases 0 and 1, each completed review in Phase 2's `## Findings` (translated per § 2.2), Phase 3's premortem,
 Phase 4.0's model-lint, and Phase 4.0b's parallel-lint (verdict in the
 Phases-run line; any `data-dependency-in-prose` hit under 🟡; the operator's
 election recorded).
@@ -260,8 +284,9 @@ and backported to `spec.json` in Phase 4. This file is NOT regenerated by
 
 ## /plan-harden Summary
 
-**Run metadata**: timestamp <ISO8601>, harness codex, reviewer gpt-6.2-sol·xhigh
-**Phases run**: enrichment <✓ N hits> (memory: <n>, research: n/a, edge-cases: <n> inline, blindspot: n/a), grill n/a (no Codex port), adversarial <✓ N findings translated | ⊘ failed: <reason>>, premortem ✓, model-lint <✓ N flags | clean> (source=<ssot|schemas-fallback>), parallel-lint <linear-optimal | opportunities (elected: <choice>) | ⊘ (error: <reason>)>
+**Run metadata**: timestamp <ISO8601>, harness codex, reviewers <completed / required and evidence>
+**Phases run**: memory, research, edge cases, blindspot, grill, reviews, verification, premortem and lints.
+For each phase give the outcome or the specific reason it did not run.
 
 **🔴 Plan-killers**:
 - ...
@@ -308,17 +333,16 @@ generated files.
    python3 ~/.claude/skills/plan-builder/scripts/build_plan.py <plan-dir>/spec.json <plan-dir> --rebuild \
      --stamp-hardening '{"timestamp":"<ISO8601>","mode":"codex","hardenings_applied":<n>,"blockers_remaining":<n>,"verify_outcome":"<outcome>","recommend_exit_now":<true|false>}'
    ```
-4. **Verify the round-trip.** Rebuild to a **temp** directory — never the live
-   plan dir:
+4. **Verify the round-trip with one command** (never the live plan dir, never a hand-rolled diff):
    ```bash
-   python3 ~/.claude/skills/plan-builder/scripts/build_plan.py <plan-dir>/spec.json /tmp/<x>
+   python3 ~/.claude/skills/plan-builder/scripts/check_roundtrip.py <plan-dir>
    ```
-   Diff the regenerated `sessions/*.prompt.md` bodies against the live ones. They
-   must match **after normalising the plan-directory path** — `build_plan.py`
-   stamps the output directory into a header line (*"The plan dashboard is at the
-   sibling `PLAN.html` in this directory: `<dir>/`"*), so a temp-dir build ALWAYS
-   differs there and a literal byte-for-byte demand can never be met (measured). Normalise that one line, then require byte equality on everything
-   else. Report the result in the summary.
+   It rebuilds into a temp dir inside the plan's `_plans/` folder (a build under `/tmp`
+   cannot find the project's `.claude/eval-gates.json`), compares every session file
+   byte for byte after replacing the temp folder name (each build stamps its own folder
+   name into the prompt header, measured), removes the temp dir, and prints
+   `ROUNDTRIP: identical` (exit 0), `differs` (exit 1) or `build failed` (exit 2).
+   Report the result in the summary.
 
 ### 4.4b Contradiction sweep — deterministic, after EVERY batch of edits
 
@@ -380,11 +404,6 @@ instead of hand-editing it.
 
 ## What differs from the Claude harness — summary
 
-- No Phase 1 (grill) — structurally absent, not conditionally skipped.
-- Single-pass Codex-only review — no dual-model round, no Codex verify loop
-  (nothing to cross-check the reviewer against).
-- Enrichment forks run inline, sequentially, by you — no Task tool, no
-  Workflow tool.
 - Output lands in a `PLAN-HARDEN.md` sidecar, not a mutated freeform plan
   file — this port only targets plan-builder plan directories.
 - Backport-to-`spec.json` + rebuild-and-diff is **not optional** here (it is
@@ -397,7 +416,7 @@ instead of hand-editing it.
 - `~/.claude/skills/plan-execute/references/dual-harness-contract.md` — the settled contract, § 6.4 names this port.
 - `~/.claude/references/plan-harden/model-lint.md` — the full lint rule set (§ 4.0).
 - `~/.claude/references/plan-harden/parallelization-lint.md` — the parallel-lint rule set (§ 4.0b).
-- `~/.claude/references/plan-harden/fork-prompts.md` — Fork A/C prompt templates (inline variant reused; Fork B/D not applicable here).
+- `~/.claude/references/plan-harden/fork-prompts.md` — shared enrichment prompts.
 - `~/.claude/skills/adversarial-review/codex/SKILL.md` — the review engine this port dispatches (Phase 2).
 - `~/.claude/skills/plan-builder/scripts/build_plan.py` — the backport target (§ 4.4).
 - `~/.claude/skills/plan-builder/references/schemas.md` — model-lint fallback data source.

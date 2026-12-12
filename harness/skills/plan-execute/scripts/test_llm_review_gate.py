@@ -149,6 +149,8 @@ def test_the_prompt_asks_for_one_finding_per_defect_class():
               g.build_prompt("medium", "", ["new_file.py"])):
         assert "ONE FINDING PER DEFECT CLASS" in p
         assert "lists EVERY other file and line" in p
+        assert "TEST INTEGRITY" in p
+        assert "weakened assertions" in p
 
 
 # --------------------------------------------------------------------------
@@ -555,3 +557,35 @@ def test_write_diff_file_handles_non_utf8_bytes(tmp_path):
     out = tmp_path / "out.diff"
     got = surf.write_diff_file(str(repo), "HEAD", str(out))
     assert got == str(out) and "\ufffd" in out.read_text(encoding="utf-8")
+
+
+def test_open_priors_block_prints_carried_open_priors_after_convergence(tmp_path, capsys):
+    """When prior_open > 0, the carried-over open prior's fid, file, and summary
+    are printed right after convergence_line so feedback shows every blocker."""
+    import types
+    import llm_review_ledger as ledger
+    import llm_review_round as rnd
+
+    d = tmp_path / "p"
+    (d / "_verify_state").mkdir(parents=True)
+    (tmp_path / "a.py").write_text("x = 1\n")
+    prior = {"kind": "finding", "attempt": 1, "fid": "deadbeef01", "file": "a.py",
+             "line": 42, "severity": "high", "summary": "missing null guard", "status": "open"}
+    ctx = ledger.context(str(d), "s01.medium.codex", str(tmp_path), ["a.py"])
+    ctx.attempt = 2
+    ctx.priors = [prior]
+    ctx.records = [prior]
+    args = types.SimpleNamespace(level="medium", blocking_rule="", blocking_severity="high",
+                                 plan_dir=str(d), session="s01.medium.codex",
+                                 review_policy="strict", cwd=str(tmp_path))
+    fail = rnd.judge_round(args, ctx, "", {"result": "```json\n[]\n```"}, 1, "empty",
+                           0, "json findings array", 1, 1, lambda _: [])
+    out = capsys.readouterr().out
+    assert fail is True
+    assert "prior_open=1" in out
+    assert "[llm-review-gate] open prior findings (1):" in out
+    assert "deadbeef01" in out
+    assert "a.py:42" in out
+    assert "missing null guard" in out
+    # Known negative: when no prior stays open, open_priors_block is empty.
+    assert ledger.open_priors_block(ctx, [{**prior, "status": "fixed"}]) == ""

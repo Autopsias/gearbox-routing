@@ -22,6 +22,7 @@ NEGATIVE = ["don't touch settings.json", "stop the dev server after the tests", 
 
 def run(state, mode, stdin, **env):
     e = {k: v for k, v in os.environ.items() if k != "IMPROVE_NUDGE"}
+    e.update(HOME=str(state), CODEX_HOME=str(state / ".codex"))
     e.update(IMPROVE_NUDGE_STATE_DIR=str(state), **env)
     r = subprocess.run([sys.executable, HOOK, mode], input=stdin, capture_output=True, text=True, env=e)
     assert r.returncode == 0
@@ -170,6 +171,8 @@ def _transcript(path, improve=False):
     rows = [{"type": "user", "message": {"content": "that's not what I asked for"}},
             {"type": "assistant", "message": {"content": [{"type": "text", "text": "Fixed it."},
                                                            {"type": "tool_use", "name": "Bash", "input": {"command": "git push"}}]}},
+            {"type": "assistant", "isVirtual": True, "message": {"model": "<synthetic>", "content": [
+                {"type": "tool_use", "name": "Bash", "input": {"command": "aws ec2 describe-instances"}}]}},
             {"type": "user", "message": {"content": [{"type": "tool_result", "is_error": True, "content": "denied: sleep 60"}]}}]
     if improve:
         rows.append({"type": "user", "message": {"content": "<command-name>/improve</command-name>"}})
@@ -185,6 +188,7 @@ def test_preview_writes_digest_and_names_it(tmp_path):
     text = digest.read_text()
     assert "OWNER: that's not what I asked for" in text and "TOOL ERROR: denied: sleep 60" in text
     assert "AGENT: Fixed it." in text and "TOOL Bash: git push" in text
+    assert "describe-instances" not in text  # a script's own call is not an agent call
 
 
 def test_preview_silent_when_improve_already_ran(tmp_path):
@@ -223,7 +227,39 @@ def _codex_rollout(path, originator="Codex Desktop", improve=False):
     return str(path)
 
 
-def test_codex_preview_uses_codex_wording_and_format(tmp_path):
+@pytest.fixture
+def codex_skill(tmp_path):
+    skill = tmp_path / ".agents/skills/improve-harness/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("test skill")
+    return skill
+
+
+def test_codex_missing_skill_is_quiet(tmp_path):
+    assert not finished(tmp_path, "cx0", "git push", turn_id="t")
+
+
+def test_codex_port_respects_disable_by_name_and_path(tmp_path):
+    skill = tmp_path / ".codex/skills/improve-harness/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("test port")
+    for selector in ('name = "improve-harness"', f'path = "{skill}"'):
+        config = tmp_path / ".codex/config.toml"
+        config.write_text(f"[[skills.config]]\n{selector}\nenabled = false\n")
+        assert not finished(tmp_path, "disabled", "git push", turn_id="t")
+    config.write_text("")
+    assert "$improve-harness" in finished(tmp_path, "enabled", "git push", turn_id="t")
+
+
+def test_codex_disabled_skill_is_quiet(tmp_path, codex_skill):
+    config = tmp_path / ".codex/config.toml"
+    config.parent.mkdir()
+    config.write_text(f'[[skills.config]]\npath = "{codex_skill}"\nenabled = false\n')
+    assert not finished(tmp_path, "cx0", "git push", turn_id="t")
+    assert finished(tmp_path, "claude", "git push")
+
+
+def test_codex_preview_uses_codex_wording_and_format(tmp_path, codex_skill):
     tp = _codex_rollout(tmp_path / "rollout.jsonl")
     out = finished(tmp_path, "cx1", "git push origin main", transcript_path=tp, turn_id="t1")
     ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
@@ -233,7 +269,7 @@ def test_codex_preview_uses_codex_wording_and_format(tmp_path):
     assert "AGENT: Added them." in text and "TOOL exec: git push origin main" in text and "TOOL ERROR:" in text
 
 
-def test_codex_command_found_when_tool_input_has_no_command_key(tmp_path):
+def test_codex_command_found_when_tool_input_has_no_command_key(tmp_path, codex_skill):
     out = run(tmp_path, "finished", json.dumps({"session_id": "cx2", "turn_id": "t",
                                                 "tool_input": {"cmd": "git push origin main"}}))
     assert "$improve-harness" in json.loads(out)["hookSpecificOutput"]["additionalContext"]
@@ -242,7 +278,7 @@ def test_codex_command_found_when_tool_input_has_no_command_key(tmp_path):
 @pytest.mark.parametrize("make", [lambda p: _codex_rollout(p, improve=True),
                                   lambda p: _codex_rollout(p, originator="codex_exec"),
                                   lambda p: _codex_rollout(p, originator="Claude Code")])
-def test_codex_silent_after_improve_or_in_automated_runs(tmp_path, make):
+def test_codex_silent_after_improve_or_in_automated_runs(tmp_path, make, codex_skill):
     tp = make(tmp_path / "rollout.jsonl")
     assert finished(tmp_path, "cx3", "git push", transcript_path=tp, turn_id="t") == "" and fired(tmp_path) == 0
 
@@ -252,3 +288,20 @@ def test_claude_automated_sessions_get_no_offer(tmp_path, entry):
     p = tmp_path / "t.jsonl"
     p.write_text(json.dumps({"type": "user", "entrypoint": entry, "message": {"content": "run s03"}}) + "\n")
     assert finished(tmp_path, "au1", "git push", transcript_path=str(p)) == "" and fired(tmp_path) == 0
+
+
+def test_codex_digest_ignores_printed_examples(tmp_path):
+    sys.path.insert(0, str(Path(HOOK).resolve().parent.parent / "scripts"))
+    from improve_digest import condense
+
+    log = tmp_path / "codex.jsonl"
+    example = '{"exit_code":1,"output":"example"}'
+    blocks = [{"type": "input_text", "text": text} for text in
+              ("Example: " + example, json.dumps({"exit_code": 0, "output": example}), '{"exit_code":')]
+    failure = {"exit_code": 1, "output": "real failure"}
+    outputs = [blocks, {"exit_code": 0, "output": example}, json.dumps(failure),
+               [*blocks, {"type": "input_text", "text": json.dumps({"status": "fulfilled", "value": failure})}]]
+    log.write_text("\n".join(json.dumps({"type": "response_item", "payload": {"type": "function_call_output", "output": out}})
+                             for out in outputs))
+    errors = condense(str(log)).text
+    assert errors.count("TOOL ERROR:") == 2 and errors.count("real failure") == 2 and "example" not in errors

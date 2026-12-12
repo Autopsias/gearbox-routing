@@ -26,6 +26,7 @@ sys.path.insert(0, str(SCRIPTS.parent.parent / "plan-builder" / "scripts"))
 import plan_hooks as ph  # noqa: E402
 import plan_teardown as pt  # noqa: E402
 import plan_worktree as pwt  # noqa: E402
+import ship_locks as sl  # noqa: E402
 import worktree as wt  # noqa: E402
 from worktree import WorktreeError, git  # noqa: E402
 
@@ -148,7 +149,19 @@ def test_creation_makes_a_locked_branch_at_the_pinned_base(repo):
 
 def test_creating_twice_is_idempotent(repo):
     first = pwt.ensure_plan_worktree(repo["plan_dir"], project_root=repo["root"])
-    second = pwt.ensure_plan_worktree(repo["plan_dir"], project_root=repo["root"])
+    # A ready worktree needs no repo lease: another plan's land holding it must
+    # not block this plan's next begin. A broken one still waits for the lease.
+    other = _plan(repo["root"], "other-plan")
+    resource = f"git:{wt.repo_root(repo['root'])}"
+    sl.acquire_ship_lock(other, resource, guarded_timeout=60)
+    try:
+        second = pwt.ensure_plan_worktree(repo["plan_dir"], project_root=repo["root"])
+        wt.teardown_worktree(repo["root"], Path(first["path"]), True)
+        with pytest.raises(Exception, match="leased"):
+            pwt.ensure_plan_worktree(repo["plan_dir"], project_root=repo["root"])
+    finally:
+        sl.release_ship_lock(other, resource)
+    pwt.ensure_plan_worktree(repo["plan_dir"], project_root=repo["root"])
     assert second["created_at"] == first["created_at"]
     assert second["base_ref"] == first["base_ref"]
     # The canary is not re-run on re-entry — same token, same transcript.
@@ -288,8 +301,8 @@ def test_create_refuses_a_none_base_outright(repo):
     `_ensure_under_lease`'s, covered above."""
     root = repo["root"]
     with pytest.raises(WorktreeError, match="deleted out of band"):
-        pwt._create(root, "plan/ghost", pwt.plan_worktree_path(root, "ghost"),
-                    None, "reason")
+        pwt.pwa._build_add_argv(root, "plan/ghost", pwt.plan_worktree_path(root, "ghost"),
+                                None, "reason")
 
 
 def test_a_locked_worktree_is_never_prunable(repo):

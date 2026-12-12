@@ -112,7 +112,7 @@ def test_a_red_repairable_gate_returns_round_one_with_the_full_directive(fx):
     assert f["excerpt"].startswith("FAILED tests/t.py::test_a\n")
     assert "boom" in Path(f["log"]).read_text() and f["log"].endswith("/land/ci-gate.log")
     assert out["start"] == {"plan_tree": str(iso["tree"]),
-                            "command": f"git -C {iso['tree']} merge --ff-only {cand['head']}"}
+                            "command": f"git -C {iso['tree']} merge --ff-only {cand['merge_sha']}"}
     add = out["add_session"]
     assert set(add) == ADD_KEYS
     assert {k: add[k] for k in ("sid", "task_class", "gates", "depends_on",
@@ -125,7 +125,7 @@ def test_a_red_repairable_gate_returns_round_one_with_the_full_directive(fx):
                                  "touches": "BROKEN"}]
     assert add["prompt"].startswith(
         f"FIRST, before anything else, run this in your working copy:\n\n"
-        f"    git merge-base --is-ancestor {cand['head']} HEAD\n")
+        f"    git merge-base --is-ancestor {cand['merge_sha']} HEAD\n")
     assert "Never weaken, skip or delete a test" in add["prompt"]
     assert st["state"] == "repairing" and len(st["repair"]["rounds"]) == 1
     assert list(st["base_gate_cache"]) == [
@@ -133,9 +133,8 @@ def test_a_red_repairable_gate_returns_round_one_with_the_full_directive(fx):
     assert _base_runs(fx["tmp"]) == 1 and _land_runs(fx["tmp"]) == 2   # candidate + re-run
     assert st["rerun"]["gates"]["ci-gate"]["outcome"] == "fail"
     assert " s on the re-run, " in lrp.cost_note(st)
-    assert st["start_pending"] == {"sid": "lr1", "round": 1, "candidate_head": cand["head"],
-                                   "plan_tree": str(iso["tree"]),
-                                   "command": out["start"]["command"]}
+    assert st["start_pending"] == {"sid": "lr1", "round": 1, "candidate_head": cand["head"], "repair_base": cand["merge_sha"],
+                                   "plan_tree": str(iso["tree"]), "command": out["start"]["command"]}
     assert "lr1" not in {s["id"] for s in mio.load_manifest(iso["plan_dir"])["sessions"]}
     # Land again with nothing repaired: the SAME round; neither the base nor the
     # re-run runs again (the candidate's own run does: a fail is never cached).
@@ -638,7 +637,8 @@ def test_a_stale_directive_is_replaced_not_counted(fx):
     subprocess.run(shlex.split(out["start"]["command"]), check=True, capture_output=True)
     rc, begun = run_cli("begin", plan_dir, "--sessions", "lr1")
     assert rc == 0, begun
-    assert out["candidate"]["head"] in begun["batch"][0]["prompt_text"]
+    assert out["candidate"]["merge_sha"] in begun["batch"][0]["prompt_text"]
+    assert __import__("plan_ship").plans_paths(out["start"]["plan_tree"], out["candidate"]["expected"], default="main", slug="plan-a") == []
 
 
 def test_a_held_failure_before_a_skill_round_trip_keeps_its_hold(tmp_path):

@@ -45,7 +45,7 @@ ALL_CHECK_IDS = {
     "hyg.notebook-outputs", "ai.agents-md", "ai.verify-command", "ai.lockfiles",
     "sec.secrets-history", "sec.dep-vulns", "hyg.dep-unused", "hyg.dep-freshness",
     "sec.diff-review", "sec.sast", "cq.lint", "cq.complexity", "cq.slop",
-    "sec.vendor-pins", "sec.supply-chain", "cq.ratchet", "test.suite",
+    "sec.vendor-pins", "sec.supply-chain", "cq.ratchet", "cq.domain-contract", "test.suite",
     "test.runtime", "test.collection-cost", "test.parallel-safety", "ci.wall-clock",
 }
 DEP_CHECKS = ("sec.dep-vulns", "hyg.dep-unused", "sec.supply-chain",

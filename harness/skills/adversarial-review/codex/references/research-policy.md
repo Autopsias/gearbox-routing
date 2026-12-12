@@ -1,5 +1,16 @@
 # Research Policy
 
+## Contents
+
+- Decide Whether to Research
+- Tool Selection
+- Verify Every Material Source
+- Legal and Regulatory Status
+- Prompt-Injection Boundary
+- Conflicting Sources
+- Failure Contract
+- Stopping Rule
+
 ## Decide Whether to Research
 
 Research is mandatory when a material verdict depends on:

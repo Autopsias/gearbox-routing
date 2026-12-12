@@ -1,40 +1,46 @@
 # Failure Categorization & Prioritization
 
+## Contents
+
+- Enhanced Failure Categorization (Regex-Based)
+- Failure Prioritization
+- Analysis Phase
+
 ## Enhanced Failure Categorization (Regex-Based)
 
 Use regex pattern matching for precise categorization:
 
-### Unit Test Patterns -> unit-test-fixer
+### Unit Test Patterns -> general-purpose (`model: sonnet`, unit tests)
 - `/AssertionError:.*expected.*got/` -> Assertion mismatch
 - `/Mock.*call_count.*expected/` -> Mock verification failure
 - `/fixture.*not found/` -> Fixture missing
 - Business logic failures
 
-### API Test Patterns -> api-test-fixer
+### API Test Patterns -> general-purpose (`model: sonnet`, API tests)
 - `/status.*(4\d\d|5\d\d)/` -> HTTP error response
 - `/validation.*failed|ValidationError/` -> Schema validation
 - `/timeout.*\d+\s*(s|ms)/` -> Request timeout
 - FastAPI/Flask/Django endpoint failures
 
-### Database Test Patterns -> database-test-fixer
+### Database Test Patterns -> general-purpose (`model: sonnet`, database tests)
 - `/connection.*refused|ConnectionError/` -> Connection failure
 - `/relation.*does not exist|table.*not found/` -> Schema mismatch
 - `/deadlock.*detected/` -> Concurrency issue
 - `/IntegrityError|UniqueViolation/` -> Constraint violation
 - Fixture/mock database issues
 
-### E2E Test Patterns -> e2e-test-fixer
+### E2E Test Patterns -> general-purpose (`model: sonnet`, E2E tests — inspect Playwright traces/screenshots)
 - `/locator.*timeout|element.*not found/` -> Selector failure
 - `/navigation.*failed|page.*crashed/` -> Page load issue
 - `/screenshot.*captured/` -> Visual regression
 - Playwright/Cypress failures
 
-### Type Error Patterns -> type-error-fixer
+### Type Error Patterns -> general-purpose (`model: sonnet`, type errors)
 - `/TypeError:.*expected.*got/` -> Type mismatch
 - `/mypy.*error/` -> Static type check failure
 - `/TypeScript.*error TS/` -> TS compilation error
 
-### Import Error Patterns -> import-error-fixer
+### Import Error Patterns -> general-purpose (`model: haiku`, import resolution)
 - `/ModuleNotFoundError|ImportError/` -> Missing module
 - `/circular import/` -> Circular dependency
 - `/cannot import name/` -> Named import failure

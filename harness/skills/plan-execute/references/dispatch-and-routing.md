@@ -62,11 +62,11 @@ Precedence (`CLAUDE_CODE_EFFORT_LEVEL` > frontmatter > session > model default) 
 From the **MAIN CONVERSATION** (never inside a dispatched worker or Workflow agent), bracket every batch:
 - Before dispatch (step 3):
   ```bash
-  [ -f ~/.claude/hooks/compact-policy.py ] && python3 ~/.claude/hooks/compact-policy.py safe-point --session "$CLAUDE_CODE_SESSION_ID" --state hold --plan-dir <dir> --phase batch-<n> || true
+  python3 ~/.claude/scripts/safe_point.py --session "$CLAUDE_CODE_SESSION_ID" --state hold --plan-dir <dir> --phase batch-<n> || true
   ```
 - After batch closeouts + verify + ship, before `release` (step 7):
   ```bash
-  [ -f ~/.claude/hooks/compact-policy.py ] && python3 ~/.claude/hooks/compact-policy.py safe-point --session "$CLAUDE_CODE_SESSION_ID" --state ok --plan-dir <dir> --phase batch-<n> || true
+  python3 ~/.claude/scripts/safe_point.py --session "$CLAUDE_CODE_SESSION_ID" --state ok --plan-dir <dir> --phase batch-<n> || true
   ```
 
 **`--session "$CLAUDE_CODE_SESSION_ID"` is mandatory on both calls.** `safe-point` never guesses a session id and refuses whenever worker markers (`CLAUDE_CODE_CHILD_SESSION` / `CLAUDE_CODE_FORK_SUBAGENT`) are set — which also read `1` in the main conversation's Bash subprocess (measured and 2026-09-04). Without `--session`, the call prints `Nothing written.`, exits 0, and leaves the brake unarmed.
@@ -101,12 +101,22 @@ When `begin` reports `active_provider: zai` (`~/.claude-glm` or `PLAN_EXECUTE_RO
 
 ## Workflow dispatch and seam rule
 
-**Default for any `backend: "claude"` batch of ≥ 2 members** (codex members always use the plain Task wrapper path), when the Workflow tool is available and no member's prompt invokes skills mid-session.
+**Default for any batch with ≥ 1 `backend: "claude"` member when `begin` returned `closeout_schema`** (a 1-member claude batch goes through Workflow like a larger one; codex members always use the plain Task wrapper path), when the Workflow tool is available and no member's prompt invokes skills mid-session. The Task path stays for codex members, for a session whose prompt invokes a Skill mid-session, and when the Workflow tool is not available.
 
 - **Why default (th-02):** N Task calls dump every worker's full prose into orchestrator context and trigger mid-run compaction. A schema-forced Workflow return keeps worker prose out of context and eliminates missing/malformed closeouts at source.
-- Run `parallel()` over members with one `agent()` each, using a schema mirroring `closeout-contract.md` (`session` pinned `const` to member id, `result` enum `[DONE, PARTIAL, BLOCKED]`).
+- **Pass the emitted schema verbatim, bound once.** `begin` prints one top-level `closeout_schema` for the whole batch (claude members only). In the script write `const S = <closeout_schema, pasted verbatim>` ONCE and pass `schema: S` to every sibling `agent()` call. Do not edit it and do not write a per-member schema: copying one object instead of writing N is what removes the hand-written-schema halts. Each member's prompt still names its own session id and item ids, because `apply` enforces per-member scope: a sibling's session or item id, or a self-invalidation in `plan_impact`, still halts as `semantic_error`. The schema checks batch membership and shape only; `apply` stays the authority.
+- **Cache rule:** siblings share a prompt-cache prefix only when model, effort, agent type, tools, working directory and schema all match. One shared schema removes the schema as a reason they differ; it is a side benefit, not the reason for the change.
+- Run `parallel()` over members with one `agent()` each.
+- **Route record (every member, whatever it returns).** Before the Workflow call run `PYBP record-receipt <dir> --session sNN --agent-id none --route workflow-start`; it prints an `attempt_id`. After the call pass that value back as `--attempt-id` on `--route workflow` (with the member's agent id) or `--route workflow-no-result` (`--agent-id none`). A late call whose `--attempt-id` is older than the session's current attempt only appends its event; the stored receipt stays.
 - On return, wrap each member's validated JSON in `<plan-execute-closeout>...</plan-execute-closeout>`, write it as the temp file, and proceed to `apply` unchanged.
-- If a member returns no validated result (agent error, budget exhaustion), write NO closeout file — it stays `DOING` for normal crash recovery (`--session sNN` via Task). Never synthesize a closeout.
+- **No-result recovery.** A Workflow `agent()` can return null (agent error, budget exhaustion, or an answer the schema refused). Never synthesize a closeout, and never leave the session `DOING` with no next step:
+  1. `PYBP record-receipt <dir> --session sNN --agent-id none --route workflow-no-result --attempt-id <the original id>`.
+  2. Dispatch the same session ONCE on the Task path from the original `begin` payload (same `prompt_text`, no schema).
+  3. `PYBP record-receipt <dir> --session sNN --agent-id <id> --route task --attempt-id <the original id>` BEFORE `apply`, then `apply` its closeout as usual.
+  4. If the Task dispatch also returns no final message, stop the loop and report the session id with this Task-only recovery, in order: (1) `python "$HOME/.claude/skills/plan-execute/scripts/run.py" release <plan-dir>` (this orchestrator holds the lock; release it only when no other batch of this plan is in flight); (2) `PLAN_EXECUTE_CLOSEOUT_SCHEMA=off python "$HOME/.claude/skills/plan-execute/scripts/run.py" begin <plan-dir> --sessions sNN [--isolate|--no-isolate]`, passing the same isolation flag the original `begin` used, if any, so the retry keeps the same working checkout; (3) dispatch the returned member on the Task path (with the switch off, a 1-member batch takes the Task path); (4) record the receipt with `--route task` and `apply` as usual. Do NOT run `plan` before this `begin`: for a session with a pre-dispatch checkpoint, `plan --session sNN` re-parks it at AWAITS_REVIEW, while `begin` accepts a DOING session. Run it only while no plan halt is set; if one is set, handle the halt first.
+  The cohort counts that attempt as NO RESULT; the Task recovery is not an attempt.
+- **Long commands:** a Workflow member is not woken by a `run_in_background` completion notice; the harness forces StructuredOutput when the member ends its turn. For a single-member Workflow dispatch the rule in `rules/llm-review-and-agent-efficiency.md` applies: wait inside the turn with `Monitor` and an until-loop, never `sleep N` then a check.
+- **FALLBACK (the payload has no `closeout_schema`; the operator set `PLAN_EXECUTE_CLOSEOUT_SCHEMA=off`):** the pre-change route. A 1-member claude batch goes on the Task path with no schema. A batch of ≥ 2 claude members uses Workflow with a schema you write by hand, mirroring `closeout-contract.md` (`session` pinned `const` to the member id, `result` enum `[DONE, PARTIAL, BLOCKED]`). A per-member `session: const` makes each sibling's schema differ, so siblings do not share a cache prefix.
 - Reactive degradation applies identically inside Workflow (`fallback_model` @ `fallback_reasoning`, setting `degraded_from`).
 - On Workflow unavailability or hard error, fall back to parallel `Task` calls in a single assistant message.
 - **Workflow seam rule:** human gates (`checkpoint`, `--resume`, shipping confirms) and all `run.py` calls (`begin`/`apply`/`release`/`ship-*`) stay in the main conversation. The H8 sandbox binds workflow agents identically.
@@ -119,7 +129,7 @@ When `begin` reports `active_provider: zai` (`~/.claude-glm` or `PLAN_EXECUTE_RO
 
 - **Background wake behaviour (measured):** a single Agent dispatch wakes after a long background command, so its first message may carry no closeout. A Workflow member returns without waking and its background command is killed — tell Workflow agents to wait inside their turn with `Monitor` and an `until`-loop (`until <check>; do echo waiting; sleep 30; done`), never `sleep N` followed by a check.
 - A notification saying the agent "has not reported yet" or "stopped with background work of its own still running" is NOT a return: wait for the final message.
-- Write the full final message (or tail from the last unfenced `<plan-execute-closeout>`, or last ~2,000 chars if missing) to `/tmp/closeout-sNN.txt`.
+- Write the full final message (or tail from the last unfenced `<plan-execute-closeout>`, or last ~2,000 chars if missing) to `/tmp/closeout-<slug>-sNN.txt`.
 - **`record-receipt` (AFTER Task returns, BEFORE `apply`):**
   ```bash
   PYBP record-receipt <dir> --session sNN --agent-id <id> [--transcript <path>] [--backend claude|codex]

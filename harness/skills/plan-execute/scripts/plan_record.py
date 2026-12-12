@@ -17,6 +17,7 @@ sharing one file. ``plan_ship`` re-exports ``record_plan``, so every existing
 caller (``land_push``, ``land_steps``, the CLI) is unchanged.
 """
 
+import re
 import shutil
 from pathlib import Path
 
@@ -24,7 +25,7 @@ import finish_repair as frp
 import plan_scope as ps
 import worktree as wt
 
-RUNTIME_LOCAL = ("LAND_NOTICE.txt", "_worktrees/", ".land-run.lock")
+RUNTIME_LOCAL = ("LAND_NOTICE.txt", "_worktrees/", ".land-run.lock", "_auto_clock.json.lock", "run_state.json.lock")
 PLANS_DIR = ps.PLANS_DIR              # ONE definition, in plan_scope
 GIT_TIMEOUT = 900
 
@@ -244,3 +245,32 @@ def _repair(target, plan_dir, pathspec):
         frp.repair_record(target, plan_dir, pathspec, names)
     except frp.Park as p:
         raise wt.WorktreeError(f"record repair refused: {p.detail} {p.paths}") from None
+
+
+_RECORD_RE = re.compile(r"^plan\(([^)]+)\): record$")
+
+
+def _is_record_commit(subject, paths, slug=None):
+    m = _RECORD_RE.match(subject)
+    if not m or not paths:
+        return False
+    rec_slug = m.group(1)
+    if slug and rec_slug != slug:
+        return False
+    return all(Path(p).parts[:2] == (PLANS_DIR, rec_slug) for p in paths)
+
+
+def filter_record_commits(tree, start, head, swept, slug=None):
+    """Exclude ``_plans/`` paths touched ONLY by auto-generated ``plan(<slug>): record`` commits."""
+    rc, out, err = _git(["log", "--no-merges", "--format=%H\t%s", f"{start}..{head}"], tree)
+    if rc != 0:
+        raise wt.WorktreeError(f"cannot read {start}..{head} commits in {tree}: {err.strip()}")
+    rec, other = set(), set()
+    for line in out.splitlines():
+        sha, _, subj = line.partition("\t")
+        if not sha:
+            continue
+        cpaths = _names(["diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha],
+                        tree, f"commit {sha} to assert §8.b")
+        (rec if _is_record_commit(subj, cpaths, slug) else other).update(cpaths)
+    return [p for p in swept if p not in rec or p in other]

@@ -124,14 +124,15 @@ def test_no_changed_test_files_means_no_run(tmp_path, monkeypatch):
 
 def test_select_keeps_live_test_files_and_names_the_checks(tmp_path):
     for rel in ("scripts/test_a.py", "tests/test_b.py", "fixtures/test_probe.py", "scripts/helper.py",
-                "scripts/quality/check_file_sizes.py", "scripts/quality/check_types.py"):
+                "scripts/quality/check_file_sizes.py", "scripts/quality/check_types.py",
+                "skills/state-machine-audit/evals/c1/test_x.py"):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text("")
     files = ["scripts/test_a.py", "tests/test_b.py", "tests/test_gone.py", "fixtures/test_probe.py",
              "scripts/helper.py", "scripts/quality/check_file_sizes.py", "scripts/quality/check_types.py",
-             "evals/routing/tasks/t1/test_x.py"]
+             "skills/state-machine-audit/evals/c1/test_x.py"]
     tests, checks = lmt.select(tmp_path, files)
-    assert tests == ["scripts/test_a.py", "tests/test_b.py"]        # deleted, fixtures, tasks: out
+    assert tests == ["scripts/test_a.py", "tests/test_b.py"]        # deleted, fixtures, evals: out
     assert checks == ["scripts/quality/check_file_sizes.py", "scripts/quality/check_types.py"]
 
 
@@ -202,3 +203,10 @@ def test_a_repo_with_no_remote_lands_locally_and_says_so(tmp_path, disabled_remo
         fx["root"], check=True)
     git(["gc", "--prune=now"], fx["root"], check=True)
     assert git(["cat-file", "-t", out["merge_sha"]], fx["root"]) == (0, "commit", "")
+
+
+def test_precheck_skips_when_a_remote_gate_is_configured(monkeypatch):
+    called = []
+    monkeypatch.setattr(lmt, "changed_files", lambda *a, **kw: called.append(1) or ["tests/a.py"])
+    assert lmt.precheck(None, {}, {}, "k", gates=[("ci-check", {"remote": "check"})]) is None
+    assert called == []

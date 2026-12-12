@@ -1,5 +1,12 @@
 # Phase 2b: Pre-Implementation Premortem (Lane-A adversarial gate)
 
+## Contents
+
+- Lane-separation invariant
+- Gate procedure (depth guard, review, findings report, decision)
+- Phase state values added by this gate
+- Lane-private elements (testability)
+
 **Execute when:** `phase == "validation_complete"` OR `phase == "premortem_pending"`
 **Skipped for:** documentation stories, infrastructure stories, UAT stories (only `coding` stories)
 **Runs:** BEFORE Phase 3 (ATDD) — red-teams the PRD + story before any implementation begins

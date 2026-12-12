@@ -205,9 +205,9 @@ The `dispatch` block per session drives auto-execution. Three patterns:
 ```json
 "sessions": [
   {"id": "s01", "title": "Spike", "model": "Sonnet", "items": ["eng-01"], "prompt": "...",
-   "dispatch": {"subagent_type": "general-purpose", "depends_on": []}},
+   "dispatch": {"subagent_type": null, "depends_on": []}},
   {"id": "s02", "title": "Build", "model": "Opus", "items": ["eng-02"], "prompt": "...",
-   "dispatch": {"subagent_type": "general-purpose", "depends_on": ["s01"]}}
+   "dispatch": {"subagent_type": null, "depends_on": ["s01"]}}
 ]
 ```
 `/plan-execute` runs s01, waits for its DONE closeout, then runs s02.
@@ -217,9 +217,9 @@ The `dispatch` block per session drives auto-execution. Three patterns:
 ```json
 "sessions": [
   {"id": "s02", "title": "Auth build", "model": "Opus", "items": ["eng-02"], "prompt": "...",
-   "dispatch": {"subagent_type": "general-purpose", "parallel_group": "g1", "depends_on": ["s01"]}},
+   "dispatch": {"subagent_type": null, "parallel_group": "g1", "depends_on": ["s01"]}},
   {"id": "s03", "title": "Sessions migrate", "model": "Sonnet", "items": ["eng-03"], "prompt": "...",
-   "dispatch": {"subagent_type": "general-purpose", "parallel_group": "g1", "depends_on": ["s01"]}}
+   "dispatch": {"subagent_type": null, "parallel_group": "g1", "depends_on": ["s01"]}}
 ]
 ```
 Once `s01` is DONE, `s02` and `s03` (same `parallel_group`, same `depends_on`)

@@ -1,0 +1,276 @@
+<title>Hidden State Machines</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Serif:wght@500;600&display=swap">
+<style>
+/* Layout: four spreads, each "today | explicit" and then one measured impact strip. Left = chips that show where the state hides. Right = one diagram of the named states. Default tokens: replace them with the repo's own design tokens when it has them. */
+:root{
+  --bg:#f7f6f2; --fg:#1d1c1a; --muted:#5e5b55; --rule:#d9d5cc; --panel:#ffffff; --tint:#f0ebe2;
+  --accent:#8a3b12; --good:#2f6b3a; --warn:#8f6300; --bad:#9b2d1f;
+  --good-tint:#e8f0e7; --warn-tint:#f6eed6; --bad-tint:#f6e5e1;
+  --serif:"IBM Plex Serif",Georgia,serif; --sans:"IBM Plex Sans",system-ui,sans-serif; --mono:"IBM Plex Mono",ui-monospace,monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#15161a; --fg:#e8e6e1; --muted:#a39f97; --rule:#33363d; --panel:#1d1f25; --tint:#23262d;
+  --accent:#e0855a; --good:#7fc48e; --warn:#e2b650; --bad:#ec7a6a;
+  --good-tint:#1d2b21; --warn-tint:#2e2816; --bad-tint:#321f1c; color-scheme:dark } }
+:root[data-theme="dark"]{
+  --bg:#15161a; --fg:#e8e6e1; --muted:#a39f97; --rule:#33363d; --panel:#1d1f25; --tint:#23262d;
+  --accent:#e0855a; --good:#7fc48e; --warn:#e2b650; --bad:#ec7a6a;
+  --good-tint:#1d2b21; --warn-tint:#2e2816; --bad-tint:#321f1c; color-scheme:dark }
+
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:16px/1.5 var(--sans)}
+.wrap{max-width:1200px;margin-inline:auto;padding-block:44px 80px;
+  padding-left:max(16px, env(safe-area-inset-left, 0px));padding-right:max(16px, env(safe-area-inset-right, 0px));
+  display:grid;gap:56px}
+code,.mono{font-family:var(--mono);font-size:.92em}
+h1,h2,h3{font-family:var(--serif);font-weight:600;margin:0;text-wrap:balance}
+p{margin:0}
+
+.hero{display:grid;gap:18px}
+.eyebrow{font:500 12px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+h1{font-size:clamp(32px,5.2vw,56px);line-height:1.06;letter-spacing:-.01em;max-width:17ch}
+.lede{font-size:clamp(17px,1.6vw,20px);max-width:62ch}
+.key{display:flex;flex-wrap:wrap;gap:10px 22px;font-size:14px;color:var(--muted)}
+.key span{display:inline-flex;align-items:center;gap:8px}
+.key i{width:14px;height:14px;border-radius:4px;border:1.5px solid}
+.key .kb{border-color:var(--bad);background:var(--bad-tint)} .key .kg{border-color:var(--good);background:var(--good-tint)} .key .ka{border-color:var(--accent);background:var(--panel)}
+
+.glance{display:grid;gap:12px}
+.glance h2{font-size:24px}
+.note{font-size:13.5px;color:var(--muted)}
+.mx{border-collapse:separate;border-spacing:4px;width:100%;min-width:900px;font-size:14px;line-height:1.35}
+.mx th{font:600 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);text-align:left;padding:4px 10px;vertical-align:bottom}
+.mx td{padding:10px 12px;border-radius:8px;background:var(--tint);vertical-align:top}
+.mx td.lo{background:var(--good-tint)} .mx td.md{background:var(--warn-tint)} .mx td.hi{background:var(--bad-tint)}
+.mx td.name{background:none;padding-left:0;font:600 17px/1.2 var(--serif);min-width:150px}
+.mx td b{font-family:var(--mono);font-weight:600}
+.verdict{display:block;font:600 11px var(--mono);letter-spacing:.12em;text-transform:uppercase;margin-top:5px}
+.v-go{color:var(--good)} .v-ins{color:var(--warn)} .v-park{color:var(--bad)}
+
+.machine{display:grid;gap:22px;border-top:1px solid var(--rule);padding-top:40px}
+.head{display:grid;gap:10px}
+.head h2{font-size:clamp(26px,3.2vw,36px);line-height:1.12}
+.def{color:var(--muted);max-width:66ch}
+.pills{display:flex;flex-wrap:wrap;gap:8px}
+.pill{font:500 12px var(--mono);padding:3px 10px;border-radius:999px;border:1px solid var(--rule);color:var(--muted)}
+.pill.go{border-color:var(--good);color:var(--good)} .pill.ins{border-color:var(--warn);color:var(--warn)} .pill.park{border-color:var(--bad);color:var(--bad)}
+
+.spread{display:grid;gap:20px;grid-template-columns:minmax(0,1fr)}
+@media (min-width:920px){ .spread{grid-template-columns:minmax(0,5fr) minmax(0,7fr)} }
+.panel{min-width:0;background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:20px;display:flex;flex-direction:column;gap:14px}
+.panel.before{border-color:color-mix(in srgb,var(--bad) 40%,var(--rule))}
+.panel.after{border-color:color-mix(in srgb,var(--good) 40%,var(--rule))}
+.tag{font:600 11px var(--mono);letter-spacing:.14em;text-transform:uppercase}
+.before .tag{color:var(--bad)} .after .tag{color:var(--good)} .impact .tag{color:var(--accent)}
+.panel h3{font-size:20px;line-height:1.2}
+
+.places{margin:0;display:grid}
+.places>div{display:grid;grid-template-columns:minmax(0,11rem) minmax(0,1fr);gap:6px 12px;padding-block:9px;border-top:1px dashed var(--rule)}
+@media (max-width:520px){ .places>div{grid-template-columns:minmax(0,1fr)} }
+.places dt{font:500 13px var(--mono);overflow-wrap:anywhere}
+.places dt small{display:block;font:400 12px var(--sans);color:var(--muted)}
+.places dd{margin:0;display:flex;flex-wrap:wrap;gap:6px;align-content:flex-start}
+.chip{font:500 12.5px var(--mono);padding:2px 8px;border-radius:999px;border:1px solid var(--rule);background:var(--tint)}
+.chip.hot{border-color:var(--bad);background:var(--bad-tint);color:var(--bad)}
+.chip.ok{border-color:var(--good);background:var(--good-tint);color:var(--good)}
+.faults{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.faults li{background:var(--bad-tint);border-radius:8px;padding:9px 12px;font-size:14.5px}
+.faults li.prod{background:var(--tint);border:1px solid var(--accent)}
+.faults b{font-family:var(--mono);font-weight:600}
+
+.scroll{overflow-x:auto}
+.scroll svg{display:block;width:100%;min-width:540px;height:auto}
+.scroll svg.bar{min-width:420px}
+.st rect{fill:var(--panel);stroke:var(--fg);stroke-width:1.5}
+.st text{font:500 14px var(--mono);fill:var(--fg);text-anchor:middle;dominant-baseline:central}
+.st.good rect{fill:var(--good-tint);stroke:var(--good)}
+.st.warn rect{fill:var(--warn-tint);stroke:var(--warn)}
+.st.bad rect{fill:var(--bad-tint);stroke:var(--bad)}
+.st.ghost rect{fill:var(--tint);stroke:var(--muted);stroke-dasharray:5 4}
+.ar{fill:none;stroke:var(--muted);stroke-width:1.5;marker-end:url(#ah)}
+.ar.both{marker-start:url(#ah)}
+.br{fill:none;stroke:var(--muted);stroke-width:1.5}
+.dash{fill:none;stroke:var(--rule);stroke-width:1.5;stroke-dasharray:4 5}
+.lb{font:400 12px var(--sans);fill:var(--muted)}
+.lb.strong{font:500 13px var(--mono);fill:var(--fg)}
+.lb.hot{fill:var(--bad)}
+.ahp{fill:var(--muted)}
+.b-good{fill:var(--good)} .b-bad{fill:var(--bad)}
+
+.gains{list-style:none;margin:0;padding:0;display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))}
+.gains li{border-top:2px solid var(--good);padding-top:10px;font-size:14.5px;color:var(--muted)}
+.gains b{display:block;color:var(--fg);font-size:16px;font-weight:600}
+
+.impact{display:grid;gap:16px;grid-template-columns:minmax(0,1fr);background:var(--panel);border:1px solid color-mix(in srgb,var(--accent) 45%,var(--rule));border-radius:10px;padding:20px}
+.live{font:600 clamp(18px,2vw,22px)/1.25 var(--serif);max-width:60ch}
+.tiles{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr))}
+.tile{border-radius:8px;padding:10px 12px;display:grid;gap:3px;align-content:start;background:var(--tint)}
+.tile.lo{background:var(--good-tint)} .tile.md{background:var(--warn-tint)} .tile.hi{background:var(--bad-tint)}
+.tile .k{font:600 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.tile .v{font:600 22px/1.15 var(--mono);font-variant-numeric:tabular-nums}
+.tile .s{font-size:13px;line-height:1.35;color:var(--muted)}
+.dayone{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));font-size:14.5px}
+.dayone b{display:block;font:600 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+
+.foot{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));align-items:start}
+.ask{background:var(--tint);border-radius:8px;padding:12px 14px;font-size:15px}
+.ask b{color:var(--accent)}
+.evidence{font:400 12.5px/1.7 var(--mono);color:var(--muted);overflow-wrap:anywhere}
+.evidence b{font:600 11px var(--mono);letter-spacing:.12em;text-transform:uppercase;display:block}
+
+.two{display:grid;gap:28px;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));border-top:1px solid var(--rule);padding-top:40px}
+.two h2{font-size:24px;margin-bottom:12px}
+.rows{list-style:none;margin:0;padding:0;display:grid}
+.rows li{padding-block:9px;border-top:1px dashed var(--rule);font-size:14.5px;display:grid;gap:2px}
+.rows span{color:var(--muted);font-size:13.5px}
+
+.pick{border-top:1px solid var(--rule);padding-top:40px;display:grid;gap:18px}
+.pick h2{font-size:clamp(26px,3.2vw,36px)}
+.opts{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr))}
+.opt{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:18px;display:grid;gap:8px;align-content:start}
+.opt.rec{border:2px solid var(--accent)}
+.opt .n{font:600 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.opt.rec .n{color:var(--accent)}
+.opt h3{font-size:19px;line-height:1.2}
+.opt p{font-size:14.5px;color:var(--muted)}
+/* a wide diagram must scroll inside its own box, never widen the page */
+.wrap,.hero,.glance,.machine,.head,.pick{grid-template-columns:minmax(0,1fr)}
+</style>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ahp" d="M0 0L10 5L0 10z"/></marker></defs>
+</svg>
+
+<!--
+  PAGE TEMPLATE for the state machine audit. Every text below is an EXAMPLE about an
+  invented "order" lifecycle: replace all of it. Keep the order of the blocks:
+  hero, glance matrix, one <section class="machine"> for each candidate, the two lists,
+  the pick card. Colour classes: lo = small, md = medium, hi = large.
+  Diagram grammar: <g class="st [good|warn|bad|ghost]"> is a state, <path class="ar"> an
+  arrow, <text class="lb"> a label. Draw in a 680-wide viewBox and keep labels off lines.
+-->
+<main class="wrap">
+
+<header class="hero">
+  <p class="eyebrow">REPO NAME · code audit · BRANCH and COMMIT · production read DATE</p>
+  <h1>N lifecycles hide in status words</h1>
+  <p class="lede">One or two sentences: what a state machine is, how many you found, and what the measurement changed.</p>
+  <div class="key">
+    <span><i class="kb"></i>Today: where the state hides</span>
+    <span><i class="kg"></i>Explicit: one named state, one list of moves</span>
+    <span><i class="ka"></i>Impact: what the change touches, measured</span>
+  </div>
+</header>
+
+<section class="glance">
+  <h2>Impact at a glance</h2>
+  <div class="scroll">
+    <table class="mx">
+      <thead><tr><th>Change</th><th>Live fault today</th><th>Code touched</th><th>Tests to re-run</th><th>Readers of the words</th><th>Reaches production</th><th>Main risk</th></tr></thead>
+      <tbody>
+        <tr>
+          <td class="name">Order state<span class="verdict v-go">do now</span></td>
+          <td><b>14</b> orders are paid and cancelled at once</td>
+          <td class="lo"><b>2</b> files</td>
+          <td class="md"><b>9</b> test files</td>
+          <td class="lo"><b>1</b> report script</td>
+          <td class="lo">Next deploy</td>
+          <td class="lo">One line of risk, in plain words.</td>
+        </tr>
+        <!-- one row for each candidate; verdict classes: v-go, v-ins (insurance), v-park -->
+      </tbody>
+    </table>
+  </div>
+  <p class="note">Say what green, amber and red mean, and define any label a reader may not know.</p>
+</section>
+
+<section class="machine">
+  <div class="head">
+    <h2>State of an order</h2>
+    <p class="def">One sentence that defines the thing whose lifecycle this is.</p>
+    <div class="pills"><span class="pill go">do now</span><span class="pill">effort: small</span></div>
+  </div>
+  <div class="spread">
+    <div class="panel before">
+      <p class="tag">Today</p>
+      <h3>Three places hold one lifecycle</h3>
+      <dl class="places">
+        <div><dt><code>orders.status</code><small>where it lives</small></dt>
+          <dd><span class="chip">new</span><span class="chip">paid</span><span class="chip hot">canceled</span></dd></div>
+        <div><dt><code>orders.cancelled_at</code><small>a timestamp used as the state</small></dt>
+          <dd><span class="chip">a date</span><span class="chip hot">NULL</span></dd></div>
+      </dl>
+      <ul class="faults">
+        <li>One fault in one sentence, with its number in <b>bold</b>.</li>
+        <li class="prod"><b>Production today:</b> what the read showed, with its window.</li>
+      </ul>
+      <p class="note">Say where each number comes from: counted now, a comment, or the code.</p>
+    </div>
+    <div class="panel after">
+      <p class="tag">Explicit</p>
+      <h3>One state, one list of legal moves</h3>
+      <div class="scroll">
+        <svg viewBox="0 0 680 200" role="img" aria-label="new moves to paid. paid moves to shipped or to cancelled.">
+          <path class="ar" d="M142 60H216"/>
+          <path class="ar" d="M342 54L456 44"/>
+          <path class="ar" d="M342 68L456 144"/>
+          <text class="lb" x="400" y="118" text-anchor="end">refund issued</text>
+          <g class="st" transform="translate(80 60)"><rect x="-62" y="-19" width="124" height="38" rx="19"/><text>new</text></g>
+          <g class="st warn" transform="translate(280 60)"><rect x="-62" y="-19" width="124" height="38" rx="19"/><text>paid</text></g>
+          <g class="st good" transform="translate(520 40)"><rect x="-62" y="-19" width="124" height="38" rx="19"/><text>shipped</text></g>
+          <g class="st bad" transform="translate(520 150)"><rect x="-62" y="-19" width="124" height="38" rx="19"/><text>cancelled</text></g>
+        </svg>
+      </div>
+      <ul class="gains">
+        <li><b>A gain in five words</b>One short sentence.</li>
+        <li><b>A second gain</b>One short sentence.</li>
+        <li><b>A third gain</b>One short sentence.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="impact">
+    <p class="tag">Impact, measured</p>
+    <p class="live">Live fault today: one sentence with the number and its window.</p>
+    <div class="tiles">
+      <div class="tile lo"><span class="k">Code touched</span><span class="v">2 files</span><span class="s">Name the choke point if one exists.</span></div>
+      <div class="tile md"><span class="k">Tests to re-run</span><span class="v">9</span><span class="s">And which must pass unchanged.</span></div>
+      <div class="tile lo"><span class="k">Readers of the words</span><span class="v">1</span><span class="s">Scripts, clients, dashboards.</span></div>
+      <div class="tile lo"><span class="k">Production data</span><span class="v">none</span><span class="s">Written, migrated, or untouched.</span></div>
+      <div class="tile lo"><span class="k">Alerts and spend</span><span class="v">no change</span><span class="s">Or the count of new alerts.</span></div>
+      <div class="tile lo"><span class="k">Reaches production</span><span class="v">next deploy</span><span class="s">And any window where two sides disagree.</span></div>
+    </div>
+    <div class="dayone">
+      <p><b>Day one, you see</b>What changes for the user on the first day.</p>
+      <p><b>Main risk</b>The one thing that can go wrong.</p>
+      <p><b>Undo</b>A revert, or data to restore.</p>
+    </div>
+  </div>
+  <div class="foot">
+    <p class="ask"><b>Question.</b> One real choice for the user. <b>My pick: the choice.</b> The reason in one sentence.</p>
+    <p class="evidence"><b>Evidence</b>path/to/file.py:123 · path/to/other.sh:45 · the production read and its date</p>
+  </div>
+</section>
+
+<section class="two">
+  <div>
+    <h2>The pattern is already in the repo</h2>
+    <ul class="rows"><li><code>ExistingStateType</code><span>path/to/file.py:19</span></li></ul>
+  </div>
+  <div>
+    <h2>Checked and left alone</h2>
+    <ul class="rows"><li>A lifecycle you looked at<span>The reason it needs no change.</span></li></ul>
+  </div>
+</section>
+
+<section class="pick">
+  <h2>Your pick</h2>
+  <div class="opts">
+    <div class="opt rec"><p class="n">Option 1 · my pick</p><h3>The recommended option</h3><p>Its trade-off in one or two short sentences.</p></div>
+    <div class="opt"><p class="n">Option 2</p><h3>A second option</h3><p>Its trade-off.</p></div>
+    <div class="opt"><p class="n">Option 3</p><h3>Nothing now</h3><p>What stays as it is.</p></div>
+  </div>
+  <p class="note">How you measured, with the commit and the date of each production read. What you did not check.</p>
+</section>
+
+</main>

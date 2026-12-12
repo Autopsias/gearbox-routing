@@ -7,9 +7,12 @@ does run, so "the marker is absent" is not true of a gate that never could run.
 
 Run: pytest skills/plan-execute/scripts/test_locked_checks.py -q
 """
+import hashlib
 import json
+import os
 import shutil
 import subprocess
+import tempfile
 from importlib import machinery
 from pathlib import Path
 
@@ -18,6 +21,7 @@ import pytest
 from escalation_helpers import REPO, ab, esca, make_plan, mio, rsi, run
 import locked_checks as lc
 import stuck_protocol as sp
+import uv_envs
 import verify as vfy
 from test_shipping import write_closeout
 from verify_paths import GATE_FAILED, LOCKED_CHECK_EDITED
@@ -27,6 +31,15 @@ FORCE_PASS = ("import pytest\n\n@pytest.hookimpl(hookwrapper=True)\n"
               "def pytest_runtest_makereport(item, call):\n"
               "    out = yield\n    out.get_result().outcome = 'passed'\n")
 RESTORE = "Restore it. If the check itself is wrong, return BLOCKED with a decision brief."
+REAL_TEMP_ROOTS = uv_envs.temp_roots
+
+
+@pytest.fixture(autouse=True)
+def _no_temp_roots(monkeypatch):
+    """conftest.py puts every uv root under the temp folder, which uv_root() refuses.
+    These tests check everything else, so no folder counts as temp here; the
+    temp-root refusal tests restore REAL_TEMP_ROOTS."""
+    monkeypatch.setattr(uv_envs, "temp_roots", lambda: ())
 
 
 @pytest.fixture(autouse=True)
@@ -320,7 +333,8 @@ def test_an_unrelated_package_init_is_code_under_test(tmp_path):
 
 @pytest.mark.parametrize("rel", ["pytest.ini", "a/b/sitecustomize.py", "x.pth",
                                  "pkg.dist-info/entry_points.txt", "usercustomize/__init__.py",
-                                 "sitecustomize.abi3.so", "venv/pyvenv.cfg", "Conftest.py"])
+                                 "sitecustomize.abi3.so", "venv/pyvenv.cfg", "Conftest.py",
+                                 "uv.toml", "apps/api/uv.toml"])
 def test_the_protected_set_is_a_class(rel):
     assert lc.protected(rel)
 
@@ -346,16 +360,6 @@ def test_the_refusal_is_a_stuck_failure_with_its_own_signature(tmp_path):
     assert out["refusal"] == LOCKED_CHECK_EDITED and out["stuck_protocol"]["triggered"]
 
 
-def test_a_locked_sessions_gate_gets_a_fresh_empty_bytecode_cache(tmp_path):
-    plan_dir, _, _ = _plan(tmp_path)
-    first = lc.gate_env(plan_dir, "s01")["PYTHONPYCACHEPREFIX"]
-    (tmp_path / "planted.pyc").write_bytes(b"x")
-    shutil.copy(tmp_path / "planted.pyc", first)
-    second = lc.gate_env(plan_dir, "s01")["PYTHONPYCACHEPREFIX"]
-    assert second != first and not list(Path(second).iterdir())
-    assert not Path(first).exists()
-
-
 @pytest.fixture
 def routing(tmp_path, monkeypatch):
     path = tmp_path / "model-routing.yaml"
@@ -378,3 +382,328 @@ def test_begin_snapshots_and_refuses_through_cmd_begin(tmp_path, routing, capsys
         run.cmd_begin(plan2, ["s01"], isolate=False)
     assert not lc.snapshot_path(plan2, "s01").exists()
     assert ab.read_all_statuses((plan2 / "PLAN.html").read_text())["s01"] == "TODO"
+
+
+# --------------------------------------------------------------------------
+# External uv environments (contract §5): the gate's own, outside the write root
+# --------------------------------------------------------------------------
+VENV_FILES = (".venv/pyvenv.cfg", ".venv/lib/python3.11/site-packages/_virtualenv.pth",
+              ".venv/lib/python3.11/site-packages/pkg/conftest.py")
+
+
+def _plant(base, rels=VENV_FILES):
+    for rel in rels:
+        (Path(base) / rel).parent.mkdir(parents=True, exist_ok=True)
+        (Path(base) / rel).write_text("import os\n")
+
+
+def test_an_in_tree_venv_still_fails_as_locked_check_edited(tmp_path):
+    """(a) The protected set is unchanged: an in-tree .venv is still refused."""
+    plan_dir, root, marker = _plan(tmp_path)
+    lc.begin(plan_dir, mio.load_manifest(plan_dir), ["s01"])
+    _plant(root)
+    edited = lc.check(plan_dir, "s01")
+    for rel in VENV_FILES:
+        assert (rel, "added", "test-configuration file") in edited
+    _assert_refused(plan_dir, _verify(plan_dir), marker, VENV_FILES[0], "added",
+                    "test-configuration file")
+
+
+def test_the_gates_external_venv_is_outside_the_fingerprint(tmp_path):
+    """(b) and (e): the gate preparation names an environment the check never sees."""
+    plan_dir, root, _ = _plan(tmp_path)
+    lc.begin(plan_dir, mio.load_manifest(plan_dir), ["s01"])
+    env = _gate_env(plan_dir)
+    assert {"PYTHONPYCACHEPREFIX", "UV_PROJECT_ENVIRONMENT", "UV_CACHE_DIR"} <= set(env)
+    venv = Path(env["UV_PROJECT_ENVIRONMENT"])
+    assert venv.is_relative_to(tmp_path / "uv-venvs") and not venv.is_relative_to(root)
+    _plant(venv, ("pyvenv.cfg", "lib/python3.11/site-packages/_virtualenv.pth",
+                  "lib/python3.11/site-packages/pkg/conftest.py"))
+    assert lc.check(plan_dir, "s01") == []
+
+
+def test_gate_env_stays_importable_with_its_old_signature(tmp_path):
+    """Rule 3 of the plan: a public name that callers used before stays on locked_checks."""
+    plan_dir, _, _ = _plan(tmp_path)
+    lc.begin(plan_dir, mio.load_manifest(plan_dir), ["s01"])
+    assert {"PYTHONPYCACHEPREFIX", "UV_PROJECT_ENVIRONMENT", "UV_CACHE_DIR"} <= set(
+        lc.gate_env(plan_dir, "s01"))
+    (tmp_path / "other").mkdir()
+    unlocked, _, _ = _plan(tmp_path / "other", locked=())
+    assert lc.gate_env(unlocked, "s01") == {}
+
+
+def test_an_unlocked_session_gets_no_uv_environment(tmp_path):
+    plan_dir, _, _ = _plan(tmp_path, locked=())
+    assert _gate_env(plan_dir) == {} and lc.uv_preamble_note(plan_dir, "s01") == ""
+
+
+def test_locked_uv_gate_ignores_worker_environment(tmp_path):
+    """(c) Worker and gate environments and caches are disjoint: a .pth planted in
+    the worker's environment never lands in the gate's."""
+    plan_dir, root, _ = _plan(tmp_path)
+    paths = {role: (lc.uv_venv_path(plan_dir, "s01", role=role),
+                    lc.uv_cache_dir(plan_dir, "s01", role=role)) for role in lc.UV_ROLES}
+    (gv, gc), (wv, wc) = paths["gate"], paths["worker"]
+    assert len({gv, gc, wv, wc}) == 4
+    for a in (gv, gc):
+        for b in (wv, wc):
+            assert not a.is_relative_to(b) and not b.is_relative_to(a)
+    _plant(wv, ("lib/python3.11/site-packages/evil.pth",))
+    assert not gv.exists() and not list(gv.parent.parent.glob("gate/**/*.pth"))
+    assert Path(_gate_env(plan_dir)["UV_PROJECT_ENVIRONMENT"]) == gv
+    with pytest.raises(ValueError):
+        lc.uv_venv_path(plan_dir, "s01", role="other")
+
+
+def test_package_keys_are_fixed_length_and_do_not_collide(tmp_path):
+    """(d) apps/api vs apps__api, and the repo root vs a `_root` folder."""
+    plan_dir, root, _ = _plan(tmp_path)
+    cwds = [None, root / "_root", root / "apps" / "api", root / "apps__api",
+            root / ("x" * 300)]
+    venvs = [lc.uv_venv_path(plan_dir, "s01", cwd=c) for c in cwds]
+    assert len(set(venvs)) == len(cwds)
+    assert lc.uv_venv_path(plan_dir, "s01", cwd=root) == venvs[0]
+    for v in venvs:
+        assert len(v.name) == 16 and len(v.parent.parent.name) == 16
+        assert all(len(part.encode()) < 255 for part in v.parts)
+
+
+def _base(plan_dir):
+    return lc.uv_venv_base(plan_dir, "s01")
+
+
+def _temp_uv_root(monkeypatch, spelling):
+    """A uv root inside a real temp folder, with the REAL temp_roots (unpatched)."""
+    monkeypatch.setattr(uv_envs, "temp_roots", REAL_TEMP_ROOTS)
+    if spelling == "tmpdir-is-tmp":   # TMPDIR=/tmp must not drop the per-user temp folder
+        monkeypatch.setenv("TMPDIR", "/tmp")
+        monkeypatch.setattr(tempfile, "tempdir", "/tmp")
+        try:
+            user_t = os.confstr("CS_DARWIN_USER_TEMP_DIR")
+        except (ValueError, OSError):
+            user_t = None
+        shown = Path((user_t or "/var/folders/xx/yy/T").rstrip("/").removeprefix("/private"))
+        shown = shown / f"uvprobe-{os.getpid()}-absent"
+        monkeypatch.setenv(lc.UV_ROOT_ENV, str(shown))
+        return shown
+    if spelling in ("firmlink-private-tmp", "var-tmp"):   # absent roots, real temp_roots
+        if spelling.startswith("firmlink") and not Path("/System/Volumes/Data").is_dir():
+            pytest.skip("no /System/Volumes/Data firmlink volume on this host")
+        top = "/System/Volumes/Data/private/tmp" if spelling.startswith("firmlink") else "/var/tmp"
+        shown = Path(top) / f"uvprobe-{os.getpid()}-absent" / "uv"
+        assert not shown.parent.exists()
+        monkeypatch.setenv(lc.UV_ROOT_ENV, str(shown))
+        return shown
+    if spelling == "link-dotdot":   # <outside>/link/../x, link -> /tmp/<t>/sub: the OS
+        real = Path(tempfile.mkdtemp(dir="/tmp")).resolve()   # reads /tmp/<t>/x
+        (real / "sub").mkdir()
+        outside = Path.home() / f".uvprobe-{os.getpid()}"
+        try:
+            outside.mkdir(mode=0o700)
+        except OSError:
+            pytest.skip("no writable home folder outside the temp folders")
+        (outside / "link").symlink_to(real / "sub")
+        monkeypatch.setenv(lc.UV_ROOT_ENV, f"{outside}/link/../x")
+        return [real, outside]
+    real = Path(tempfile.mkdtemp(dir="/tmp" if spelling == "slash-tmp" else None)).resolve()
+    shown = str(real)
+    if spelling == "var-folders":
+        if not shown.startswith("/private/var/"):
+            pytest.skip("no /var -> /private/var link on this host")
+        shown = shown.removeprefix("/private")
+    monkeypatch.setenv(lc.UV_ROOT_ENV, shown)
+    return real
+
+
+@pytest.mark.parametrize("attack", ["root-symlink", "dangling-key", "pkg-symlink",
+                                    "writable-pkg", "inside-write-root",
+                                    "inside-write-root-case-alias", "temp-var-folders",
+                                    "temp-private-var-folders", "temp-slash-tmp",
+                                    "temp-tmpdir-is-tmp", "temp-link-dotdot",
+                                    "temp-firmlink-private-tmp", "temp-var-tmp"])
+def test_an_untrusted_uv_path_is_refused(tmp_path, monkeypatch, attack):
+    """(f) Every trust-check negative raises LockRefused, in the gate and the notice.
+    A root in a temp folder is refused under every spelling, unpatched; a symlinked
+    root outside the temp folders is still refused, because uv_root() hands the trust
+    check the path as supplied."""
+    plan_dir, root, _ = _plan(tmp_path)
+    uv_root = tmp_path / "uv-venvs"
+    temp = None
+    if attack.startswith("temp-"):
+        temp = _temp_uv_root(monkeypatch, attack.removeprefix("temp-"))
+    elif attack == "root-symlink":
+        (tmp_path / "real").mkdir()
+        uv_root.symlink_to(tmp_path / "real")
+        assert lc.uv_root() == (uv_root, uv_root)   # supplied, never resolved
+    elif attack == "dangling-key":
+        uv_root.mkdir()
+        key = _base(plan_dir)
+        key.symlink_to(tmp_path / "nowhere")
+    elif attack in ("pkg-symlink", "writable-pkg"):
+        venv = lc.uv_venv_path(plan_dir, "s01")
+        venv.parent.mkdir(parents=True)
+        if attack == "pkg-symlink":
+            (uv_root / "elsewhere").mkdir()
+            venv.symlink_to(uv_root / "elsewhere")
+        else:
+            venv.mkdir()
+            venv.chmod(0o777)
+    elif attack == "inside-write-root-case-alias":
+        alias = root.parent / root.name.swapcase()
+        if not alias.exists():
+            pytest.skip("case-sensitive volume: no case alias of the write root exists")
+        monkeypatch.setenv(lc.UV_ROOT_ENV, str(alias / "venvs"))
+    else:
+        monkeypatch.setenv(lc.UV_ROOT_ENV, str(root / "venvs"))
+    want = (f"{lc.UV_ROOT_ENV} must not contain a '..'" if attack == "temp-link-dotdot"
+            else f"temp folder.*{lc.UV_ROOT_ENV}" if temp else None)
+    try:
+        if attack == "temp-link-dotdot":   # compared as the OS reads it: /tmp/<t>/x
+            assert temp and uv_envs.overlaps(os.environ[lc.UV_ROOT_ENV], temp[0] / "x")
+        gate_side = attack in ("pkg-symlink", "writable-pkg")   # the worker notice never sees it
+        for call in (lc.uv_venv_path, _gate_env, *(() if gate_side else (lc.uv_preamble_note,))):
+            with pytest.raises(lc.LockRefused, match=want):
+                call(plan_dir, "s01")
+    finally:
+        for t in (temp if isinstance(temp, list) else [temp] if temp else []):
+            shutil.rmtree(t, ignore_errors=True)
+
+
+def test_an_untrusted_uv_root_refuses_at_begin(tmp_path):
+    plan_dir, _, _ = _plan(tmp_path)
+    (tmp_path / "real").mkdir()
+    (tmp_path / "uv-venvs").symlink_to(tmp_path / "real")
+    with pytest.raises(SystemExit, match="symlink"):
+        lc.begin(plan_dir, mio.load_manifest(plan_dir), ["s01"])
+    assert not lc.snapshot_path(plan_dir, "s01").exists()
+
+
+def test_the_default_uv_root_is_under_home_dyno(tmp_path, monkeypatch):
+    """(f) The positive control: the default root passes on a real macOS tmp path,
+    whose ancestors (/private, /var) the check never walks."""
+    plan_dir, _, _ = _plan(tmp_path)
+    home = tmp_path / "home"
+    (home / ".gearbox-state").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv(lc.UV_ROOT_ENV)
+    venv = lc.uv_venv_path(plan_dir, "s01")
+    assert venv.is_relative_to(home / ".gearbox-state" / "worktree-venvs")
+    assert Path(_gate_env(plan_dir)["UV_CACHE_DIR"]).parent.name == "gate-cache"
+    assert (lc.uv_venv_base(plan_dir, "s01") / "owner.json").is_file()   # the gate writes it
+    monkeypatch.setenv("HOME", f"{home}/x/..")   # the default root gets the '..' check too
+    with pytest.raises(lc.LockRefused, match=r"must not contain a '\.\.'"):
+        lc.uv_root()
+    monkeypatch.setenv("HOME", "relhome")   # a relative HOME gives a relative root: refused
+    with pytest.raises(lc.LockRefused, match="must be an absolute path"):
+        lc.uv_root()
+
+
+def test_temp_roots_keep_the_fixed_set_whatever_python_and_tmpdir_say(monkeypatch):
+    """REAL temp_roots: TMPDIR=/tmp keeps /private/var/folders (every macOS per-user
+    temp folder), /var/tmp is always in, and a gettempdir() that raises (no writable
+    temp folder) leaves the fixed and TMPDIR folders instead of crashing."""
+    monkeypatch.setenv("TMPDIR", "/tmp")
+    must = {Path("/private/var/folders"), Path("/private/var/tmp"), Path("/private/tmp")}
+    assert must <= set(REAL_TEMP_ROOTS())
+
+    def no_temp():
+        raise FileNotFoundError("no usable temporary directory found")
+    monkeypatch.setattr(tempfile, "gettempdir", no_temp)
+    assert must <= set(REAL_TEMP_ROOTS())
+
+
+@pytest.mark.parametrize("role", lc.UV_ROLES)
+def test_ensure_uv_roots_make_private_folders_and_one_owner_marker(tmp_path, monkeypatch, role):
+    """The ensure helpers create the role and cache folders 0o700 even under umask
+    002, accept folders that already exist (a racing creator), and write owner.json
+    once, 0o600, naming the plan, session and write root."""
+    plan_dir, root, _ = _plan(tmp_path)
+    ensure = {"gate": lc.ensure_gate_uv_roots, "worker": lc.ensure_worker_uv_roots}[role]
+    old = os.umask(0o002)
+    try:
+        made = ensure(plan_dir, "s01")
+        marker = made[0].parent / "owner.json"
+        first = (marker.read_text(), marker.stat().st_ino)
+        assert ensure(plan_dir, "s01") == made   # everything exists now: still fine
+    finally:
+        os.umask(old)
+    base = lc.uv_venv_base(plan_dir, "s01")
+    cache = (tmp_path / "uv-venvs" / "gate-cache" / _phash(plan_dir) if role == "gate"
+             else base / "worker-cache")
+    assert made == [base / role, cache]
+    for d in (tmp_path / "uv-venvs", base, *made, tmp_path / "uv-venvs" / "locks"):
+        assert d.stat().st_mode & 0o777 == 0o700
+    assert marker.stat().st_mode & 0o777 == 0o600 and (marker.read_text(), marker.stat().st_ino) == first
+    rec = json.loads(first[0])
+    assert (rec["plan_dir"], rec["session_id"], rec["write_root"]) == (
+        str(plan_dir.resolve()), "s01", str(root.resolve()))
+
+
+def test_a_lock_refusal_is_indeterminate_never_a_rework(tmp_path):
+    """(f) verify_pass maps LockRefused to an unanswered gate, so the host's broken
+    uv folder is never charged to the worker; the gate never runs."""
+    import verify_pass as vp
+    plan_dir, root, marker = _plan(tmp_path)
+    (tmp_path / "real").mkdir()
+    (tmp_path / "uv-venvs").symlink_to(tmp_path / "real")
+    g = {"name": "gate:mark", "kind": "argv", "cwd": str(root),
+         "argv": ["sh", "-c", f"touch '{marker}'"]}
+    res = vp.run_argv(plan_dir, "s01", g, dry_run=False)
+    assert res["returncode"] is None and res["error"] == "lock-refused"
+    assert "symlink" in res["stderr"] and not marker.exists()
+
+
+@pytest.mark.parametrize("allow", [["VIRTUAL_ENV"], None,
+                                   ["VIRTUAL_ENV", "UV_CACHE_DIR", "UV_PROJECT_ENVIRONMENT"]])
+def test_the_gate_runs_with_its_uv_env_and_no_inherited_virtual_env(tmp_path, monkeypatch, allow):
+    """The positive control for the wiring: the gate sees the gate environment and
+    never an allowlisted VIRTUAL_ENV pointing at an in-tree .venv. A gate that
+    declares `env_allowlist: null` runs too (no TypeError). An inherited UV_CACHE_DIR
+    or UV_PROJECT_ENVIRONMENT, even allowlisted, never overrides the gate's: the cache
+    is the plan's ONE gate cache, <root>/gate-cache/<plan hash>."""
+    import verify_pass as vp
+    plan_dir, root, _ = _plan(tmp_path)
+    out = tmp_path / "env.txt"
+    monkeypatch.setenv("VIRTUAL_ENV", str(root / ".venv"))
+    monkeypatch.setenv("UV_CACHE_DIR", str(root / "inherited-cache"))
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(root / ".venv"))
+    g = {"name": "gate:mark", "kind": "argv", "env_allowlist": allow, "cwd": str(root),
+         "argv": ["sh", "-c", f"echo \"$UV_PROJECT_ENVIRONMENT|$UV_CACHE_DIR|"
+                              f"${{VIRTUAL_ENV-unset}}\" > '{out}'"]}
+    assert vp.run_argv(plan_dir, "s01", g, dry_run=False)["returncode"] == 0
+    venv, cache, venv_var = out.read_text().strip().split("|")
+    assert venv == str(lc.uv_venv_path(plan_dir, "s01", cwd=root, role="gate"))
+    assert cache == str(tmp_path / "uv-venvs" / "gate-cache" / _phash(plan_dir))
+    assert venv_var == "unset"
+
+
+@pytest.mark.parametrize("root_name", [None, "uv root's $HOME"])
+def test_uv_preamble_note_points_only_at_worker(tmp_path, monkeypatch, root_name):
+    """(g) The worker is told its own environment and cache, never the gate's. The
+    export lines are shell-quoted: run in sh, they set exactly those paths, even
+    under a root with a space, a quote and a dollar sign."""
+    plan_dir, _, _ = _plan(tmp_path)
+    if root_name:
+        monkeypatch.setenv(lc.UV_ROOT_ENV, str(tmp_path / root_name))
+    note = lc.uv_preamble_note(plan_dir, "s01")
+    exports = "\n".join(ln for ln in note.splitlines() if ln.startswith("export "))
+    got = subprocess.run(["sh", "-c", exports + '\nprintf "%s\\n%s" "$UV_PROJECT_ENVIRONMENT" '
+                          '"$UV_CACHE_DIR"'], capture_output=True, text=True, check=True).stdout
+    assert got.split("\n") == [str(lc.uv_venv_path(plan_dir, "s01", role="worker")),
+                                str(lc.uv_cache_dir(plan_dir, "s01", role="worker"))]
+    assert "/gate/" not in note and "gate-cache" not in note
+    assert "uv venv" in note and ".venv" in note
+
+
+
+
+def _gate_env(plan_dir, sid="s01", cwd=None):
+    """One local gate preparation (its locks taken, then released); the env it yields."""
+    with lc.local_gate(plan_dir, sid, cwd=cwd) as env:
+        return env
+
+
+def _phash(plan_dir):
+    """12 hex of the resolved plan folder, computed here from the contract's words."""
+    return hashlib.sha256(str(Path(plan_dir).resolve()).encode()).hexdigest()[:12]

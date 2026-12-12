@@ -1,0 +1,10 @@
+// Source of proof_fixtures/node_outside.xml: node --test --test-reporter=junit --test-reporter-destination=node_outside.xml node_outside.test.mjs (node 22.23.4)
+// Two describe() bodies fail (shown as cases) and two parent tests throw (shown nowhere), so node's totals match the report.
+import { describe, test } from 'node:test';
+import assert from 'node:assert';
+describe('sync_suite', () => { assert.equal(1, 2); });
+describe('async_suite', async () => { await null; assert.equal(1, 2); });
+test('parent1', async (t) => { await t.test('child1', () => {}); throw new TypeError('hidden'); });
+test('parent2', async (t) => { await t.test('child2', () => {}); throw new TypeError('hidden'); });
+test('real', () => { assert.equal(1, 2); });
+test('ctl', () => {});

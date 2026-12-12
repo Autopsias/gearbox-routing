@@ -59,7 +59,7 @@ QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
 # Automated sessions (claude -p / SDK, codex exec, Codex run from Claude Code) get no offer.
 AUTOMATED = ("sdk", "codex_exec", "Claude Code")
 HOWTO = {"claude": ("/improve", "dispatch ONE subagent (subagent_type general-purpose, model sonnet)"),
-         "codex": ("$improve-harness", "spawn ONE subagent (if you cannot spawn one, skip the hints)")}
+         "codex": ("$improve-harness", "only if delegation is authorized, spawn ONE subagent (otherwise skip the hints)")}
 FINISH_LINE = ("improve-nudge: this session pushed, merged or deployed its work. "
                "In the reply that closes the task, offer {improve} on this conversation in one line. "
                "Do not run it unasked.")
@@ -172,6 +172,26 @@ def mode_session_start(sd: Path) -> None:
     print(START_LINE)
 
 
+def _codex_improve_available() -> bool:
+    # Read only on a finishing command. Starting a second Codex process here would run hooks again.
+    import tomllib
+
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    skill = home / "skills/improve-harness/SKILL.md"
+    if not skill.is_file():
+        skill = Path.home() / ".agents/skills/improve-harness/SKILL.md"
+    if not skill.is_file():
+        return False
+    config = home / "config.toml"
+    if not config.exists():
+        return True
+    with config.open("rb") as stream:
+        entries = tomllib.load(stream).get("skills", {}).get("config", [])
+    return not any(entry.get("enabled") is False and
+                   (entry.get("name") == "improve-harness" or Path(entry.get("path", "")).expanduser() == skill)
+                   for entry in entries)
+
+
 def mode_finished(sd: Path) -> None:
     data = _read_stdin()
     sid = _session_id(data)
@@ -187,13 +207,16 @@ def mode_finished(sd: Path) -> None:
                                                  if isinstance(s, str)]
     if not any(FINISHED.search(QUOTED.sub("''", c)) for c in cmds):
         return
+    if "turn_id" in data and not _codex_improve_available():
+        return
     sessions = sd / "sessions"
     sessions.mkdir(parents=True, exist_ok=True)
     h = _sha(sid)
     done = sessions / f"{h}.finished"
-    if done.exists():
+    try:
+        done.touch(exist_ok=False)
+    except FileExistsError:
         return
-    done.touch()
     try:
         if (sessions / h).read_text().split()[1] == "1":
             return  # the prompt nudge already asked for the same offer
@@ -213,7 +236,8 @@ def mode_finished(sd: Path) -> None:
             ddir.mkdir(parents=True, exist_ok=True)
             _prune(ddir)
             out = ddir / f"{h}.txt"
-            out.write_text(digest.text)
+            _write_atomic(  # single-writer: won the exclusive per-session marker above
+                out, digest.text)  # path-contained: fixed folder and SHA-256 filename
             line = PREVIEW_LINE.format(digest=out, reader=reader, improve=improve)
         except Exception:  # noqa: BLE001 — fail open: any digest error means no preview, plain offer; imported code is unbounded
             pass  # no preview, plain offer

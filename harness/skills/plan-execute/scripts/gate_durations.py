@@ -20,7 +20,7 @@ import safe_json as sj
 def runs(repo, since=""):
     out = defaultdict(list)
     for f in sorted(Path(repo).expanduser().glob("_plans/*/run.ndjson")):
-        for line in f.read_text(errors="replace").splitlines():
+        for line in f.read_text(errors="replace").split("\n"):
             e = sj.load_dict(line)
             if (e is not None and e.get("event") == "gate_run"
                     and isinstance(e.get("seconds"), (int, float))

@@ -5,6 +5,7 @@ from pathlib import Path
 
 
 SCRIPT = Path(__file__).with_name("sync_from_claude.py")
+ROOT = SCRIPT.parents[3]
 
 
 def write(path: Path, body: str) -> None:
@@ -29,7 +30,9 @@ def run(
         [sys.executable, SCRIPT, *args],
         capture_output=True,
         text=True,
-        env={**os.environ, "HOME": str(home), **(extra_env or {})},
+        env={**os.environ, "HOME": str(home), "CLAUDE_DIR": str(home / ".claude"),
+             "GEARBOX_AGENT_SKILLS": str(home / ".agents/skills"),
+             "GEARBOX_CODEX_SKILLS": str(home / ".codex/skills"), **(extra_env or {})},
         check=False,
     )
 
@@ -49,6 +52,7 @@ def build_fixture(home: Path) -> None:
     write(home / ".agents/skills/stale/SKILL.md", generated("stale"))
     write(home / ".agents/skills/ported/SKILL.md", generated("ported"))
     write(home / ".agents/skills/nlm-skill/SKILL.md", generated("nlm-skill"))
+    write(home / ".agents/skills/trust-run/SKILL.md", generated("trust-run"))
     write(
         home / ".agents/skills/manual/SKILL.md",
         "# user-authored; mentioning kind=sync is not provenance\n",
@@ -84,6 +88,7 @@ def test_apply_removes_only_generated_stale_mirrors_and_settles(tmp_path: Path) 
     assert not (tmp_path / ".agents/skills/ported").exists()
     assert (tmp_path / ".agents/skills/manual/SKILL.md").read_text().startswith("# user-authored")
     assert (tmp_path / ".agents/skills/nlm-skill/SKILL.md").exists()
+    assert (tmp_path / ".agents/skills/trust-run/SKILL.md").exists()
     assert (tmp_path / ".agents/skills/reverse/SKILL.md").read_text() == generated("reverse")
     assert "# Current" in (tmp_path / ".agents/skills/active/SKILL.md").read_text()
 
@@ -125,6 +130,21 @@ def test_kind_sync_text_is_not_overwrite_provenance(tmp_path: Path) -> None:
     assert proc.returncode == 0, proc.stderr
     assert "protected (hand-adapted, review by hand): 1" in proc.stdout
     assert (tmp_path / ".agents/skills/active/SKILL.md").read_text() == manual
+
+
+def test_bytecode_is_neither_mirrored_nor_counted_as_drift(tmp_path: Path) -> None:
+    source = tmp_path / ".claude/skills/demo"
+    target = tmp_path / ".agents/skills/demo/scripts"
+    write(source / "SKILL.md", "Example skill\n")
+    write(source / "scripts/tool.py", "print(1)\n")
+    write(source / "scripts/__pycache__/tool.cpython-314.pyc", "generated")
+    write(source / "scripts/old.pyc", "generated")
+    assert run(tmp_path, "--apply").returncode == 0
+    assert sorted(p.name for p in target.iterdir()) == ["tool.py"]
+    write(source / "scripts/__pycache__/tool.cpython-314.pyc", "changed")
+    assert "reference files:   0" in run(tmp_path).stdout
+    write(source / "scripts/tool.py", "print(2)\n")
+    assert "reference files:   1" in run(tmp_path).stdout
 
 
 def test_apply_refuses_a_supporting_tree_symlink(tmp_path: Path) -> None:
@@ -229,3 +249,42 @@ def test_claude_dir_override_selects_the_deployed_canon(tmp_path: Path) -> None:
 
     assert proc.returncode == 0, proc.stderr
     assert (agents / "active/SKILL.md").is_file()
+
+
+def test_nextsession_uses_destination_client_without_staging(tmp_path: Path) -> None:
+    write(tmp_path / ".claude/commands/nextsession.md", (ROOT / "commands/nextsession.md").read_text())
+    proc = run(tmp_path, "--apply")
+    assert proc.returncode == 0, proc.stderr
+    mirror = (tmp_path / ".agents/skills/nextsession/SKILL.md").read_text()
+    assert "Default to the current client" in mirror
+    assert "Destination: [Codex, Claude Code" in mirror
+    assert "git add -A" not in mirror
+
+
+def test_protected_differences_include_support_files_without_overwriting(tmp_path: Path) -> None:
+    source = tmp_path / ".claude/skills/ingest"
+    local = tmp_path / ".agents/skills/ingest"
+    write(source / "SKILL.md", "Current instructions\n")
+    write(source / "references/guide.md", "Changed guide\n")
+    write(local / "SKILL.md", "Local edition\n")
+    write(local / "references/guide.md", "Local guide\n")
+    for args in ([], ["--apply"]):
+        result = run(tmp_path, *args)
+        assert result.returncode == 0, result.stderr
+        assert "ingest: protected edition" in result.stdout
+        assert "source-only lines=1" in result.stdout and "differing support files=1" in result.stdout
+    assert (local / "SKILL.md").read_text() == "Local edition\n"
+    assert (local / "references/guide.md").read_text() == "Local guide\n"
+
+
+def test_protected_support_edits_survive_when_body_matches(tmp_path: Path) -> None:
+    source = tmp_path / ".claude/skills/ingest"
+    local = tmp_path / ".agents/skills/ingest/references/guide.md"
+    write(source / "SKILL.md", "Current instructions\n")
+    write(source / "references/guide.md", "Shared guide\n")
+    assert run(tmp_path, "--apply").returncode == 0
+    assert "review by hand): 0" in run(tmp_path).stdout
+    write(local, "Local guide\n")
+    result = run(tmp_path, "--apply")
+    assert "source-only lines=0" in result.stdout and "differing support files=1" in result.stdout
+    assert local.read_text() == "Local guide\n"

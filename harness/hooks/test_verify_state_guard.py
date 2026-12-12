@@ -133,7 +133,23 @@ def test_tmp_traversal_or_symlink_escape_is_still_refused(tmp_path):
     assert run("Write", {"file_path": f"{link}/_plans/x/_verify_state/s01.findings.ndjson"}).returncode == 2
 
 
-def test_a_malformed_payload_never_blocks():
-    r = subprocess.run([sys.executable, str(HOOK)], input="not json",
-                       capture_output=True, text=True)
-    assert r.returncode == 0
+@pytest.mark.parametrize("raw", ["", "not json", '{"agent_id": "a1", _verify', '["agent_id"]', '"x"'])
+def test_an_unreadable_payload_is_refused(raw):
+    """Fail closed (plan fail-closed-guards-2026-12-08): the settings.json wrapper starts the guard
+    only for a subagent call that may name the folder, so the main session never reaches this."""
+    r = subprocess.run([sys.executable, str(HOOK)], input=raw, capture_output=True, text=True)
+    assert r.returncode == 2 and "verify-state-guard: refusing" in r.stderr, (raw, r.stderr)
+
+
+@pytest.mark.parametrize("tool,ti", [
+    ("Bash", {"command": ["cp", "x", LED]}),
+    ("Bash", {}),
+    ("Write", {"file_path": {"path": f"/repo/{LED}"}}),
+    ("Bash", "echo x"),
+])
+def test_an_agent_call_of_the_wrong_shape_is_refused(tool, ti):
+    assert run(tool, ti).returncode == 2
+
+
+def test_a_wrong_shape_from_the_main_session_still_passes():
+    assert run("Bash", {"command": ["cp", "x", LED]}, agent=False).returncode == 0

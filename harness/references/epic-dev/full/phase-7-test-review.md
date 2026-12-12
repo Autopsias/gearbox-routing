@@ -1,5 +1,10 @@
 # Phase 7: Test Quality Review (sonnet)
 
+## Contents
+
+- Phase 7: Test Quality Review
+- Verification Gate 7.5: Post-Quality-Review Test Verification
+
 **Execute when:** `phase == "automate_complete"` OR `phase == "testarch_test_review"`
 **Skipped for documentation stories** — no automated tests to review.
 
@@ -111,12 +116,15 @@ WHILE verification_iteration < max_verification_iterations:
 
   # Orchestrator directly runs tests (not delegated)
   ```bash
-  cd {project_root}
-  TEST_OUTPUT=$(cd apps/api && uv run pytest tests -q --tb=short 2>&1 || true)
+  OUT="/tmp/epic-test-output-{story_key}-$$.txt"
+  : > "$OUT"
+  cd {project_root}/apps/api && uv run pytest tests -q --tb=short > "$OUT" 2>&1 || printf 'ERROR: test gate failed (exit %s)\n' "$?" >> "$OUT"
+  tail -50 "$OUT"
+  rm -f "$OUT"
   ```
 
   # Check for failures
-  IF TEST_OUTPUT contains "FAILED" OR "failed" OR "ERROR":
+  IF the test output above contains "FAILED" OR "failed" OR "ERROR":
     verification_iteration += 1
     Output: "VERIFICATION ITERATION {verification_iteration}/{max_verification_iterations}: Tests failing after quality fixes"
 
@@ -129,7 +137,7 @@ WHILE verification_iteration < max_verification_iterations:
         prompt="Fix test failures after quality review for story {story_key} (iteration {verification_iteration}).
 
 Test failure output (last 50 lines):
-{TEST_OUTPUT tail -50}
+{Orchestrator: paste the last 50 lines of test output printed by the Bash step above}
 
 Quality review may have:
 1. Refactored test structure

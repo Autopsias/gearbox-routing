@@ -81,6 +81,19 @@ Read the file. Then, in this order:
    left to corroborate.
 3. Keep retired gaps regardless of sighting age; they are the record of what is
    already covered.
+4. Close the candidate lines of merged plans. Do this on every run, whatever its
+   findings. For each memory note line that starts
+   `Remove-the-cause candidate (open, started`:
+   - Take the plan slug from the status when it reads `plan <slug>`. Else take it from
+     the line's suffix `-- <name> <date>`, as `<name>-<date>`.
+   - The plan has merged when `<git common dir>/plan-state/<slug>/land.json` has state
+     `landed` (its `landed_sha` is the commit), or the same note has a dated line
+     `<date>: plan <slug> merged as <sha>`. `git rev-parse --git-common-dir` gives the
+     folder. Never require a `_plans/<slug>` folder in this checkout: a linked worktree
+     can lack it while the shared land record says `landed`.
+   - When it has merged, change the line's state to `(closed <date>: built <sha>)` at
+     once, with no question and no finding. Read the line just before the write.
+   - A line whose plan has not merged keeps the 30-day rule.
 
 The result is the **live ledger** the run works against. Everything below refers to
 it.
@@ -189,6 +202,8 @@ an unbuilt fix:
   skips it for 30 days, then presents it again. A repeat count goes after the mark, as
   `(open, started <date>: <name>, 3rd time)`, so the line still starts `(open, started`.
 - `(closed <date>: built <commit or plan>)` and `(closed <date>: declined)` end it.
+- A started line whose plan has merged is closed by step 4 of
+  [Read](#read--start-of-run-load-learnings-phase), on any `/improve` run.
 
 Each open line is its own finding and its own mark; never merge two lines, even in one
 note, because they can propose different work. A mark is one line edit, read just

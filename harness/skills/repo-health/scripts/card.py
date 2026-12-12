@@ -234,6 +234,6 @@ def recorded_probes(repo, key):
     # turned a null into `pending`; this says the same thing the other way round
     # so neither guard alone is load-bearing.
     return {c["id"]: c for c in old["checks"]
-            if c["id"] and c["status"] in MEASURED and still_fresh(c)}
+            if c["id"] and c["status"] in MEASURED and not c.get("external") and still_fresh(c)}
 
 

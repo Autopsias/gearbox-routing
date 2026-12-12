@@ -53,7 +53,7 @@ def quota_hit(log):
     answer) is the honest one when nothing can be read about why.
     """
     try:
-        lines = log.read_text(errors="replace").splitlines()
+        lines = log.read_text(errors="replace").split("\n")
     except OSError:
         return False
     for ln in lines:

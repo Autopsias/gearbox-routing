@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="4" skipped="1" tests="7" time="0.021" timestamp="2026-12-05T00:00:00" hostname="h"><testcase classname="test_a" name="test_ok" time="0.000" /><testcase classname="test_a" name="test_assert" time="0.000"><failure message="assert 1 == 2">test_a.py:3: in test_assert
+    def test_assert(): assert 1 == 2
+                       ^^^^^^^^^^^^^
+E   assert 1 == 2</failure></testcase><testcase classname="test_a" name="test_type" time="0.000"><failure message="TypeError: unsupported operand type(s) for +: 'NoneType' and 'int'">test_a.py:4: in test_type
+    def test_type(): None + 1
+                     ^^^^^^^^
+E   TypeError: unsupported operand type(s) for +: 'NoneType' and 'int'</failure></testcase><testcase classname="test_a" name="test_msg" time="0.000"><failure message="AssertionError: custom&#10;assert False">test_a.py:5: in test_msg
+    def test_msg(): assert False, "custom"
+                    ^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: custom
+E   assert False</failure></testcase><testcase classname="test_a" name="test_raise_assertion_error" time="0.000"><failure message="AssertionError: boom">test_a.py:6: in test_raise_assertion_error
+    def test_raise_assertion_error(): raise AssertionError("boom")
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: boom</failure></testcase><testcase classname="test_a" name="test_skip" time="0.000"><skipped type="pytest.skip" message="unconditional skip">/private/tmp/claude-501/s/720987572195/scratchpad/gen/failed/test_a.py:7: unconditional skip</skipped></testcase><testcase classname="test_a" name="test_fixt" time="0.000"><error message="failed on setup with &quot;RuntimeError: x&quot;">test_a.py:10: in bad
+    def bad(): raise RuntimeError("x")
+               ^^^^^^^^^^^^^^^^^^^^^^^
+E   RuntimeError: x</error></testcase></testsuite></testsuites>

@@ -47,9 +47,6 @@ def _atomic_write(path, text):
             os.unlink(tmp)
 
 
-# --------------------------------------------------------------------------
-# run_state.json
-# --------------------------------------------------------------------------
 def _default_state():
     return {
         "schema_version": 2,
@@ -87,12 +84,13 @@ def set_halt(plan_dir, reason, by_session, kind=None, detail=None):
     affect any digest.
     """
     state = load_state(plan_dir)
-    state["halt"] = {
-        "set": True, "reason": reason, "by_session": by_session,
-        "at": _now(), "kind": kind,
-    }
+    state["halt"] = {"set": True, "reason": reason, "by_session": by_session, "at": _now(), "kind": kind}
     save_state(plan_dir, state)
-    log_event(plan_dir, "halt_set", reason=reason, session_ids=[by_session] if by_session else [])
+    if (Path(plan_dir) / "_auto_clock.json").exists():
+        __import__("auto_policy").clock_pause(plan_dir)
+    import receipt_cmd  # local: receipt_cmd imports this module
+    log_event(plan_dir, "halt_set", reason=reason, session_ids=[by_session] if by_session else [],
+              **({"attempt_id": receipt_cmd.halt_attempt_id(plan_dir, by_session)} if by_session else {}))
     _write_halt_notice(plan_dir, reason, by_session, detail)
     _run_halt_notify(plan_dir, reason, by_session)
     return state
@@ -122,12 +120,14 @@ def is_halted(plan_dir):
     return bool(load_state(plan_dir).get("halt", {}).get("set"))
 
 
-def record_batch(plan_dir, session_ids, result):
+def record_batch(plan_dir, session_ids, result, *, harness=None):
     state = load_state(plan_dir)
-    # orchestrator_session_id lets hooks/turnend-guard.py scope "no turn ends
-    # blind" to the Claude session that actually dispatched this batch.
+    # Nested clients can inherit both IDs. Only the orchestrator owns the stop check.
+    client = harness or ("codex" if os.environ.get("CODEX_THREAD_ID") and not os.environ.get("CLAUDE_CODE_SESSION_ID") else "claude")
+    key = "CODEX_THREAD_ID" if client == "codex" else "CLAUDE_CODE_SESSION_ID"
     state["last_batch"] = {"at": _now(), "session_ids": list(session_ids), "result": result,
-                           "orchestrator_session_id": os.environ.get("CLAUDE_CODE_SESSION_ID")}
+                           "orchestrator_client": client, "orchestrator_session_id": os.environ.get(key),
+                           "orchestrator_terminal": os.environ.get("ORCA_TERMINAL_HANDLE")}
     save_state(plan_dir, state)
 
 
@@ -382,8 +382,8 @@ def lock_on_this_host(info):
 
 
 def lock_stale(info):
-    """True when a `.lock` record may be reclaimed. Host-aware: a lock recorded
-    on another machine is NEVER stale here, whatever its pid or age."""
+    """True when a `.lock` record may be reclaimed (host-aware: foreign host is
+    never stale; local requires BOTH dead pid AND age > STALE_LOCK_SECONDS)."""
     if not isinstance(info, dict):
         return True
     if not lock_on_this_host(info):
@@ -391,7 +391,7 @@ def lock_stale(info):
     age = lock_age_seconds(info)
     pid = info.get("pid")
     alive = _pid_alive(pid) if isinstance(pid, int) else False
-    return (age is not None and age > STALE_LOCK_SECONDS) or not alive
+    return (age is not None and age > STALE_LOCK_SECONDS) and not alive
 
 
 def acquire_lock(plan_dir):
@@ -454,7 +454,7 @@ def release_lock(plan_dir):
 # --------------------------------------------------------------------------
 def record_receipt(plan_dir, session_id, *, agent_id, transcript=None, backend="claude",
                    attested=None, generation=None, attempt=None, usage=None, usage_base=None,
-                   inline_fix=None):
+                   inline_fix=None, route=None, attempt_id=None):
     """Persist one dispatch's correlation receipt. `usage` is the rule-6 token
     and cost block read off `transcript` (None without one). `attested` is
     `{"model": ..., "reasoning": ...}` when served-model evidence was found in
@@ -482,6 +482,7 @@ def record_receipt(plan_dir, session_id, *, agent_id, transcript=None, backend="
         "generation": generation,
         "attempt": attempt,
         "recorded_at": _now(),
+        **({"route": route, "attempt_id": attempt_id} if route else {}),
     }
     receipts[session_id] = rec
     save_state(plan_dir, state)
@@ -507,7 +508,7 @@ def get_receipt(plan_dir, session_id):
 # NDJSON event log
 # --------------------------------------------------------------------------
 def log_event(plan_dir, event_type, **fields):
-    rec = {"ts": _now(), "event": event_type}
+    rec = {"ts": _now(), "event": event_type, "auto_mode": load_state(plan_dir).get("auto_mode") is True}
     rec.update(fields)
     line = json.dumps(rec, ensure_ascii=False)
     with open(Path(plan_dir) / "run.ndjson", "a") as f:
@@ -562,3 +563,8 @@ def log_subagent_death_checkpoint(plan_dir, session_id, checkpoint, **fields):
         checkpoint=checkpoint,
         **fields,
     )
+# Re-exports for auto_mode callers (s06 verify.py:405, s09 run.py:3387); lazy to avoid circular import.
+def get_auto_mode(plan_dir, args=None):
+    return __import__("auto_policy").get_auto_mode(plan_dir, args)
+def set_auto_mode(plan_dir, enabled):
+    return __import__("auto_policy").set_auto_mode(plan_dir, enabled)

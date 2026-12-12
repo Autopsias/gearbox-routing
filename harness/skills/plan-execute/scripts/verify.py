@@ -45,10 +45,10 @@ left ``DOING`` with a persisted ``_closeouts/<sid>.json`` and a pending
 from pathlib import Path
 
 import article_block as ab
+import auto_rework as arw
 import closeout_pipeline as cp
 import evidence_proof as evp
 import gate_expect as gx
-import gate_policy as gp
 import halt_clears
 import locked_checks as lc
 import manifest_io as mio
@@ -64,12 +64,15 @@ import shipping_adapter as adapter
 import structural_gate as sg
 import stuck_protocol as sp
 import verifier_park as vpk
+import verifier_park_state as vpks
 import verify_query as vq
 from rework import _gate_failed
 from verify_pass import GATE_PASSED, first_pending as _first_pending  # noqa: F401 — re-exported
-from verify_pass import (gate_by_name as _gate_by_name, hand_pass_refusal,
+from verify_pass import first_unsettled, next_to_run
+import verify_hold as vh
+from verify_pass import (canonical_gate_name, gate_by_name as _gate_by_name, hand_pass_refusal,
                          requires_resume as _requires_resume,
-                         reviews_first as _reviews_first, run_argv, stale_closeout as _stale_closeout)
+                         fix_round_order as _fix_round_order, run_argv, stale_closeout as _stale_closeout)
 from verify_paths import _html, _now, _save_state, verify_state_path
 
 GATE_PENDING = "pending"
@@ -95,7 +98,7 @@ def compute_gates(plan_dir, manifest, session_id):
     if not vb:
         return []
     # A change hitting a sensitive path swaps low review ids for medium (sensitive_paths).
-    ids = sensp.raise_gates(sensp.session_paths(plan_dir, session_id), vb.get("gates") or [])
+    ids = sensp.raise_gates(sensp.session_paths(plan_dir, session_id), vb.get("gates") or [], plan_dir=plan_dir)
     return [shp.resolve_gate(plan_dir, gid, session_id) for gid in ids]
 
 
@@ -136,9 +139,11 @@ gate_cwd = pscope.gate_cwd
 # --------------------------------------------------------------------------
 # verify-begin
 # --------------------------------------------------------------------------
-def verify_begin(plan_dir, session_id, *, dry_run=False, resume=False, simulate=False):
+def verify_begin(plan_dir, session_id, *, dry_run=False, resume=False, simulate=False, args=None):
     if dry_run and not simulate:   # a query: computes the answer, writes nothing
         return vq.begin_query(plan_dir, session_id, resume)
+    if not dry_run:
+        arw.sync_auto_overrides(plan_dir, args)
     early, manifest, gates, vb, co = vq.prologue(plan_dir, session_id)
     if early:
         return early
@@ -163,7 +168,8 @@ def verify_begin(plan_dir, session_id, *, dry_run=False, resume=False, simulate=
             state["closeout_digest"] = new_digest
             state["closeout_persisted_at"] = co.get("_persisted_at") if co else None
             state["human_checkpoint_reason"] = co.get("human_checkpoint_reason") if co else None
-            gates = _reviews_first(gates)
+            gates = _fix_round_order(gates, manifest, session_id, state)
+            state.pop("deferred", None)
             state["gate_status"] = {g["name"]: GATE_PENDING for g in gates}
             state["gates"] = [g["name"] for g in gates]
             state["outcome"] = None
@@ -175,20 +181,35 @@ def verify_begin(plan_dir, session_id, *, dry_run=False, resume=False, simulate=
         _save_state(plan_dir, session_id, state)
         rsi.log_event(plan_dir, "verify_started", session_ids=[session_id],
                       gates=state["gates"], attempt=state["rework_count"] + 1)
-    return (lc.refusal(plan_dir, manifest, session_id, state, dry_run)  # §5: before any gate
-            or _advance(plan_dir, session_id, gates, state, dry_run))
+    if resume and not dry_run:
+        arw.on_resume(plan_dir, session_id, args=args)
+    arw.ensure_clock_running(plan_dir, session_id, args=args, skip=dry_run or state.get("outcome") in ("passed", "halted", "blocked"))
+    return (lc.refusal(plan_dir, manifest, session_id, state, dry_run, args=args)  # §5: before any gate
+            or _advance(plan_dir, session_id, gates, state, dry_run, args=args))
 
 
-def _advance(plan_dir, session_id, gates, state, dry_run):
-    name = _first_pending(state)
+def _advance(plan_dir, session_id, gates, state, dry_run, *, args=None):
+    name = next_to_run(state)
+    if name is None and state.get("deferred"):   # every review ran: now charge the held ones
+        return _fail_or_defer(plan_dir, session_id, state, gates, None, "", args=args)
     if name is None:
+        # All gates passed: the wall-clock cap never halts here (it only stops a new rework).
         state["outcome"] = GATE_PASSED
         _save_state(plan_dir, session_id, state)
         return {"action": "passed", "session": session_id}
     g = _gate_by_name(gates, name)
     if dry_run and g["kind"] != "skill":   # simulate: run the argv gate's fake
-        return _run_gate(plan_dir, session_id, name, dry_run=True)
+        return _run_gate(plan_dir, session_id, name, dry_run=True, args=args)
     return vq.directive(plan_dir, session_id, g)
+
+def _fail_or_defer(plan_dir, session_id, state, gates, gate, excerpt, *, raw_text=None, exit_code=None, args=None):
+    """A failed gate -> rework, unless `verify_hold` holds a first-pass review failure."""
+    vpks.automated_fail(plan_dir, session_id, state, gate)
+    arw.record_gate_attempt(plan_dir, session_id, state, gate, raw_text, excerpt, exit_code, passed=False, gates=gates)
+    if vh.hold(plan_dir, session_id, state, gates, gate, excerpt):
+        return _advance(plan_dir, session_id, gates, state, dry_run=False, args=args)
+    gate, excerpt = vh.merge_held(state, gate, excerpt)
+    return _gate_failed(plan_dir, session_id, state, gate, excerpt, gates=gates, args=args, telemetry_recorded=True)
 
 
 # --------------------------------------------------------------------------
@@ -205,34 +226,46 @@ def _advance(plan_dir, session_id, gates, state, dry_run):
 from untrusted_block import GATE_EXCERPT_MAX  # noqa: E402, F401 -- also re-exported
 
 
-def verify_record(plan_dir, session_id, gate, status, result_file=None):
+def verify_record(plan_dir, session_id, gate, status, result_file=None, note=None, *, args=None):
+    arw.sync_auto_overrides(plan_dir, args)
     state = _load_state(plan_dir, session_id)
     if state is None:
         return {"action": "error", "message": f"no verify state for {session_id}"}
     gates = compute_gates(plan_dir, mio.load_manifest(plan_dir), session_id)
+    gate = canonical_gate_name(gates, gate)
     if refusal := hand_pass_refusal(session_id, state, gates, gate):
         return refusal
+    arw.ensure_clock_running(plan_dir, session_id, args=args, skip=state.get("outcome") in ("passed", "halted", "blocked"))
     try:
-        excerpt = adapter.redact(Path(result_file).read_text(), max_len=GATE_EXCERPT_MAX) if result_file else ""
+        raw_text = Path(result_file).read_text() if result_file else ""
     except OSError:
-        excerpt = ""
+        raw_text = ""
+    excerpt = adapter.redact(raw_text, max_len=GATE_EXCERPT_MAX) if raw_text else ""
+    redacted_note = adapter.redact(note, max_len=GATE_EXCERPT_MAX) if note else ""
+    if not excerpt and redacted_note:
+        excerpt = redacted_note
+    if redacted_note:
+        state.setdefault("gate_notes", {})[gate] = redacted_note
     if status == "done":
+        arw.record_gate_attempt(plan_dir, session_id, state, gate, raw_text, excerpt, 0, passed=True, gates=gates)
         state["gate_status"][gate] = GATE_PASSED
         _save_state(plan_dir, session_id, state)
-        return _advance(plan_dir, session_id, gates, state, dry_run=False)
-    return _gate_failed(plan_dir, session_id, state, gate, excerpt)
+        return _advance(plan_dir, session_id, gates, state, dry_run=False, args=args)
+    return _fail_or_defer(plan_dir, session_id, state, gates, gate, excerpt, raw_text=raw_text, exit_code=1, args=args)
 
 
-def _run_gate(plan_dir, session_id, gate, *, dry_run=False):
+def _run_gate(plan_dir, session_id, gate, *, dry_run=False, args=None):
     state = _load_state(plan_dir, session_id)
     if state.get("outcome") == "rework":   # the pass is closed; verify-begin opens the next
         return _stale_closeout(session_id, state, None, strict=True)
     gates = compute_gates(plan_dir, mio.load_manifest(plan_dir), session_id)
+    gate = canonical_gate_name(gates, gate)
     g = _gate_by_name(gates, gate)
     if g is None or g["kind"] != "argv":   # a bare name is a MISS, not a kind clash
         why = (f"is a {g['kind']}-kind gate, not argv" if g else
                "names no gate -- known: " + (", ".join(x["name"] for x in gates) or "(none)"))
         return {"action": "error", "message": f"{session_id} {gate!r} {why}"}
+    arw.ensure_clock_running(plan_dir, session_id, args=args, skip=dry_run or state.get("outcome") in ("passed", "halted", "blocked"))
     fake = g.get("fixture_fake")
     res = run_argv(plan_dir, session_id, g, dry_run)
     # `ssio.argv_outcome` (shared with the land re-gate): a TIMEOUT or exec error
@@ -241,27 +274,36 @@ def _run_gate(plan_dir, session_id, gate, *, dry_run=False):
     outcome = ssio.argv_outcome(res, g.get("indeterminate_exit"))
     miss = (None if outcome == "indeterminate"
             else gx.gate_miss(g, res, skip=dry_run and not fake))
+    raw_text = (res.get("stderr") or "") + (res.get("stdout") or "")
     if outcome == "pass" and miss is None:
         if not dry_run:
             vpk.automated_pass(plan_dir, session_id, state, gate)
+            arw.record_gate_attempt(plan_dir, session_id, state, gate, raw_text, "", res.get("returncode"), passed=True, gates=gates)
         state["gate_status"][gate] = GATE_PASSED
         _save_state(plan_dir, session_id, state)
-        return _advance(plan_dir, session_id, gates, state, dry_run)
-    excerpt = adapter.redact((res.get("stderr") or "") + (res.get("stdout") or ""),
-                             max_len=GATE_EXCERPT_MAX)
+        return _advance(plan_dir, session_id, gates, state, dry_run, args=args)
+    excerpt = adapter.redact(raw_text, max_len=GATE_EXCERPT_MAX)
     if miss is not None:   # ran and decided, so never INDETERMINATE; say WHY or a rework
-        return _gate_failed(plan_dir, session_id, state, gate,   # reads only the happy output
-                            gx.expect_excerpt(gate, miss, excerpt))
+        return _fail_or_defer(plan_dir, session_id, state, gates, gate,   # reads only the happy output
+                              gx.expect_excerpt(gate, miss, excerpt),
+                              raw_text=raw_text, exit_code=res.get("returncode"), args=args)
     if outcome == "indeterminate":   # could not decide: never charged, two flavours
-        return vpk.indeterminate(plan_dir, session_id, state, gate, excerpt, res)
-    return _gate_failed(plan_dir, session_id, state, gate, excerpt)
+        arw.record_gate_telemetry(plan_dir, session_id, state, gate, raw_text, res.get("returncode"), passed=False)
+        _save_state(plan_dir, session_id, state)
+        ind = vpk.indeterminate(plan_dir, session_id, state, gate, excerpt, res)
+        if ind.get("action") == "awaits-review":
+            arw.pause_clock(plan_dir, session_id)
+        return ind
+    return _fail_or_defer(plan_dir, session_id, state, gates, gate, excerpt,
+                          raw_text=raw_text, exit_code=res.get("returncode"), args=args)
 
 
-def verify_run_argv(plan_dir, session_id, gate):
+def verify_run_argv(plan_dir, session_id, gate, *, args=None):
+    arw.sync_auto_overrides(plan_dir, args)
     pending = halt_clears.unmet_exit(plan_dir, session_id)
     if pending:
         return {"action": "review-exit-pending", "session": session_id, "gate": gate, "message": pending}
-    return _run_gate(plan_dir, session_id, gate, dry_run=False)
+    return _run_gate(plan_dir, session_id, gate, dry_run=False, args=args)
 
 
 # --------------------------------------------------------------------------
@@ -353,7 +395,7 @@ def _check_named_checks(plan_dir, session_id):
 # --------------------------------------------------------------------------
 # verify-finalize
 # --------------------------------------------------------------------------
-def _evidence_refusal(plan_dir, session_id, state, skip_evidence):
+def _evidence_refusal(plan_dir, session_id, state, skip_evidence, *, args=None):
     """A refusal dict when the proof artifacts are not on disk, else None."""
     # Evidence assertion runs LAST — after every gate has passed — so a session is
     # finalized only when its proof artifacts are actually on disk. A miss reworks
@@ -361,7 +403,7 @@ def _evidence_refusal(plan_dir, session_id, state, skip_evidence):
     if state.get("require_evidence") and not skip_evidence:
         ok, excerpt = _check_evidence(plan_dir, session_id)
         if not ok:
-            return _gate_failed(plan_dir, session_id, state, "evidence", excerpt)
+            return _gate_failed(plan_dir, session_id, state, "evidence", excerpt, args=args)
 
     # Named artifact contracts (verify.checks) are asserted independently of
     # require_evidence — a standalone checks block is valid per the schema and
@@ -369,25 +411,14 @@ def _evidence_refusal(plan_dir, session_id, state, skip_evidence):
     if not skip_evidence:
         ok, excerpt = _check_named_checks(plan_dir, session_id)
         if not ok:
-            return _gate_failed(plan_dir, session_id, state, "evidence", excerpt)
+            return _gate_failed(plan_dir, session_id, state, "evidence", excerpt, args=args)
     return None
 
 
-def _final_status_and_note(plan_dir, session_id, state):
-    """(final_status, note, hc, hc_auto_continue) for a session that just passed."""
+def _final_status_and_note(plan_dir, session_id, state, *, args=None):
+    """(final_status, note, hc, hc_auto_continue, hc_auto_mode) for a session that just passed."""
     hc = state.get("human_checkpoint_reason")
-    # OR-03: apply the same per-gate notify-and-continue policy the run.cmd_apply
-    # (non-verify) path applies to the AWAITS_REVIEW-ack gate. A rubber-stamp gate
-    # on an opted-in session auto-continues to DONE with a notification + a
-    # gate_auto_continue event instead of parking in AWAITS_REVIEW. Fail-closed:
-    # requires_human_checkpoint / irreversible / non-allowlisted → still blocks.
-    hc_dispatch = None
-    try:
-        s = mio.session_by_id(mio.load_manifest(plan_dir)).get(session_id)
-        hc_dispatch = s.get("dispatch") if s else None
-    except Exception:  # noqa: BLE001 — resolve conservatively (→ block) on any error
-        hc_dispatch = None
-    hc_auto_continue = bool(hc) and gp.is_notify_and_continue("session_review_ack", hc_dispatch)
+    hc_auto_continue, hc_auto_mode = arw.resolve_verify_hc_auto_continue(plan_dir, session_id, hc, args=args)
     if hc and hc_auto_continue:
         final_status = "DONE"
         note = "verified; session complete (gate auto-continued — notify-and-continue)"
@@ -397,12 +428,14 @@ def _final_status_and_note(plan_dir, session_id, state):
     else:
         final_status = "DONE"
         note = "verified; session complete"
-    return final_status, note, hc, hc_auto_continue
+    note += "".join(f"; accepted under --auto: {ln}" for a in (state.get("accepted_open") or {}).values() for ln in a.get("findings") or [])
+    return final_status, note, hc, hc_auto_continue, hc_auto_mode
 
 
-def _passed_result(plan_dir, session_id, hc, hc_auto_continue, gate, render, replan):
+def _passed_result(plan_dir, session_id, hc, hc_auto_continue, gate, render, replan, *, auto_mode=False):
     """Log the pass and return the closeout dict for whichever branch applies."""
     if hc and hc_auto_continue:
+        arw.record_or03_continue(plan_dir, session_id, hc, auto_mode)
         rsi.log_event(plan_dir, "verify_passed", session_ids=[session_id], then="DONE")
         rsi.log_event(
             plan_dir, "gate_auto_continue", session_ids=[session_id],
@@ -417,6 +450,7 @@ def _passed_result(plan_dir, session_id, hc, hc_auto_continue, gate, render, rep
                 "gate_auto_continue": True, "structural_gate": gate, "render_verify": render,
                 **({"replan": replan} if replan else {})}
     if hc:
+        arw.pause_clock(plan_dir, session_id)
         rsi.log_event(plan_dir, "verify_passed", session_ids=[session_id], then="AWAITS_REVIEW")
         rsi.log_event(plan_dir, "checkpoint_reached", session_ids=[session_id], reason=hc)
         return {"action": "done", "session": session_id, "final_status": "AWAITS_REVIEW",
@@ -469,48 +503,36 @@ def verify_simulate(plan_dir, session_id):
     return out
 
 
-def verify_finalize(plan_dir, session_id, _state=None, *, skip_evidence=False):
+def verify_finalize(plan_dir, session_id, _state=None, *, skip_evidence=False, args=None):
+    arw.sync_auto_overrides(plan_dir, args)
     state = _state or _load_state(plan_dir, session_id)
     if state is None:
         return {"action": "error", "message": f"no verify state for {session_id}"}
-    if _first_pending(state) is not None:
+    if first_unsettled(plan_dir, state) is not None:   # an `accepted` gate counts only with its record
         return {"action": "error", "message": "verify not complete; gates still pending"}
+    arw.ensure_clock_running(plan_dir, session_id, args=args, skip=skip_evidence)
 
-    refusal = _evidence_refusal(plan_dir, session_id, state, skip_evidence)
+    refusal = _evidence_refusal(plan_dir, session_id, state, skip_evidence, args=args)
     if refusal is not None:
         return refusal
 
-    # An on-box park DEFERRED shipping by writing the closeout's checkpoint, and
-    # HERE — every gate passed, evidence proved — is the first moment it is true
-    # that verification is complete. `resolve` used to clear it itself, which
-    # un-deferred shipping while a LATER gate was still pending. RESTORE, never
-    # blank-clear: the park may have written over a checkpoint the SESSION asked
-    # for, and that one is not answered by resolving the park.
+    if not skip_evidence and not all(v == GATE_PASSED for v in (state.get("gate_status") or {}).values()) and (halt := arw.check_wall_clock_expiry(plan_dir, session_id, state, args=args)):
+        return halt
+
     vpk.unpark_closeout(plan_dir, session_id, state)
 
     state["outcome"] = GATE_PASSED
     _save_state(plan_dir, session_id, state)
+    if not skip_evidence:
+        arw.pause_clock(plan_dir, session_id)
 
-    final_status, note, hc, hc_auto_continue = _final_status_and_note(
-        plan_dir, session_id, state)
+    final_status, note, hc, hc_auto_continue, hc_auto_mode = _final_status_and_note(
+        plan_dir, session_id, state, args=args)
     ab.apply_mutation(_html(plan_dir), session_id, status=final_status, note=note)
-
-    # PS-01 structural DONE-gate (PRIMARY, browser-free) — same discipline as
-    # run.cmd_apply's item-level check, applied here to the session-level
-    # write this function just made (the write cmd_apply deferred while a
-    # verify block was pending). Re-read PLAN.html from disk; a mismatch means
-    # the dashboard did NOT actually flip even though apply_mutation ran, and
-    # that is treated exactly like a failed gate — rework or halt, never a
-    # silent DONE.
     gate = sg.run_gate(plan_dir, {session_id: final_status})
     if gate["status"] == "failed":
-        return _gate_failed(plan_dir, session_id, state, "structural", "; ".join(gate["reasons"]))
+        return _gate_failed(plan_dir, session_id, state, "structural", "; ".join(gate["reasons"]), args=args)
 
-    # SECONDARY, best-effort visual confirmation. Never blocking on its own —
-    # an environment with no headless Chrome must still be able to finish —
-    # but a CONFIRMED real layout finding (not merely "unavailable") is treated
-    # the same as a failed gate: the dashboard is genuinely broken, not just
-    # unconfirmed.
     try:
         render = rv.check(plan_dir)
     except Exception as e:  # noqa: BLE001 — fail open: render check is best effort; an error becomes status unavailable  # pragma: no cover - defensive
@@ -519,6 +541,7 @@ def verify_finalize(plan_dir, session_id, _state=None, *, skip_evidence=False):
         return _gate_failed(
             plan_dir, session_id, state, "render",
             f"headless-Chrome layout-audit banner found a real finding: {render.get('reason')}",
+            args=args,
         )
 
     # RP-05 — a verify-gated session's `plan_impact` parks HERE, not at `apply`:
@@ -545,4 +568,4 @@ def verify_finalize(plan_dir, session_id, _state=None, *, skip_evidence=False):
               stuck_armed=sp.armed(sp.last_failure(plan_dir, session_id)))
 
     return _passed_result(plan_dir, session_id, hc, hc_auto_continue,
-                          gate, render, replan)
+                          gate, render, replan, auto_mode=hc_auto_mode)

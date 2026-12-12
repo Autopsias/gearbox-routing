@@ -104,14 +104,14 @@ The Aurora edition introduces **dual-layer authoring**: each item and session ca
       "updated": "(optional) ISO date",
 
       "dispatch": {
-        "subagent_type": "general-purpose",
+        "subagent_type": null,
         "parallel_group": null,
         "depends_on": [],
         "requires_human_checkpoint": false,
         "max_retries": 0
       },
       "verify": {
-        "gates": ["pytest-fast"],
+        "gates": ["llm-review-low"],
         "on_fail": "rework",
         "max_rework": 2
       }
@@ -141,6 +141,7 @@ The Aurora edition introduces **dual-layer authoring**: each item and session ca
 
 - **`title`** (string, required) — Plan title in the page header `<h1>` and `<title>`.
 - **`subtitle`** (string, optional) — Short tagline shown in the header meta line.
+- **`owner_request`** (string, optional; no `plan_schema_version` bump) — Verbatim opening request from the owner. Capture explicitly during the interview when approved owner text exists; omit when no approved owner text exists. When present (alongside `infographic.narrative` / top-level `narrative` or `out_of_scope`), `build_plan.py` prepends `## Plan goal & owner words (verbatim)` to every `sessions/<sid>.context.md` (scrubbing closeout/fence markers without marking owner text untrusted, preserving up to 4000 chars, noting that later owner-approved plan decisions take precedence on conflict, and pointing to `../spec.json` whenever truncated or scrubbed). After editing top-level `owner_request`, `infographic.narrative`, or `out_of_scope`, run `build_plan.py --rebuild` (with `--preserve-state` on already-executed plans) to regenerate `sessions/*.context.md`.
 - **`meta`** (string, optional) — Custom meta line. Defaults to `"N sessions · M items"`.
 - **`categories`** (array, required) — At least one category. Items must reference one.
 - **`items`** (array, required) — Action items. Unique IDs. Categories must exist.
@@ -149,9 +150,10 @@ The Aurora edition introduces **dual-layer authoring**: each item and session ca
 - **`notify_on_halt`** (object, optional) — Opt-in halt-notification hook. Shape: `{"command": "<string>"}`. When `/plan-execute` sets the halt flag, it runs this command once (best-effort, `shell=False`, ~10s timeout) with env vars `PLAN_DIR`, `PLAN_TITLE`, `HALT_SESSION`, `HALT_REASON`. Failures are swallowed and logged as `notify_failed` in `run.ndjson`; success logs `notify_sent`. The command is your own project script (like a git hook) — e.g. one that posts to Slack, sends a desktop notification, or pings a webhook. Carried into `manifest.json` as immutable dispatch config. (No webhook variant yet — deferred to v2 to keep the network/SSRF surface out.)
 - **`out_of_scope`** (array of strings, optional; 2026-08-01, wayfinder-derived) — work consciously ruled beyond this plan. Rendered as a static "Out of scope" dashboard section and carried into `manifest.json`. The rule that gives it teeth: an entry here **never graduates into a session** — it returns only as a fresh plan if the goal is redrawn. The closing acceptance review reads it to check nothing ruled out got built anyway, and accumulated closeout `deviations` are judged against it.
 - **`open_questions`** (array of strings, optional; 2026-08-01) — the fog register: decisions the interview surfaced but could not state sharply enough to resolve or assign to a decision session. Each entry should name the question plus what would sharpen it (e.g. "Which auth provider? — sharpens after the s02 spike"). Rendered as a static "Open decisions" dashboard section and carried into `manifest.json`, where plan-harden's `decision-debt` lint cross-checks it against session prompts. Prefer an explicit decision session over an entry here whenever the question can already be stated precisely — this list is for what genuinely can't be sharpened yet, not a parking lot for avoidable ambiguity.
+- **`land_blocking_rule`** (string, optional; 2026-12-09) — the numbered conditions that may fail the **land** review gates (`llm-review-*`, `cross-family-review-*` in the land re-gate). Land is not a session, so a session's `verify.blocking_rule` never reaches it, and without this key any HIGH finding fails the land. Carried into `manifest.json`; `review_context.land_rule` hands it to the land gates as `PLAN_EXECUTE_BLOCKING_RULE`. Default wording: `1. a fault this plan's change introduces breaks the plan's goal or an owner invariant`. Measured cost without it: fail-closed-guards-2026-12-08, 4 land rounds, more than 10 hours.
 - **`serial_reason`** (string, optional; 2026-08-12, PL-03) — why this plan is a **chain** rather than a fan-out. Its only effect: it silences the pure-chain warning `validate_spec()` raises when every dependency layer is one session wide (see "Parallel groups" below). Non-empty or omitted — a blank string is refused, because it would silence the warning without answering it. Carried into `manifest.json`, so plan-harden's parallelization lint reads the author's stated reason instead of re-flagging a chain that was already justified. Good reasons: one hand on one interface, a migration that must land in order, a spike whose result reshapes the next session. Not a reason: "it was easier to write".
 - **`plan_schema_version`** (integer, optional; **a NEW spec should declare `plan_schema_version: 9`** (9 = 8 plus a required `decision_brief.owner_call` on a BLOCKED closeout), which also requires `task_class` on every session and `touches` on every item — see "Schema v8" below) — the spec's own opt-in. Build-time requirements key off it, each deliberately unenforced when it is absent so that specs written before the feature existed (and the live plans `plan_mutate` re-validates on every add/amend/retire) keep validating exactly as they did: the mandatory per-item **prior-art decision** at `>= 4` (`PRIOR_ART_MIN_SCHEMA`), the **parallel-group contract** at `>= 3` (`PARALLEL_CONTRACT_MIN_SCHEMA`), and the "Schema v8" rules at `8`. It also picks the stamp `gen_manifest` writes on the OUTPUT manifest: a fresh build stamps the declared version when the spec declares 8 or 9, and any other spec stamps 7. `--preserve-state` keeps the prior manifest's stamp and refuses a rebuild across the v8 boundary. A spec above 9 is refused.
-- **`spec_ref`** (object, optional; 2026-11-20) — `{"path": "<SPEC.md, relative to the repository root>", "plan": "P<n>"}`: which plan line of an endeavour's SPEC.md this plan is. With it, the build warns (never refuses) on a requirement of that plan line that no item covers, an item `covers` id that SPEC.md does not define or marks WITHDRAWN, and a missing file or an unlisted plan. Without it no coverage check runs. A malformed value is a validation error. Carried into `manifest.json` when present. Contract: `skills/spec-builder/references/contract.md` section 7.
+- **`spec_ref`** (object, optional; 2026-11-20) — `{"path": "<SPEC.md, relative to the repository root>", "plan": "P<n>"}`: which plan line of an endeavour's SPEC.md this plan is. With it, the build warns (never refuses) on a requirement of that plan line that no item covers, an item `covers` id that SPEC.md does not define or marks WITHDRAWN, a linked epic id (`E01-FR-1`) missing either its `SPEC.md` registration (with canonical link and `[L<n>]` citation) or its linked `prd-epic-*.md` definition, and a missing file or an unlisted plan. Without it no coverage check runs. A malformed value is a validation error. Carried into `manifest.json` when present. Contract: `skills/spec-builder/references/contract.md` section 7.
 - **`research_env`** (object, **written by the builder — never authored by hand**; RS-06) — the build-time research-environment record. `build_plan.build()` stamps it onto `spec.json` (and `gen_manifest` copies it into `manifest.json`) whenever *any* item carries a `research_status`, so the machine's own account of the environment sits beside the author's prose instead of the skip record being purely hand-written. Shape: `{available, signals[], sources[], method, probed_at}` — `signals` names each capability found (`mcp:exa`, `builtin:WebSearch`), `sources` names each config file actually read, `method` restates the probe's limits verbatim. Absent from a spec that makes no skip claim, which is every plan built before 2026-08-13 — that is what keeps `plan_mutate`'s "manifest.json == `gen_manifest(spec.json)`" check passing on existing plans. `gen_manifest` READS it off the spec and never re-probes, so regenerating a manifest on another machine reproduces the same bytes.
 - **`notify_on_complete`** (object, optional) — Symmetric companion to `notify_on_halt` for unattended (`--auto`) runs. Shape: `{"command": "<string>"}`. Fires ONCE when `/plan-execute` reports the plan complete (idempotent via a `complete_notified` run-state flag), same safety envelope (`shell=False`, ~10s, swallowed failures), with env vars `PLAN_DIR`, `PLAN_TITLE`, `PLAN_STATUS=complete`. The "you can stop watching now" ping — point it at a Slack/desktop/webhook script.
 - **`explainer`** (object, optional; 2026-08-24, eli5-derived) — renders "The plan, explained": a picture-first section that tells a newcomer what the plan does and where it stands. Content rules come from the eli5 skill (`../eli5/SKILL.md` → "Rules for the page"); validation + render live in `scripts/explainer.py`. The section's live half — step status colors, the "You are here" badge, and the "Where we are" paragraph — is repainted in the browser on every load from the sessions' `data-status`, exactly like the status card, so `/plan-execute` never writes it and it can never go stale. Shape:
@@ -168,6 +170,8 @@ The Aurora edition introduces **dual-layer authoring**: each item and session ca
   - **`verify_outcome`** (string, optional) — e.g. `"approved@r2"`, `"converged@r2"`, `"deadlock@r3"`.
   - **`spec_sha256`** (64-char hex string, optional) — canonical SHA-256 of `spec.json` excluding `"hardening"`. When `spec.json` is edited after hardening, the mismatch flips the banner from `ready` (green) to `stale` (amber).
   - *Fallback:* When `spec.json` omits `hardening`, `build_plan.py` checks for a sibling `PLAN-HARDEN-SUMMARY.md` and parses its `Hand-off envelope` (`blockers_remaining` + `recommend_exit_now`) so older hardened plans still render their status on `--rebuild`. If neither exists, the banner renders `unhardened` ("Not yet hardened").
+- **`target_repos`** (array of strings, optional; 2026-11-30) — Additional repositories this plan touches beyond its home repository. Non-empty list of non-empty trimmed repo-reference strings (no duplicates, no `/` or surrounding whitespace); emitted independently into `manifest.json` only when declared so existing manifests stay byte-identical. Repository references use the shared canonical repo-identity rule: case-insensitive basename of the canonical primary repository root plus the optional `aliases` map in `~/.gearbox-state/plan-board/config.json`. The scheduler resolves each entry against all discovered repositories and blocks scheduling with an explicit diagnostic (`unknown_target_repo` or `ambiguous_target_repo`) if a name matches zero or multiple repositories. Editing `target_repos` changes `hardening.spec_sha256`, so an already-hardened plan turns stale until re-stamped (`build_plan.py --rebuild --stamp-hardening`) or re-hardened (`/plan-harden`).
+- **`depends_on_plans`** (array of strings, optional; 2026-11-30) — Plans that must reach `CLOSED` before this plan can be scheduled. Non-empty list of non-empty trimmed identifiers (no duplicates, no surrounding whitespace, no empty components or extra `/` separators) in either bare `<slug>` form (resolved uniquely across discovered plans, preferring the same canonical primary repository root) or repo-qualified `<repo>/<slug>` form; emitted independently into `manifest.json` only when declared. For a qualified `<repo>/<slug>` entry, the scheduler resolves `<repo>` (via case-insensitive basename + `~/.gearbox-state/plan-board/config.json` aliases) to **EXACTLY ONE** discovered repository *before* slug lookup, and blocks with an ambiguity or missing-dependency diagnostic on unresolved or ambiguous repo names even if only one repository contains `<slug>`. `build_plan.py` (with optional `--roots` matching `plan-board`) rejects bare self-references and qualified `<repo>/<slug>` self-references when `<repo>` resolves uniquely to the output's canonical primary repository root (leaving unresolved or ambiguous repo references for the scheduler's diagnostic). Editing `depends_on_plans` changes `hardening.spec_sha256`, requiring `--stamp-hardening` or re-hardening if the plan was already hardened.
 
 ### Items — the dual-layer surface
 
@@ -175,7 +179,7 @@ The Aurora edition introduces **dual-layer authoring**: each item and session ca
 - **`id`** (string, required) — Unique. Convention: `cat-prefix-NN` (e.g., `eng-01`, `qw-01`). Lowercase.
 - **`title`** (string, required)
 - **`category`** (string, required) — Must match a `categories[].key`.
-- **`covers`** (array of strings, optional; 2026-11-20) — the SPEC.md requirement ids this item delivers, each matching `[A-Z][A-Z0-9]*-?\d+` (e.g. `["R1", "FR-3"]`). Carried into `manifest.json` whenever present; checked against SPEC.md only when the spec has a `spec_ref`. See `spec_ref` under Top-level.
+- **`covers`** (array of strings, optional; 2026-11-20) — the SPEC.md requirement ids this item delivers, each matching `^[A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)*-?\d+$` (e.g. `["R1", "FR-3", "E01-FR-1"]`). Carried into `manifest.json` whenever present; checked against SPEC.md (and linked `prd-epic-*.md` files when canonical links are present) only when the spec has a `spec_ref`. See `spec_ref` under Top-level.
 - **`human_summary`** (string, optional, *recommended*) — One or two plain-English sentences. Rendered above the deliverable callout at 14.5px. This is what the human reader sees when scanning the plan.
 - **`deliverable`** (string, optional, *recommended*) — Concrete outcome. Rendered as a green-tinted callout with eyebrow label "When done". Makes progress legible at a glance.
 - **`why`** (string, optional) — One sentence on the underlying problem. Rendered as italic "Why:" line.
@@ -250,24 +254,15 @@ research step silently while build and harden stay green.
     `validate_spec` runs `probe_research_tools()` and **refuses the spec** if that probe
     can see research capability configured in this environment, naming exactly what it
     found. `research_reason` is OPTIONAL here — the system supplies the reason. Rendered
-    as "Prior art — no research tooling available (verified at build time)".
-    **What the probe actually is, stated plainly: a CONFIGURATION probe, not a
-    reachability probe.** `build_plan.py` is a plain script; it does not hold the
-    research tools (the authoring agent does, through the harness), so it cannot ask
-    whether Perplexity answered. It reads only: configured MCP server names
-    (`~/.claude.json` → `mcpServers`, this project's entry, `<project>/.mcp.json`) and
-    `permissions.deny` in the user/project `settings*.json`. No network call, no
-    credential read, no server VALUES — names and permission entries only. It proves
-    "configured and permitted", never "reachable". On a stock Claude Code install the
-    built-in `WebSearch`/`WebFetch` alone make the verdict *available*, so
-    `"unavailable"` is nearly always a false claim — which is the point of checking it.
-    Fails permissive: when no Claude Code configuration exists at all (a bare CI
-    checkout), the probe reports nothing found and the claim is accepted.
-    **Second stated limit:** it describes the **Claude Code** configuration on the
-    machine running `build_plan.py`, which is not necessarily the harness the
-    authoring agent runs in. Under `/plan-builder` in the Codex lane — no MCP research
-    tier there, but a fully configured `~/.claude.json` here — the honest shape is
-    `"skipped"` with the reason stated, not `"unavailable"`.
+    as "Prior art — no research tools found in the checked configuration".
+    The probe records configuration only. When `CODEX_THREAD_ID` is set, it checks
+    `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) for `web_search` and
+    enabled research server names. Local Codex enables web search by default.
+    An unreadable configuration cannot establish absence. In other sessions the
+    probe checks Claude user and project server names and built-in tool denials.
+    Neither probe establishes actual access, project trust, or a successful lookup.
+    Check the session's tools directly. If a configured tool fails, record the
+    failure as the reason for `"skipped"`. Avoid `"unavailable"` for that case.
     **No version gate, and none is needed:** `"unavailable"` was an illegal value before
     this change, so no spec that has ever built can carry it — every new refusal fires
     only on specs that could not previously build at all. Measured across all 713
@@ -287,7 +282,7 @@ research step silently while build and harden stay green.
 - **`human_summary`** (string, optional, *strongly recommended*) — One or two sentences in plain English about what this session achieves. Rendered in serif at 18px — the most prominent text on the card. The human reader reads this first.
 - **`deliverable`** (string, optional, *recommended*) — Concrete outcome at session end. Rendered as a green callout.
 - **`why_model`** (string, optional; at v8 required with an override, refused without one) — One sentence rationale for the model choice. Rendered as italic line.
-- **`peer_triggers`** (array of `"architecture_decision"|"irreversible_change"|"security_sensitive"`, optional) — **Structured second-model-review gate.** Declares that this session does work matching one or more `codex_peer` triggers (SSOT `codex_peer.triggers`). When non-empty, the session MUST carry an `adversarial-review` entry in `verify.gates` (or mention `/adversarial-review` in its `prompt`) — the §4.0 model-lint promotes a missing gate here from advisory to a 🔴 **plan-killer** (the one deterministic model-lint flag that can block). This is the structured successor to the old keyword-heuristic `codex-trigger-no-gate` scan: declare the trigger explicitly and the gate is enforced, instead of guessing from title text. Omit (or `[]`) for sessions that don't touch architecture/irreversibility/security — the keyword scan still runs as a soft 🟡 "you may have forgotten to declare this" net. Carried into `manifest.json`. (Distinct from `task_class` below — the model-routing class, which became a real optional session field at s06.)
+- **`peer_triggers`** (array of `"architecture_decision"|"irreversible_change"|"security_sensitive"`, optional) — **Structured second-model-review gate.** Declares that this session does work matching one or more `codex_peer` triggers (SSOT `codex_peer.triggers`). When non-empty, the session MUST carry an `adversarial-review` entry in `verify.gates` (or mention `/adversarial-review` in its `prompt`) — the §4.0 model-lint promotes a missing gate here from advisory to a 🔴 **plan-killer** (the one deterministic model-lint flag that can block). This is the structured successor to the old keyword-heuristic `codex-trigger-no-gate` scan: declare the trigger explicitly and the gate is enforced, instead of guessing from title text. **`security_sensitive` also refuses a build class:** at plan_schema_version 8+, a session that declares it with `task_class` `mechanical`, `standard_build` or `agentic_build` and no model override is refused at build time: use `deep_reasoning` (the routing file's home for security-sensitive work) or `linchpin`, or keep the build class with an explicit model/reasoning pair and a `why_model`. Omit (or `[]`) for sessions that don't touch architecture/irreversibility/security — the keyword scan still runs as a soft 🟡 "you may have forgotten to declare this" net. Carried into `manifest.json`. (Distinct from `task_class` below — the model-routing class, which became a real optional session field at s06.)
 - **`acceptance_review`** (bool, optional; 2026-07-26) — marks THE closing plan-level acceptance-review session. At most one per plan. Full contract + the authoring template: "Closing acceptance review" below.
 - **`escalation`** (bool, optional; ESC-02, 2026-08-13, `plan_schema_version` 6+) — the per-session opt-OUT of the upward rework climb. Default (omitted) is **on**: when this session's verify gate fails twice at the SAME normalised root cause, the next re-dispatch runs one rung UP the SSOT's ladder (`sonnet@high → opus@high → opus@xhigh`, then it stops; opus@xhigh is the v1.20 escalation-only rung, and SSOT v39 withdrew the automatic fable rungs above it). Set `false` to pin the session to its authored model however often it fails — appropriate when the session is deliberately calibrating a specific cell, or when a bigger model would change what is being measured. Only `false` is emitted into `manifest.json`, so a spec that omits it produces a byte-identical manifest. `true` is the default and writing it changes nothing; a non-bool (including the string `"false"`, which is truthy) is a **build error**, not a surprise at the third rework. A session that declares `model` but no `reasoning` never escalates either, whatever this field says — an unset effort is not a ladder rung, so there is no rung above it to name; `/plan-execute` says so on stderr the first time such a session would have climbed.
 
@@ -456,6 +451,19 @@ output budgets bounded on max-rung sessions.
 - **`isolation`** (`"worktree"` \| null; 2026-08-12, contract M3) — declares that this group's members run in **separate orchestrator-managed git worktrees** (`git worktree add`). Group-level: every member must carry the same value, and a half-isolated group is refused. `"worktree"` is the ONLY legal value — a typo is refused, never quietly read as "no isolation" — and it never means the Agent tool's own `isolation: "worktree"` parameter, which is barred by name (measured to destroy untracked agent output). Absent/`null` = a shared-tree group, which stays legal.
 - **`review_scope`** (array of repo-relative path prefixes, optional; 2026-08-20) — the directories this session's work lives in, e.g. `["skills/repo-health"]`. `/plan-execute` hands it to the `llm-review-*` gates as `PLAN_EXECUTE_REVIEW_SCOPE`, and the reviewed surface — the untracked list **and** the diff file the reviewer reads — is restricted to it. Declare it whenever another plan may be live in the same checkout: measured, three rework attempts were charged to sessions for findings in files they never touched, because the surface was the whole tree. Whole-component prefix (`skills/x` does not match `skills/xy`). An empty scoped surface is refused (`INDETERMINATE`), never passed, and every dropped path is printed — so a scope that is *wrong* (the session edited outside it) is visible, not silent. Absent → the whole tree, the pre-2026-08-20 behaviour. **Keep it honest:** a scope narrower than the session's real footprint hides work from review; when in doubt, widen it or leave it out.
 
+#### Log events a session writes or reads (`log_events`, optional; 2026-12-10)
+
+```json
+"log_events": {"writes": ["auto_halt"], "reads": ["run_start"], "roundtrip_test": "scripts/test_run_log.py"}
+```
+
+Every key is optional. `writes` and `reads` are lists of event names; `roundtrip_test` is a test file path. A wrong type or any other key is a build error. `build_plan.py` prints a warning, and never refuses, when:
+
+- a session reads an event another session writes and has no `roundtrip_test` (missing, empty or blank);
+- a session reads an event that no session declares it writes (usually a typo in a name).
+
+Add a `roundtrip_test` that writes through the real writer and reads back through the real reader. The check finds a missing declaration only. It does not prove that the named test exists or runs both sides. A plan with no `log_events` is not checked.
+
 #### Build-time advisories on a plan's own text *(2026-08-21)*
 
 Three warnings, printed by `build_plan.py` at build time and folded into every
@@ -479,7 +487,7 @@ the warning rather than dismissing it — that is exactly the defect it was meas
 - **`max_retries`** (int 0–5) — Reserved for transient-error retry (v1.5). Semantic failures never retry.
 - **`depends_on_policy`** (`"all"｜"completed_or_terminal"`, optional, default `"all"`) — how the session treats an upstream dep that **terminally failed**. `"all"` (today's behaviour) is a hard AND: every dep must complete or the session never dispatches. `"completed_or_terminal"` lets the session dispatch over the **completed subset** even when a dep terminally failed — for a capstone/synthesis session that should degrade rather than be stranded by one upstream stumble. Carried into `manifest.json` for `/plan-execute` to honour; a session using it should say in its prompt how it degrades (which items become `no-data`). *(Encodes the hardening that a prompt clause alone cannot: without this key the DAG silently strands the capstone.)*
 - **`codex_shell`** (object, optional; 2026-07-29) — **the shell capabilities this session needs when a `codex exec` process runs it** (under `/plan-execute --harness codex`, or a Codex-pinned session on the Claude harness). Omit for work confined to the repo. The default dispatch is `--sandbox workspace-write`, MEASURED on codex-cli 0.145.0 to deny **writes outside the repo workspace**, **all network** (`CODEX_SANDBOX_NETWORK_DISABLED=1`), and **nested `codex exec` / vendor CLIs** (`failed to initialize in-process app-server client`). A session needing any of those must declare it, or a Codex run dispatches it and fails it after paying for it. Fields:
-  - **`writable_roots`** (array of paths) — extra roots the session may write, e.g. `["~/.gearbox-state"]` when the plan's artifacts live outside the repo. `~` is expanded at build time (inside a quoted TOML string the shell cannot). Renders `-c sandbox_workspace_write.writable_roots=[…]`.
+  - **`writable_roots`** (array of paths) — extra roots the session may write, e.g. `["~/.gearbox-state/<own-subfolder>"]` when the plan's artifacts live outside the repo (never `~/.gearbox-state` itself or a folder that contains the uv root: that session is unroutable). `~` is expanded at build time (inside a quoted TOML string the shell cannot). Renders `-c sandbox_workspace_write.writable_roots=[…]`.
   - **`network`** (bool) — live network for the dispatched session. Renders `-c sandbox_workspace_write.network_access=true`.
   - **`env_include`** (array of environment-variable names) — explicitly forward only these parent variables to commands spawned by Codex. Credential values never enter the plan, command, receipt, or log. The runner adds `PATH`, `HOME`, and `TMPDIR`, then renders `shell_environment_policy.inherit=all`, `ignore_default_excludes=true`, and the exact `include_only` allowlist. Wildcards are rejected.
   - **`sandbox`** (`"workspace-write"` default | `"danger-full-access"`) — `danger-full-access` is the ONLY thing that grants **nested agent dispatch** (a session shelling out to `codex exec` / `claude -p` / another vendor CLI), and it hands that session an **unsandboxed** shell. Two build-time rules: it **forbids** `writable_roots`/`network` beside it (already granted; the command must have one reading), and it is legal ONLY on a session a human already gates — `dispatch.guards_irreversible`, `requires_human_checkpoint`, `task_class: linchpin`, or `peer_triggers: [irreversible_change]`. `build_plan.py` refuses an ungated one and `run.py` refuses again at dispatch (`UngatedFullAccessSession` → `BLOCKED` + halt): the gate protecting an unsandboxed agent must not be enforced only by the tool that wrote the manifest.
@@ -498,7 +506,7 @@ shipping; absent → today's behaviour (DONE is taken at face value).
 
 ```json
 "verify": {
-  "gates": ["pytest-fast", "code-review-gate"],
+  "gates": ["llm-review-medium", "code-review-gate"],
   "on_fail": "rework",
   "max_rework": 2,
   "require_evidence": true
@@ -508,8 +516,7 @@ shipping; absent → today's behaviour (DONE is taken at face value).
 - **`gates`** (non-empty array; may be **omitted** when `require_evidence` is set) —
   ordered gate ids resolved through the SAME registry as
   `post_session.pre_deploy_gates`: `.claude/eval-gates.json` merged over the
-  skill-bundled defaults (`eval-smoke-baseline`, `code-review-gate`). An unknown
-  gate id is a **build-time error**. Gates run sequentially; all must pass.
+  skill-bundled defaults (`eval-smoke-baseline`, `code-review-gate`, `llm-review-low`, `llm-review-medium`, `llm-review-high`). Any custom gate id (such as a project test gate) must be defined in `.claude/eval-gates.json` on `main` first — an unknown gate id is a **build-time error**. Gates run sequentially; all must pass.
 - **`on_fail`** — `rework` (default) or `halt`. `rework` re-dispatches the session
   with the gate's (redacted) output appended as feedback; `halt` stops for a human.
 - **`max_rework`** (int 0–5, default 2; 4 for an `agentic_build` session with no pinned model, since SSOT v40) — the bound on the rework loop. After it's
@@ -609,6 +616,15 @@ shipping; absent → today's behaviour (DONE is taken at face value).
   ```json
   "blocking_rule": "1. an unreviewed session can reach DONE\n2. a blocking finding is dropped from the ledger\n3. a plan built before this change no longer builds"
   ```
+  - **Structural fields over prose heuristics:** `plan-builder` guards and
+    `verify.blocking_rule` checks must rely on structural spec fields (such as `touches`,
+    `verify.gates`, or `locked`) or a fixed documented phrase list rather than open-ended
+    English prose regex heuristics, which invite non-converging review rounds on phrasing variants.
+  - **Explicit non-goals for static analyzers and judges:** For static analyzers,
+    AST ratchets, or sandbox/report judges, ALWAYS include an explicit `Non-goals:` clause
+    naming out-of-scope adversarial inputs (e.g., local stdlib shadowing, dynamic aliasing,
+    type-annotation side effects) before the first build so review gates converge instead of
+    probing unbounded edge cases.
 
 - **`locked`** (array of strings, optional; `plan_schema_version` 8+) — repo-relative
   paths of check files the session must not edit (tests, fixtures, gate scripts). No
@@ -735,7 +751,13 @@ choices:
 | `task_class` | `deep_reasoning` | Cross-session synthesis over ambiguous evidence. Resolves to `Opus`/`medium` under `active_provider: anthropic` — keep `model`/`reasoning` in step with the resolver, or plan-harden's `task-class-model-mismatch` fires. Escalate the MODEL to `Fable` only for a very large plan whose closeout+repo corpus is a genuine large-context read. |
 | `items` | `[]`, or one tracking item | Its deliverable is a judgement, not a work item. |
 | `verify.require_evidence` | `true` | The verdict must exist as a file, not as chat narration. Pair with a `checks` entry naming the report path so the artifact contract is machine-checked. |
+| `verify.gates` | omit diff-only `llm-review-*` / `cross-family-review-*` | Read-only acceptance sessions write only outer `_evidence/` (`recorded_base == HEAD`), so diff-only review gates always halt on `empty_surface`. |
 | `dispatch.requires_human_checkpoint` | `false` | That gate fires *before* dispatch. The decision comes from the closeout instead — see below. |
+
+**Build-time guard against diff-only LLM review gates.** `build_plan.build()`, `_print_shipping_dry_run()`, and `validate_spec.py` refuse any `acceptance_review: true` session that resolves an `llm-review-*` or `cross-family-review-*` gate (including `*-canary`) when the session is read-only (no repo-relative non-evidence `touches`, or its `prompt`/`agent_instructions` forbid repo code edits). `_has_code_touches()` is the primary structural signal; `_prompt_forbids_code_edits()` is deliberately a bounded canonical-phrase heuristic (not general English NLU) that catches explicit read-only / no-code-edit bans while ignoring scoped exceptions and edit redirects. Rely on `verify.checks`, `verify.locked`, and `land`'s whole-branch review (`llm-review-high`) instead — including `spec_ref` acceptance sessions that only append to `SPEC.md`. If a diff-only gate is inherited from a `phase`, move the acceptance session out of that phase, move the gate onto writer sessions, or set an allowed non-empty `verify.gates` override (e.g. `["code-review-gate"]`, since `verify.gates: []` is invalid). If the session also sets `dispatch.integrates_group`, split `integrates_group` onto its own integration session (`parallel-group-contract.md` §3) rather than combining it with a read-only `acceptance_review`. In `plan_mutate`, pre-existing `(session_id, gate)` violations downgrade to warnings via per-pair baseline tracking, while any newly introduced violation raises `MutationError`.
+
+**Optional verdict gate.** Add `"acceptance-closeout"` to this session's `verify.gates` to refuse a `DONE` over a failing criterion.
+Report and criteria-list format: `../../plan-execute/references/land-and-finish.md` § "The `acceptance-closeout` gate (opt-in)".
 
 **The verdict drives the checkpoint, conditionally.** Tell the session in its `prompt`:
 set `human_checkpoint_reason` **unless every result is `ACHIEVED`** (a `GAP` or a `NEVER CHECKED` result parks the plan; the one exception is the after-landing measurement criterion, which may stay `NEVER CHECKED` until its due date and is then reported with that date), phrased as the
@@ -763,7 +785,7 @@ body should tell it to:
 3. Return a verdict per criterion (`ACHIEVED` / `GAP` / `NEVER CHECKED`, with the evidence) plus one
    overall verdict, and write it to the report path named in `verify.checks`.
 3a. **Three results.** `ACHIEVED`: a check ran against the criterion or requirement and passed. `GAP`: a check ran and failed or shows it part met. `NEVER CHECKED`: no check ran against it; a check that exists and did not run counts as never checked. It is not a pass and not a gap; the evidence says why none ran. Keep every other rule of this review.
-3b. **Write-back.** When the plan folder's `spec.json` has a `spec_ref`, append one line per requirement id of that plan line of SPEC.md into the `## Results` section of the file `spec_ref.path` names, in exactly this form (contract `skills/spec-builder/references/contract.md` section 8): `- <ID>: <ACHIEVED | GAP | NEVER CHECKED> — <YYYY-MM-DD> — <plan folder> — evidence: <path, command or the reason>`; regex `^- ([A-Z][A-Z0-9]*-?\d+): (ACHIEVED|GAP|NEVER CHECKED) — (\d{4}-\d{2}-\d{2}) — (\S+) — evidence: .+$`. Lines are appended, never edited, so a re-run adds a second line for an id and the newest line counts; change only `## Results` and the `updated` date.
+3b. **Write-back.** When the plan folder's `spec.json` has a `spec_ref`, append one line per requirement id of that plan line of SPEC.md into the `## Results` section of the file `spec_ref.path` names, in exactly this form (contract `skills/spec-builder/references/contract.md` section 8): `- <ID>: <ACHIEVED | GAP | NEVER CHECKED> — <YYYY-MM-DD> — <plan folder> — evidence: <path, command or the reason>`; regex `^- ([A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)*-?\d+): (ACHIEVED|GAP|NEVER CHECKED) — (\d{4}-\d{2}-\d{2}) — (\S+) — evidence: .+$` (matching both `R1` and multi-hyphen epic IDs such as `E01-FR-1`). Lines are appended, never edited, so a re-run adds a second line for an id and the newest line counts; change only `## Results` and the `updated` date.
 4. Ship it in the eval-deliverable shape `/plan-execute` § PS-02 requires — one
    rendered one-pager with the data inline, plus a decision card of **at most three**
    options. Never a narration wall, never a multi-page HTML maze.

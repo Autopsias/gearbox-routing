@@ -614,6 +614,81 @@ def _check_blocking_rule():
         ok("blocking_rule: no warning without a gate or with a rule")
 
 
+def _acc_spec(**kw):
+    s = copy.deepcopy(BASE)
+    s10 = sess(s, "s10")
+    s10.update({k: kw[k] for k in ("items", "prompt") if k in kw}, acceptance_review=kw.get("acc", True))
+    if "touches" in kw:
+        next(it for it in s["items"] if it["id"] == "sa-02")["touches"] = kw["touches"]
+    if "integrates" in kw:
+        s10["dispatch"]["integrates_group"] = kw["integrates"]
+    if kw.get("phase_gates"):
+        s["phases"], s10["phase"] = [{"id": "p1", "title": "P1", "verify": {"gates": list(kw["phase_gates"])}}], "p1"
+    elif kw.get("gates", ("llm-review-medium",)):
+        s10["verify"]["gates"] = list(kw.get("gates", ("llm-review-medium",)))
+    return s
+
+
+def _check_acceptance_review_gates():
+    for label, kw, needle in [
+        ("acc-gate: empty items", {"items": []}, "verify.checks"), ("acc-gate: touches []", {"touches": []}, "verify.checks"),
+        ("acc-gate: touches '[]'", {"touches": "[]"}, "verify.checks"), ("acc-gate: evidence list", {"touches": ["_evidence/s10/report.md"]}, "verify.checks"),
+        ("acc-gate: evidence str", {"touches": "_evidence/s10/report.md"}, "verify.checks"), ("acc-gate: prose touches", {"touches": "inspection only"}, "verify.checks"),
+        ("acc-gate: traversal path", {"touches": "notes/../../reports/acceptance.md"}, "verify.checks"), ("acc-gate: space path", {"touches": "inspect skills/foo.py"}, "verify.checks"),
+        ("acc-gate: edit-ban make", {"touches": "skills/foo.py", "prompt": "Do not make code changes."}, "verify.checks"), ("acc-gate: edit-ban touch", {"touches": "skills/foo.py", "prompt": "Do not touch repository code."}, "verify.checks"),
+        ("acc-gate: phase inherited", {"items": [], "phase_gates": ("llm-review-high",)}, "phase 'p1'"), ("acc-gate: cross-family", {"items": [], "gates": ("cross-family-review-medium",)}, "verify.locked"),
+        ("acc-gate: canary", {"items": [], "gates": ("llm-review-medium-canary",)}, "land"), ("acc-gate: integrates_group", {"items": [], "integrates": "g1"}, "integrates_group"),
+    ]:
+        _build_fails(_acc_spec(**kw), needle, label)
+    for label, kw in [
+        ("acc-gate: checks only ok", {"items": [], "gates": ()}), ("acc-gate: code-review-gate ok", {"items": [], "gates": ("code-review-gate",)}),
+        ("acc-gate: code touches ok", {"touches": "skills/_evidence/render.py"}), ("acc-gate: non-acceptance ok", {"acc": False, "touches": []}),
+        ("acc-gate: scoped edit-ban ok", {"touches": "skills/foo.py", "prompt": "Do not edit source files outside skills/foo/."}),
+    ]:
+        _build_ok(_acc_spec(**kw), label)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plan-execute" / "scripts"))
+    import plan_mutate as pm
+    bad_inh, raw = _acc_spec(items=[], phase_gates=("llm-review-high",)), _acc_spec(touches=["_evidence/s10/r.md"])
+    with tempfile.TemporaryDirectory() as td:
+        p, pdir = Path(td) / "spec.json", Path(td) / "plan"
+        p.write_text(json.dumps(bad_inh))
+        r = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "validate_spec.py"), str(p)], capture_output=True, text=True, check=False)
+        assert r.returncode == 1 and all(x in r.stderr for x in ("verify.checks", "verify.locked", "land")), r.stderr
+        ok("acc-gate: validate_spec.py CLI refuses")
+        with pytest.raises(ValueError) as ei:
+            build_plan._print_shipping_dry_run(bad_inh, None)
+        assert all(x in str(ei.value) for x in ("p1", "llm-review-high", "verify.checks", "verify.gates: []")), ei.value
+        ok("acc-gate: dry-run refuses inherited")
+        b_ok = pm._baseline_ok(raw, Path(td))
+        assert any("validate_acceptance_gates (pre-existing)" in x for x in pm._validate(raw, Path(td), baseline_ok=b_ok))
+        sess(raw, "s10")["verify"]["gates"].append("llm-review-high")
+        with pytest.raises(pm.MutationError):
+            pm._validate(raw, Path(td), baseline_ok=b_ok)
+        ok("acc-gate: plan_mutate pre-existing warns; new gate refuses")
+        build_plan.build(_acc_spec(touches="skills/foo.py"), pdir)
+        before = (pdir / "spec.json").read_text()
+        with pytest.raises(pm.MutationError):
+            pm.amend_session(pdir, "s10", prompt="Do not make code changes.")
+        assert (pdir / "spec.json").read_text() == before
+        ok("acc-gate: amend_session edit-ban refuses")
+
+
+def _check_acc_gate_classes():
+    for label, refuse, cases in [
+        ("acc-gate: broad edit-bans", True, [{"touches": "skills/foo.py", "prompt": p} for p in ("Do not edit any code in the repository.", "Do not edit code in this session.", "Do not modify code under any circumstances.", "Do not edit the code.", "This session is read-only.", "No code changes.", "Make no code changes.", "Don\u2019t edit code.", "Do not edit any code in this repository!", "Do not edit code - report only.", "Do not edit any code whatsoever.", "**Do not edit code**", "This session is strictly read-only.", "Do not edit code; write your report to <plan_dir>/_evidence/s10/report.md.", "Do not edit code, write findings to /tmp/review/notes", "Do not edit code in this acceptance review.", "Do not edit code and do not commit.", "Do not edit code or config.", "Do not edit any of the code.", "Do not commit or edit code.", "This session must stay read-only.")]),
+        ("acc-gate: non-path touches", True, [{"touches": t} for t in ("inspection", "read-only", "TBD", "(none)", "none.", "$HOME/notes/r.md", "<plan_dir>/_evidence/r.md", "vault://notes/r.md")]),
+        ("acc-gate: narrow instructions ok", False, [{"touches": "skills/foo.py", "prompt": p} for p in ("Do not write files to /tmp.", "Never change tests to make them pass.", "Do not edit test files listed in verify.locked.", "Do not change code behaviour while refactoring.", "Do not edit files beyond skills/foo/.", "No code edits outside skills/foo/.", "Do not edit tests.", "Never modify tests.", "Do not touch tests; fix the implementation.", "Do not modify code, other than skills/foo/.", "Do not edit files, except skills/foo.py.", "Do not edit code (outside skills/foo/).", "Do not edit files \u2014 except those under skills/foo/.", "Do not edit code: only skills/foo/ is in scope.", "Do not edit source (generated) files.", "Do not edit files directly; use the render script.", "Never edit files directly, regenerate them.", "Do not edit code here, edit the template.", "Do not edit files, edit the template instead.", "Do not change code, just the docs.", "Never write code: copy the helper.", "Do not edit source (it is generated); edit the template.", "Fail the check if there are no code changes.")]),
+        ("acc-gate: annotated and semi touches ok", False, [{"touches": t} for t in ("skills/foo.py (new)", ["skills/foo.py (new)"], "skills/foo.py; skills/bar.py", "skills/foo.py: add guard", ".gitignore", ".env.example", ".eslintrc", ".dockerignore", "LICENSE")]),
+    ]:
+        for kw in cases:
+            if refuse:
+                with pytest.raises(ValueError, match="verify.checks"):
+                    build_plan.validate_acceptance_gates(_acc_spec(**kw))
+            else:
+                build_plan.validate_acceptance_gates(_acc_spec(**kw))
+        ok(label)
+
+
 def _run_all_checks():
     """Run every core check once, in order."""
     _check_hardening_keys()
@@ -624,23 +699,8 @@ def _run_all_checks():
     _check_codex_shell_grant()
     _check_scope_and_open_questions()
     _check_blocking_rule()
-
-    # ---------------------------------------------------------------------------
-    # Prior-art decision (RS-01/RS-02, 2026-08-12 hardening; VERSION-GATED as of
-    # the same-day rework below) — a spec that OPTS IN via a top-level
-    # `"plan_schema_version" >= PRIOR_ART_MIN_SCHEMA` (4) must carry, on every
-    # item, EITHER prior_art (decision+source) OR research_status: "skipped" (+
-    # research_reason). A spec that does NOT opt in — no `plan_schema_version` key
-    # at all, or one below 4 — is completely unaffected; this is the conservative
-    # default the first (unconditional) version of this gate got wrong, breaking
-    # 11/15 plan-execute test shards and the live mutation engine on every
-    # pre-existing plan the same session it shipped. BASE (the fixture) now
-    # stamps `"plan_schema_version": 4` at the top level and every one of its 14
-    # items carries one of the two shapes -- the earlier `expect_valid` calls
-    # above are themselves an allow-control proving a fully-decided v4 spec
-    # validates clean. The tests below prove: the version gate itself (the fix),
-    # the refusal side (unchanged plants), and the two positive shapes.
-    # ---------------------------------------------------------------------------
+    _check_acceptance_review_gates()
+    _check_acc_gate_classes()
 
 def test_dashboard_js_guard_skips_on_eslint_timeout(monkeypatch, tmp_path, capsys):
     """A hung eslint invocation must warn and skip, not stall or fail the build."""

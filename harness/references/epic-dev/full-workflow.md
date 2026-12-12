@@ -55,7 +55,7 @@ the sole carve-out from the shared invariant above.
 | 2 | validate-create-story | `sonnet` | Fast feedback loop for validation iterations |
 | 2b | premortem (adversarial gate) | dispatched agent | Reuses /adversarial-review (dual-model: Opus + Codex) — no separate model override needed |
 | 3 | testarch-atdd | `opus` | Quality test generation requires deep understanding |
-| 4 | dev-story | `sonnet` | Balanced speed/quality for implementation |
+| 4 | dev-story | `opus` | Deep implementation accuracy (per `epic-dev-assignments.yaml`) |
 | 5 | code-review | `opus` | Thorough adversarial review |
 | 6 | testarch-automate | `sonnet` | Iterative test expansion |
 | 7 | testarch-test-review | `sonnet` | Quality review needs judgment — Death-A silent-lie guard (S02 audit, H-10) |
@@ -111,9 +111,10 @@ END IF
 ## STEP 2: Detect BMAD Project
 
 ```bash
-PROJECT_ROOT=$(pwd)
+PROJECT_ROOT="$PWD"
 while [[ ! -d "$PROJECT_ROOT/_bmad" ]] && [[ "$PROJECT_ROOT" != "/" ]]; do
-  PROJECT_ROOT=$(dirname "$PROJECT_ROOT")
+  PROJECT_ROOT="${PROJECT_ROOT%/*}"
+  PROJECT_ROOT="${PROJECT_ROOT:-/}"
 done
 
 if [[ ! -d "$PROJECT_ROOT/_bmad" ]]; then
@@ -492,7 +493,7 @@ PASS → proceed to Phase 3. CONCERNS → surface + ask (or log in --auto). FAIL
 
 ---
 
-### PHASE 4: Dev Story - Implementation (sonnet)
+### PHASE 4: Dev Story - Implementation (opus)
 **Instructions:** Read ~/.claude/references/epic-dev/full/phase-4-implementation.md and follow all steps (including Verification Gate 4.5).
 
 ---

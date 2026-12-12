@@ -1,6 +1,6 @@
 ---
 name: repo-health
-description: The one front door for whole-repo reviews. Scores repo health — security, code quality, tests, CI workflow, AI readiness, hygiene — on a persistent dashboard with run history at .claude/health/HEALTH.html, split into BLOCKING (fix now) vs ADVISORY; on request also reviews refactoring (module design), over-engineering (a quick scan that names /declutter for the deep audit), performance (measured hot paths) the trust ladder (which of the repo's own rules and lessons could become a lint, test or code change) and test value (which tests own no line of their own, lean on mocks or name private functions), and ends with one summary and one decision card. Routes each fix to the existing specialist skill. Use when the user says "repo health", "review this repo", "health check on this repo", "does this repo need refactoring", "is this repo over-engineered", "do we have too many tests", "make this repo more secure or faster", "run repo-health", or "turn the health report into a fix plan" (`--plan`, which reuses a saved report). Not for reviewing a diff (/review) or fixing one known-failing area — route those directly (/code-quality, /test-orchestrate, /ci-orchestrate, security-scanner agent).
+description: The one front door for whole-repo reviews. Scores repo health (security, code quality, tests, CI workflow, AI readiness, hygiene) on a persistent dashboard at .claude/health/HEALTH.html, split into BLOCKING (fix now) vs ADVISORY; on request also reviews refactoring, over-engineering (quick scan; /declutter is the deep audit), performance (measured hot paths), the trust ladder, test value, and correctness (one area proven with failing tests), and ends with one summary and one decision card. Routes each fix to the specialist skill. Use when the user says "repo health", "review this repo", "health check on this repo", "does this repo need refactoring", "is this repo over-engineered", "do we have too many tests", "make this repo more secure or faster", "find logic bugs in this repo", "prove this module is correct", "run repo-health", or "turn the health report into a fix plan" (`--plan`). Not for a diff (/review), a quick bug scan (ponytail-audit) or one known-failing area (/code-quality, /test-orchestrate, /ci-orchestrate, security-scanner agent).
 disable-model-invocation: true
 ---
 
@@ -14,12 +14,13 @@ Tier meanings — **blocking**: fix immediately (live secrets, dangerous workflo
 
 ## Pick what to review
 
-Arguments name the goals. With none, ask ONE `AskUserQuestion` call holding TWO multi-select questions (the tool shows at most four options per question):
+Arguments name the goals. With none, run the three checks without asking, and ask ONE `AskUserQuestion` call holding ONE multi-select question for the design reviews (the owner picked all three checks in 8 of 8 answers, 2026-11-03 to 2026-11-17):
 
-- **Checks:** `health` (first, marked recommended), `security`, `performance`.
-- **Design reviews:** `refactoring`, `over-engineering`, `trust-ladder`, `test-value`.
+- **Checks (preset, not asked):** `health`, `security`, `performance`.
+- **Design reviews (asked):** `refactoring`, `over-engineering`, `trust-ladder`, `test-value`. Selecting none skips them.
+- **`correctness` (named only, never asked):** costs about $2 and asks for one area. It runs only when the arguments name it. It is not in the preset and not in `all`.
 
-Every goal selected across both questions is the goal set; all seven is `all`; none means `health`. In headless runs, run `health` only.
+The goal set is the three checks plus every design review selected, plus `correctness` when named; all seven is `all`. In headless runs, run `health` only; a headless run that names `correctness` runs that goal on the first area.
 
 | Goal | What runs | Procedure |
 |---|---|---|
@@ -30,7 +31,8 @@ Every goal selected across both questions is the goal set; all seven is `all`; n
 | `performance` | measurements, then a hunt along at most five hot paths | [reviews.md § Performance](references/reviews.md#performance) |
 | `trust-ladder` | counts the repo's rules against its checks, places each correction on its enforcing layer, and names at most five that could move stronger | [reviews.md § Trust ladder](references/reviews.md#trust-ladder) |
 | `test-value` | counts mocks and private-name reach per test file, measures per-test coverage on one suite, and judges at most ten tests that own no line | [reviews.md § Test value](references/reviews.md#test-value) |
-| `all` | every row above | — |
+| `correctness` | proves one area of the repo as it is (never a diff): a confined agent writes invariants and failing tests, the sandbox runs them, you review each proven defect; a quiet run says nothing about other areas | [correctness.md](references/correctness.md#checklist) |
+| `all` | the seven goals above `correctness`; NOT `correctness`, which costs money and needs an area, so it runs only when named | — |
 
 `--deep` and `--fix-blocking` imply `health`. `--plan` implies `health` only when no `.claude/health/scorecard.json` exists; otherwise it reuses it ([`--plan`](#--plan)).
 
@@ -49,7 +51,7 @@ Steps 1–5 are the health check (run when goals include `health`, `security`, o
 ```
 
 1. **Collect.** Target repo = cwd unless named. Run `python3 <skill>/scripts/health.py collect --repo <repo>`. Safe to re-run: probe results for this exact clean tree are kept (`--fresh` discards them). Four world-reading probes (`sec.dep-vulns`, `hyg.dep-freshness`, `sec.vendor-pins`, `sec.supply-chain`) expire after 7 days. Every check id appears on every run (`na` with reason when inapplicable).
-2. **Run each pending probe** from the repo root and record it with `python3 <skill>/scripts/health.py set <check-id> <status> "<one-line detail>" --repo <repo>`. Full per-probe commands and pass/fail rules live in [references/probes-and-routes.md#pending-probes](references/probes-and-routes.md#pending-probes) and [references/checks.md](references/checks.md). Set `na` with a reason when a tool is absent and not worth installing; never leave a run probe `pending`.
+2. **Run each pending probe** from the repo root. For self-recording routes (`suite-remote` when `.claude/health/config.json` sets `suite_cirun_target`, `scan-secrets`, `scan-sast`), run `python3 <skill>/scripts/health.py <route> --repo <repo>` (pass `--wait-lock` on a `busy` retry); start `suite-remote` in the background first, run `scan-secrets`, `scan-sast`, and the remaining probes, then wait for `suite-remote` to finish. Record manual probes with `python3 <skill>/scripts/health.py set <check-id> <status> "<one-line detail>" --repo <repo>`. Full per-probe commands and pass/fail rules live in [references/probes-and-routes.md#pending-probes](references/probes-and-routes.md#pending-probes) and [references/checks.md](references/checks.md). Set `na` with a reason when a tool is absent and not worth installing; keep a route's `pending` reason when it could not complete.
 3. **Render.** `python3 <skill>/scripts/health.py render --repo <repo>` — prints the verdict, writes `HEALTH.html`, and appends to `history.jsonl`.
 4. **Deliver the dashboard.** Send `HEALTH.html` to the user. Republish to `.claude/health/artifact-url.txt` if present, or publish a new Artifact and save its URL there.
 5. **Report and decide.** Lead with the verdict, list blocking items with their fix routes, and end with the dashboard's decision card (max 3 options; fold into the review summary card if reviews ran). Whenever `fix-routes` has a row, include "Build a fix plan" ([`--plan`](#--plan)). Fix nothing without a go-ahead except under [`--fix-blocking`](#--fix-blocking). Once the go-ahead arrives, run `python3 <skill>/scripts/health.py fix-routes --repo <repo> --advisory --handoff` and dispatch those rows (steps 3–5 of `--fix-blocking`): exit 2 on a stale scorecard means zero launches (re-run `health.py collect` first), and on `omit_detail=True` rows pass only the verbatim `prompt` + repo path, never raw `detail`. Never hand-write a dispatch prompt the tool already emits.
@@ -131,7 +133,7 @@ Every check id is probed with a planted defect (`probe_cases.py`) so a silent ch
 
 ```
 python3 <skill>/scripts/probe_checks.py --tools    # + external tools, writes a transcript
-python3 -m pytest <skill>/scripts/test_probe_checks.py   # deterministic set (CI)
+pytest <skill>/scripts/test_probe_checks.py   # deterministic set (CI)
 ```
 
 There is no fast subset: both run all deterministic probes; `--tools` adds the eight external-tool probes (`gitleaks / semgrep / ruff / make / uvx`). Adding or rewriting a check requires adding its case.
@@ -149,5 +151,6 @@ CI jobs running `--tools` must treat exit `2` as a failure.
 - Check catalog, tier rationale, scoring: [references/checks.md](references/checks.md)
 - Probes, fix-routing, vendored skills, gotchas, cadence: [references/probes-and-routes.md](references/probes-and-routes.md)
 - Review goals & summary card: [references/reviews.md](references/reviews.md)
+- Correctness goal (one area proven by failing tests): [references/correctness.md](references/correctness.md)
 - Fix-plan mapping (`--plan`): [references/fix-plan.md](references/fix-plan.md)
 - Accepted-risks schema: [references/accepted-risks.md](references/accepted-risks.md)

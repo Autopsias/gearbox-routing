@@ -13,6 +13,9 @@ under its bound instead of bumping it.
 ``run.py`` imports it back from here so nothing else had to change.
 """
 
+import argparse
+import math
+
 import plan_version_gate as pvg
 
 # Moved here WITH `add_dir`, which is its only consumer: the flag's `choices` and
@@ -52,6 +55,40 @@ def add_dir(sp, optional=True):
     )
 
 
+def _auto_max_rework_type(raw: str) -> int:
+    try:
+        val = int(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid int value: {raw!r}") from exc
+    if not 0 <= val <= 5:
+        raise argparse.ArgumentTypeError(f"--auto-max-rework must be between 0 and 5 (got {val})")
+    return val
+
+
+def _positive_minutes_type(raw: str) -> float:
+    try:
+        val = float(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid float value: {raw!r}") from exc
+    if not math.isfinite(val) or val <= 0:
+        raise argparse.ArgumentTypeError(f"budget must be a positive finite number (got {raw!r})")
+    return val
+
+
+def add_auto_flags(sp, *, include_auto=True):
+    """Autonomous-mode flags (`--auto`, `--no-auto`, `--no-auto-land`, budgets)."""
+    if include_auto:
+        sp.add_argument("--auto", action="store_true", help="Enable autonomous mode for this command.")
+    sp.add_argument("--no-auto", action="store_true", dest="no_auto", help="Force autonomous mode OFF for this command.")
+    sp.add_argument("--no-auto-land", action="store_true", dest="no_auto_land", help="Disable auto-land in autonomous mode.")
+    sp.add_argument("--auto-max-rework", type=_auto_max_rework_type, default=None, dest="auto_max_rework",
+                    help="Override --auto max rework rounds (default 4, ceiling 5).")
+    sp.add_argument("--auto-session-budget-min", type=_positive_minutes_type, default=None, dest="auto_session_budget_min",
+                    help="Override --auto active wall-clock budget per session in minutes (default 45; a notice, not a halt).")
+    sp.add_argument("--auto-plan-budget-min", type=_positive_minutes_type, default=None, dest="auto_plan_budget_min",
+                    help="Override --auto active wall-clock budget per plan in minutes (default 600; the plan ceiling still halts).")
+
+
 def _add_plan_parser(sub):
     """`plan` -- moved out of run.py's `_add_core_parsers` for the size ratchet."""
     s = sub.add_parser("plan")
@@ -66,6 +103,7 @@ def _add_plan_parser(sub):
         "hard blockers, and stale-deploy confirms. Echoed in the action so the "
         "orchestrator (and run.ndjson) record the posture; human gates stay sacrosanct.",
     )
+    add_auto_flags(s, include_auto=False)
     # A file, never an argv string: owner prose with an apostrophe breaks shell
     # quoting and a leading '-' breaks argparse.
     g = s.add_mutually_exclusive_group()
@@ -121,6 +159,21 @@ def _add_begin_parser(sub):
         "an unpinned v8 session is refused, never run on the orchestrator's model. "
         "Recorded in plan state and wins over any frozen cell.",
     )
+    add_auto_flags(s)
+
+
+def _add_apply_parser(sub):
+    """`apply` — moved out of run.py's `_add_core_parsers` for the size ratchet."""
+    s = sub.add_parser("apply")
+    add_dir(s)
+    s.add_argument("--session", required=True)
+    s.add_argument("--output-file", required=True)
+    s.add_argument(
+        "--dry-run-shipping",
+        action="store_true",
+        help="After applying, also print the (non-executing) shipping plan for the session.",
+    )
+    add_auto_flags(s)
 
 
 def _add_shipping_parsers(sub):
@@ -182,19 +235,25 @@ def _add_verify_parsers(sub):
                    help="Compute the gate plan without running real gates.")
     s.add_argument("--resume", action="store_true",
                    help="Resume a verify sub-loop after a crash (DOING + pending state).")
+    add_auto_flags(s)
     s = sub.add_parser("verify-record")
     add_dir(s)
     s.add_argument("--session", required=True)
-    s.add_argument("--gate", required=True)
+    s.add_argument("--gate", "--step", dest="gate", required=True)
     s.add_argument("--status", required=True, choices=["done", "failed"])
     s.add_argument("--result-file", default=None)
+    s.add_argument("--note", default=None,
+                   help="Short inline verdict note when --result-file is omitted.")
+    add_auto_flags(s)
     s = sub.add_parser("verify-run")
     add_dir(s)
     s.add_argument("--session", required=True)
-    s.add_argument("--gate", required=True)
+    s.add_argument("--gate", "--step", dest="gate", required=True)
+    add_auto_flags(s)
     s = sub.add_parser("verify-finalize")
     add_dir(s)
     s.add_argument("--session", required=True)
+    add_auto_flags(s)
     s = sub.add_parser("verify-status")
     add_dir(s)
     s.add_argument("--session", required=True)
@@ -216,6 +275,39 @@ def _add_verify_parsers(sub):
              "or locally-created ignored content. The branch is still deleted only with "
              "`git branch -d`, never -D, so unmerged commits always survive.",
     )
+    _add_requeue_triage_parser(sub)
+
+
+def _add_requeue_triage_parser(sub):
+    """Audited BLOCKED->TODO recovery after auto-triage (DR-01)."""
+    s = sub.add_parser("requeue-blocked-for-triage", help="Requeue a BLOCKED session after auto-triage")
+    add_dir(s)
+    s.add_argument("--session", required=True, help="BLOCKED session id to requeue")
+    s.add_argument("--mode", default="amend-session", choices=["amend-session", "add-session"],
+                   help="Triage recovery mode: amend-session or add-session")
+    s.add_argument("--prompt", default=None, help="Replacement prompt for amend-session mode")
+    s.add_argument("--depends-on", action="append", default=None,
+                   help="Replacement depends_on list for amend-session (comma-separated, repeatable)")
+    s.add_argument("--model", default=None, help="Replacement model for amend-session mode")
+    s.add_argument("--reasoning", default=None, choices=["low", "medium", "high", "xhigh", "max"],
+                   help="Replacement reasoning effort for amend-session mode")
+    s.add_argument("--remediation-json", default=None,
+                   help="JSON object or @path describing the remediation session for add-session mode")
+    s.add_argument("--allow-builder-drift", action="store_true",
+                   help="Proceed even when the plan builder has drifted since the plan was built")
+
+def _add_mark_done_parser(sub):
+    """`mark-done`: record a hand-run session (logic in mark_done.py)."""
+    s = sub.add_parser("mark-done", help="Record a session the orchestrator ran by hand as DONE/WONTFIX")
+    add_dir(s)
+    s.add_argument("--session", required=True, help="Session id to record, e.g. s05")
+    s.add_argument("--commit", required=True, help="Commit id that holds the hand-run work")
+    s.add_argument("--note", default=None, help="Extra text for the session card")
+    s.add_argument("--status", default="DONE", choices=["DONE", "WONTFIX"], help="Final status (default DONE)")
+    s.add_argument("--force", action="store_true",
+                   help="Go past an owed verify gate or human checkpoint (needs --reason)")
+    s.add_argument("--reason", default=None, help="Why the gate is bypassed (with --force)")
+
 
 def _add_land_parsers(sub):
     """LND-01 — the land stage (contract §4/§5).
@@ -231,6 +323,17 @@ def _add_land_parsers(sub):
             sp.add_argument("--cost-report", default=None,
                             help="Required to re-run after the gates were red twice on one plan "
                                  "head: '<elapsed, passes so far, what changed, the cut>'.")
+            sp.add_argument("--auto", action="store_true",
+                            help="two-lane land (contract §19.4): merge the pull request, or publish "
+                                 "the Local Lane merge, once every gate is green. Without it a PR "
+                                 "Lane land stops at `pr-ready`. The old path ignores it.")
+            sp.add_argument("--two-lane", action="store_true",
+                            help="land through the two-lane router (§19; default since 2026-12-07; "
+                                 "the same as PLAN_EXECUTE_TWO_LANE=1).")
+            sp.add_argument("--legacy-land", action="store_true",
+                            help="opt out of two-lane land to the legacy local path "
+                                 "(same as PLAN_EXECUTE_TWO_LANE=0).")
+            add_auto_flags(sp, include_auto=False)
     s = sub.add_parser("finish", help="the last step of every plan: commit its leftover "
                        "record, report leftovers, fast-forward the checkout when safe, "
                        "report CI (references/finish-contract.md)")

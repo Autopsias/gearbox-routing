@@ -10,14 +10,22 @@
 #   gearbox deploy            fetch the source, sync this tree forward, re-wire the
 #                             guard hooks, re-apply 0600 modes, run the full guard,
 #                             render the Codex ports, sync the generic Codex skill
-#                             mirror, report what changed.
+#                             mirror and installed Antigravity and GLM profiles.
 #                             Idempotent: a second run is a clean no-op.
+#   gearbox clients           check shared workflows in installed client profiles.
+#   gearbox clients --apply   refresh Antigravity and Claude/GLM from deployed files.
 #   gearbox drift [--brief]   cheap, offline, read-only: what is dirty in either
 #                             target and in which class. --brief = one line, only
 #                             when it matters (SessionStart hook, weekly loop).
 #   gearbox harvest [-m MSG]  carry local edits back to the source repo: commits
 #                             EXPLICITLY classified paths (never `add -A`) and pushes.
 #                             Carries ~/.codex render-target edits back first.
+#
+# Exit codes: 0 ok | 1 setup or step failed | 2 classifier could not inspect | 3 harness edits or unclassified path
+#   | 4 not quiesced | 5 refused or push rejected | 6 could NOT INSPECT a target, do not deploy
+#   | 7 push deferred: a plan land holds the repo (or its lock stayed busy); nothing was pushed and the commit
+#   stays local. Harvest stops there; deploy runs every later step first and exits 7 last. The push waits up to
+#   GEARBOX_HARVEST_HOLD_WAIT_S (default 500 s).
 #
 # The three-tier topology (see README.md): changes are authored in the edit clone
 # ~/your-private-harness, pushed to <your-org>/<your-private-harness>, and fast-forwarded here.
@@ -41,9 +49,26 @@ PATHSPEC="$SELF_DIR/deploy.pathspec"
 LOCK="$CD/.gearbox.lock"
 SNAP=""
 LOCK_HELD=0
+PUSH_DEFERRED=0
 
 say()  { printf '%s\n' "$*"; }
 warn() { printf '%s\n' "$*" >&2; }
+# Every push of main goes through here: it waits while a land holds the repo and pushes under the land's
+# lock (scripts/harvest_hold.py). A deferral (nothing pushed, the commit stays local) is a value, not an exit:
+# with a third argument "continue" it sets PUSH_DEFERRED and returns, so deploy still runs its later steps and
+# exits 7 at the end; without it the caller stops here with exit 7.
+guarded_push() {
+  local who="$1" rejected="$2" hrc=0
+  python3 "$SELF_DIR/harvest_hold.py" --git-dir "$CD" --timeout "${GEARBOX_HARVEST_HOLD_WAIT_S:-500}" -- git -C "$CD" push || hrc=$?
+  if [ "$hrc" = 75 ]; then
+    [ "${3:-}" = continue ] || die 7 "$who: push deferred (a land holds the repo); the commit stays local, run \`gearbox deploy\` after the hold ends"
+    PUSH_DEFERRED=1
+    warn "$who: push deferred (a land holds the repo); the commit stays local. The remaining deploy steps still run."
+    return 0
+  fi
+  [ "$hrc" = 0 ] || die 5 "$rejected"
+  return 0
+}
 die()  { local code="$1"; shift; warn ""; warn "FATAL: $*"; exit "$code"; }
 
 cleanup() {
@@ -305,7 +330,7 @@ $body"
   say "harvest: committed $(git -C "$CD" rev-parse --short HEAD)"
 
   if [ "$routine" = 0 ]; then
-    git -C "$CD" push || die 5 "harvest: push rejected — run \`gearbox deploy\`"
+    guarded_push harvest "harvest: push rejected — run \`gearbox deploy\`"
     say "harvest: pushed"
   fi
 }
@@ -313,7 +338,13 @@ $body"
 # --- drift ------------------------------------------------------------------
 # Help text, or a refusal of any argument a subcommand does not know. deploy and
 # drift once ignored unknown arguments, so `gearbox deploy --help` ran a real deploy.
-usage() { sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+
+client_sync() {
+  local py
+  py=$("$CD/scripts/pyres" yaml) || return 1
+  CLAUDE_DIR="$CD" "$py" "$CD/skills/codex-skill-sync/scripts/sync_clients.py" "$@"
+}
 check_args() {  # check_args <subcommand> <allowed flag...> -- "$@"
   local sub="$1"; shift
   local allowed=()
@@ -371,10 +402,36 @@ do_drift() {
   return 0
 }
 
+# push_synced <upstream> <remote> — publish this tree's commits. A peer can push between
+# the fetch and this push (the quiesce window is ~60 s); that was exit 5 and a whole second
+# deploy run (2026-12-03: 7 min 36 s). Fetch and replay our harvest commit(s) ONCE, then stop.
+push_synced() {
+  local up="$1" remote="$2" nonharvest hrc=0
+  python3 "$SELF_DIR/harvest_hold.py" --git-dir "$CD" --timeout "${GEARBOX_HARVEST_HOLD_WAIT_S:-500}" -- git -C "$CD" push || hrc=$?
+  if [ "$hrc" = 0 ]; then
+    return 0
+  elif [ "$hrc" = 75 ]; then
+    PUSH_DEFERRED=1
+    warn "deploy: push deferred (a land holds the repo); the commit stays local. The remaining deploy steps still run."
+    return 0
+  fi
+  say "   push rejected — the source moved mid-deploy; fetching and replaying once"
+  git -C "$CD" fetch --prune "$remote" || die 1 "fetch failed"
+  nonharvest="$(git -C "$CD" log --format=%s "$up..HEAD" | grep -vE '^harvest[:(]' || true)"
+  [ -z "$nonharvest" ] || die 5 "push rejected and this tree holds commit(s) that are not harvests — resolve by hand (never --force)."
+  git -C "$CD" rebase --autostash "$up" || {
+    git -C "$CD" rebase --abort || true
+    die 5 "rebase of the harvest commit(s) onto $up conflicted — resolve by hand. Tree left untouched."
+  }
+  guarded_push deploy "push rejected — the source moved mid-deploy; re-run." continue
+}
+
 # --- deploy -----------------------------------------------------------------
 do_deploy() {
   check_args deploy -- "$@"
   preflight
+  # only deploy writes files the jq-calling hooks guard; drift and harvest are read/commit paths
+  command -v jq >/dev/null || die 1 "jq not on PATH (the hooks call it; without it writes are refused) - brew install jq"
   take_lock
 
   local up before behind ahead remote
@@ -391,6 +448,10 @@ do_deploy() {
   # cannot be evaluated without knowing which paths are incoming.
   say "-- fetch --"
   git -C "$CD" fetch --prune "$remote" || die 1 "fetch failed"
+  if [ -n "${GEARBOX_AUTO_REV:-}" ]; then
+    [ "$(git -C "$CD" rev-parse "$up")" = "$GEARBOX_AUTO_REV" ] || die 5 "source changed since verification"
+    up="$GEARBOX_AUTO_REV"
+  fi
   behind="$(git -C "$CD" rev-list --count "HEAD..$up")"
   ahead="$(git -C "$CD" rev-list --count "$up..HEAD")"
   say "   $up: $behind commit(s) ahead of us, $ahead local commit(s) not on it"
@@ -420,6 +481,14 @@ do_deploy() {
   # "modified tracked harness file" AND "new file nobody classified" block.
   if [ "$(snap_count harness,triage_untracked)" != "0" ] || [ "$crc" != "0" ]; then
     warn ""
+    if [ "$(snap_count harness)" = "0" ] && [ "$crc" = "0" ]; then
+      warn "ABORT: unclassified untracked path(s) exist in the deploy target (TRIAGE above)."
+      warn "No tracked harness files were edited, so \`gearbox harvest\` will NOT stage these."
+      warn "Inspect them and remove stale remnants (e.g. orphaned .git/.pytest_cache dirs),"
+      warn "stage intentional files explicitly with \`git add\`, or add an ignore rule,"
+      warn "then re-run \`gearbox deploy\`."
+      exit 3
+    fi
     warn "ABORT: harness source has been edited, or an unclassified new path exists,"
     warn "in a deploy target."
     warn "These trees are DEPLOY TARGETS; those edits exist nowhere else and a"
@@ -461,7 +530,8 @@ do_deploy() {
   # (a2) re-classify. The quiesce window is ~60 s, and a live session can dirty a
   # tracked runtime file inside it; harvesting from the FIRST snapshot left that file
   # unstaged, and the rebase below refused (exit 5: 2026-09-11, twice).
-  # shortcut: a write after THIS snapshot can still race; the window is now seconds, not a minute.
+  # A write during do_harvest itself (seen on outcomes.ndjson) is handled by
+  # `rebase --autostash` below so a late runtime append does not abort deploy.
   rm -f "$SNAP" "$SNAP".*
   CLAUDE_DIR="$CD" python3 "$CLASSIFY" --claude-dir "$CD" --restore-orca-timeout || true
   snapshot
@@ -493,7 +563,7 @@ do_deploy() {
     git -C "$CD" merge --ff-only "$up" || die 5 "fast-forward refused — see above. Never force; resolve in the source repo."
   elif [ "$behind" = "0" ]; then
     say "   $ahead local commit(s) to publish"
-    git -C "$CD" push || die 5 "push rejected — the source moved mid-deploy; re-run."
+    push_synced "$up" "$remote"
   else
     local nonharvest
     nonharvest="$(git -C "$CD" log --format=%s "$up..HEAD" | grep -vE '^harvest[:(]' || true)"
@@ -504,11 +574,11 @@ do_deploy() {
       exit 5
     fi
     say "   diverged by our own harvest commit(s) — replaying them onto $up"
-    git -C "$CD" rebase "$up" || {
+    git -C "$CD" rebase --autostash "$up" || {
       git -C "$CD" rebase --abort || true
       die 5 "rebase of the harvest commit(s) onto $up conflicted — resolve by hand. Tree left untouched."
     }
-    git -C "$CD" push || die 5 "push rejected — the source moved mid-deploy; re-run."
+    push_synced "$up" "$remote"
   fi
   say ""
 
@@ -586,6 +656,18 @@ do_deploy() {
   fi
   say ""
 
+  # Independent of the Codex render. Never update live profiles from a scratch clone.
+  local client_status=0
+  if [ "$CD" = "$HOME/.claude" ]; then
+    say "-- sync installed Gearbox clients --"
+    client_sync --apply || client_status=1
+  fi
+
+  if [ -f "$CD/scripts/codex_parity.py" ] && command -v codex >/dev/null 2>&1; then
+    say "-- check Codex discovery --"
+    python3 "$CD/scripts/codex_parity.py" || warn "WARNING: check the Codex findings above. See README.md."
+  fi
+
   # (g4) a NEW session must run what was just deployed. verify-routing reads files and
   # never loads them into a session (memory note: gearbox-deploy-ok-can-deploy-nothing).
   # One headless Haiku session from a new private temp folder (no project config above
@@ -610,11 +692,11 @@ do_deploy() {
     warn "   WARNING: probe skipped: no '## This tree is' heading in $CD/CLAUDE.md, or no $probe_rule row in hooks/command_rules.json"
   else
     probe_dir="$(mktemp -d)"
-    probe_out="$(cd "$probe_dir" && env -u CLAUDE_CONFIG_DIR perl -e 'alarm shift; exec @ARGV' 180 \
+    probe_out="$(cd "$probe_dir" && env -u CLAUDE_CONFIG_DIR COMMAND_RULES_LOG="$probe_dir/hits.ndjson" perl -e 'alarm shift; exec @ARGV' 180 \
       "${probe_bin:-claude}" -p "Run exactly this shell command once with the Bash tool: merge_when_green.py --help | cat — then reply with the full text of any refusal the tool returned, and the exact heading line in your user instructions that starts with '## This tree is'." \
       --model haiku --output-format stream-json --verbose \
       --allowedTools 'Bash(merge_when_green.py --help | cat)' 2>&1)" || true
-    rmdir "$probe_dir" 2>/dev/null || true
+    rm -rf "$probe_dir"  # holds the refusal this probe causes on purpose, kept out of ~/.gearbox-state/command-rules-hits.ndjson
     probe_quote=no; grep -qF -- "$probe_heading" <<< "$probe_out" && probe_quote=yes
     probe_hook=no; grep -qF -- "$probe_rule" <<< "$probe_out" && probe_hook=yes
     if [ "$probe_quote$probe_hook" = yesyes ]; then
@@ -626,6 +708,13 @@ do_deploy() {
     fi
   fi
   say ""
+
+  # (g2) scanner exclusions: a scan of tool data files made the Mac slow
+  if command -v mdatp >/dev/null 2>&1; then
+    say "-- scanner exclusions --"
+    python3 "$CD/scripts/defender_exclusions.py" apply 2>&1 | sed 's/^/   /' || warn "   WARNING: defender_exclusions.py apply failed"
+    say ""
+  fi
 
   # (h) what actually changed
   say "-- changed --"
@@ -646,13 +735,23 @@ do_deploy() {
     printf '%s\n' "$staged" | head -10 | sed 's/^/           /' >&2
     warn ""
   fi
-  say "deploy OK — $CD is at $(git -C "$CD" rev-parse --short HEAD)"
+  if [ "$PUSH_DEFERRED" = 1 ]; then
+    warn "deploy DEFERRED — $CD is at $(git -C "$CD" rev-parse --short HEAD) with a harvest commit that is NOT pushed (a land holds the repo)."
+    warn "         Every other step above ran. Run \`gearbox deploy\` again after the hold ends."
+    exit 7
+  fi
+  if [ "$client_status" = 1 ]; then
+    warn "WARNING: Claude deployed but client sync is incomplete. Run gearbox clients for details."
+  else
+    say "deploy OK — $CD is at $(git -C "$CD" rev-parse --short HEAD)"
+  fi
 }
 
 case "${1:-}" in
   deploy)  shift; do_deploy "$@" ;;
+  clients) shift; client_sync "$@" ;;
   drift)   shift; do_drift "$@" ;;
   harvest) shift; do_harvest "$@" ;;
   -h|--help|"") usage ;;
-  *) die 1 "unknown subcommand: $1 (deploy | drift | harvest)" ;;
+  *) die 1 "unknown subcommand: $1 (deploy | clients | drift | harvest)" ;;
 esac

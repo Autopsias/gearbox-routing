@@ -22,9 +22,11 @@ Run: pytest skills/plan-execute/scripts/test_route_at_dispatch_e2e.py -q
 import hashlib
 import json
 import os
+import pwd
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -53,6 +55,19 @@ CLAUDE_JSON = {
         "inputTokens": 7, "outputTokens": 42, "cacheReadInputTokens": 1200,
         "cacheCreationInputTokens": 0, "costUSD": 0.0123}},
 }
+
+
+@pytest.fixture(autouse=True)
+def _uv_root_outside_temp(monkeypatch):
+    """conftest.py puts the uv root under the temp folder, which uv_root() refuses,
+    and these tests run run.py in a child process that a monkeypatch cannot reach.
+    So the child gets a real root outside every temp folder, removed afterwards."""
+    root = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".cache" / "plan-execute-tests" / f"uv-{os.getpid()}-{time.time_ns()}"
+    root.mkdir(parents=True, mode=0o700)
+    root.chmod(0o700)
+    monkeypatch.setenv("PLAN_EXECUTE_UV_VENV_ROOT", str(root))
+    yield
+    shutil.rmtree(root, ignore_errors=True)
 
 
 def _spec():
@@ -97,7 +112,8 @@ class Fixture:
         egress = tmp_path / "egress"
         egress.mkdir()
         # PLAN_BUILDER_BUILD_CANARY: conftest.py sets it off, so the fixture plan stays unpinned
-        keep = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "USER", "SHELL", "PLAN_BUILDER_BUILD_CANARY")
+        keep = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "USER", "SHELL", "PLAN_BUILDER_BUILD_CANARY",
+                "PLAN_EXECUTE_UV_VENV_ROOT")
         self.env = {k: os.environ[k] for k in keep if k in os.environ}
         self.env.update(PLAN_EXECUTE_ROUTING_SSOT=str(self.routing),
                         PLAN_EXECUTE_OUTCOME_LEDGER=str(self.ledger),

@@ -1,5 +1,14 @@
 # CI Agent Routing & Parallel Execution
 
+## Contents
+
+- Failure Type Detection & Agent Mapping
+- CI Specialist Agent Mapping
+- CI Work Package Analysis (READ-ONLY)
+- Agent Prompt Template
+- Parallel Execution with Conflict Avoidance
+- Refactoring Safety Gate
+
 This file contains the detailed agent mapping, parallel execution rules, conflict avoidance, and refactoring safety gate logic.
 
 > **Findings output:** the orchestrator emits the shared **Uniform Findings Contract**
@@ -31,20 +40,20 @@ This file contains the detailed agent mapping, parallel execution rules, conflic
 ### CODE QUALITY FAILURES
 - Linting errors (ruff, mypy violations) → linting-fixer
 - Formatting inconsistencies → linting-fixer
-- Import organization issues → import-error-fixer
-- Type checking failures → type-error-fixer
+- Import organization issues → general-purpose (`model: haiku`, import resolution scope)
+- Type checking failures → general-purpose (`model: sonnet`, type errors)
 
 ### TEST FAILURES
-- Unit test failures → unit-test-fixer
-- API endpoint test failures → api-test-fixer
-- Database integration test failures → database-test-fixer
-- End-to-end workflow failures → e2e-test-fixer
+- Unit test failures → general-purpose (`model: sonnet`, unit tests)
+- API endpoint test failures → general-purpose (`model: sonnet`, API tests)
+- Database integration test failures → general-purpose (`model: sonnet`, database tests)
+- End-to-end workflow failures → general-purpose (`model: sonnet`, E2E tests — inspect Playwright traces/screenshots)
 
 ### SECURITY & PERFORMANCE FAILURES
 - Security vulnerability detection → security-scanner
-- Performance regression detection → unit-test-fixer
+- Performance regression detection → general-purpose (`model: sonnet`, performance/unit tests)
 - Dependency vulnerabilities → security-scanner
-- Load testing failures → unit-test-fixer
+- Load testing failures → general-purpose (`model: sonnet`, load/unit tests)
 
 ### INFRASTRUCTURE FAILURES
 - GitHub Actions workflow syntax → general-purpose (workflow config)
@@ -56,14 +65,14 @@ This file contains the detailed agent mapping, parallel execution rules, conflic
 | Failure Type | Agent | Model |
 |--------------|-------|-------|
 | Linting/formatting | linting-fixer | haiku |
-| Type errors | type-error-fixer | sonnet |
-| Import errors | import-error-fixer | haiku |
-| Unit tests | unit-test-fixer | sonnet |
-| API tests | api-test-fixer | sonnet |
-| Database tests | database-test-fixer | sonnet |
-| E2E tests | e2e-test-fixer | sonnet |
+| Type errors | general-purpose (type errors) | sonnet |
+| Import errors | general-purpose (import errors) | haiku |
+| Unit tests | general-purpose (unit tests) | sonnet |
+| API tests | general-purpose (API tests) | sonnet |
+| Database tests | general-purpose (database tests) | sonnet |
+| E2E tests (inspect Playwright traces/screenshots) | general-purpose (E2E tests) | sonnet |
 | Security | security-scanner | sonnet |
-| Performance | unit-test-fixer | sonnet |
+| Performance | general-purpose (performance/unit tests) | sonnet |
 | Infrastructure | general-purpose | sonnet |
 
 ## CI Work Package Analysis (READ-ONLY)
@@ -171,13 +180,13 @@ ABSOLUTE REQUIREMENT: Maximize parallelization while avoiding file conflicts.
 ### Parallel Execution Rules
 
 **SAFE TO PARALLELIZE (different file domains):**
-- linting-fixer + api-test-fixer → Different files
-- security-scanner + unit-test-fixer → Different concerns
-- type-error-fixer + e2e-test-fixer → Different files
+- linting-fixer + general-purpose (API tests, `model: sonnet`) → Different files
+- security-scanner + general-purpose (unit tests, `model: sonnet`) → Different concerns
+- general-purpose (type errors, `model: sonnet`) + general-purpose (E2E tests, `model: sonnet`) → Different files
 
 **MUST SERIALIZE (overlapping file domains):**
-- linting-fixer + import-error-fixer → Both modify Python imports → RUN SEQUENTIALLY
-- api-test-fixer + database-test-fixer → May share fixtures → RUN SEQUENTIALLY
+- linting-fixer + general-purpose (import errors, `model: haiku`) → Both modify Python imports → RUN SEQUENTIALLY
+- general-purpose (API tests, `model: sonnet`) + general-purpose (database tests, `model: sonnet`) → May share fixtures → RUN SEQUENTIALLY
 
 ### Conflict Detection Algorithm
 
@@ -191,7 +200,7 @@ Before launching agents, analyze which files each will modify:
 # Example conflict detection:
 LINTING_FILES="*.py"  # Modifies all Python
 IMPORT_FILES="*.py"   # Also modifies all Python
-# CONFLICT → Run linting-fixer FIRST, then import-error-fixer
+# CONFLICT → Run linting-fixer FIRST, then general-purpose (import errors, model: haiku)
 
 TEST_FIXER_FILES="tests/unit/**"
 API_FIXER_FILES="tests/integration/api/**"
@@ -205,11 +214,11 @@ When conflicts exist, use phased execution:
 ```
 PHASE 1 (Parallel): Non-conflicting agents
 ├── security-scanner
-├── unit-test-fixer
-└── e2e-test-fixer
+├── general-purpose (unit tests, model: sonnet)
+└── general-purpose (E2E tests, model: sonnet — inspect Playwright traces/screenshots)
 
 PHASE 2 (Sequential): Import/lint chain
-├── import-error-fixer (run first - fixes missing imports)
+├── general-purpose (import errors, model: haiku — run first, fixes missing imports)
 └── linting-fixer (run second - cleans up unused imports)
 
 PHASE 3 (Validation): Run project validation command
@@ -225,8 +234,11 @@ PHASE 3 (Validation): Run project validation command
    ```bash
    # For each file needing refactoring, find test dependencies
    for FILE in $REFACTOR_FILES; do
-       MODULE_NAME=$(basename "$FILE" .py)
-       TEST_FILES=$(grep -rl "$MODULE_NAME" tests/ --include="test_*.py" 2>/dev/null)
+       FILE_BASE="${FILE##*/}"
+       MODULE_NAME="${FILE_BASE%.py}"
+       grep -rl "$MODULE_NAME" tests/ --include="test_*.py" 2>/dev/null | paste -sd' ' - > /tmp/ci-test-files-$$.txt
+       IFS= read -r TEST_FILES < /tmp/ci-test-files-$$.txt
+       rm -f /tmp/ci-test-files-$$.txt
        echo "  $FILE -> tests: [$TEST_FILES]"
    done
    ```

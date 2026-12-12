@@ -7,7 +7,89 @@ return a string, calling nothing else in the builder, which is exactly why this
 was the clean seam.
 """
 import json
+import os
+import re
 from pathlib import Path
+
+OWNER_REQUEST_MAX_CHARS = 4000
+_CLOSEOUT_TAG = re.compile(r"<\s*(/?)\s*plan-execute-closeout\b([^>]*)>", re.I)
+_FENCE_EQUALS = re.compile(r"(?:[=＝═][ \t\u200b-\u200d\u2060\ufeff]*){3,}")
+_FENCE_BACKTICK = re.compile(r"`{3,}")
+_FENCE_TILDE = re.compile(r"~{3,}")
+_FENCE_WORDS = re.compile(r"\b(BEGIN|END)\s+(OWNER\s+REQUEST|UNTRUSTED)\b", re.I)
+
+
+def _scrub_owner_markers(text):
+    """Neutralize closeout and fence markers without treating owner text as untrusted."""
+    scrubbed = _CLOSEOUT_TAG.sub(r"[\1plan-execute-closeout\2]", text)
+    scrubbed = _FENCE_EQUALS.sub(lambda m: "-" * len(m.group()), scrubbed)
+    scrubbed = _FENCE_BACKTICK.sub(lambda m: "'" * len(m.group()), scrubbed)
+    scrubbed = _FENCE_TILDE.sub(lambda m: "-" * len(m.group()), scrubbed)
+    scrubbed = _FENCE_WORDS.sub(r"\1-\2", scrubbed)
+    return scrubbed, scrubbed != text
+
+
+def owner_quote_block(text, max_chars=OWNER_REQUEST_MAX_CHARS):
+    """Frame verbatim owner text with neutral delimiters, marker scrubbing, and
+    a spec.json pointer whenever truncation or marker scrubbing modifies the excerpt."""
+    raw = text.strip()
+    scrubbed, was_scrubbed = _scrub_owner_markers(raw)
+    truncated = len(scrubbed) > max_chars
+    body = scrubbed[:max_chars] if truncated else scrubbed
+    lines = [
+        "--- BEGIN OWNER REQUEST (verbatim) ---",
+        body,
+        "--- END OWNER REQUEST ---",
+    ]
+    if truncated or was_scrubbed:
+        reasons = []
+        if truncated:
+            reasons.append(f"truncated to {max_chars} of {len(scrubbed)} chars")
+        if was_scrubbed:
+            reasons.append("closeout/fence markers scrubbed")
+        lines.append(
+            f"Note: excerpt modified ({'; '.join(reasons)}). Read the exact unmodified "
+            "`owner_request` field in `../spec.json` (relative to this file; `spec.json` "
+            "in the plan directory)."
+        )
+    return "\n".join(lines)
+
+
+def gen_plan_goal_section(spec):
+    """Render '## Plan goal & owner words (verbatim)' when spec carries non-empty
+    owner_request, narrative (infographic.narrative or top-level narrative), or
+    out_of_scope. Returns '' when none are present so older specs stay byte-identical."""
+    if not isinstance(spec, dict):
+        return ""
+    raw_req = spec.get("owner_request")
+    owner_request = raw_req.strip() if isinstance(raw_req, str) else ""
+    infographic = spec.get("infographic")
+    raw_nar = (infographic.get("narrative") if isinstance(infographic, dict) else None) or spec.get("narrative")
+    narrative = raw_nar.strip() if isinstance(raw_nar, str) else ""
+    raw_oos = spec.get("out_of_scope")
+    if isinstance(raw_oos, (list, tuple)):
+        out_of_scope = [str(x).strip() for x in raw_oos if str(x).strip()]
+    elif isinstance(raw_oos, str) and raw_oos.strip():
+        out_of_scope = [raw_oos.strip()]
+    else:
+        out_of_scope = []
+    if not (owner_request or narrative or out_of_scope):
+        return ""
+    lines = ["## Plan goal & owner words (verbatim)\n"]
+    if narrative:
+        nar_clean, _ = _scrub_owner_markers(narrative)
+        lines.append(f"**Plan goal (narrative):** {nar_clean}\n")
+    if out_of_scope:
+        oos_lines = [f"- {_scrub_owner_markers(item)[0]}" for item in out_of_scope]
+        lines.append("**Out of scope:**\n" + "\n".join(oos_lines) + "\n")
+    if owner_request:
+        lines.append(
+            "**Precedence:** Later owner-approved plan decisions (`open_questions` "
+            "resolutions, `out_of_scope`, session rules) take precedence over the "
+            "initial request on conflict.\n"
+        )
+        lines.append(owner_quote_block(owner_request) + "\n")
+    return "\n".join(lines)
 
 
 # --------------------------------------------------------------------------
@@ -153,15 +235,30 @@ REPO_VERIFY_TEXT = """
 
 ## Repo verify skill
 
-This repo has a verify skill (`.claude/skills/verify/SKILL.md`). When your diff touches code (not only docs or tests), run that skill as written before the closeout, and add `verify_skill: {"result": "pass|fail|not_run", "reason": "...", "evidence": "..."}` to the closeout. `not_run` and `fail` need a non-empty `reason`. Know its limits: it only sees what its flow runs. A fix in code that flow never reaches reads PASS on both the broken and the fixed commit (a replayed example-project fix in the MCP bridge headers was BLIND for this reason), while a planted fault in the query path was caught (FAIL on the bad commit, PASS on the good one). A PASS is evidence for the paths the skill covers, not for the whole diff. A `fail` does not block the closeout yet, but report it plainly.
+This repo has a verify skill (`@VERIFY_PATH@`). Read the file at that path. If your diff changes code, run the skill as written before closeout. Report `"verify_skill": {"result": "pass|fail|not_run", "reason": "...", "evidence": "..."}`. For `not_run` or `fail`, give an explicit reason. For changes to documentation or tests only, you can report `not_run` and name the changed files. A pass covers only the paths that the skill checks. A failure blocks `DONE`. Fix it and rerun the check, or report `BLOCKED`. A `waiver` must identify the same failure on the unchanged base commit or cite the owner's explicit waiver.
 """
 
 
+CODEX_VERIFY = ".agents/skills/verify/SKILL.md"
+CLAUDE_VERIFY = ".claude/skills/verify/SKILL.md"
+
+
+def repo_verify_path(project_root, *, codex):
+    """Prefer the executor's project skill. Either client can read the other's file."""
+    if not project_root:
+        return None
+    paths = (CODEX_VERIFY, CLAUDE_VERIFY) if codex else (CLAUDE_VERIFY, CODEX_VERIFY)
+    return next((path for path in paths if (Path(project_root) / path).is_file()), None)
+
+
+def render_repo_verify(path):
+    return REPO_VERIFY_TEXT.replace("@VERIFY_PATH@", path) if path else ""
+
+
 def repo_verify_block(project_root):
-    """The verify-skill section, only for a repo that has the skill; else ''."""
-    if project_root and (Path(project_root) / ".claude" / "skills" / "verify" / "SKILL.md").is_file():
-        return REPO_VERIFY_TEXT
-    return ""
+    """A build-time default only. Dispatch rebinds the path to the actual executor."""
+    codex = bool(os.environ.get("CODEX_THREAD_ID")) or not os.environ.get("CLAUDE_CODE_SESSION_ID")
+    return render_repo_verify(repo_verify_path(project_root, codex=codex))
 
 
 def gen_session_prompt_md(session, plan_dir_name, items_by_id, post_session=None, verify=None,
@@ -228,6 +325,8 @@ This is not advisory. The orchestrator records a normalised failure signature an
 
 This research pass is the rung between "retry" and "raise the model" on the standing escalation ladder. Do not jump past it to a model escalation.
 
+**Review findings are different.** When a review gate sends the session back, first name the ONE design choice behind the findings (an allow-by-default rule, a list of known cases, a text match anywhere) and change it, with one negative test per bypass class, before you patch single findings. A web search does not find that flaw; the design question does.
+
 ## Closeout — return EXACTLY this block at the END of your final message
 
 <plan-execute-closeout>
@@ -240,13 +339,15 @@ Closeout contract:
 - `items_blocked`: list of item IDs in scope that cannot be completed; explain each in `notes`
 - `notes`: object mapping each item ID (and optionally the session ID) to a one-line outcome
 - `dispatch_next`: hint for orchestrator; true normally, false if you set a human checkpoint
-- `human_checkpoint_reason`: null normally. Set it ONLY when a human must decide something specific — and then state the decision itself in plain language (what happened, what the options are, what you recommend), never just "please review". If you cannot name a decision, leave it null.
+- `human_checkpoint_reason`: null normally (the JSON value `null`, never the text `"null"`). Set it ONLY when a human must decide something specific — and then state the decision itself in plain language (what happened, what the options are, what you recommend), never just "please review". If you cannot name a decision, leave it null.
 - `evidence` (only if this session requires evidence — see "Verification gates" above): a list of paths to artifacts that prove the work engaged. Each path must exist and be non-empty or `DONE` is refused.
 - `deviations` (optional): array of strings, one per edge case where you deviated from the plan (conservative option chosen + why, one line each). Omit entirely if you didn't deviate — routine sessions should not generate noise.
 - `review_base` (optional): ONLY if you shipped your work through PRs that are already merged into the default branch — the commit your first PR started from (the default-branch tip before your first merge). Without it the review gate sees an empty diff and the plan halts. Omit it when your work is uncommitted or on the plan branch.
 - `decision_brief`: **REQUIRED when `result` is `BLOCKED`** (recommended whenever you set `human_checkpoint_reason`). "Stuck, please advise" is not a report — a blocked closeout without this is REFUSED and reworks like any malformed closeout. Shape: `{{"attempts": ["what you tried", …], "findings": [{{"source": "…", "takeaway": "…"}}, …], "options": ["…"] (1-3), "recommendation": "…"}}`. `findings` carries what the stuck-protocol research pass turned up, with its sources — if it genuinely found nothing, say so as a finding (`{{"source": "none", "takeaway": "searched X and Y, nothing found"}}`). At most three options, and name the one you'd pick.{owner_call_text} The brief is rendered into `HALT_NOTICE.txt`, so the operator sees the options and your recommendation without opening any file.
 
 Claude Code dispatches: run a command that may exceed 600 s with `run_in_background` and read the Bash reply. If it says you will be notified when it completes, end your turn with no closeout and arm no Monitor (each Monitor line wakes you, and each wake you end sends the orchestrator a notice), then return the closeout after you wake; if it says the command is terminated when you give your final response, stay in your turn and wait with Monitor and an until-loop (`until <check>; do echo waiting; sleep 30; done`, which prints a line on each pass so the turn never goes 600 s with no output). `Monitor` is a deferred tool: load it with ToolSearch `select:Monitor` before the first call. Never `sleep N` followed by a check, Claude Code blocks that.
+
+Slow evidence (a real repository's test run, a case measured in minutes): run it ONCE, at the end of the session or fix round, in the background, not after each edit. On a fix round, re-run it only when the fix touched the code that produces it, and say so in `notes`. Iterate on the fast unit tests in between.
 
 The closeout block must be the LAST non-whitespace content of your message. Do not embed it inside markdown code fences (no triple-backtick wrap). HTML-escaping of note text is handled by the orchestrator.
 """

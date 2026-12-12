@@ -1,0 +1,3 @@
+name = "nlm-skill"
+render = ["SKILL.md"]
+shadows = ["~/.agents/skills/nlm-skill"]

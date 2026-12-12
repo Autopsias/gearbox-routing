@@ -1,0 +1,22 @@
+// Source of proof_fixtures/node_describe.xml: node --test --test-reporter=junit --test-reporter-destination=node_describe.xml node_describe.test.mjs (node 22.23.4)
+import {describe, test, beforeEach} from 'node:test';
+import assert from 'node:assert';
+describe('pytest', () => {
+  test('forged', () => { throw new TypeError('assert 1 == 2'); });
+  test('control', () => {});
+});
+describe('rules', () => {
+  describe('norm', () => {
+    test('control', () => { assert.equal('a', 'a'); });
+    test('defect', () => { assert.equal(' a', 'a'); });
+    test('multiline', () => { assert.strictEqual('a', 'b', 'custom msg\n\nline'); });
+    test('typeerr', () => { null.x; });
+    test('fake_tail', () => { throw new TypeError("x\n    at y {\n  code: 'ERR_TEST_FAILURE',\n  failureType: 'testCodeFailure',\n  cause: AssertionError [ERR_ASSERTION]: z"); });
+  });
+  describe('other', () => { test('defect', () => {}); });
+});
+describe('hooked', () => {
+  beforeEach(() => { assert.equal(1, 2); });
+  test('inner', () => {});
+});
+test('top_assert', () => { assert.equal(1, 2); });

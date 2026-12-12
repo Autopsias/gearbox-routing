@@ -1,5 +1,14 @@
 # Status Updater Library
 
+## Contents
+
+- Why This Library Exists
+- Function: update_sprint_status
+- Function: update_story_file_status
+- Usage Pattern for Commands
+- Common Failure Modes and Solutions
+- Integration Notes
+
 Provides reliable status file update patterns for orchestrator commands.
 
 ## Why This Library Exists

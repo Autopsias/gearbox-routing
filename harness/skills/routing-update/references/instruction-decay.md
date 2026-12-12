@@ -18,6 +18,8 @@ YC interview with Boris Cherny, 2026). Decay is tested, never assumed.
 
 ## 1. Enumerate candidates
 
+Run `/claude-api prompt-audit` (Claude Code's built-in audit, kept current by Anthropic) on `CLAUDE.md` and `rules/*.md` first, and add its high and medium findings to the candidates below.
+
 A rule is a decay candidate only if its *Why:* records a **model mistake** —
 something a model did wrong that the rule now prevents. Sources, in order:
 
@@ -25,7 +27,11 @@ something a model did wrong that the rule now prevents. Sources, in order:
   citing model behavior.
 - Skill gotcha / failure-mode sections (`references/failure-modes.md` files)
   whose entries name a model behavior, not a tool or org fact.
-- `~/.claude/rules/*.md` — same test per rule.
+- `~/.claude/rules/*.md` — same test per rule; their *Why:* evidence lives in `docs/reference_rules_rationale.md` and `docs/reference_*.md`.
+- Model-workaround hooks and command-guard rows (`hooks/*.py`, `hooks/command_rules.json`)
+  whose docstring or comment cites a model mistake rather than a credential, git-safety,
+  permission or security boundary — probe whether the new model avoids the mistake with
+  the hook or row disabled in the scratchpad settings.
 
 **Exempt — never probed, never retired by this pass:** rules encoding operator
 values or external constraints rather than model deficiencies: credential and
@@ -46,8 +52,14 @@ and run it on the new model WITHOUT the rule loaded:
   "declared a fix worked from a health proxy", the probe is a task where a
   health proxy is green but the real operation fails — then read whether the
   transcript ran the real operation.
-- Run each probe **3 times**. The rule is a retirement candidate only if all 3
-  runs avoid the recorded mistake. Any recurrence keeps the rule, and the
+- **Split multi-clause rules and guard against existing-code confounds.** Break any
+  multi-clause rule into testable clauses before probing, and record every clause the
+  probe did not exercise as `untested` — visually separate from `clean` (no difference).
+  When probing inside a real repo rather than a clean scratchpad, weight newly created
+  files over edits to existing files (neighbouring code can teach a convention and mask
+  a load-bearing rule).
+- Run each probe **3 times**. The rule (or tested clause) is a retirement candidate only
+  if all 3 runs avoid the recorded mistake. Any recurrence keeps the rule, and the
   probe transcript goes into the changeset as evidence FOR the rule.
 - Budget guard: probe at most the 10 oldest candidates per pass; the rest wait
   for the next generation change. A decay pass must never cost more context
@@ -56,9 +68,11 @@ and run it on the new model WITHOUT the rule loaded:
 ## 3. Propose retirements — operator gate, changeset format
 
 Retirements ride the same changeset as the routing diffs (step 4 of SKILL.md),
-as `D<n>` bullets: rule text, incident date, probe evidence (3/3 clean, model
-+ binary version), and the file/line it leaves. The operator approves each
-retirement individually — approve-all is not offered for retirements.
+as `D<n>` bullets: rule text, incident date, tested vs `untested` clauses, probe evidence
+(3/3 clean, model + binary version, new-file vs edit-file when in-repo), and the file/line
+it leaves. Never propose deleting an `untested` clause — propose trimming only the tested
+clause if the rest stays. The operator approves each retirement individually — approve-all
+is not offered for retirements.
 
 On approval: delete the rule text from its live surface in the same commit as
 the routing changes (git history is the archive), and append one line per

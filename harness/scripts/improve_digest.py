@@ -23,7 +23,6 @@ CAP = 160_000
 IMPROVE_CMD = "<command-name>/improve</command-name>"
 CODEX_IMPROVE = re.compile(r"\$improve-harness\b")
 CODEX_CMD = re.compile(r'\bcmd\s*:\s*"((?:[^"\\]|\\.)*)"')
-EXIT_CODE = re.compile(r'"exit_code\\?"\s*:\s*([1-9]\d*)')
 
 
 class Digest(NamedTuple):
@@ -62,7 +61,8 @@ def _claude(d: dict, lines: list, state: dict) -> None:
     content = msg.get("content") if isinstance(msg, dict) else None
     if kind == "user" and not d.get("isMeta"):
         _claude_user(content, lines, state)
-    elif kind == "assistant" and isinstance(content, list):
+    elif kind == "assistant" and isinstance(content, list) and not d.get("isVirtual"):
+        # A Code Mode script's own calls are virtual rows: the model made one REPL call, not each of them.
         for x in content:
             if not isinstance(x, dict):
                 continue
@@ -72,6 +72,27 @@ def _claude(d: dict, lines: list, state: dict) -> None:
                 i = x.get("input") if isinstance(x.get("input"), dict) else {}
                 arg = i.get("command") or i.get("file_path") or i.get("description") or ""
                 lines.append(f"TOOL {x.get('name')}: " + str(arg)[:160].replace("\n", " "))
+
+
+def _failed_execution(output):
+    """Only decode complete results. Printed examples inside stdout are ordinary text."""
+    if isinstance(output, str):
+        try:
+            output = json.loads(output)
+        except ValueError:
+            return None
+    if isinstance(output, list):
+        for block in output:
+            if isinstance(block, dict) and (failed := _failed_execution(block.get("text", block))):
+                return failed
+        return None
+    if not isinstance(output, dict):
+        return None
+    result = output.get("value") if output.get("status") == "fulfilled" else output
+    if not isinstance(result, dict):
+        return None
+    code = result.get("exit_code")
+    return result if type(code) is int and code != 0 and "output" in result else None
 
 
 def _codex(d: dict, lines: list, state: dict) -> None:
@@ -100,8 +121,8 @@ def _codex(d: dict, lines: list, state: dict) -> None:
         m = CODEX_CMD.search(raw)
         lines.append(f"TOOL {p.get('name')}: " + (m.group(1) if m else raw)[:160].replace("\n", " "))
     elif t in ("custom_tool_call_output", "function_call_output"):
-        out = json.dumps(p.get("output"))
-        if EXIT_CODE.search(out):
+        if failed := _failed_execution(p.get("output")):
+            out = json.dumps(failed)
             lines.append("TOOL ERROR: " + out[:300].replace("\\n", " "))
 
 

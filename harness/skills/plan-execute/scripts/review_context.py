@@ -78,7 +78,7 @@ def first_dispatch_at(plan_dir, session_id):
     dispatched before any of this existed.
     """
     try:
-        lines = (pathlib.Path(plan_dir) / "run.ndjson").read_text().splitlines()
+        lines = (pathlib.Path(plan_dir) / "run.ndjson").read_text().split("\n")
     except OSError:
         return None
     for ln in lines:                       # first match wins: FIRST dispatch
@@ -121,7 +121,7 @@ def harness(plan_dir, session_id):
     rolled up by `land_harness` instead.
     """
     try:
-        lines = (pathlib.Path(plan_dir) / "run.ndjson").read_text().splitlines()
+        lines = (pathlib.Path(plan_dir) / "run.ndjson").read_text().split("\n")
     except OSError:
         return CLAUDE
     seen = CLAUDE
@@ -404,6 +404,17 @@ def session_spec(plan_dir, session_id):
         return {}
 
 
+def land_rule(plan_dir):
+    """The plan's top-level `land_blocking_rule`, or None. Land is not a session, so
+    `session_spec` finds no verify block for it, and its review gates ran with no rule:
+    any HIGH finding failed the land (fail-closed-guards-2026-12-08: 4 rounds, 10 h)."""
+    try:
+        import manifest_io as mio          # noqa: PLC0415 — as in `session_spec`
+        return mio.load_manifest(plan_dir).get("land_blocking_rule")
+    except Exception:                      # noqa: BLE001 — no manifest, no rule
+        return None
+
+
 def gate_env(plan_dir, session_id, cwd=None):
     """`{BASE_ENV: ..., SCOPE_ENV: ...}` for the review gates — only the keys
     that actually have a value, so an unset one never becomes an empty string
@@ -425,8 +436,17 @@ def gate_env(plan_dir, session_id, cwd=None):
     spec = session_spec(plan_dir, session_id)
     scope = get_scope(spec)
     if scope:
+        import sensitive_paths as sensp
+        patterns = sensp.load_patterns(plan_dir)
+        paths = sensp.session_paths(plan_dir, session_id, cwd=cwd)
+        if patterns is None or paths is None:
+            scope = []
+        else:
+            extra = [p for p in sensp.hits(paths, patterns) if p not in scope]
+            scope = [] if any("," in p or ":" in p for p in extra) else [*scope, *extra]
+    if scope:
         env[SCOPE_ENV] = ",".join(scope)
-    rule = (spec.get("verify") or {}).get("blocking_rule")
+    rule = land_rule(plan_dir) if session_id == LAND else (spec.get("verify") or {}).get("blocking_rule")
     if isinstance(rule, str) and rule.strip():
         env[RULE_ENV] = rule.strip()
     return env

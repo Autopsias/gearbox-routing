@@ -8,17 +8,23 @@ wiring and worker-budget agreement, since the governor hook carries the budget a
 inlined literal that can silently desynchronise from an override here.
 """
 import json
+import math
 import os
 import re
 import subprocess
 import sys
+import time
+from collections import Counter
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from statistics import median
 
 from govrun_config import _read_json, _read_text, state_dir
 from govrun_cores import core_budget, free_cores
 from govrun_errors import Refused
 from govrun_queue import waiting
 from govrun_locks import _try_lock
+from govrun_reaper import TERMINAL, last_actions, proc_start, read_jobs
 
 # The governor's PreToolUse hook carries the worker budget as an INLINED LITERAL (it must
 # stay under ~200 ms, so it cannot import or shell out to us). That literal can
@@ -243,6 +249,89 @@ def report_errors(out):
         out(f"  {line}")
 
 
+# cirun exit-75 attempts are counted per 24 h so a silent move of every gate
+# to the local lane is visible.
+FALLBACK_WINDOW_HOURS = 24
+WAIT_WINDOW_HOURS = 24
+
+
+def report_remote(out):
+    """Remote runs and exit-75 reasons from the cirun ledger. No network call."""
+    now = datetime.now(timezone.utc)
+    active, fallbacks = [], Counter()
+    for p in sorted((state_dir() / "cirun").glob("*/*/*.json")):
+        try:
+            rec = json.loads(p.read_text())
+            created = datetime.fromisoformat(rec["created"].replace("Z", "+00:00"))
+            if rec["status"] == "unavailable":
+                if now - created < timedelta(hours=FALLBACK_WINDOW_HOURS):
+                    fallbacks[rec.get("reason") or "unknown"] += 1
+            elif rec["status"] not in TERMINAL:
+                active.append((rec, created))
+        except (OSError, ValueError, KeyError, AttributeError, TypeError):
+            continue
+    out(f"remote runs: {len(active)} active")
+    for rec, created in active:
+        start = proc_start(rec.get("pid"))
+        alive = start is not None and start == rec.get("pid_start")
+        out(f"  {rec.get('url') or '(not dispatched yet)'} repo={rec.get('repo')} "
+            f"branch={rec.get('branch')} status={rec['status']} "
+            f"age={int((now - created).total_seconds())}s deadline={rec.get('deadline')} "
+            f"session alive={'yes' if alive else 'no'}")
+    shown = " ".join(f"{k}={v}" for k, v in sorted(fallbacks.items())) or "none"
+    out(f"cirun exit-75 in the last {FALLBACK_WINDOW_HOURS} h: {sum(fallbacks.values())} ({shown})")
+
+
+def _wait_rows():
+    """(end time, queued seconds, outcome) per readable line; damaged lines are skipped."""
+    rows = []
+    for name in ("waits.ndjson.1", "waits.ndjson"):
+        for line in _read_text(state_dir() / name).split("\n"):
+            try:
+                rec = json.loads(line)
+                queued = float(rec["queued_seconds"])
+                end = rec["started_ns"] / 1e9 + queued
+                rows.append((end, queued, str(rec["outcome"])))
+            except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
+                continue
+    return rows
+
+
+def report_waits(out):
+    label = f"waits (last {WAIT_WINDOW_HOURS} h):"
+    rows = _wait_rows()
+    if not rows:
+        out(f"{label} no wait record")
+        return
+    since = time.time() - WAIT_WINDOW_HOURS * 3600
+    recent = [r for r in rows if r[0] >= since]
+    queued = sorted(r[1] for r in recent)
+    timeouts = sum(r[2] == "queue_timeout" for r in recent)
+    stats = ""
+    if queued:
+        p90 = queued[math.ceil(0.9 * len(queued)) - 1]  # nearest rank
+        stats = (f" queued median={median(queued):.1f}s p90={p90:.1f}s "
+                 f"max={queued[-1]:.1f}s")
+    out(f"{label} jobs={len(recent)}{stats} queue_timeouts={timeouts}")
+
+
+def report_jobs(out):
+    jobs = read_jobs()
+    out(f"jobs: {len(jobs)} recorded")
+    for j in jobs:
+        left = f"{int(j['deadline'] - time.time())}s" if j.get("deadline") else "n/a"
+        out(f"  pid={j['pid']} {j.get('class')} {j.get('state', 'old-format')} "
+            f"{j.get('program', '?')} session={j.get('session_id') or '-'} "
+            f"deadline_in={left}")
+
+
+def report_reaper(out):
+    acts = last_actions(5)
+    out(f"reaper: last {len(acts)} action(s)")
+    for a in acts:
+        out("  " + " ".join(f"{k}={v}" for k, v in a.items()))
+
+
 def cmd_status(slots):
     out = print
     out("govrun status")
@@ -255,6 +344,10 @@ def cmd_status(slots):
         "(video and other --cores jobs, plus one per worker of the slot holder)")
     out(f"queue: {waiting('slot')} waiting for the slot, "
         f"{waiting('cores')} waiting for cores (first come, first served)")
+    report_waits(out)
+    report_jobs(out)
+    report_remote(out)
+    report_reaper(out)
     report_hook(out, slots)
     report_errors(out)
     return 0

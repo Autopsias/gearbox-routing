@@ -15,7 +15,7 @@ Claude runs *without* the wrapper.
 
 - `harness/scripts/govrun` — a two-line shell wrapper that runs `govrun.py`.
 - `harness/scripts/govrun.py` — the entry point.
-- `harness/scripts/govrun_config.py`, `govrun_errors.py`, `govrun_locks.py`, `govrun_pytest_budget.py`, `govrun_pytest_ini.py`, `govrun_python_m.py`, `govrun_status.py`, `govrun_cores.py`, `govrun_queue.py` — required parts.
+- `harness/scripts/govrun_config.py`, `govrun_errors.py`, `govrun_locks.py`, `govrun_pytest_budget.py`, `govrun_pytest_ini.py`, `govrun_python_m.py`, `govrun_status.py`, `govrun_cores.py`, `govrun_queue.py`, `govrun_overflow.py` and `govrun_reaper.py` — required parts. Remote execution requires an external runner, project configuration and explicit consent.
 - `harness/hooks/governor-hook.py` and `harness/hooks/governor_parse.py` — the optional enforcement hook and the command parser it needs. Copy both, or neither.
 
 ## Install
@@ -23,7 +23,10 @@ Claude runs *without* the wrapper.
 ```bash
 mkdir -p ~/.claude/scripts
 cp harness/scripts/govrun harness/scripts/govrun.py \
-   harness/scripts/govrun_{config,errors,locks,pytest_budget,pytest_ini,python_m,status,cores,queue}.py ~/.claude/scripts/
+   harness/scripts/govrun_{config,errors,locks,pytest_budget,pytest_ini,python_m,status,cores,queue,overflow,reaper}.py ~/.claude/scripts/
+mkdir -p ~/.claude/skills/plan-execute/scripts ~/.claude/hooks
+cp harness/skills/plan-execute/scripts/safe_json.py ~/.claude/skills/plan-execute/scripts/
+cp harness/hooks/shared_file.py ~/.claude/hooks/
 chmod +x ~/.claude/scripts/govrun
 ```
 
@@ -38,7 +41,7 @@ cp harness/hooks/governor-hook.py harness/hooks/governor_parse.py ~/.claude/hook
 {
   "hooks": {
     "PreToolUse": [
-      {"matcher": "Bash", "hooks": [{"type": "command", "command": "p=\"$HOME/.claude/hooks/governor-hook.py\"; [ -f \"$p\" ] || exit 0; in=$(cat); printf '%s' \"$in\" | LC_ALL=C tr -d '\\042\\047\\134' | LC_ALL=C grep -qiF -e pytest -e py.test -e docker || exit 0; { printf '%s %s %s start\\n' \"$(date +%s)\" \"${p##*/}\" $$ >> \"$HOME/.gearbox-state/hook-timing.log\"; } 2>/dev/null; printf '%s' \"$in\" | python3 \"$p\"; s=$?; { printf '%s %s %s end %s\\n' \"$(date +%s)\" \"${p##*/}\" $$ $s >> \"$HOME/.gearbox-state/hook-timing.log\"; } 2>/dev/null; [ $s -eq 0 ] || { echo \"governor-hook: present but exited $s without rendering a decision - refusing this Bash call. Fix or remove $p.\" >&2; exit 2; }", "timeout": 60, "onFailure": "block"}]}
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "p=\"$HOME/.claude/hooks/governor-hook.py\"; [ -f \"$p\" ] || exit 0; in=$(cat) || { echo \"governor-hook: the check itself failed (could not read the call) - refusing this Bash call.\" >&2; exit 2; }; g=0; printf '%s' \"$in\" | { LC_ALL=C tr -d '\\042\\047\\134' || echo pytest; } | LC_ALL=C grep -qiF -e pytest -e py.test -e docker || g=$?; [ $g -eq 1 ] && exit 0; { printf '%s %s %s start\\n' \"$(date +%s)\" \"${p##*/}\" $$ >> \"$HOME/.gearbox-state/hook-timing.log\"; } 2>/dev/null; printf '%s' \"$in\" | python3 \"$p\"; s=$?; { printf '%s %s %s end %s\\n' \"$(date +%s)\" \"${p##*/}\" $$ $s >> \"$HOME/.gearbox-state/hook-timing.log\"; } 2>/dev/null; [ $s -eq 0 ] || { echo \"governor-hook: present but exited $s without rendering a decision - refusing this Bash call. Fix or remove $p.\" >&2; exit 2; }", "timeout": 60, "onFailure": "block"}]}
     ]
   }
 }

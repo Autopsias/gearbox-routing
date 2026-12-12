@@ -1,6 +1,6 @@
 ---
 name: tier-sonnet-low
-description: plan-execute dispatch tier — sonnet at low effort. Anthropic lane — Sonnet 5.5 at low, the starting rung of the Sonnet-climb build canary (v37). zai lane — under the GLM tree's env remap this token IS glm-5.3-flash, for mechanical work only. Invoked explicitly by /plan-execute from the plan manifest's per-session model+reasoning pair. Not for auto-delegation — do not select this agent yourself.
+description: plan-execute dispatch tier — sonnet at low effort. Anthropic lane — Sonnet 5.5 at low, the standard_build default (CRUD, wiring, templated features, scaffolds). zai lane — under the GLM tree's env remap this token IS glm-5.3-flash, for mechanical work only. Invoked explicitly by /plan-execute from the plan manifest's per-session model+reasoning pair. Not for auto-delegation — do not select this agent yourself.
 model: sonnet
 effort: low
 ---

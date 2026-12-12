@@ -1,5 +1,19 @@
 # Interactive Failure Handler Library
 
+## Contents
+
+- Overview
+- Failure Prompt Template
+- Implementation with AskUserQuestion
+- Response Handling
+- Failure Context Collection
+- Integration with Orchestrators
+- Observability
+- Error Classification
+- Retry Strategy
+- Session Summary
+- Best Practices
+
 Shared library for handling failures during refactoring operations. Provides user prompts for continue/abort/retry decisions.
 
 ---
@@ -81,13 +95,18 @@ AskUserQuestion(
 
 ```bash
 # Log the decision
-echo '{"event": "user_decision", "action": "continue", "skipped_file": "'$failed_file'", "remaining": '$remaining_count'}' >> .claude/logs/orchestration-$(date +%Y%m%d).jsonl
+date +%Y%m%d > /tmp/fh-date-$$.txt
+IFS= read -r TODAY < /tmp/fh-date-$$.txt
+rm -f /tmp/fh-date-$$.txt
+echo '{"event": "user_decision", "action": "continue", "skipped_file": "'$failed_file'", "remaining": '$remaining_count'}' >> ".claude/logs/orchestration-${TODAY}.jsonl"
 
 # Add to skipped files list
 echo "$failed_file" >> .claude/cache/skipped-files.txt
 
-# Remove from remaining queue
-remaining_files=$(echo "$remaining_files" | grep -v "$failed_file")
+# Remove from remaining queue (preserve all remaining lines)
+printf '%s\n' "$remaining_files" | grep -v "$failed_file" > /tmp/fh-rem-$$.txt || true
+IFS= read -r -d '' remaining_files < /tmp/fh-rem-$$.txt || true
+rm -f /tmp/fh-rem-$$.txt
 
 # Continue with next file in queue
 ```
@@ -96,7 +115,10 @@ remaining_files=$(echo "$remaining_files" | grep -v "$failed_file")
 
 ```bash
 # Log the decision
-echo '{"event": "user_decision", "action": "abort", "at_file": "'$failed_file'", "remaining_skipped": '$remaining_count'}' >> .claude/logs/orchestration-$(date +%Y%m%d).jsonl
+date +%Y%m%d > /tmp/fh-date-$$.txt
+IFS= read -r TODAY < /tmp/fh-date-$$.txt
+rm -f /tmp/fh-date-$$.txt
+echo '{"event": "user_decision", "action": "abort", "at_file": "'$failed_file'", "remaining_skipped": '$remaining_count'}' >> ".claude/logs/orchestration-${TODAY}.jsonl"
 
 # Clean up any locks
 rm -f .claude/locks/*.lock
@@ -121,10 +143,13 @@ exit 0
 
 ```bash
 # Log the decision
-echo '{"event": "user_decision", "action": "retry", "file": "'$failed_file'", "attempt": '$retry_count'}' >> .claude/logs/orchestration-$(date +%Y%m%d).jsonl
+date +%Y%m%d > /tmp/fh-date-$$.txt
+IFS= read -r TODAY < /tmp/fh-date-$$.txt
+rm -f /tmp/fh-date-$$.txt
+echo '{"event": "user_decision", "action": "retry", "file": "'$failed_file'", "attempt": '$retry_count'}' >> ".claude/logs/orchestration-${TODAY}.jsonl"
 
 # Increment retry counter
-retry_count=$((retry_count + 1))
+(( retry_count += 1 ))
 
 # Check retry limit (max 2 retries per file)
 if [ $retry_count -gt 2 ]; then
@@ -147,8 +172,10 @@ collect_failure_context() {
     local error_output="$2"
 
     # Extract key error information
-    error_summary=$(echo "$error_output" | grep -E "(Error|Exception|FAILED)" | head -1)
-    error_type=$(echo "$error_summary" | grep -oE "(AssertionError|ImportError|SyntaxError|RuntimeError|TestFailed)")
+    printf '%s\n' "$error_output" | grep -E "(Error|Exception|FAILED)" | head -1 > /tmp/fh-err-$$.txt || true
+    IFS= read -r error_summary < /tmp/fh-err-$$.txt || error_summary=""
+    printf '%s\n' "$error_summary" | grep -oE "(AssertionError|ImportError|SyntaxError|RuntimeError|TestFailed)" > /tmp/fh-etype-$$.txt || true
+    IFS= read -r error_type < /tmp/fh-etype-$$.txt || error_type=""
 
     # Check rollback status
     rollback_status="Unknown"
@@ -157,14 +184,21 @@ collect_failure_context() {
     fi
 
     # Get remaining files info
-    remaining_count=$(echo "$remaining_files" | wc -w | tr -d ' ')
+    printf '%s\n' "$remaining_files" | wc -w | tr -d ' ' > /tmp/fh-rcnt-$$.txt
+    IFS= read -r remaining_count < /tmp/fh-rcnt-$$.txt
 
     # Build file list with metadata
     remaining_list=""
     for file in $remaining_files; do
-        loc=$(wc -l < "$file" 2>/dev/null || echo "?")
+        if [ -f "$file" ]; then
+            wc -l < "$file" | tr -d ' ' > /tmp/fh-loc-$$.txt
+        else
+            printf '?\n' > /tmp/fh-loc-$$.txt
+        fi
+        IFS= read -r loc < /tmp/fh-loc-$$.txt
         remaining_list="$remaining_list\n  - $file ($loc LOC)"
     done
+    rm -f /tmp/fh-err-$$.txt /tmp/fh-etype-$$.txt /tmp/fh-rcnt-$$.txt /tmp/fh-loc-$$.txt
 
     echo "$error_summary|$rollback_status|$remaining_count|$remaining_list"
 }
@@ -290,8 +324,8 @@ calculate_retry_delay() {
     local base_delay=5  # seconds
     local max_delay=30  # seconds
 
-    delay=$((base_delay * (2 ** (attempt - 1))))
-    [ $delay -gt $max_delay ] && delay=$max_delay
+    (( delay = base_delay * (2 ** (attempt - 1)) ))
+    [ "$delay" -gt "$max_delay" ] && delay="$max_delay"
 
     echo $delay
 }

@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testcase name="rules" time="0.000286" classname="test" failure="1 == 2">
+		<failure type="testCodeFailure" message="1 == 2">
+Error [ERR_TEST_FAILURE]: 1 == 2
+    at file:///private/tmp/claude-501/s/720987572195/scratchpad/gen/node_suite_body.test.mjs:5:1 {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: AssertionError [ERR_ASSERTION]: 1 == 2
+      at SuiteContext.&lt;anonymous> (file:///private/tmp/claude-501/s/720987572195/scratchpad/gen/node_suite_body.test.mjs:5:34)
+      at Suite.runInAsyncScope (node:async_hooks:214:14)
+      at Suite.createBuild (node:internal/test_runner/test:1402:13)
+      at new Suite (node:internal/test_runner/test:1393:28)
+      at Test.createSubtest (node:internal/test_runner/test:808:18)
+      at run (node:internal/test_runner/harness:302:28)
+      at test (node:internal/test_runner/harness:316:12)
+      at file:///private/tmp/claude-501/s/720987572195/scratchpad/gen/node_suite_body.test.mjs:5:1
+      at ModuleJob.run (node:internal/modules/esm/module_job:343:25)
+      at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: '==',
+    diff: 'simple'
+  }
+}
+		</failure>
+	</testcase>
+	<testcase name="real" time="0.000291" classname="test" failure="1 == 2">
+		<failure type="testCodeFailure" message="1 == 2">
+[Error [ERR_TEST_FAILURE]: 1 == 2] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: AssertionError [ERR_ASSERTION]: 1 == 2
+      at TestContext.&lt;anonymous> (file:///private/tmp/claude-501/s/720987572195/scratchpad/gen/node_suite_body.test.mjs:6:29)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1047:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+      at Suite.postRun (node:internal/test_runner/test:1173:19)
+      at Suite.run (node:internal/test_runner/test:1457:10)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: '==',
+    diff: 'simple'
+  }
+}
+		</failure>
+	</testcase>
+	<testcase name="ctl" time="0.000060" classname="test"/>
+	<!-- tests 2 -->
+	<!-- suites 1 -->
+	<!-- pass 1 -->
+	<!-- fail 1 -->
+	<!-- cancelled 0 -->
+	<!-- skipped 0 -->
+	<!-- todo 0 -->
+	<!-- duration_ms 57.020209 -->
+</testsuites>

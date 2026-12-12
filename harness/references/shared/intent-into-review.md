@@ -1,5 +1,15 @@
 # Intent-into-Review (shared pattern)
 
+## Contents
+
+- The pattern in one breath
+- The intent block (the contract shape)
+- Sourcing the intent — automatic, never ask the user
+- How a finding is classified (deliberate-choice vs mistake)
+- Mechanism-engagement (deterministic log line)
+- Where Lane A already implements this (the reference implementation)
+- Consumers (who feeds an intent block in)
+
 **This is the single, canonical way a review step is told what the change was *meant*
 to do — so it stops flagging things you chose on purpose.** Lane A already does this:
 BMAD's senior-developer code-review loads the story and cross-checks the diff against the

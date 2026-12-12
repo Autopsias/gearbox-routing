@@ -152,6 +152,18 @@ def build_allowlisted_env(extra_allow=None):
     return {k: v for k, v in os.environ.items() if k in allow}
 
 
+def argv_problem(argv):
+    """The refusal result for an argv that may not run, or None."""
+    if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
+        return {"returncode": None, "stdout": "", "timed_out": False, "error": "bad-argv",
+                "stderr": "deploy_argv must be a non-empty list of strings"}
+    exe = argv[0]
+    if (os.sep in exe or (os.altsep and os.altsep in exe)) and not os.path.isabs(exe):
+        return {"returncode": None, "stdout": "", "timed_out": False, "error": "relative-exe",
+                "stderr": f"relative executable rejected: {exe!r}"}
+    return None
+
+
 def run_deploy_argv(argv, *, cwd, env_allowlist=None, timeout=1800, env_extra=None):
     """Execute an argv-kind shipping step. ``shell=False`` always; explicit cwd;
     allow-listed env (never the full inherited environment); relative-path
@@ -162,14 +174,8 @@ def run_deploy_argv(argv, *, cwd, env_allowlist=None, timeout=1800, env_extra=No
     redacts before logging."""
     import subprocess
 
-    if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
-        return {"returncode": None, "stdout": "", "timed_out": False, "error": "bad-argv",
-                "stderr": "deploy_argv must be a non-empty list of strings"}
-    exe = argv[0]
-    if (os.sep in exe or (os.altsep and os.altsep in exe)) and not os.path.isabs(exe):
-        return {"returncode": None, "stdout": "", "timed_out": False, "error": "relative-exe",
-                "stderr": f"relative executable rejected: {exe!r}"}
-
+    if bad := argv_problem(argv):
+        return bad
     env = build_allowlisted_env(env_allowlist)
     # `env_extra` is computed by the orchestrator, not inherited from the ambient
     # environment, so it is passed EXPLICITLY rather than allow-listed through:

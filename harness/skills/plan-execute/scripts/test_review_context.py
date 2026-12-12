@@ -424,3 +424,18 @@ def test_the_session_blocking_rule_reaches_the_gate_env(tmp_path):
         vb = {"gates": ["llm-review-low"], **({"blocking_rule": rule} if rule is not None else {})}
         (d / "manifest.json").write_text(json.dumps({"plan_schema_version": 2, "sessions": [{"id": "s01", "verify": vb}]}))
         assert rvs.gate_env(str(d), "s01", str(r)).get(rvs.RULE_ENV) == want
+
+
+def test_the_plan_land_blocking_rule_reaches_the_land_gate_env(tmp_path):
+    """Land is not a session: its rule is the manifest's top-level land_blocking_rule.
+    A session's verify.blocking_rule never reaches land, and land's never reaches a session."""
+    r, run = _repo(tmp_path)
+    _commit(run, r, "a.txt", "2026-01-01T10:00:00+00:00")
+    d = _plan(tmp_path, [{"event": "dispatch_started", "session_ids": ["s01"],
+                          "ts": "2026-01-01T11:00:00+00:00"}])
+    s01 = {"id": "s01", "verify": {"gates": ["llm-review-high"], "blocking_rule": "1. session rule"}}
+    for land, want in (("1. only an introduced fault", "1. only an introduced fault"), ("  ", None), (None, None)):
+        m = {"plan_schema_version": 2, "sessions": [s01], **({"land_blocking_rule": land} if land is not None else {})}
+        (d / "manifest.json").write_text(json.dumps(m))
+        assert rvs.gate_env(str(d), rvs.LAND, str(r)).get(rvs.RULE_ENV) == want
+        assert rvs.gate_env(str(d), "s01", str(r)).get(rvs.RULE_ENV) == "1. session rule"

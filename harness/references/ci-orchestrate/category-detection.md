@@ -27,7 +27,9 @@ IF "--fix-single-category" in "$ARGUMENTS":
   Output: "Category-level mode active - fixing ONE failure category..."
 
   # DEFENSIVE: Initialize state file for recovery
-  BRANCH=$(git branch --show-current)
+  git branch --show-current > /tmp/ci-branch-$$.txt
+  IFS= read -r BRANCH < /tmp/ci-branch-$$.txt
+  rm -f /tmp/ci-branch-$$.txt
   STATE_FILE=".claude/state/ci-orchestration-${BRANCH}.json"
   mkdir -p .claude/state
 
@@ -49,15 +51,19 @@ IF "--fix-single-category" in "$ARGUMENTS":
 
   # Analyze CI failures and group by category
   ```bash
-  # Get CI failure output
-  CI_LOG=$(gh run view --log 2>&1 || echo "")
+  # Get CI failure output (repo- and run-scoped temp file, truncated before write)
+  CI_LOG_FILE="/tmp/ci-log-${PWD##*/}-$$.txt"
+  : > "$CI_LOG_FILE"
+  gh run view --log > "$CI_LOG_FILE" 2>&1 || true
+  echo "CI_LOG_FILE=$CI_LOG_FILE"
 
   # Detect failure categories (in priority order)
-  HAS_LINTING=$(echo "$CI_LOG" | grep -cE "(ruff|mypy|lint|format|E[0-9]+|F[0-9]+)" || echo "0")
-  HAS_TYPES=$(echo "$CI_LOG" | grep -cE "(type.*error|mypy.*error|TypeScript.*error)" || echo "0")
-  HAS_TESTS=$(echo "$CI_LOG" | grep -cE "(FAILED.*test_|pytest.*failed|jest.*failed|vitest.*failed)" || echo "0")
-  HAS_SECURITY=$(echo "$CI_LOG" | grep -cE "(security|vulnerability|bandit|safety)" || echo "0")
-  HAS_IMPORT=$(echo "$CI_LOG" | grep -cE "(ImportError|ModuleNotFoundError|cannot find module)" || echo "0")
+  grep -cE "(ruff|mypy|lint|format|E[0-9]+|F[0-9]+)" "$CI_LOG_FILE" > /tmp/ci-cnt-$$.txt || printf '0\n' > /tmp/ci-cnt-$$.txt; IFS= read -r HAS_LINTING < /tmp/ci-cnt-$$.txt
+  grep -cE "(type.*error|mypy.*error|TypeScript.*error)" "$CI_LOG_FILE" > /tmp/ci-cnt-$$.txt || printf '0\n' > /tmp/ci-cnt-$$.txt; IFS= read -r HAS_TYPES < /tmp/ci-cnt-$$.txt
+  grep -cE "(FAILED.*test_|pytest.*failed|jest.*failed|vitest.*failed)" "$CI_LOG_FILE" > /tmp/ci-cnt-$$.txt || printf '0\n' > /tmp/ci-cnt-$$.txt; IFS= read -r HAS_TESTS < /tmp/ci-cnt-$$.txt
+  grep -cE "(security|vulnerability|bandit|safety)" "$CI_LOG_FILE" > /tmp/ci-cnt-$$.txt || printf '0\n' > /tmp/ci-cnt-$$.txt; IFS= read -r HAS_SECURITY < /tmp/ci-cnt-$$.txt
+  grep -cE "(ImportError|ModuleNotFoundError|cannot find module)" "$CI_LOG_FILE" > /tmp/ci-cnt-$$.txt || printf '0\n' > /tmp/ci-cnt-$$.txt; IFS= read -r HAS_IMPORT < /tmp/ci-cnt-$$.txt
+  rm -f /tmp/ci-cnt-$$.txt
   ```
 
   # Execute ONLY the first detected category (priority order)
@@ -78,7 +84,7 @@ IF "--fix-single-category" in "$ARGUMENTS":
       prompt="Fix linting and formatting failures detected in CI.
 
 CI log excerpt (linting errors):
-{CI_LOG | grep -E '(ruff|mypy|lint|format|E[0-9]+|F[0-9]+)' | head -50}
+{Orchestrator: read first 50 matching lines from $CI_LOG_FILE via: grep -E '(ruff|mypy|lint|format|E[0-9]+|F[0-9]+)' "$CI_LOG_FILE" | head -50}
 
 Fix all linting issues. Run verification after.
 
@@ -115,13 +121,13 @@ MANDATORY OUTPUT FORMAT - Return ONLY JSON:
     Write "{STATE_FILE}"
 
     Task(
-      subagent_type="import-error-fixer",
+      subagent_type="general-purpose",
       model="haiku",
       description="Fix CI import failures",
-      prompt="Fix import and module resolution failures detected in CI.
+      prompt="Scope: mechanical import and module resolution failures detected in CI.
 
 CI log excerpt (import errors):
-{CI_LOG | grep -E '(ImportError|ModuleNotFoundError|cannot find module)' | head -50}
+{Orchestrator: read first 50 matching lines from $CI_LOG_FILE via: grep -E '(ImportError|ModuleNotFoundError|cannot find module)' "$CI_LOG_FILE" | head -50}
 
 Fix all import issues. Run verification after.
 
@@ -158,13 +164,13 @@ MANDATORY OUTPUT FORMAT - Return ONLY JSON:
     Write "{STATE_FILE}"
 
     Task(
-      subagent_type="type-error-fixer",
+      subagent_type="general-purpose",
       model="sonnet",
       description="Fix CI type failures",
-      prompt="Fix type checking failures detected in CI.
+      prompt="Scope: type checking failures detected in CI.
 
 CI log excerpt (type errors):
-{CI_LOG | grep -E '(type.*error|mypy.*error|TypeScript.*error)' | head -50}
+{Orchestrator: read first 50 matching lines from $CI_LOG_FILE via: grep -E '(type.*error|mypy.*error|TypeScript.*error)' "$CI_LOG_FILE" | head -50}
 
 Fix all type errors. Run verification after.
 
@@ -193,19 +199,24 @@ MANDATORY OUTPUT FORMAT - Return ONLY JSON:
   ELIF HAS_TESTS > 0:
     Output: "=== [CATEGORY: TESTS] Fixing test failures ==="
 
-    # Detect test type for appropriate fixer
-    HAS_API_TESTS=$(echo "$CI_LOG" | grep -cE "(test_api|test_endpoint|FastAPI)" || echo "0")
-    HAS_DB_TESTS=$(echo "$CI_LOG" | grep -cE "(test_db|database|fixture)" || echo "0")
-    HAS_E2E_TESTS=$(echo "$CI_LOG" | grep -cE "(e2e|playwright|cypress)" || echo "0")
+    # Detect test failure category for focused prompt scope
+    grep -cE "(test_api|test_endpoint|FastAPI)" "$CI_LOG_FILE" > /tmp/ci-cnt-$$.txt || printf '0\n' > /tmp/ci-cnt-$$.txt; IFS= read -r HAS_API_TESTS < /tmp/ci-cnt-$$.txt
+    grep -cE "(test_db|database|fixture)" "$CI_LOG_FILE" > /tmp/ci-cnt-$$.txt || printf '0\n' > /tmp/ci-cnt-$$.txt; IFS= read -r HAS_DB_TESTS < /tmp/ci-cnt-$$.txt
+    grep -cE "(e2e|playwright|cypress)" "$CI_LOG_FILE" > /tmp/ci-cnt-$$.txt || printf '0\n' > /tmp/ci-cnt-$$.txt; IFS= read -r HAS_E2E_TESTS < /tmp/ci-cnt-$$.txt
+    rm -f /tmp/ci-cnt-$$.txt
 
     IF HAS_API_TESTS > 0:
-      test_fixer = "api-test-fixer"
+      test_category = "API tests"
+      extra_guidance = ""
     ELIF HAS_DB_TESTS > 0:
-      test_fixer = "database-test-fixer"
+      test_category = "database tests"
+      extra_guidance = ""
     ELIF HAS_E2E_TESTS > 0:
-      test_fixer = "e2e-test-fixer"
+      test_category = "E2E tests"
+      extra_guidance = "Inspect Playwright traces, screenshots, and failure artifacts before editing selectors or waits."
     ELSE:
-      test_fixer = "unit-test-fixer"
+      test_category = "unit tests"
+      extra_guidance = ""
     END IF
 
     # DEFENSIVE: Update state BEFORE Task call
@@ -216,13 +227,14 @@ MANDATORY OUTPUT FORMAT - Return ONLY JSON:
     Write "{STATE_FILE}"
 
     Task(
-      subagent_type="{test_fixer}",
+      subagent_type="general-purpose",
       model="sonnet",
-      description="Fix CI test failures",
-      prompt="Fix test failures detected in CI.
+      description="Fix CI {test_category} failures",
+      prompt="Scope: {test_category} failures detected in CI.
+{extra_guidance}
 
 CI log excerpt (test failures):
-{CI_LOG | grep -E '(FAILED.*test_|pytest.*failed|jest.*failed)' | head -50}
+{Orchestrator: read first 50 matching lines from $CI_LOG_FILE via: grep -E '(FAILED.*test_|pytest.*failed|jest.*failed)' "$CI_LOG_FILE" | head -50}
 
 Fix all test failures. Run verification after.
 
@@ -265,7 +277,7 @@ MANDATORY OUTPUT FORMAT - Return ONLY JSON:
       prompt="Fix security vulnerabilities detected in CI.
 
 CI log excerpt (security issues):
-{CI_LOG | grep -E '(security|vulnerability|bandit|safety)' | head -50}
+{Orchestrator: read first 50 matching lines from $CI_LOG_FILE via: grep -E '(security|vulnerability|bandit|safety)' "$CI_LOG_FILE" | head -50}
 
 Fix all security issues. Run verification after.
 

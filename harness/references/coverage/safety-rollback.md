@@ -4,7 +4,10 @@
 ```bash
 # Create safety checkpoint before any changes
 create_test_checkpoint() {
-    CHECKPOINT_DIR=".coverage_checkpoint_$(date +%s)"
+    date +%s > /tmp/cov-ts-$$.txt
+    IFS= read -r TS < /tmp/cov-ts-$$.txt
+    rm -f /tmp/cov-ts-$$.txt
+    CHECKPOINT_DIR=".coverage_checkpoint_${TS}"
     echo "Creating test checkpoint: $CHECKPOINT_DIR"
 
     # Backup all test files

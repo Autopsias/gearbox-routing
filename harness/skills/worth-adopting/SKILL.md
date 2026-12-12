@@ -1,6 +1,6 @@
 ---
 name: worth-adopting
-description: "Judges what an outside source (a video transcript, an X post or thread, a blog post, a GitHub repo, a newsletter, pasted text) proposes against what the current repo already has, and returns only the changes that would raise quality or cut cost, each with a verdict: ADOPT, TRIAL, PARK or DROP. Defaults to the gearbox harness. Use whenever the user shares outside content and asks what to take from it for their own setup: 'what can we learn from this', 'is this worth adopting', 'compare this with gearbox', 'compare this with what we have', 'should we do what this video says', 'any ideas here for the harness', 'review this transcript against the repo', or pastes a link or a transcript about agent harnesses, Claude Code, skills, hooks or workflows and asks for an opinion. Not for a plain summary, not for a fact-check alone, and not for a new model or a price change (that is routing-update)."
+description: "Judges what an outside source (a video transcript, an X post or thread, a blog post, a GitHub repo, a newsletter, pasted text) proposes against what the current repo already has, and returns only the changes that would raise quality or cut cost, each with a verdict: ADOPT, TRIAL, PARK or DROP. Judges against the repo the session runs in (gearbox from the home folder). Use whenever the user shares outside content and asks what to take from it for their own setup: 'what can we learn from this', 'is this worth adopting', 'compare this with gearbox', 'compare this with what we have', 'should we do what this video says', 'any ideas here for the harness', 'review this transcript against the repo', or pastes a link or a transcript about agent harnesses, Claude Code, skills, hooks or workflows and asks for an opinion. Not for a plain summary, not for a fact-check alone, and not for a new model or a price change (that is routing-update)."
 argument-hint: "<url | file path | pasted text> [--repo <path>] [focus area] | retro"
 effort: medium  # the work is reading and judging; nothing here needs a long reasoning budget
 ---
@@ -22,7 +22,10 @@ target pays for as long as a change exists. A *verdict* is ADOPT, TRIAL, PARK or
 the owner's decision, and the result of the measurement. An *override* is a change that the
 owner makes to a verdict, a rank, or the reach of a proposal.
 
-**Target.** The target is gearbox unless the owner names another repo (2026-11-19: "target gearbox obviously").
+**Target.** The target is the repo the session runs in: gearbox when the session runs in `~/your-private-harness`,
+`~/.claude` or the home folder (2026-11-19: "target gearbox obviously"), and that repo otherwise (2026-12-11, a
+run started in profile-a-brain judged gearbox: "you were supposed to compare the worth adding with your-vault repo
+(profile-a-brain) instead of gearbox!"). A repo the owner names wins. When the session folder is not a repo, ask.
 "Gearbox" or "the harness" means `~/your-private-harness`, the source repo. `~/.claude` is only its
 deployed copy, so read and cite the source repo.
 
@@ -64,21 +67,23 @@ same source merged 2 minutes earlier, and the run fetched and read the whole sou
 
 ```bash
 git -C <repo> fetch -q && git -C <repo> worktree add -q -b wa/<slug> <repo>/.plan-worktrees/wa-<slug> origin/main
-L() { python3 "$HOME/.claude/skills/worth-adopting/scripts/wa_ledger.py" --ledger "<target>/docs/worth-adopting/LEDGER.md" "$@"; }
+L() { python3 "$HOME/.claude/skills/worth-adopting/scripts/wa_ledger.py" --ledger "<target>/docs/worth-adopting/ledger" "$@"; }
 L find '<author>|<tool or repo name>|<slug of the url>'   # one short line per row
-L row '<date or source>' --field result                   # ONE cell in full, when a verdict rests on it
+L row '<source title>' --field result                     # ONE cell in full; a date matches every row judged that day
 grep -RliE '<author>|<tool or repo name>' ~/.claude/projects/*/memory/ | head
-grep -RliE '<slug of the url>|<three or four words of the title>' <target>/skills <target>/hooks <target>/docs <target>/rules <target>/scripts <target>/commands | head
+git -C <target> grep -ilE '<slug of the url>|<three or four words of the title>' -- skills hooks docs rules scripts commands | head
 ```
 
 A ledger row is 1 to 5 KB. Read and write the ledger only through `wa_ledger.py`: never `grep`,
-`cat` or Read the file, and never cut a cell by hand. Its list commands print short lines; `row`
+`cat` or Read its files, and never cut a cell by hand. Its list commands print short lines; `row`
 prints one row or one cell in full. A cut cell is not a fact: quote a cell only from `row`
 (2026-11-13: three reads overflowed, 108 KB, 30 KB and 31 KB; 2026-11-17: two more, and a cut
 Result cell became "the run is still owed" in a report, 17 days after the run).
 
 The third search finds a source that the target absorbed before the ledger existed: a rule or
-a hook often cites the post that caused it.
+a hook often cites the post that caused it. Use `git -C <target> grep -ilE` rather than
+`grep -RliE` on `<target>` (recursive `grep -R` follows symlinks and untracked trees and can hang;
+check `~/.agents/skills` separately when searching symlinked canonical skills).
 
 A hit in any of the three means that part of the work is done. Read the hit, then judge only
 what is new since its date: a new release, new terms, a PARK whose unblock condition is now
@@ -87,7 +92,7 @@ every file the source names. If its result says "provisional", or it read only p
 skill pack, read the whole source again and say why in the report (2026-11-22: a pstack update
 judged 5 new commits on top of a run that had read part of the pack, and the owner asked for the
 whole pack). Say in the report which verdicts you
-carried over and which you re-opened. If the ledger file does not exist, this is
+carried over and which you re-opened. If the ledger folder does not exist, this is
 the first run in this target: create it in step 7.
 
 ## 2. Get the full source
@@ -104,14 +109,25 @@ Read all of it. The main argument of a talk is often in the middle, and a skim r
 title's promise in place of the content. For a repo or a skill folder, "all of it" is the
 SKILL.md and every reference and script it names. A source that retells another work (a video
 about an essay, a post about a talk) is not all of it: find and read that work before any verdict.
+A course or a summary of many works: open the one or two works that it leans on most, and give the
+linked works their own row in `## Read coverage` (2026-12-11: 0 of 23 were opened, and the report did not say so).
 For a YouTube video, "all of it" is the captions and what the screen shows: the method saves
 the frames, and a frame marker that still says `(not read yet)` is an unread file.
 
 While a file the source names is unread, the result is provisional: the result line says
 "provisional: read X of Y named files", and the run never closes with "nothing here" or
 "none passes". Read the rest first, or name each unread file with the reason it cannot matter
-(a platform the target does not use). On 2026-11-09 a pstack run read 1 of 23 named playbooks,
-said none passed, and the owner's re-check found the changes in the 22 it skipped.
+(a platform the target does not use). List every part's read and unread files in
+`## Read coverage`; `wa_ledger.py add-row` refuses unread files unless verdicts say `provisional`.
+
+Before you fill that table, run the script below on the saved source files, and read each file that it
+marks UNREAD in parts of under 25,000 characters. ALWAYS copy its numbers; NEVER fill the table from
+memory: a long output loses its middle, and two reports in a row said "0 unread" for files that the
+session had not shown.
+
+```bash
+python3 ~/.claude/skills/worth-adopting/scripts/read_coverage.py <scratch-dir>/<source folder or file>
+```
 
 ## 3. Extract the proposals
 
@@ -131,10 +147,10 @@ on and no principle, the result is "nothing here", and steps 4 to 6 are skipped.
 **Above the target, before the target.** Before step 4 narrows the run to one repo, write
 where each principle and the largest proposals apply in the rest of the owner's work: the
 products the target's skills serve, the features of the owner's accounts (list them with the
-tool that shows them; do not assume), and the work the owner repeats. These go in the report
-under "Above the target"; `add-row` refuses a report whose "Above the target" or "Principles"
-section is empty (write `- none: <reason>`). To 2026-11-18 the owner asked six times for
-"higher level opportunities"; each time the run had looked at the target first.
+tool that shows them; do not assume), and the work the owner repeats. When a proposal fits
+active app repos (`~/DeveloperFolder/*`), open their code for that surface before writing
+"covered" or "not taken", and ask whether gearbox should supply the shared tool or framework.
+`add-row` refuses an empty "Above the target" or "Principles" section (write `- none: <reason>`).
 
 ## 4. Look in the target, before any verdict
 
@@ -145,12 +161,12 @@ and the words the target would use) and search before you judge.
 Read `references/target-map.md` for where a harness keeps each kind of part, and for how to
 search app repos.
 
-Search with `grep -Ril` (capital R), then open only the hits. Some skill directories are
-symbolic links, and `grep -r` skips them with no warning, so a lower-case search reports a GAP
-for something the target has. Do not read whole directories. Before a HAVE verdict, list every
-skill, agent and command that does the same job, one search per verb of the source. When a
-count comes from a sample, state what share of it is clean after the last fix. Give every
-proposal one state, with a `file:line` for every state except GAP:
+Search with `rg --follow -l` (or `grep -Ril` on named source folders only — never a repo root,
+because `grep -R` walks `.venv`, `node_modules` and `.plan-worktrees`), then open only the hits.
+`rg --follow` follows symlinked skill dirs while skipping gitignored caches; do not read whole
+directories. Before a HAVE verdict, list every skill, agent and command that does the same job,
+one search per verb of the source. When a count comes from a sample, state what share of it is
+clean after the last fix. Give every proposal one state, with a `file:line` for every state except GAP:
 
 - **HAVE**: the target does this, and it runs: cite the last run or a use count, also for a
   carried verdict. Note whether theirs is better, equal or worse, and on what. For a skill,
@@ -181,10 +197,9 @@ failure, because the first two are cheap and remove most proposals.
    be about another repo. Before a DROP for no pain or "not this target", search the pains of
    every project the target's skills serve (`~/.claude/projects/*/memory/`). A pain in another
    repo counts when the target is where the fix would live; the report names that repo.
-   A cost proposal (a cheaper model, effort or tier) is never dropped for "no pain on
-   record": its pain is a number, so measure the spend it would cut (`retro_scan.py --last
-   20`) before the verdict. 2026-11-09: a model-choice article lost its main table this way,
-   and the owner's re-check found Opus at 82% of spend.
+   An open owner override or active plan on the same theme is evidence of pain (2026-12-03,
+   2026-12-09). A cost proposal is never dropped for "no pain on record": measure the spend it
+   would cut (`retro_scan.py --last 20`) first (2026-11-09: Opus was 82% of spend).
 2. **Does the target already cover it?** HAVE and equal or worse: DROP, and the line names
    the part of ours that covers each part of theirs; "the same idea" is not a comparison, and
    an idea at the centre of the source gets a full row, never a one-line DROP. ALWAYS read
@@ -233,7 +248,9 @@ Verdicts:
   names what starts it. A test that decides a verdict uses cases that were not used to build
   the thing tested.
 - **PARK**: good, and blocked (a standing rule, vendor terms, an unverified mechanism, a missing
-  release). State the condition that re-opens it.
+  release; our own plan or pilot not run yet is an order of work, not a blocker: give ADOPT or
+  TRIAL and name the order). Verify the blocker live (PyPI/npm version, primary terms page, or
+  the target repo's files, never a memory note), and state what re-opens it.
 - **DROP**: fails the bar. One line with the reason.
 
 Most proposals are DROP. A report with no ADOPT is a valid and common result. Do not promote a
@@ -293,6 +310,6 @@ and do not paste the report into the chat.
 ## Learn from what the owner does next
 
 Record the owner's answer at once, before you act: the decision with `wa_ledger.py note
-'<row>' "<answer>" --field decision`, and an override with `wa_ledger.py add-override` in the
-owner's own words. The full rules, the retro trigger and the gotchas are in
-`references/closing.md`.
+'<row>' '<answer>' --field decision` (or `- <<'EOF'` when the note contains quotes or backticks),
+and an override with `wa_ledger.py add-override` in the owner's own words. The full rules, the retro
+trigger and the gotchas are in `references/closing.md`.

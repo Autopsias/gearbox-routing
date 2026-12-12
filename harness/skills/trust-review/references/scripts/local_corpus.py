@@ -114,9 +114,11 @@ def search(query: str, k: int = 5, root: Optional[Path] = None) -> dict:
     """Best line per note, scored by the share of query tokens that line holds."""
     root = root or corpus_dir()
     toks = _tokens(query)
-    if root is None:   # configured-but-unusable must read as a failed lane, not a clean empty search
-        err = configured_error()
-        return {"query": query, "results": [], "error": err} if err else {"query": query, "results": []}
+    if root is None:   # missing or unconfigured corpus must read as a failed lane, not a clean empty search
+        err = configured_error() or "no corpus configured"
+        return {"query": query, "results": [], "error": err}
+    if not (root.is_dir() and os.access(root, os.R_OK | os.X_OK)):
+        return {"query": query, "results": [], "error": f"corpus root is not a readable directory: {root}"}
     if not toks:
         return {"query": query, "results": []}
     best: dict = {}

@@ -4,7 +4,7 @@ The procedures behind the `refactoring`, `over-engineering`, `performance`,
 `trust-ladder` and `test-value` goals of [SKILL.md § Pick what to review](../SKILL.md#pick-what-to-review), and
 the one summary every review run ends with. The health check scores what a
 tool can measure; these reviews judge what only a reader can see. They are
-read-only: they change nothing in the target repo except `.claude/health/REVIEW.md`.
+read-only: they change nothing in the target repo except `.claude/health/REVIEW.md`. The exception is the `correctness` goal, which writes to its run folder under `~/.gearbox-state` and not to `REVIEW.md` ([correctness.md](correctness.md#6-report-hand-over-log)).
 
 ## Contents
 
@@ -339,7 +339,7 @@ decision card for everything that ran, including the health check.
 4. Fix nothing without a go-ahead. After it, send health findings through
    [fix routing](../SKILL.md#fix-routing--reuse-never-rebuild), refactoring
    candidates to step 3 of `improve-codebase-architecture`, performance to
-   `diagnose`, over-engineering to `/declutter --plan`, test-value findings
+   `diagnose`, correctness findings to a fix session through `diagnose` ([procedure](correctness.md#6-report-hand-over-log)), over-engineering to `/declutter --plan`, test-value findings
    to `/declutter --plan` limited to the tests area (start both with the
    Skill tool; the card showed the cost), and trust-ladder candidates to a plan in the target repo
    (`plan-builder`). Follow `improve-codebase-architecture` and `diagnose`

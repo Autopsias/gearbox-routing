@@ -4,7 +4,7 @@
 # and node_modules/ into its folder; doing that in vendor/ breaks the pin.
 set -euo pipefail
 SKILL="$(cd "$(dirname "$0")/.." && pwd)"
-tree="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[0]["tree"][:12])' "$SKILL/vendor.json")"
+tree="$(python3 -c 'import json,sys; print(next(e for e in json.load(open(sys.argv[1])) if e["name"]=="stageshow")["tree"][:12])' "$SKILL/vendor.json")"
 [ -n "$tree" ] || { echo "stage: no pin in $SKILL/vendor.json" >&2; exit 2; }
 W="${UI_CRAFT_HOME:-$HOME/.cache/ui-craft}/stageshow-$tree"
 if [ ! -f "$W/.ready" ]; then

@@ -25,7 +25,8 @@ def judge_round(args, led, intent, data, attempt, verdict, count, why, claimed, 
     print(policy.report(moved), end="")
     if led:
         ledger.record(led, recs)
-        print(ledger.convergence_line(counts) + ledger.accepted_block(recs))
+        print(ledger.convergence_line(counts) + ledger.open_priors_block(led, recs)
+              + ledger.accepted_block(recs))
     # `not fail` ALONE: an empty answer must not clear an open prior ("omission is not a fix").
     if not fail:
         if count:
@@ -33,6 +34,7 @@ def judge_round(args, led, intent, data, attempt, verdict, count, why, claimed, 
         return False
     print(f"\n--- reviewer findings ({count}) ---\n{data.get('result')}")
     print(f"\nllm-review-{args.level}: FAILED with {count} finding(s). "
-          f"Fix them, or (for a deliberate choice) say so in the session's "
-          f"## Work text so the reviewer classifies it ask-user.", file=sys.stderr)
+          f"Fix them. For a deliberate choice on a PARTIAL session (where "
+          f"amend-session refuses edits), document it in code/docs or exit via "
+          f"clear-halt --decision / mark-done --force --reason.", file=sys.stderr)
     return True

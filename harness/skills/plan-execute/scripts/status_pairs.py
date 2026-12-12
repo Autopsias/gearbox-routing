@@ -62,7 +62,7 @@ def log_status_change(html_path, aid, old, new):
 
 def _read_rows(path):
     rows, bad = [], 0
-    for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in Path(path).read_text(encoding="utf-8", errors="replace").split("\n"):
         if not line.strip():
             continue
         rec = sj.load_dict(line)

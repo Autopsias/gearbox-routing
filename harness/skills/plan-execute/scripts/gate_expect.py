@@ -23,16 +23,21 @@ import re
 _FLAGS = {"i": re.I, "m": re.M, "s": re.S}
 
 
-def expect_mismatch(expect, output):
+def expect_mismatch(expect, output, *, declared=False):
     """Return ``None`` when ``output`` satisfies ``expect``, else the reason.
 
     A malformed pattern or an unknown flag FAILS the gate instead of being
     ignored: a pattern nobody can compile is a broken gate, and a broken gate
     must be loud rather than green (an ignored ``expect`` is worse than no
     ``expect``, because the registry then documents a guarantee nothing
-    enforces)."""
-    if not expect:
-        return None
+    enforces). ``declared`` says the key was written: an explicit null is then
+    a mismatch too, while a missing key still passes on its exit code."""
+    if expect is None and declared:
+        return "EXPECT is null: a declared expect that names nothing proves nothing; remove the key or name the string"
+    if expect is None:
+        return None                     # no expect key: the gate passes on its exit code
+    if not isinstance(expect, str) or not expect.strip():
+        return f"EXPECT {expect!r} is empty or not a string: it matches every output, so it proves nothing"
     text = output or ""
     m = re.fullmatch(r"/(.+)/([a-zA-Z]*)", expect, re.DOTALL)
     if not m:
@@ -83,4 +88,5 @@ def gate_miss(gate_def, res, *, skip=False):
     if skip or res.get("returncode") != 0:
         return None
     return expect_mismatch(gate_def.get("expect"),
-                           (res.get("stdout") or "") + "\n" + (res.get("stderr") or ""))
+                           (res.get("stdout") or "") + "\n" + (res.get("stderr") or ""),
+                           declared="expect" in gate_def)

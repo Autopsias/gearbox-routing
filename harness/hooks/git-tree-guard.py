@@ -176,7 +176,13 @@ def main():
         payload = json.load(sys.stdin)
     except Exception:  # noqa: BLE001
         return 0
-    command = ((payload.get("tool_input") or {}).get("command")) or ""
+    if not isinstance(payload, dict):
+        sys.stderr.write("BLOCKED: git-tree-guard: the hook payload is not a JSON object.\n")
+        return 2   # a refusal of its own, not a crash that onFailure turns into one
+    if "tool_input" in payload and not isinstance(payload["tool_input"], dict):
+        sys.stderr.write("BLOCKED: git-tree-guard: tool_input in the hook payload is not a JSON object.\n")
+        return 2   # false, 0, "", [] and null were read as {} and allowed
+    command = (payload.get("tool_input") or {}).get("command") or ""
     if not isinstance(command, str) or not command:
         return 0
     name = matched(command)

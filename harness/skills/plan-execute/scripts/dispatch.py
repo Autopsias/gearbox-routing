@@ -105,7 +105,7 @@ def _no_ready_action(_ret, manifest, parked, resume, statuses):
             {
                 "action": "verify-pending",
                 "sessions": verifying,
-                "message": "session closed DONE but its verify block has not run — "
+                "message": "session returned its closeout but is still DOING, not DONE: its verify block has not run — "
                 "`run.py verify-begin <plan-dir> --session sNN`, then `verify-run` per gate, "
                 "then `verify-finalize`",
             }
@@ -164,7 +164,7 @@ def _explicit_target_action(_ret, by_id, only_session, parked, resume, statuses)
     return _ret(_dispatch_or_checkpoint([s], statuses, resume))
 
 
-def next_action(manifest, statuses, *, resume=False, only_session=None, post_session_parked=()):
+def next_action(manifest, statuses, *, resume=False, only_session=None, post_session_parked=(), auto_mode=False, plan_dir=None):
     """Return a dict describing what /plan-execute should do next.
 
     action ∈ {dispatch, checkpoint, blocked, complete}
@@ -190,6 +190,10 @@ def next_action(manifest, statuses, *, resume=False, only_session=None, post_ses
             action["ack_required"] = parked
         return action
 
+    if auto_mode:
+        import auto_dispatch as ad  # noqa: PLC0415
+        if (_a := ad.resolve_auto_action(manifest, statuses, plan_dir=plan_dir, resume=resume, only_session=only_session, post_session_parked=post_session_parked, blocked=blocked, ret_fn=_ret)) is not None:
+            return _a
     if blocked and not resume:
         return _ret({"action": "blocked", "sessions": blocked})
 

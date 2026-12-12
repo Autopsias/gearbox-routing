@@ -144,17 +144,17 @@ CRITICAL: Launch multiple Task agents simultaneously in a SINGLE response. NEVER
 
 | Failure Type | Agent | Model |
 |--------------|-------|-------|
-| Strategic research | ci-strategy-analyst | opus |
+| Strategic research (read-only Five Whys, no code edits) | general-purpose (strategic analysis) | opus |
 | Root cause analysis | digdeep | opus |
 | Infrastructure | ci-infrastructure-builder | sonnet |
 | Documentation | general-purpose (docs) | haiku |
 | Linting/formatting | linting-fixer | haiku |
-| Type errors | type-error-fixer | sonnet |
-| Import errors | import-error-fixer | haiku |
-| Unit tests | unit-test-fixer | sonnet |
-| API tests | api-test-fixer | sonnet |
-| Database tests | database-test-fixer | sonnet |
-| E2E tests | e2e-test-fixer | sonnet |
+| Type errors | general-purpose (type errors) | sonnet |
+| Import errors | general-purpose (import errors) | haiku |
+| Unit tests | general-purpose (unit tests) | sonnet |
+| API tests | general-purpose (API tests) | sonnet |
+| Database tests | general-purpose (database tests) | sonnet |
+| E2E tests (inspect Playwright traces/screenshots) | general-purpose (E2E tests) | sonnet |
 | Security | security-scanner | sonnet |
 
 ## Findings output: the Uniform Findings Contract

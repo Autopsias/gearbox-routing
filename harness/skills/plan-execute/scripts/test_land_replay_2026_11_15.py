@@ -258,77 +258,47 @@ def test_replay_a_red_fast_gate_never_pushes(tmp_path, monkeypatch):
           **_view(fx, iso, out, since), kind=out["kind"])
 
 
-def test_replay_green_alone_red_together_pushes_and_the_post_push_ci_check_reports_red(
-        tmp_path, monkeypatch):
+def test_replay_green_alone_red_together_is_caught_by_the_ci_check_run_again(tmp_path, monkeypatch):
     """(7) the plan's src/f.py and main's src/other.py are each fine; together `ci-check`
-    fails. Phase 2 copies the recorded pass (the check is not run), pushes, and the CI check
-    on the pushed sha reports red as a decision brief."""
-    import finish_ci  # noqa: PLC0415
-    from test_finish_ci import FAKE_GH  # noqa: PLC0415
+    fails. LND-03: a test gate is never copied after a main move, so the check runs on the
+    merged tree, fails there, and nothing is pushed (before LND-03 the recorded pass was copied,
+    the push went out and CI on main reported red)."""
     runs = tmp_path / "ci-runs"
     ci = {**_gate(f"echo r >> {runs}; test ! \\( -f src/f.py -a -f src/other.py \\)"), "phase2": "carry"}
     fx, iso = _setup(tmp_path, monkeypatch, "on", gates={"ci-check": ci},
                      plan_gates=("marker-gate", "review-gate", "ci-check"))
     assert runs.read_text().count("r") == 1                       # green on the plan alone
     since = len(_events(iso["plan_dir"], "land_carry"))
-    commits = [[("w", "src/other.py", "O = 1\n")]]
-    _push_window_move(fx, iso, commits)
+    _push_window_move(fx, iso, [[("w", "src/other.py", "O = 1\n")]])
     out = _land(iso)
-    assert out["action"] == "landed", out
-    assert runs.read_text().count("r") == 1                       # the carried check was not run
+    assert out["action"] == "land-parked" and out["kind"] == "gate-failed", out
+    assert runs.read_text().count("r") == 2                       # the check ran again, on the merged tree
+    assert not _pushed(fx, iso)
     ev = _window(iso)
-    assert sorted(ev["carried"]) == ["ci-check", "review-gate"] and ev["rerun"] == ["marker-gate"]
-    sha = lst.load(iso["plan_dir"])["landed_sha"]
-    clone = tmp_path / "check"
-    subprocess.run(["git", "clone", "-q", str(fx["origin"]), str(clone)], check=True)
-    assert subprocess.run(["sh", "-c", "test ! \\( -f src/f.py -a -f src/other.py \\)"],
-                          cwd=clone).returncode != 0              # red together, on the pushed tree
-    gh = tmp_path / "bin" / "gh"
-    gh.parent.mkdir()
-    gh.write_text(FAKE_GH)
-    gh.chmod(0o755)
-    spec = {"list": {f"run list --commit {sha}": [
-        {"databaseId": 1, "headSha": sha, "status": "completed", "conclusion": "failure",
-         "createdAt": "2026-11-15T10:00:00Z", "workflowName": "CI", "workflowDatabaseId": 7,
-         "event": "push", "attempt": 1}]},
-        "jobs": {"1": [{"name": "tests", "conclusion": "failure",
-                        "steps": [{"name": "pytest", "conclusion": "failure"}]}]}}
-    (tmp_path / "spec.json").write_text(json.dumps(spec))
-    monkeypatch.setenv("FAKE_GH_SPEC", str(tmp_path / "spec.json"))
-    monkeypatch.setenv("FAKE_GH_LOG", str(tmp_path / "gh.log"))
-    workflows = Path(fx["root"]) / ".github" / "workflows"
-    workflows.mkdir(parents=True)
-    (workflows / "ci.yml").write_text("on: push\n")
-    carried = lst.load(iso["plan_dir"]).get("carried_gates")
-    res = finish_ci.ci_verdict(fx["root"], sha, branch="main", timeout_s=0, gh=str(gh), carried=carried)
-    assert (res["verdict"], res["match"]) == ("red", "exact") and carried
-    assert all(g in res["follow_up"] for g in carried) and "Nothing was reverted" in res["follow_up"]
-    assert _pushed(fx, iso)                                            # nothing was reverted
+    assert "ci-check" not in ev["carried"] and "ci-check" in ev["rerun"]
     _note("7", "on", {"plan": "adds src/f.py", "main": "adds src/other.py", "ci-check": "fails on both"},
-          **_view(fx, iso, out, since), ci_check_runs=runs.read_text().count("r"),
-          post_push_ci=res["verdict"], follow_up=res["follow_up"][:120])
+          **_view(fx, iso, out, since), ci_check_runs=runs.read_text().count("r"))
 
 
 # --------------------------------------------------------------------------
-# (11) the fifth consecutive carried ci-check runs for real
+# (11) a carried-count never lets a ci-check skip: it runs again after every main move
 # --------------------------------------------------------------------------
-@pytest.mark.parametrize("carried_n,reruns", [(3, False), (4, True)])
-def test_replay_the_fifth_consecutive_carried_ci_check_runs_again(tmp_path, monkeypatch, carried_n,
-                                                                  reruns):
+@pytest.mark.parametrize("carried_n", [0, 3, 4])
+def test_replay_a_ci_check_runs_again_whatever_its_old_carried_count(tmp_path, monkeypatch, carried_n):
     runs = tmp_path / "ci-runs"
     ci = {**_gate(f"echo r >> {runs}; true"), "phase2": "carry"}
     fx, iso = _setup(tmp_path, monkeypatch, "on", gates={"ci-check": ci},
                      plan_gates=("marker-gate", "review-gate", "ci-check"))
     st = lst.load(iso["plan_dir"])
-    st["argv_gates"]["ci-check"]["carried_n"] = carried_n         # carried this many times in a row
+    st["argv_gates"]["ci-check"]["carried_n"] = carried_n
     lst.save(iso["plan_dir"], lst.context(iso["plan_dir"]), st)
     since = len(_events(iso["plan_dir"], "land_carry"))
     _push_window_move(fx, iso, [[("w", "src/other.py", "O = 1\n")]])
     out = _land(iso)
     assert out["action"] == "landed", out
-    assert (runs.read_text().count("r") == 2) is reruns
+    assert runs.read_text().count("r") == 2
     ev = _window(iso)
-    assert ("ci-check" in ev["rerun"]) is reruns
+    assert "ci-check" in ev["rerun"] and "ci-check" not in ev["carried"]
     _note("11", "on", {"ci-check carried in a row before this move": carried_n}, **_view(fx, iso, out, since),
           ci_check_runs=runs.read_text().count("r"), carried=ev["carried"], rerun=ev["rerun"])
 

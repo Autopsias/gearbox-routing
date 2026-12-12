@@ -41,6 +41,7 @@ _plans/**
 evals/routing/MISROUTES.md
 evals/routing/results/**
 evals/routing/outcomes.ndjson
+evals/skill-evals/history.ndjson
 evals/routing/.last-aggregated
 evals/routing/adoptions.ndjson
 evals/routing/rejections.ndjson

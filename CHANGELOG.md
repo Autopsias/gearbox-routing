@@ -6,6 +6,16 @@ All notable changes to the Gearbox routing policy and framework. Format follows
 
 ## [Unreleased]
 
+### Changed (harness sync of 2026-12-12)
+- Update installed routing profiles with `python3 scripts/update.py --apply --i-understand-this-mutates-live-home`.
+  The updater keeps each profile's provider and routing policy.
+- Include `/improve` and its Codex version `$improve-harness`, the GLM bridge, domain contracts and state machine audits.
+- Restore missing dependencies for job management, compaction, and pull request checks.
+- Recognize `requirements.lock` during repository reviews. Check for weaker assertions when reviewing Rust migrations.
+- Refresh the Codex skill sync and add checks for Antigravity and Claude with GLM.
+- Add the UI review agent. Update the module instructions for retired agents and the audio hook.
+- Refresh the hook commands for the governor, plans, routing, refactoring and elapsed time checks.
+
 ### Changed (harness sync of 2026-11-30)
 - **`PLAN.html` hardening readiness banner (`plan-builder` + `plan-harden`).**
   Every built or rebuilt `PLAN.html` now renders a 4-state readiness banner at

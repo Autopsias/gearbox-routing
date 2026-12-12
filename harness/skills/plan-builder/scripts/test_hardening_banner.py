@@ -198,6 +198,50 @@ def test_validate_hardening_rejects_bad_shapes(bad_hardening, match):
         hb.validate_hardening(_spec(bad_hardening))
 
 
+def _stamped(blockers=0, recommend=True):
+    s = _spec()
+    s["hardening"] = {
+        "timestamp": "2026-11-30T01:50:00Z",
+        "blockers_remaining": blockers,
+        "recommend_exit_now": recommend,
+        "spec_sha256": hb.compute_spec_hash(s),
+    }
+    return s
+
+
+@pytest.mark.parametrize(
+    "envelope, state",
+    [
+        ("  blockers_remaining: 0   # prerequisite gated by s01\n  recommend_exit_now: yes\n", "ready"),
+        ("  blockers_remaining: 1   # not landed\n  recommend_exit_now: no\n", "stale"),
+        ("  blockers_remaining: 0\n  recommend_exit_now: no\n", "stale"),
+    ],
+)
+def test_summary_that_disagrees_with_stamp_is_flagged(tmp_path, envelope, state):
+    (tmp_path / "PLAN-HARDEN-SUMMARY.md").write_text("## /plan-harden Summary\n" + envelope, encoding="utf-8")
+    html = hb.render_hardening_banner(_stamped(), plan_dir=tmp_path)
+    assert f'data-hardening-state="{state}"' in html
+    assert ("Records disagree" in html) == (state == "stale")
+
+
+def test_summary_block_is_inserted_once_before_main_end(tmp_path):
+    (tmp_path / "PLAN-HARDEN-SUMMARY.md").write_text("## /plan-harden Summary\n<b>x</b>\n", encoding="utf-8")
+    html = hb.insert_summary_block("<main>body</main>\n<p>a</main> in text</p>", tmp_path)
+    assert html.count("PLAN-HARDEN-SUMMARY:BEGIN") == 1
+    assert html.index("PLAN-HARDEN-SUMMARY:END") < html.rindex("</main>")
+    assert "&lt;b&gt;x&lt;/b&gt;" in html
+    assert hb.insert_summary_block("<main></main>", tmp_path / "absent") == "<main></main>"
+
+
+def test_plan_execute_carry_keeps_one_block_when_the_builder_wrote_it(tmp_path):
+    sys.path.insert(0, str(SCRIPT_DIR.parent.parent / "plan-execute" / "scripts"))
+    import harden_block  # noqa: E402
+
+    (tmp_path / "PLAN-HARDEN-SUMMARY.md").write_text("## /plan-harden Summary\n", encoding="utf-8")
+    built = hb.insert_summary_block("<main>x</main>", tmp_path)
+    assert harden_block.carry(built, built).count("PLAN-HARDEN-SUMMARY:BEGIN") == 1
+
+
 def test_html_escaping_in_banner(tmp_path):
     s = _spec(
         {

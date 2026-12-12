@@ -25,11 +25,11 @@ import re
 VALID_MODES = ("full", "quick", "codex")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
-_RE_BLOCKERS = re.compile(r"^\s*blockers_remaining\s*:\s*(\d+)\s*$", re.MULTILINE)
+_RE_BLOCKERS = re.compile(r"^\s*blockers_remaining\s*:\s*(\d+)\s*(?:#.*)?$", re.MULTILINE)
 _RE_RECOMMEND = re.compile(
-    r"^\s*recommend_exit_now\s*:\s*(yes|no|true|false)\s*$", re.MULTILINE | re.IGNORECASE
+    r"^\s*recommend_exit_now\s*:\s*(yes|no|true|false)\s*(?:#.*)?$", re.MULTILINE | re.IGNORECASE
 )
-_RE_APPLIED = re.compile(r"^\s*hardenings_applied\s*:\s*(\d+)\s*$", re.MULTILINE)
+_RE_APPLIED = re.compile(r"^\s*hardenings_applied\s*:\s*(\d+)\s*(?:#.*)?$", re.MULTILINE)
 _RE_TIMESTAMP = re.compile(r"\btimestamp\s+([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.+-]+Z?)")
 _RE_VERIFY = re.compile(r"\bverify=([A-Za-z0-9@._/-]+)")
 
@@ -194,6 +194,17 @@ def resolve_hardening_state(spec, plan_dir=None):
     is_stale = bool(recorded_sha and recorded_sha != compute_spec_hash(spec))
     meta_parts = _build_meta_parts(h, source, summary_exists)
 
+    disagreements = summary_disagreements(h, plan_dir) if source == "spec" else []
+    if disagreements:
+        # The summary was edited without a re-stamp: never show either record as the truth.
+        return {
+            "state": "stale", "badge": "Hardened · Records disagree",
+            "headline": "The <code>spec.json</code> hardening stamp and <code>PLAN-HARDEN-SUMMARY.md</code> disagree ("
+            + _esc("; ".join(disagreements))
+            + ") — re-stamp with <code>build_plan.py --rebuild --stamp-hardening</code>.",
+            "meta_parts": meta_parts, "source": source, "summary_exists": summary_exists,
+        }
+
     if blockers > 0 or not recommend:
         noun = "plan-killer" if blockers == 1 else "plan-killers"
         headline = (
@@ -220,6 +231,35 @@ def resolve_hardening_state(spec, plan_dir=None):
         "headline": "Pre-flight hardening passed with 0 blockers — ready for <code>/plan-execute</code>.",
         "meta_parts": meta_parts, "source": source, "summary_exists": summary_exists,
     }
+
+
+def summary_disagreements(h, plan_dir):
+    """List envelope fields where PLAN-HARDEN-SUMMARY.md differs from the spec stamp `h`."""
+    env = parse_summary_fallback(plan_dir)
+    if env is None:
+        return []
+    return [
+        f"{k}: stamp {h.get(k)!r}, summary {env[k]!r}"
+        for k in ("blockers_remaining", "recommend_exit_now")
+        if h.get(k) != env[k]
+    ]
+
+
+def insert_summary_block(html, plan_dir):
+    """Put PLAN-HARDEN-SUMMARY.md before the last </main>, so a rebuild never drops it."""
+    path = Path(plan_dir) / "PLAN-HARDEN-SUMMARY.md" if plan_dir is not None else None
+    if path is None or not path.is_file() or "</main>" not in html:
+        return html
+    text = path.read_text(encoding="utf-8", errors="replace")
+    block = (
+        "<!-- PLAN-HARDEN-SUMMARY:BEGIN -->\n"
+        '<section id="plan-harden-summary" class="plan-harden-summary" '
+        'style="max-width:960px;margin:2rem auto;padding:1rem;border:1px solid #888;border-radius:8px">'
+        '<pre style="white-space:pre-wrap;font:13px/1.45 ui-monospace,monospace">'
+        f"{_esc(text)}</pre></section>\n<!-- PLAN-HARDEN-SUMMARY:END -->\n"
+    )
+    head, sep, tail = html.rpartition("</main>")
+    return head + block + sep + tail
 
 
 def render_hardening_banner(spec, plan_dir=None):

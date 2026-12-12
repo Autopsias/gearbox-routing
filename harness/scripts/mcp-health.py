@@ -10,10 +10,11 @@ them to the MCP server that produced them, so a dead server surfaces
 within a day instead of thirty.
 
 Usage:
-    python3 ~/.claude/scripts/mcp-health.py [--days N] [--json]
+    python3 ~/.claude/scripts/mcp-health.py [--days N] [--pin-only] [--json]
 
-    --days N   lookback window over transcript mtimes (default 3)
-    --json     machine-readable output instead of the human report
+    --days N    lookback window over transcript mtimes (default 3)
+    --pin-only  check MCP package pinning and required safety/privacy flags only
+    --json      machine-readable output instead of the human report
 
 Exit code: 0 always (informational tool). Non-zero only on a hard
 error (e.g. ~/.claude.json unreadable).
@@ -22,7 +23,9 @@ What it does:
     1. Reads ~/.claude.json -> mcpServers, lists configured servers.
     2. Checks ~/.claude.json (top-level + project entries), ~/.codex/config.toml,
        and ~/.cursor/mcp.json for unpinned npx/uvx/bunx/pnpm-dlx/pipx-run MCP
-       launchers (never reads or prints env/headers).
+       launchers and missing safety/privacy flags (e.g. chrome-devtools-mcp
+       --isolated, --no-usage-statistics, --no-performance-crux), never reading
+       or printing env/headers.
     3. Walks ~/.claude/projects/**/*.jsonl transcripts modified within
        the lookback window (skipped when --pin-only is passed).
     4. For each line, looks for a tool_use of an mcp__<server>__<tool>
@@ -30,7 +33,8 @@ What it does:
        content matches a known auth/quota-failure pattern (401, 403,
        Unauthorized, insufficient_quota, invalid_api_key, expired
        token, ECONNREFUSED for stdio spawn failures).
-    5. Reports unpinned launchers and servers with 1+ failures in the window.
+    5. Reports unpinned launchers, missing safety/privacy flags, and servers
+       with 1+ failures in the window.
 
 Cheap and best-effort: transcript JSON schemas drift across Claude
 Code versions, so pattern matching is intentionally loose (regex over
@@ -62,15 +66,28 @@ FAILURE_PATTERNS = [
 
 TOOL_USE_RE = re.compile(r'"name"\s*:\s*"(mcp__([a-zA-Z0-9_\-]+)__[a-zA-Z0-9_\-]+)"')
 
+REQUIRED_MCP_FLAGS = {
+    "chrome-devtools-mcp": (
+        "--isolated",
+        "--no-usage-statistics",
+        "--no-performance-crux",
+    ),
+}
+
+
+def _launcher_tokens(command, args):
+    toks = [str(a) for a in ([command] if command else []) + (args if isinstance(args, list) else [])]
+    toks = [t for t in toks if t]
+    if len(toks) == 1 and " " in toks[0]:
+        toks = toks[0].split()
+    return toks
+
 
 def unpinned_mcp_package(command, args):
     """Return the package spec if this MCP launcher pulls an unpinned registry package."""
-    toks = [str(a) for a in ([command] if command else []) + (args if isinstance(args, list) else [])]
-    toks = [t for t in toks if t]
+    toks = _launcher_tokens(command, args)
     if not toks:
         return None
-    if len(toks) == 1 and " " in toks[0]:
-        toks = toks[0].split()
     exe = re.sub(r"\.(cmd|exe|bat)$", "", os.path.basename(toks[0]).lower())
     rest = toks[1:]
     if exe == "cmd" and rest and rest[0].lower() == "/c":
@@ -106,12 +123,73 @@ def _extract_pkg_arg(rest):
     return None
 
 
-def _collect_unpinned(source, servers, out):
+def _token_package_name(tok):
+    low = tok.lower()
+    if low.startswith("@"):
+        return "@" + low[1:].split("@", 1)[0]
+    base = re.sub(r"\.(cmd|exe|bat)$", "", os.path.basename(low))
+    return base.split("@", 1)[0]
+
+
+def missing_mcp_safety_flags(command, args):
+    """Return (package, missing_flags) when a known MCP server lacks required flags."""
+    toks = _launcher_tokens(command, args)
+    if not toks:
+        return None
+    names = {_token_package_name(t) for t in toks}
+    for pkg, required in REQUIRED_MCP_FLAGS.items():
+        if pkg not in names:
+            continue
+        missing = [
+            flag for flag in required
+            if not any(t == flag or t == f"{flag}=true" for t in toks)
+        ]
+        if missing:
+            return pkg, missing
+    return None
+
+
+def _iter_dict_servers(source, servers):
     if not isinstance(servers, dict):
         return
     for name, cfg in sorted(servers.items()):
-        if not isinstance(cfg, dict):
-            continue
+        if isinstance(cfg, dict):
+            yield source, name, cfg
+
+
+def _iter_mcp_server_entries(home=None):
+    """Yield (source, name, cfg) across user Claude, Codex, and Cursor MCP configs."""
+    base = Path(home).expanduser() if home else Path.home()
+    cj = base / ".claude.json"
+    if cj.is_file():
+        try:
+            data = json.loads(cj.read_text(encoding="utf-8", errors="replace"))
+            yield from _iter_dict_servers("~/.claude.json", data.get("mcpServers"))
+            for proj, pcfg in sorted((data.get("projects") or {}).items()):
+                if isinstance(pcfg, dict):
+                    yield from _iter_dict_servers(f"~/.claude.json [{proj}]", pcfg.get("mcpServers"))
+        except (OSError, ValueError, RecursionError):
+            pass
+    ct = base / ".codex" / "config.toml"
+    if ct.is_file():
+        try:
+            data = tomllib.loads(ct.read_text(encoding="utf-8", errors="replace"))
+            yield from _iter_dict_servers("~/.codex/config.toml", data.get("mcp_servers"))
+        except (OSError, ValueError):
+            pass
+    cm = base / ".cursor" / "mcp.json"
+    if cm.is_file():
+        try:
+            data = json.loads(cm.read_text(encoding="utf-8", errors="replace"))
+            yield from _iter_dict_servers("~/.cursor/mcp.json", data.get("mcpServers"))
+        except (OSError, ValueError, RecursionError):
+            pass
+
+
+def find_unpinned_servers(home=None):
+    """Scan user Claude, Codex, and Cursor MCP configs for unpinned launchers."""
+    out = []
+    for source, name, cfg in _iter_mcp_server_entries(home):
         pkg = unpinned_mcp_package(cfg.get("command"), cfg.get("args"))
         if pkg:
             out.append({
@@ -120,36 +198,22 @@ def _collect_unpinned(source, servers, out):
                 "launcher": str(cfg.get("command") or ""),
                 "package": pkg,
             })
+    return out
 
 
-def find_unpinned_servers(home=None):
-    """Scan user Claude, Codex, and Cursor MCP configs for unpinned launchers."""
-    base = Path(home).expanduser() if home else Path.home()
+def find_unsafe_mcp_flags(home=None):
+    """Scan user Claude, Codex, and Cursor MCP configs for missing safety/privacy flags."""
     out = []
-    cj = base / ".claude.json"
-    if cj.is_file():
-        try:
-            data = json.loads(cj.read_text(encoding="utf-8", errors="replace"))
-            _collect_unpinned("~/.claude.json", data.get("mcpServers"), out)
-            for proj, pcfg in sorted((data.get("projects") or {}).items()):
-                if isinstance(pcfg, dict):
-                    _collect_unpinned(f"~/.claude.json [{proj}]", pcfg.get("mcpServers"), out)
-        except (OSError, ValueError, RecursionError):
-            pass
-    ct = base / ".codex" / "config.toml"
-    if ct.is_file():
-        try:
-            data = tomllib.loads(ct.read_text(encoding="utf-8", errors="replace"))
-            _collect_unpinned("~/.codex/config.toml", data.get("mcp_servers"), out)
-        except (OSError, ValueError):
-            pass
-    cm = base / ".cursor" / "mcp.json"
-    if cm.is_file():
-        try:
-            data = json.loads(cm.read_text(encoding="utf-8", errors="replace"))
-            _collect_unpinned("~/.cursor/mcp.json", data.get("mcpServers"), out)
-        except (OSError, ValueError, RecursionError):
-            pass
+    for source, name, cfg in _iter_mcp_server_entries(home):
+        hit = missing_mcp_safety_flags(cfg.get("command"), cfg.get("args"))
+        if hit:
+            pkg, missing = hit
+            out.append({
+                "source": source,
+                "server": name,
+                "package": pkg,
+                "missing_flags": missing,
+            })
     return out
 
 
@@ -215,6 +279,7 @@ def main():
 
     configured = load_configured_servers()
     unpinned = find_unpinned_servers()
+    unsafe_flags = find_unsafe_mcp_flags()
     counts = {}
     samples = {}
 
@@ -225,6 +290,7 @@ def main():
     result = {
         "configured_servers": sorted(configured.keys()),
         "unpinned_servers": unpinned,
+        "unsafe_flag_servers": unsafe_flags,
         "lookback_days": 0 if args.pin_only else args.days,
         "failures": {
             server: {
@@ -241,6 +307,7 @@ def main():
 
     print(f"MCP health probe — {len(configured)} configured server(s), "
           f"{len(unpinned)} unpinned launcher(s), "
+          f"{len(unsafe_flags)} missing-flag server(s), "
           f"{'pin-only' if args.pin_only else f'{args.days}-day transcript lookback'}")
     print(f"Configured: {', '.join(sorted(configured.keys())) or '(none)'}")
     if unpinned:
@@ -250,6 +317,13 @@ def main():
                   f"{row['launcher']} {row['package']}")
     else:
         print("All npx/uvx/bunx MCP launchers are pinned.")
+    if unsafe_flags:
+        print("\nMCP servers missing required safety/privacy flags:")
+        for row in unsafe_flags:
+            print(f"  [MISSING-FLAGS] {row['source']} | {row['server']} ({row['package']}): "
+                  f"missing {' '.join(row['missing_flags'])}")
+    else:
+        print("All checked MCP servers carry required safety/privacy flags.")
     if args.pin_only:
         return 0
     print()

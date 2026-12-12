@@ -8,7 +8,10 @@ import ast
 import importlib.machinery
 import importlib.util
 import json
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -56,6 +59,26 @@ def test_install_twice_then_remove_leaves_settings_as_before(name, tmp_path):
     assert json.loads((home / "settings.json").read_text()) == once, "a second install changed settings.json"
     im.remove(name, home, dry=False)
     assert json.loads((home / "settings.json").read_text()) == before
+
+
+def test_portable_workflows_run_from_installed_files(tmp_path):
+    home = tmp_path / ".claude"
+    for module in ("general-commands", "skill-authoring", "investigation", "govrun"):
+        im.install(module, home, dry=False, with_optional=True)
+    env = {**os.environ, "HOME": str(tmp_path), "CODEX_HOME": str(tmp_path / ".codex")}
+    for script in ("merge_when_green.py", "ontology_cli.py", "govrun.py"):
+        subprocess.run([sys.executable, home / "scripts" / script, "--help"],
+                       cwd=tmp_path, env=env, check=True, capture_output=True)
+    harness = ROOT / "harness"
+    ports = tmp_path / ".codex/skills"
+    subprocess.run([sys.executable, harness / "scripts/gearbox-codex.py", "render",
+                    "--claude-dir", harness, "--pathspec", harness / "scripts/deploy.pathspec",
+                    "--codex-skills", ports], env=env, check=True, capture_output=True)
+    assert (ports / "improve-harness/SKILL.md").read_bytes() == (
+        harness / "skills/improve-harness/codex/SKILL.md").read_bytes()
+    assert (home / "skills/improve/SKILL.md").is_file()
+    assert (home / "scripts/codex_parity.py").is_file()
+    assert (home / "scripts/improve_ledger.py").is_file()
 
 
 def _hook_file(group):

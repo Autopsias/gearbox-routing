@@ -300,19 +300,55 @@ def dispatch_preamble(plan_dir, session, session_id, member_path):
     returning "" — an empty preamble would dispatch the session straight at the
     operator's shared checkout with nothing said about it.
     """
+    import locked_checks as lc
+
     if member_path:
         group = wt.group_of(session)
         state = wt.load_state(plan_dir, group) or {}
-        return wt.prompt_preamble(member_path,
+        base = wt.prompt_preamble(member_path,
                                   wt.member_branch(group, session_id,
                                                    state.get("plan_slug")),
                                   state.get("base_ref", "")) + "\n---\n\n"
-    require_live(plan_dir)
-    path = plan_worktree(plan_dir)
-    if not path:
-        return ""
-    return plan_preamble(path, plan_branch(plan_dir), pinned_base(plan_dir),
-                         Path(plan_dir).resolve()) + "\n---\n\n"
+    else:
+        require_live(plan_dir)
+        path = plan_worktree(plan_dir)
+        base = (plan_preamble(path, plan_branch(plan_dir), pinned_base(plan_dir),
+                              Path(plan_dir).resolve()) + "\n---\n\n") if path else ""
+    write_root = member_path or plan_cwd(plan_dir, session_id) or wt.repo_root(plan_dir)
+    note = lc.uv_preamble_note(plan_dir, session_id, write_root=write_root)
+    if note:   # the worker's folders and owner marker exist before it can run uv
+        lc.ensure_worker_uv_roots(plan_dir, session_id, write_root=write_root)
+    uv_block = f"{note}\n\n---\n\n" if note else ""
+    return base + uv_block + lc.locked_paths_note(plan_dir, session_id, session)
+
+
+SCOPED_TESTS_LINE = (
+    "Run only the tests that cover what you changed; do not run the full suite "
+    "\u2014 the verification gate runs it.\n\n---\n\n"
+)
+
+
+def has_full_suite_gate(plan_dir, session):
+    """True when one of the session's verify gates runs the whole `tests` folder.
+
+    A gate is a registry id (.claude/eval-gates.json); its argv ends in the bare
+    `tests` folder under pytest. A gate that names test files (pytest-eval-scoped)
+    is scoped, so it does not count. An id the registry cannot resolve counts only
+    when it is a `pytest-brain*` id, the family that runs the whole suite.
+    """
+    import shipping
+
+    gates = (session.get("verify") or {}).get("gates") or []
+    registry = shipping.eval_gates(plan_dir) if gates else {}
+    for gid in gates:
+        entry = registry.get(gid)
+        argv = entry.get("argv") if isinstance(entry, dict) else None
+        if argv:
+            if "pytest" in argv and argv[-1].rstrip("/") == "tests":
+                return True
+        elif str(gid).startswith("pytest-brain"):
+            return True
+    return False
 
 
 def dispatch_preamble_with_digest(plan_dir, session, session_id, member_path):
@@ -323,7 +359,8 @@ def dispatch_preamble_with_digest(plan_dir, session, session_id, member_path):
     hard LOC ratchet, never needs its own `findings_digest` import."""
     return (fd.digest(plan_dir, session_id)
             + dispatch_preamble(plan_dir, session, session_id, member_path)
-            + CLAUDE_DISPATCH_GUIDANCE)
+            + CLAUDE_DISPATCH_GUIDANCE
+            + (SCOPED_TESTS_LINE if has_full_suite_gate(plan_dir, session) else ""))
 
 
 # --------------------------------------------------------------------------

@@ -98,9 +98,15 @@ def _refused(spec, *needles):
 
 
 # -- the author names the class; the model is chosen at dispatch -------------
-def test_a_v8_spec_with_no_models_builds(tmp_path):
+@pytest.mark.parametrize("from_inside", [False, True], ids=["abs-path", "dot-from-inside"])
+def test_a_v8_spec_with_no_models_builds(tmp_path, monkeypatch, from_inside):
     spec = _spec(s02={"model": None, "reasoning": None, "why_model": None})
-    bp.build(spec, tmp_path / "plan")
+    if from_inside:  # `build_plan.py spec.json . --rebuild` run inside the plan folder
+        (tmp_path / "plan").mkdir()
+        monkeypatch.chdir(tmp_path / "plan")
+    bp.build(spec, Path(".") if from_inside else tmp_path / "plan")
+    header = (tmp_path / "plan" / "sessions" / "s01.prompt.md").read_text()
+    assert "in this directory: `plan/`." in header  # '.' once wrote `/`
     m = json.loads((tmp_path / "plan" / "manifest.json").read_text())
     assert m["plan_schema_version"] == 8
     s01, s02 = m["sessions"]
@@ -164,6 +170,19 @@ def test_peer_triggers_arm_the_floor_too():
     low = {"task_class": "deep_reasoning", "model": "Opus", "reasoning": "low"}
     _refused(_spec(s02={**low, "peer_triggers": ["security_sensitive"]}), "BELOW")
     bp.validate_spec(_spec(s02=low))                                # control: no risk flag
+
+
+def test_a_security_sensitive_session_is_not_left_on_a_build_class():
+    # 2026-12-03 (a-correctness-goal-for-repo-health s01): security_sensitive + agentic_build
+    # routed a sandbox session to sonnet@medium; Opus came on the fifth attempt.
+    sec = {"peer_triggers": ["security_sensitive"], "prompt": "run /adversarial-review"}
+    for tc in ("agentic_build", "standard_build"):
+        _refused(_spec(s01={**sec, "task_class": tc}), "Session s01", "security_sensitive",
+                 "deep_reasoning")
+    bp.validate_spec(_spec(s01={**sec, "task_class": "deep_reasoning"}))    # the fix
+    bp.validate_spec(_spec(s01={"task_class": "agentic_build"}))           # no trigger: unchanged
+    bp.validate_spec(_spec(s01={**sec, "task_class": "agentic_build", "model": "Opus",
+                                "reasoning": "high", "why_model": "a build, Opus at high"}))
 
 
 @needs_source_repo
@@ -328,6 +347,10 @@ def test_a_fork_session_is_refused_at_v8_and_only_warned_below(capsys):
              "Session s02", "fork")                     # with an override pair too
     bp.validate_spec(_v7(_spec(s01=fork)))              # control: v7 keeps the P4 warning
     assert "subagent_type is 'fork'" in capsys.readouterr().err
+    gp = {"dispatch": {"subagent_type": "general-purpose", "depends_on": []}}
+    _refused(_spec(s01=gp), "Session s01", "general-purpose", "null")
+    bp.validate_spec(_v7(_spec(s01=gp)))                # control: v7 still allows general-purpose
+    bp.validate_spec(_spec(s01={"dispatch": {"subagent_type": None, "depends_on": []}}))
 
 
 def test_a_spec_above_the_supported_max_is_refused():

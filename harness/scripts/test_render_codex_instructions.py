@@ -54,3 +54,11 @@ def test_broken_markers_fail_closed(bad):
     reason="no committed codex/global-instructions.md in this layout (public export)")
 def test_committed_render_is_current():
     assert rci.main(["--check"]) == 0
+
+
+def test_codex_keeps_shared_rules_and_uses_its_own_wait_tools():
+    instructions = rci.render(rci.REPO)
+    for required in ("# Git Safety Rules", "write_stdin", "exec_command", "followup.py", "merge_when_green.py"):
+        assert required in instructions
+    for absent in ("CronCreate", "Monitor", "run_in_background", "Claude Code's Bash tool"):
+        assert absent not in instructions

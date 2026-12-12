@@ -98,6 +98,7 @@ RUNTIME_FILE_WAIVERS = {
     ("README.md", "model-windows.json"): "~/.gearbox-state/compaction/",
     ("README.md", "policy/VERSION.json"): "~/.gearbox-state/compaction/",
     ("README.md", "sessions.ndjson"): "~/.gearbox-state/compaction/",
+    ("README.md", "activations.ndjson"): "~/.gearbox-state/compaction/",
     ("README.md", "instructions.ndjson"): "~/.gearbox-state/compaction/",
     # CLAUDE.md's "never edit your own settings files" rule — settings.local.json
     # lives in the live ~/.claude, not this repo.

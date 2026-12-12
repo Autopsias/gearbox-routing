@@ -1,0 +1,12 @@
+# Saved as test_a.py. Report: proof_fixtures/pytest_failed.xml, made in this file's folder with `pytest -p no:cacheprovider -q -c /dev/null --rootdir . --confcutdir . --junitxml=out.xml test_a.py -p no:unittest --tb=short` (pytest 9.1.1; the runner appends -p no:unittest --tb=short)
+import pytest
+def test_ok(): pass
+def test_assert(): assert 1 == 2
+def test_type(): None + 1
+def test_msg(): assert False, "custom"
+def test_raise_assertion_error(): raise AssertionError("boom")
+@pytest.mark.skip
+def test_skip(): pass
+@pytest.fixture
+def bad(): raise RuntimeError("x")
+def test_fixt(bad): pass

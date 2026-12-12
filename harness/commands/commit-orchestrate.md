@@ -17,7 +17,9 @@ You must now execute the following git commit orchestration procedure for: "$ARG
 Parse "$ARGUMENTS" to extract:
 ```bash
 # Extract a user-provided commit message (everything that isn't a --flag), if any
-USER_PROVIDED_MESSAGE=$(echo "$ARGUMENTS" | grep -vE '^--' | head -1)
+printf '%s\n' "$ARGUMENTS" | grep -vE '^--' | head -1 > /tmp/commit-user-msg-$$.txt
+IFS= read -r USER_PROVIDED_MESSAGE < /tmp/commit-user-msg-$$.txt || USER_PROVIDED_MESSAGE=""
+rm -f /tmp/commit-user-msg-$$.txt
 ```
 - Commit message or "auto-generate" (`USER_PROVIDED_MESSAGE`, set above — empty means auto-generate)
 - --stage-all flag (stage all changes)
@@ -25,7 +27,7 @@ USER_PROVIDED_MESSAGE=$(echo "$ARGUMENTS" | grep -vE '^--' | head -1)
 - --push-after flag (push to remote after successful commit)
 - `--intent=<block>` = the change's INTENT (what it was meant to do, incl. deliberate
   choices), passed by the ship-tail. This stage dispatches the SAME code-modifying fixer
-  agents (unit-test-fixer, type-error-fixer, …) that could re-add deliberately-removed code,
+  agents (`general-purpose` for test/type/import fixes, `linting-fixer`, …) that could re-add deliberately-removed code,
   so forward the block VERBATIM into each fixer-agent prompt's `## Change intent` heading.
   Fixers classify deliberate-choice (`intent_touched: true` → ask-user) vs mistake (auto-fix)
   per `~/.claude/references/shared/intent-into-review.md`. (Pure objective gates —
@@ -61,8 +63,8 @@ git branch --show-current  # Current branch
 **CODE QUALITY ISSUES:**
 - Linting violations (ruff errors) → linting-fixer
 - Formatting inconsistencies → linting-fixer  
-- Import organization problems → import-error-fixer
-- Type checking failures → type-error-fixer
+- Import organization problems → general-purpose (`model: haiku`, import resolution scope)
+- Type checking failures → general-purpose (`model: sonnet`, type errors)
 
 **SECURITY CONCERNS:**
 - Secrets in staged files → security-scanner
@@ -70,10 +72,10 @@ git branch --show-current  # Current branch
 - Sensitive data exposure → security-scanner
 
 **TEST FAILURES:**
-- Unit test failures → unit-test-fixer
-- API test failures → api-test-fixer
-- Database test failures → database-test-fixer
-- Integration test failures → e2e-test-fixer
+- Unit test failures → general-purpose (`model: sonnet`, unit tests)
+- API test failures → general-purpose (`model: sonnet`, API tests)
+- Database test failures → general-purpose (`model: sonnet`, database tests)
+- Integration/E2E test failures → general-purpose (`model: sonnet`, E2E tests — inspect Playwright traces/screenshots)
 
 **FILE CONFLICTS:**
 - Merge conflicts → general-purpose
@@ -148,7 +150,7 @@ fi
 # Size gates (ratchet): baselines grandfather legacy violations; NEW ones surface here.
 # BLOCKING output means a size violation not covered by the baseline — do not absorb it
 # into the baseline; fix it (or route to /code_quality --fix) before committing.
-if command -v uv &> /dev/null; then QPY="uv run python"; else QPY="python3"; fi
+if command -v uv &> /dev/null; then QPY="uv run --no-project python"; else QPY="python3"; fi
 if [[ -f ~/.claude/scripts/quality/check_file_sizes.py ]]; then
   $QPY ~/.claude/scripts/quality/check_file_sizes.py --project "$PWD" 2>/dev/null | grep -E "BLOCKING|Summary" | head -10
 fi
@@ -208,8 +210,8 @@ MANDATORY REQUIREMENT: Launch multiple Task agents simultaneously using batch di
 EXECUTION METHOD - Use multiple Task tool calls in ONE message:
 - Task(subagent_type="linting-fixer", description="Fix pre-commit linting issues", prompt="Detailed linting fix instructions")
 - Task(subagent_type="security-scanner", description="Scan for commit security issues", prompt="Detailed security scan instructions")
-- Task(subagent_type="unit-test-fixer", description="Fix failing tests before commit", prompt="Detailed test fix instructions")
-- Task(subagent_type="type-error-fixer", description="Fix type errors before commit", prompt="Detailed type fix instructions")
+- Task(subagent_type="general-purpose", model="sonnet", description="Fix failing tests before commit", prompt="Detailed unit/API/database/E2E test fix instructions (inspect Playwright traces/screenshots for E2E)")
+- Task(subagent_type="general-purpose", model="sonnet", description="Fix type errors before commit", prompt="Detailed type fix instructions")
 - [Additional quality agents as needed]
 
 ⚠️ CRITICAL: NEVER execute Task calls sequentially - they MUST all be in a single message batch
@@ -276,13 +278,13 @@ Execute your commit quality fixes autonomously and report JSON summary only.
 **COMMIT QUALITY SPECIALIST MAPPING:**
 - linting-fixer: Code style, ruff/mypy pre-commit fixes
 - security-scanner: Secrets detection, vulnerability pre-commit scanning
-- unit-test-fixer: Test failures that would block commit
-- api-test-fixer: API endpoint tests before commit
-- database-test-fixer: Database integration pre-commit tests
-- type-error-fixer: Type checking issues before commit
-- import-error-fixer: Module import issues in commit files
-- e2e-test-fixer: Critical integration tests before commit
-- general-purpose: Git conflicts, merge issues, file problems
+- general-purpose (`model: sonnet`, unit tests): Unit test failures that would block commit
+- general-purpose (`model: sonnet`, API tests): API endpoint tests before commit
+- general-purpose (`model: sonnet`, database tests): Database integration pre-commit tests
+- general-purpose (`model: sonnet`, type errors): Type checking issues before commit
+- general-purpose (`model: haiku`, import resolution): Module import issues in commit files
+- general-purpose (`model: sonnet`, E2E tests): Critical integration/E2E tests before commit (inspect Playwright traces/screenshots)
+- general-purpose (`model: sonnet`): Git conflicts, merge issues, file problems
 
 **STEP 6: Intelligent Commit Message Generation & Execution**
 
@@ -310,7 +312,7 @@ else
     echo "Types: feat, fix, docs, style, refactor, perf, test, build, ci, chore"
   fi
 
-  SUBJECT_LINE=$(echo "$COMMIT_MSG" | head -1)
+  IFS= read -r SUBJECT_LINE <<< "$COMMIT_MSG"
   if [ ${#SUBJECT_LINE} -gt 50 ]; then
     echo "⚠️  WARNING: Subject line exceeds 50 characters (${#SUBJECT_LINE})"
   fi
@@ -324,18 +326,22 @@ fi
 # Execute commit with professional message format
 # The Verified line comes from the session transcript, never from a self-report.
 # Any helper failure (missing, crash) falls back to the unstamped message: the stamp never blocks a commit.
-MSG="$(cat <<EOF
+cat <<EOF > /tmp/commit-msg-raw-$$.txt
 ${COMMIT_MSG}
 
 Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
-)"
-STAMPED="$(printf '%s\n' "$MSG" | python3 ~/.claude/scripts/verified_trailer.py --transcript auto --filter 2>/dev/null)"
-[ -n "$STAMPED" ] || STAMPED="$MSG"
-printf '%s\n' "$STAMPED" | git commit -F -
+python3 ~/.claude/scripts/verified_trailer.py --transcript auto --filter < /tmp/commit-msg-raw-$$.txt > /tmp/commit-msg-stamped-$$.txt 2>/dev/null || true
+if [ -s /tmp/commit-msg-stamped-$$.txt ]; then
+  git commit -F /tmp/commit-msg-stamped-$$.txt
+else
+  git commit -F /tmp/commit-msg-raw-$$.txt
+fi
+COMMIT_EXIT=$?
+rm -f /tmp/commit-msg-raw-$$.txt /tmp/commit-msg-stamped-$$.txt
 
 # Verify commit succeeded
-if [ $? -eq 0 ]; then
+if [ "$COMMIT_EXIT" -eq 0 ]; then
   echo "✅ Commit successful"
   git log --oneline -1 --format="Commit: %h - %s"
   COMMIT_SUCCESS=true
@@ -351,12 +357,12 @@ fi
 ```bash
 # Push if requested
 if [[ "$ARGUMENTS" == *"--push-after"* ]]; then
-  git push origin $(git branch --show-current)
+  git push origin HEAD
 fi
 
 # Report commit status
-echo "Commit Status: $(git log --oneline -1)"
-echo "Branch Status: $(git status --porcelain)"
+printf 'Commit Status: '; git log --oneline -1
+printf 'Branch Status:\n'; git status --porcelain
 ```
 
 **STEP 8: Commit Result Collection & Validation**
@@ -378,12 +384,12 @@ echo "Branch Status: $(git status --porcelain)"
 |----------------|-------|-------|-------------|
 | Linting/formatting | linting-fixer | haiku | Required |
 | Security scanning | security-scanner | sonnet | Required |
-| Type errors | type-error-fixer | sonnet | Required |
-| Import errors | import-error-fixer | haiku | Required |
-| Unit tests | unit-test-fixer | sonnet | Required |
-| API tests | api-test-fixer | sonnet | Required |
-| Database tests | database-test-fixer | sonnet | Required |
-| E2E tests | e2e-test-fixer | sonnet | Required |
+| Type errors | general-purpose (type errors) | sonnet | Required |
+| Import errors | general-purpose (import errors) | haiku | Required |
+| Unit tests | general-purpose (unit tests) | sonnet | Required |
+| API tests | general-purpose (API tests) | sonnet | Required |
+| Database tests | general-purpose (database tests) | sonnet | Required |
+| E2E tests (inspect Playwright traces/screenshots) | general-purpose (E2E tests) | sonnet | Required |
 | Git conflicts | general-purpose | sonnet | Required |
 
 ---
@@ -402,10 +408,10 @@ echo "Branch Status: $(git status --porcelain)"
 
 | Agent Type | Model | Rationale |
 |------------|-------|-----------|
-| linting-fixer, import-error-fixer | haiku | Simple pattern matching |
+| linting-fixer, general-purpose (import errors) | haiku | Simple pattern matching / mechanical resolution |
 | security-scanner | sonnet | Security analysis complexity |
-| All test fixers | sonnet | Balanced speed + quality |
-| type-error-fixer | sonnet | Type inference complexity |
+| general-purpose (unit, API, database, E2E tests) | sonnet | Balanced speed + quality |
+| general-purpose (type errors) | sonnet | Type inference complexity |
 | general-purpose | sonnet | Varied task complexity |
 
 ---

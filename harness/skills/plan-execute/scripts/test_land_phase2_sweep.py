@@ -152,17 +152,12 @@ def _after_final_land(fx, iso, out, st):
     return bad
 
 
-def _sweep(tmp_path, monkeypatch, tag, prefix, sites, races=0):
-    failures = {}
-    for i, site in enumerate(sites):
-        for mode in MODES:
-            bad, _ = _run(tmp_path / f"{tag}{i}{mode}", monkeypatch, prefix + [(site, mode)], [], races)
-            if bad:
-                failures[f"{tag} {site[0]}:{site[1]} {mode}"] = bad
-    return failures
+SHARDS = 4     # one test file per shard: --dist loadfile spreads the files over the workers
 
 
-def test_every_failing_git_call_in_the_push_path_leaves_a_sound_land(tmp_path, monkeypatch):
+def sweep_cases(tmp_path, monkeypatch):
+    """Discover every swept case: (label, run directory name, faults, races). The git
+    cases come from three clean scenarios, the write cases from a count of the land's writes."""
     plain, race, resumed = [], [], []
     assert _run(tmp_path / "base", monkeypatch, [], plain)[0] == []
     assert _run(tmp_path / "race", monkeypatch, [], race, races=1)[0] == []
@@ -172,29 +167,42 @@ def test_every_failing_git_call_in_the_push_path_leaves_a_sound_land(tmp_path, m
     resume_only = [s for s in resumed if s not in plain]       # reached only by a resume
     resync_only = [s for s in race if s not in plain]          # reached only by a re-sync
     assert resume_only and resync_only, (resume_only, resync_only)   # the scenarios reach new sites
-    failures = {}
-    failures |= _sweep(tmp_path, monkeypatch, "plain", [], plain)
-    failures |= _sweep(tmp_path, monkeypatch, "resume", kill, resume_only)
-    failures |= _sweep(tmp_path, monkeypatch, "resync", [], resync_only, races=1)
-    assert not failures, "\n".join(f"{k}: {v}" for k, v in failures.items())
-
-
-WRITE_MODES = ("fail", "late")
-
-
-def test_every_failing_state_write_is_recovered_by_the_next_land(tmp_path, monkeypatch):
-    """C-04: a land that dies between two state writes ends as a clean land does."""
+    cases = []
+    for tag, prefix, sites, races in (("plain", [], plain, 0), ("resume", kill, resume_only, 0),
+                                      ("resync", [], resync_only, 1)):
+        for i, site in enumerate(sites):
+            for mode in MODES:
+                cases.append((f"{tag} {site[0]}:{site[1]} {mode}", f"{tag}{i}{mode}", prefix + [(site, mode)], races))
     seen = []
     assert _run(tmp_path / "count", monkeypatch, [(("write", 0), "count")], seen)[0] == []
     n = max(seen)
     assert n >= 10, n                           # the land writes state many times: the sweep is not empty
-    failures = {}
     for k in range(1, n + 1):
         for mode in WRITE_MODES:
-            bad, _ = _run(tmp_path / f"w{k}{mode}", monkeypatch, [(("write", k), mode)], [])
-            if bad:
-                failures[f"write {k} {mode}"] = bad
+            cases.append((f"write {k} {mode}", f"w{k}{mode}", [(("write", k), mode)], 0))
+    return cases
+
+
+def run_shard(shard, tmp_path, monkeypatch):
+    """Run every SHARDS-th swept case, starting at `shard`. Together the shards run all cases."""
+    mine = sweep_cases(tmp_path, monkeypatch)[shard::SHARDS]
+    assert mine, shard
+    failures = {}
+    for label, name, faults, races in mine:
+        bad, _ = _run(tmp_path / name, monkeypatch, faults, [], races)
+        if bad:
+            failures[label] = bad
     assert not failures, "\n".join(f"{k}: {v}" for k, v in failures.items())
+
+
+def test_the_shards_cover_every_swept_case_once(tmp_path, monkeypatch):
+    cases = sweep_cases(tmp_path, monkeypatch)
+    labels = [c[0] for c in cases]
+    assert len(set(labels)) == len(labels)
+    assert sorted(sum((labels[s::SHARDS] for s in range(SHARDS)), [])) == sorted(labels)
+
+
+WRITE_MODES = ("fail", "late")
 
 
 def test_a_write_fault_that_never_fires_fails_the_case(tmp_path, monkeypatch):

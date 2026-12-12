@@ -108,3 +108,66 @@ def test_transcript_search_cap_picks_the_dispatch_before_it(tmp_path, monkeypatc
     rsi.log_event(plan_dir, "dispatch_started", session_ids=["s01"])
     assert transcript_find.find(plan_dir, "s01", resolved_1).name == "agent-first.jsonl"
     assert transcript_find.find(plan_dir, "s01") is None   # attempt 2 has no transcript
+
+
+def test_by_agent_rejects_distinct_duplicate_transcripts(tmp_path, monkeypatch):
+    """by_agent returns a match only when one distinct resolved file under projects_root matches."""
+    root = tmp_path / "projects"
+    monkeypatch.setenv(transcript_find.ROOT_ENV, str(root))
+    ordinary = root / "-proj" / "sess-1" / "subagents"
+    workflow = root / "-proj" / "sess-1" / "subagents" / "workflows" / "wf-1"
+    ordinary.mkdir(parents=True)
+    workflow.mkdir(parents=True)
+
+    # Single workflow match succeeds
+    wf_file = workflow / "agent-dup1.jsonl"
+    wf_file.write_text("{}\n")
+    assert transcript_find.by_agent("dup1") == wf_file
+
+    # Symlink inside root pointing to the SAME resolved file still resolves uniquely
+    same_link = ordinary / "agent-dup1.jsonl"
+    same_link.symlink_to(wf_file)
+    assert transcript_find.by_agent("dup1").resolve() == wf_file.resolve()
+
+    # Replace symlink with a distinct duplicate file -> ambiguous -> None
+    same_link.unlink()
+    (ordinary / "agent-dup1.jsonl").write_text("{}\n")
+    assert transcript_find.by_agent("dup1") is None
+
+    # Symlink pointing outside projects_root is rejected
+    outside = tmp_path / "outside.jsonl"
+    outside.write_text("{}\n")
+    (ordinary / "agent-escape.jsonl").symlink_to(outside)
+    assert transcript_find.by_agent("escape") is None
+    assert transcript_find.by_agent("../outside") is None
+    assert transcript_find.by_agent("none") is None
+
+
+def test_fresh_receipt_never_substitutes_a_different_agent(tmp_path, isolated_ledger, monkeypatch):
+    """A fresh receipt that names a missing agent_id must never fall back to
+    dispatch-window search and steal another agent's transcript; an explicit
+    transcript outside projects_root must never scan projects_root either."""
+    root = tmp_path / "projects"
+    monkeypatch.setenv(transcript_find.ROOT_ENV, str(root))
+    plan_dir = make_plan(tmp_path, [SESS])
+    run.cmd_begin(plan_dir, ["s01"])
+    _plant_transcript(root, plan_dir, "s01", "other-agent", ts=outc._now(), model="claude-opus-5-5")
+    assert transcript_find.find(plan_dir, "s01").name == "agent-other-agent.jsonl"
+
+    run.cmd_record_receipt(plan_dir, "s01", "missing-agent", None, "claude")
+    rec = outc.compose(plan_dir, "s01", resolution="unit", result="done_unverified", verified=False)
+    assert rec["model_ran_source"] == outc.SOURCE_REQUESTED
+    assert rec["usage"]["source"] == "unavailable"
+    assert rec["usage"]["cost_usd"] is None
+
+    # Explicit transcript outside Claude projects_root (e.g. Antigravity): never scan projects_root
+    _plant_transcript(root, plan_dir, "s01", "ag-same-id", ts=outc._now(), model="claude-opus-5-5")
+    ag_path = tmp_path / "antigravity" / "transcript.jsonl"
+    ag_path.parent.mkdir(parents=True)
+    ag_path.write_text('{"event":"non-claude"}\n')
+    rsi.log_event(plan_dir, "dispatch_started", session_ids=["s01"])
+    run.cmd_record_receipt(plan_dir, "s01", "ag-same-id", str(ag_path), "claude")
+    rec2 = outc.compose(plan_dir, "s01", resolution="unit2", result="done_unverified", verified=False)
+    assert rec2["model_ran_source"] == outc.SOURCE_REQUESTED
+    assert rec2["usage"]["source"] == "unavailable"
+    assert rec2["usage"]["cost_usd"] is None

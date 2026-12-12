@@ -119,20 +119,32 @@ def refused(payload):
     if not payload.get("agent_id"):
         return None
     tool, ti = payload.get("tool_name"), payload.get("tool_input") or {}
+    if not isinstance(ti, dict):
+        return f"a {tool} call whose tool_input is not an object"
     if tool in FILE_TOOLS:
-        path = str(ti.get("file_path") or ti.get("notebook_path") or "")
+        path = ti.get("file_path") or ti.get("notebook_path") or ""
+        if not isinstance(path, str):
+            return f"a {tool} call whose file path is not a string"
         norm = _fold(path)
         return path if f"/{MARK}/" in "/" + norm and not _tmp_fixture(norm) else None
     cmd = ti.get("command") if tool == "Bash" else None
+    if tool == "Bash" and not isinstance(cmd, str):
+        return "a Bash call whose command is not a string"
     return cmd if isinstance(cmd, str) and MARK in _fold(cmd) and bash_writes(_fold(cmd)) else None
 
 
 def main():
+    # Fail closed: the settings.json wrapper starts this guard only for a subagent call that may
+    # name the folder, so input it cannot read is refused, never waved through (finding dd4b956a7c).
     try:
         payload = json.load(sys.stdin)
-    except Exception:  # noqa: BLE001
-        return 0
-    what = refused(payload) if isinstance(payload, dict) else None
+    except (OSError, ValueError) as exc:  # unreadable stdin; not JSON or not UTF-8
+        payload = exc
+    if not isinstance(payload, dict):
+        sys.stderr.write("verify-state-guard: refusing this call: its hook input is empty or not a JSON "
+                         f"object ({type(payload).__name__}). Fix or remove ~/.claude/hooks/verify-state-guard.py.\n")
+        return 2
+    what = refused(payload)
     if what is None:
         return 0
     sys.stderr.write(

@@ -89,8 +89,9 @@ ways:
 """
 
 import json
-import re
 import os
+import re
+import shutil
 import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
@@ -107,7 +108,6 @@ _SKIP_ENV = "PLAN_EXECUTE_SKIP_BROWSER_CHECKS"
 _ESLINT_CONFIG = (
     SCRIPT_DIR.parent.parent / "plan-builder" / "scripts" / "dashboard-eslint.config.mjs"
 )
-
 
 
 def _html_path(plan_dir):
@@ -244,20 +244,19 @@ def check_js_parses(plan_dir):
     # Scratch file beside the config + cwd there are BOTH load-bearing.
     tmp = _ESLINT_CONFIG.parent / f"_dashboard_script_check.{os.getpid()}.mjs"
     tmp.write_text(combined)
+    eslint_bin = shutil.which("eslint")
+    if eslint_bin:
+        argv = [eslint_bin, "-c", str(_ESLINT_CONFIG), "--format", "json", str(tmp)]
+    else:
+        # --offline: eslint lives only in the npx cache here; without it npx
+        # asks the registry first (16-40 s measured, past the timeout).
+        argv = ["npx", "--no-install", "--offline", "eslint",
+                "-c", str(_ESLINT_CONFIG), "--format", "json", str(tmp)]
     try:
         proc = subprocess.run(
-            [
-                # --offline: eslint lives only in the npx cache here; without it npx
-                # asks the registry first (16-40 s measured, past the 60 s timeout).
-                "npx", "--no-install", "--offline", "eslint",
-                "-c", str(_ESLINT_CONFIG),
-                "--format", "json",
-                str(tmp),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=60,
-            cwd=str(_ESLINT_CONFIG.parent),
+            argv, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+            env={**os.environ, "npm_config_yes": "false"},
+            timeout=15, cwd=str(_ESLINT_CONFIG.parent),
         )
     except FileNotFoundError as e:
         return {"status": "skipped", "reason": f"node/npx not available ({e})"}

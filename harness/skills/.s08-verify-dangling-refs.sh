@@ -13,7 +13,7 @@ ROUTING="$CLAUDE_DIR/SKILL-UNIFICATION-ROUTING.md"
 fail=0
 note() { printf '%s\n' "$*"; }
 
-note "== s08 dangling-reference verify =="
+note "== s08 dangling-reference verify (root: $CLAUDE_DIR; set CLAUDE_DIR=<repo> to check a checkout) =="
 
 # 0. Routing table must exist.
 if [[ ! -f "$ROUTING" ]]; then note "FAIL: routing table missing: $ROUTING"; exit 1; fi
@@ -91,7 +91,7 @@ hits=$(grep -rIl -E "$DEMOTED_NAMES" "${existing[@]}" 2>/dev/null | wc -l | tr -
 note "INFO: $hits files reference a demoted name; each demoted name's target verified present above."
 
 if [[ "$fail" == "0" ]]; then
-  note "== s08 verify: PASS — no dangling references; every demoted entry routes to a live canonical/worker/alias =="
+  note "== s08 verify: PASS for $CLAUDE_DIR — no dangling references; every demoted entry routes to a live canonical/worker/alias =="
   exit 0
 else
   note "== s08 verify: FAIL — see FAIL lines above =="

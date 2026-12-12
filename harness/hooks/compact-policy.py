@@ -12,28 +12,20 @@ Subcommands (the hook ones read the hook JSON payload on stdin):
   activation    operator          — record that an intervention went live
 
 One job per file: this one holds the RULES, compact_store.py the state layer,
-compact_activation.py the operator bookkeeping, compact_safepoint.py the
-safe-point writer, compact_turn.py the turn boundary (rule h),
-compact_reorient.py the post-compact/session-start pair,
-and context_tokens.py reads the live context out of the transcript tail.
+compact_activation.py operator bookkeeping, compact_safepoint.py safe points,
+compact_turn.py the turn boundary (rule h), compact_reorient.py post-compact/
+session-start, compact_subagent.py subagent deferral, context_tokens.py context.
 
-FAIL OPEN, ALWAYS. Every hook-execution path is wrapped: on any exception the
-hook prints nothing, writes one `hook-error` ledger line through the single
-ledger writer, and exits 0. This repo's other hooks are always-allow observers
-that swallow their own failures; this one GATES, so
-it has to be the most careful of them.
+FAIL OPEN, ALWAYS. Every hook path catches exceptions, prints nothing, logs one
+`hook-error` ledger line, and exits 0.
 
-KILL SWITCH: `GEARBOX_COMPACT_POLICY=off`, or `~/.gearbox-state/compaction/DISABLED`.
-Either silences every HOOK-EXECUTION subcommand — but never `activation` or
-`status`. The heartbeat is written BEFORE the switch is consulted, so a session
-run with the instrument off scores `hook_inactive` rather than `unknown`. The
-same seam decides what a BROKEN TREE does: hook execution fails open and
-silent, operator bookkeeping fails LOUD with exit 2, because a silent
-`activation` would report success for a row it never wrote.
+KILL SWITCH: `GEARBOX_COMPACT_POLICY=off`, or `~/.gearbox-state/compaction/DISABLED`
+(subagents also honor `GEARBOX_COMPACT_SUBAGENT=off` / `SUBAGENT_DISABLED`).
+Either silences every hook subcommand — never `activation` or `status`. The
+heartbeat runs BEFORE the switch. On a broken tree, hooks fail open and silent;
+operator bookkeeping fails loud with exit 2.
 
-PROBE MODE: `GEARBOX_COMPACT_SOURCE=probe` moves the whole state root to
-`~/.gearbox-state/compaction/probe/`, so a hand invocation cannot write to a live
-surface — not the ledger, not the heartbeat, not a session's policy file.
+PROBE MODE: `GEARBOX_COMPACT_SOURCE=probe` moves all state to `~/.gearbox-state/compaction/probe/`.
 """
 
 from __future__ import annotations
@@ -50,6 +42,7 @@ try:
     import compact_reorient as reorient
     from compact_classify import content_kind, names_command, own_words
     import compact_safepoint as safepoint
+    import compact_subagent as subagent
     import compact_turn as turn
     from compact_store import (
         append_line, iso_utc, is_probe, kill_switch, ledger, now_ms,
@@ -281,6 +274,8 @@ def verdict(trigger, policy, point, ctx, model_window, ceiling, mid_turn=False):
 
 
 def cmd_pre_compact(payload):
+    if subagent.is_subagent_payload(payload):
+        return subagent.handle_pre_compact(payload)
     session = payload.get("session_id")
     trigger = str(payload.get("trigger") or "unknown")
     if kill_switch():
@@ -426,12 +421,17 @@ def run_stdin_hook(sub):
                 "post-compact": reorient.cmd_post_compact,
                 "session-start": reorient.cmd_session_start}
     session = "unknown"
+    agent_fields = {}
     try:
         payload = read_payload()
         session = payload.get("session_id") or "unknown"
+        if payload.get("agent_id"):
+            agent_fields["agent_id"] = payload.get("agent_id")
+        if payload.get("agent_type"):
+            agent_fields["agent_type"] = payload.get("agent_type")
         return handlers[sub](payload)
     except Exception as exc:  # noqa: BLE001 — fail open: try to record the handler error, then return allow
-        ledger(sub, session, "hook-error", decision="allow", error=type(exc).__name__)
+        ledger(sub, session, "hook-error", decision="allow", error=type(exc).__name__, **agent_fields)
         return 0
 
 

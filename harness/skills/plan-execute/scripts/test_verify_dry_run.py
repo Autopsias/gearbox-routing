@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import run_state_io as rsi  # noqa: E402
 import verify as vfy  # noqa: E402
+import uv_envs  # noqa: E402
 import verify_paths  # noqa: E402
 from test_verify import (GATE_SKILL, _begin_doing, _verify_sess, make_plan,  # noqa: E402
                          write_closeout)
@@ -19,6 +20,13 @@ from test_verify import (GATE_SKILL, _begin_doing, _verify_sess, make_plan,  # n
 ARGV_FAIL = {"gx": {"kind": "argv", "argv": ["false"]}}
 ARGV_PASS = {"gx": {"kind": "argv", "argv": ["true"]}}
 SKILL = {"gx": GATE_SKILL["rev"]}
+
+
+@pytest.fixture(autouse=True)
+def _no_temp_roots(monkeypatch):
+    """conftest.py puts every uv root under the temp folder, which uv_root() refuses.
+    These tests check everything else, so no folder counts as temp here."""
+    monkeypatch.setattr(uv_envs, "temp_roots", lambda: ())
 
 
 def _snapshot(plan_dir):

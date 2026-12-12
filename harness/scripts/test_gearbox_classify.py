@@ -222,6 +222,29 @@ def test_restore_orca_hook_timeout():
         open(spath, "w", encoding="utf-8").write(json.dumps(moved_edit, indent=2) + "\n")
         assert gc.restore_orca_hook_timeout(d) is None
 
+        # 7. Antigravity sibling .gemini/config/hooks.json: restores antigravity-hook.sh (<30 -> 30) only.
+        home_cd = os.path.join(d, "home", ".claude")
+        agy_dir = os.path.join(d, "home", ".gemini", "config")
+        os.makedirs(home_cd)
+        os.makedirs(agy_dir)
+        agy_hooks = os.path.join(agy_dir, "hooks.json")
+        agy_payload = {
+            "orca-status": {
+                "PreInvocation": [{"type": "command", "command": "/bin/sh '/x/antigravity-hook.sh'", "timeout": 10}],
+                "PreToolUse": [{"matcher": "*", "hooks": [
+                    {"type": "command", "command": "/bin/sh '/x/antigravity-hook.sh'", "timeout": 10},
+                    {"type": "command", "command": "/bin/sh '/x/other-hook.sh'", "timeout": 5},
+                ]}],
+            }
+        }
+        open(agy_hooks, "w", encoding="utf-8").write(json.dumps(agy_payload, indent=2) + "\n")
+        assert gc.restore_antigravity_orca_hook_timeout(home_cd) == 2
+        agy_after = json.loads(open(agy_hooks, encoding="utf-8").read())
+        assert agy_after["orca-status"]["PreInvocation"][0]["timeout"] == 30
+        assert agy_after["orca-status"]["PreToolUse"][0]["hooks"][0]["timeout"] == 30
+        assert agy_after["orca-status"]["PreToolUse"][0]["hooks"][1]["timeout"] == 5
+        assert gc.restore_antigravity_orca_hook_timeout(home_cd) == 0
+
 
 def main():
     test_snap_paths_terminates_last_record()
@@ -233,6 +256,7 @@ def main():
     assert is_live("_plans/some-plan-2026-07-25/PLAN.html")
     assert is_live("evals/routing/MISROUTES.md")
     assert is_live("evals/routing/results/2026-07-25/run.json")
+    assert is_live("evals/skill-evals/history.ndjson")  # the weekly skill eval history is harvested like outcomes.ndjson
     # …and harness source is NOT live-state (the fail-closed default)
     assert not is_live("projects/-Users-x-example-project/transcript.jsonl")  # `*` cannot cross /
     assert not is_live("skills/plan-execute/SKILL.md")

@@ -81,11 +81,16 @@ If the user passed `--harden` (or asked to "harden", "stress-test", or "pressure
 - **Layer 1 — Default location:** `_plans/<slug>-<YYYY-MM-DD>/` under the project root.
 - **Layer 2 — Project index + `.gitignore`:** `--register-in <project-root>` updates `<project-root>/_plans_index.md` with a `/plan-execute` run command and amends `.gitignore` so runtime state (`.lock`, `_closeouts/`, `run.ndjson`, `run_state.json`, `HALT_NOTICE.txt`, `LAND_NOTICE.txt`, `_worktrees/`) stays local while `PLAN.html`, `manifest.json`, and `sessions/*` are committed.
 - **Layer 3 — Pointer in `CLAUDE.md`:** `--register-in` prints a one-line snippet to paste into the project's `CLAUDE.md`.
-- **Orca tab:** when `orca status --json` reports `result.app.running: true`, also open `PLAN.html` in an Orca tab in the plan repository's own workspace:
+- **Orca tab:** when `orca status --json` reports `result.app.running: true`, check open tabs first so re-runs do not open duplicate `PLAN.html` tabs, and create one only when the plan URL is absent (also check `--worktree path:<repo root>` when it differs from cwd):
   ```bash
-  orca tab create --url file://<abs PLAN.html> --worktree path:<repo root> --json
+  orca tab list --worktree path:<cwd> --json
+  # if the URL is already listed, reuse it:
+  orca tab switch --page <id> --worktree path:<cwd> --json
+  # only if absent:
+  orca tab create --url file://<abs PLAN.html> --worktree path:<cwd> --json
+  orca tab list --worktree path:<cwd> --json
   ```
-  and tell the user the tab is open. Without `--worktree`, the tab lands in the current session's workspace rather than the plan's.
+  Tell the user the tab is open only when the list shows the plan URL as loaded; an `ok: true` answer from `tab create` is not proof.
 
 ## What the dashboard gives the user
 

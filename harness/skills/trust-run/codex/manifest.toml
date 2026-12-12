@@ -1,0 +1,3 @@
+name = "trust-run"
+render = ["SKILL.md"]
+shadows = ["~/.agents/skills/trust-run"]

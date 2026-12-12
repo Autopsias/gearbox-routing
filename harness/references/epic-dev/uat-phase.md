@@ -45,9 +45,10 @@ Validation:
 ## STEP 2: Verify BMAD Project & Load Context
 
 ```bash
-PROJECT_ROOT=$(pwd)
+PROJECT_ROOT="$PWD"
 while [[ ! -d "$PROJECT_ROOT/_bmad" ]] && [[ "$PROJECT_ROOT" != "/" ]]; do
-  PROJECT_ROOT=$(dirname "$PROJECT_ROOT")
+  PROJECT_ROOT="${PROJECT_ROOT%/*}"
+  PROJECT_ROOT="${PROJECT_ROOT:-/}"
 done
 
 if [[ ! -d "$PROJECT_ROOT/_bmad" ]]; then
@@ -178,10 +179,10 @@ previous_report_path = ""
 IF exists("{test_artifacts}/uat-report-epic-{epic_num}.md"):
   previous_report_path = "{test_artifacts}/uat-report-epic-{epic_num}.md"
 
-# Delegate to uat-script-generator agent
+# Delegate to general-purpose agent (model: sonnet)
 Task(
-  subagent_type="uat-script-generator",
-  model="opus",
+  subagent_type="general-purpose",
+  model="sonnet",
   description="Generate UAT script for Epic {epic_num}",
   prompt="Generate a UAT test script for Epic {epic_num}.
 
@@ -200,6 +201,13 @@ and generate a complete UAT script with three-tier classification at:
 CRITICAL CONTEXT:
 - Environment descriptor: {env_descriptor_path} (READ THIS FIRST)
 - Deployment verified: {deployment_verified}
+
+THREE-TIER CLASSIFICATION (classify every scenario into one tier):
+- Tier 1 (`auto`): System executes against the DEPLOYED system and verifies programmatically (exit code, contains/not_contains, regex, JSON/DB schema).
+- Tier 2 (`auto+verify`): System executes against the DEPLOYED system; user judges output quality (prose, formatting, tone, generated summaries).
+- Tier 3 (`manual`): User executes steps requiring user identity/device or live observation; system runs automated setup and teardown.
+- Classify conservatively (when in doubt, move one tier higher). Target roughly 20-40% auto, 20-40% auto+verify, 30-50% manual (>60% auto is a red flag for code inspection).
+- Include per scenario: `### UAT-{id}: {Title}`, Priority (P0/P1/P2), Execution (`auto` | `auto+verify` | `manual`), Story, Acceptance Criterion, Setup Commands, Auto Steps (Tier 1 & 2) or Manual Steps (Tier 3), Evidence Capture, Verification Criteria (Tier 1) or User Verification Prompt (Tier 2), Expected Result, and Teardown Commands. Mark previously failed scenarios `[RE-TEST]`.
 
 MANDATORY RULES:
 1. Every auto/auto+verify step MUST execute against the DEPLOYED system via channels in uat-environment.yaml

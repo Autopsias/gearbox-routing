@@ -83,14 +83,19 @@ Usage:
 
 import argparse
 import json
+import math
 import re
 import sys
 from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 
+try:
+    import yaml
+except ImportError:  # pragma: no cover - stdlib fallback if PyYAML absent
+    yaml = None  # type: ignore[assignment]
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import retro_scan  # noqa: E402 — sibling script; reused for its `prices:` parser
 
 from retro_cohorts import (
     aggregate_cell, build_cohorts, cell_key, cell_proposal, cost_cells, dedup_records,
@@ -102,8 +107,8 @@ from retro_common import (
     _import_resolver, _norm_reasoning, default_ledger_path, default_ssot_path,
 )
 from retro_signals import (
-    aggregate_canaries, apex_revisit, did_it_help, read_adoptions,
-    render_markdown, time_to_signal, write_stamp,
+    aggregate_canaries, apex_revisit, did_it_help, evcc_canary_candidates,
+    read_adoptions, render_markdown, time_to_signal, write_stamp,
 )
 
 # --------------------------------------------------------------------------
@@ -134,6 +139,9 @@ def active_provider(ssot_text):
 
 
 
+_BACKEND_PROVIDER = {"claude": "anthropic", "codex": "openai"}
+
+
 def class_defaults_from_ssot(ssot_path, provider):
     """{task_class: {"model": ..., "reasoning": ...}} — the CURRENT default cell
     for every class this SSOT declares, resolved live via resolve_route (never a
@@ -149,13 +157,95 @@ def class_defaults_from_ssot(ssot_path, provider):
     return out
 
 
-def prices_from_ssot(ssot_path):
-    """{tier_name: (in_rate, out_rate)} — reused verbatim from retro_scan's
-    parser rather than re-implemented (ladder rung 2: already in this codebase)."""
+def class_defaults_by_backend(ssot_path):
+    """{backend: {task_class: {"model", "reasoning"}}} resolved per backend
+    ('claude' -> 'anthropic', 'codex' -> 'openai'). Absent providers yield {}."""
+    rr = _import_resolver()
+    out = {}
+    for backend, prov in _BACKEND_PROVIDER.items():
+        try:
+            out[backend] = class_defaults_from_ssot(ssot_path, prov)
+        except rr.RouteResolverError:
+            out[backend] = {}
+    return out
+
+
+def _is_nonneg_num(val):
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val) and val >= 0
+
+
+_YAML_KEY_RE = re.compile(r"""^(\s+)(?:"([^"]+)"|'([^']+)'|([\w./-]+))\s*:\s*(.*)$""")
+
+
+def _add_rate(rates, key, raw):
     try:
-        return retro_scan.parse_ssot_prices(str(ssot_path))
-    except SystemExit:
+        val = float(raw.split("#", 1)[0].strip())
+    except ValueError:
+        return
+    if key in ("in", "out") and _is_nonneg_num(val):
+        rates[key] = val
+
+
+def _parse_flow_rates(body):
+    rates = {}
+    for item in body.split(","):
+        k, sep, v = item.partition(":")
+        if sep:
+            _add_rate(rates, k.strip().strip("\"'"), v)
+    return (rates["in"], rates["out"]) if len(rates) == 2 else None
+
+
+def _prices_from_yaml_fallback(text):
+    m_start = re.search(r"^prices:\s*(?:#.*)?$", text, re.M)
+    if not m_start:
         return {}
+    rest = text[m_start.end():]
+    m_end = re.search(r"^[^\s#]", rest, re.M)
+    prices, cur_key, cur_indent, cur_rates = {}, None, -1, {}
+    for line in (rest[:m_end.start()] if m_end else rest).splitlines():
+        mo = _YAML_KEY_RE.match(line)
+        if not mo:
+            continue
+        indent, key, val = len(mo.group(1)), mo.group(2) or mo.group(3) or mo.group(4), mo.group(5).strip()
+        if cur_key is not None and indent > cur_indent:
+            _add_rate(cur_rates, key, val)
+            continue
+        if cur_key is not None and len(cur_rates) == 2:
+            prices[cur_key] = (cur_rates["in"], cur_rates["out"])
+        cur_key, cur_indent, cur_rates = None, -1, {}
+        if val.startswith("{") and "}" in val:
+            parsed = _parse_flow_rates(val[1:val.index("}")])
+            if parsed is not None:
+                prices[key] = parsed
+        elif not val or val.startswith("#"):
+            cur_key, cur_indent = key, indent
+    if cur_key is not None and len(cur_rates) == 2:
+        prices[cur_key] = (cur_rates["in"], cur_rates["out"])
+    return prices
+
+
+def prices_from_ssot(ssot_path):
+    """{model_key: (in_rate, out_rate)} from the SSOT `prices:` mapping, $/MTok.
+    Uses yaml.safe_load so flow mappings, block mappings, quoted keys, comments,
+    and any key order are handled by construction."""
+    try:
+        text = Path(ssot_path).read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    if yaml is None:
+        return _prices_from_yaml_fallback(text)
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return {}
+    raw = data.get("prices") if isinstance(data, dict) else None
+    if not isinstance(raw, dict):
+        return {}
+    prices = {}
+    for key, row in raw.items():
+        if isinstance(row, dict) and _is_nonneg_num(row.get("in")) and _is_nonneg_num(row.get("out")):
+            prices[str(key)] = (float(row["in"]), float(row["out"]))
+    return prices
 
 
 # --------------------------------------------------------------------------
@@ -201,7 +291,8 @@ def _read_snapshot(ledger_path):
 
 def _report(*, now, epoch, value_floor, provider, boundary, total_lines, malformed,
             ratio, records_in_scope, complete, incomplete, open_cohorts, experimental,
-            cell_entries, canaries, apex, tts, dih, markdown, ledger_path, is_filtered, costs):
+            cell_entries, canaries, evcc_canaries, apex, tts, dih, markdown, ledger_path,
+            is_filtered, costs):
     """The report dict and a commit callable for the stamp advance that only a FULL
     run earns (None otherwise).
 
@@ -224,6 +315,7 @@ def _report(*, now, epoch, value_floor, provider, boundary, total_lines, malform
         ],
         "cells": cell_entries,
         "canaries": canaries,
+        "evcc_canary_candidates": evcc_canaries,
         "apex_revisit": apex,
         "time_to_signal": tts,
         "did_it_help": dih,
@@ -254,7 +346,16 @@ def run(*args, **kwargs):
     return out
 
 
-def run_deferred(ledger_path, ssot_path, since=None, last=None, now=None, adoptions_path=None):
+def _load_scorecard(scorecard_path):
+    if not scorecard_path:
+        return None
+    return json.loads(Path(scorecard_path).read_text(encoding="utf-8"))
+
+
+def run_deferred(
+    ledger_path, ssot_path, since=None, last=None, now=None,
+    adoptions_path=None, scorecard_path=None,
+):
     """(report dict, stamp-commit callable or None)."""
     now = now or datetime.now(UTC)
     ledger_path = Path(ledger_path)
@@ -268,28 +369,14 @@ def run_deferred(ledger_path, ssot_path, since=None, last=None, now=None, adopti
     value_floor = ssot_value_epoch(ssot_text)
     provider = active_provider(ssot_text)
     class_defaults = class_defaults_from_ssot(ssot_path, provider)
+    defaults_by_backend = class_defaults_by_backend(ssot_path)
     prices = prices_from_ssot(ssot_path)
-    # [S06 finding 7] default to the adoptions.ndjson SIDE BY SIDE with the
-    # ledger actually being analyzed, not the live repo's — read_adoptions()'s
-    # own fallback (default_adoptions_path()) always points at the live repo
-    # regardless of which ledger this run is scanning, so a run against an
-    # alternate ledger silently inherited production adoption state.
     adoptions = read_adoptions(adoptions_path or (ledger_path.parent / "adoptions.ndjson"))
-    rejected = read_adoptions(ledger_path.parent / "rejections.ndjson")  # same shape: JSON per line by proposal_id
+    rejected = read_adoptions(ledger_path.parent / "rejections.ndjson")
 
-    # [HARDENED finding 3] cohorts are built from the FULL deduped record set
-    # first, then filtered as whole units — never filter raw attempt records
-    # before cohorts exist, or a session can be split across the --since/
-    # --last boundary and its terminal attempt orphaned as INCOMPLETE.
     complete, incomplete, open_cohorts = build_cohorts(records)
     is_filtered = bool(since or last)
     if is_filtered:
-        # [S06 finding 4] `--last N` means "the last N cohorts" (the unit of
-        # analysis) ACROSS THE WHOLE RUN, not N from each of complete/
-        # incomplete/open independently — applying the filter to each list
-        # separately made `--last 2` return up to 6 cohorts. Tag each cohort
-        # with its bucket, filter the union as one ranked-by-ts list, then
-        # split back by tag.
         tagged = ([dict(c, _kind="complete") for c in complete]
                   + [dict(c, _kind="incomplete") for c in incomplete]
                   + [dict(c, _kind="open") for c in open_cohorts])
@@ -301,20 +388,8 @@ def run_deferred(ledger_path, ssot_path, since=None, last=None, now=None, adopti
 
     experimental = [c for c in complete if is_experimental(c)]
     non_experimental = [c for c in complete if not is_experimental(c)]
-    # [S06 finding 1] an in-flight canary (its session cohort is still OPEN —
-    # last record "rework", not yet terminal) must still suppress a fresh
-    # downgrade-open proposal for the same cell. Scanning only `experimental`
-    # (built from `complete`) makes an in-flight experiment invisible and the
-    # aggregator re-issues "STAGE 1 SMOKE" on top of it — so this set is drawn
-    # from experimental cohorts in EITHER complete or open_cohorts.
     open_experimental = [c for c in open_cohorts if is_experimental(c)]
     canaries = aggregate_canaries(experimental, adoptions)
-    # [S06 round-3 finding 3] a smoke-failed canary is FINISHED, not in flight.
-    # Leaving its proposal_id in this set made the two halves of one JSON
-    # document contradict each other -- canaries[] said "smoke-failed" while the
-    # cell said "canary already underway" -- and permanently barred that cell
-    # from ever opening another downgrade experiment. SKILL.md step 3 says
-    # smoke-failed means "drop the proposal", so the cell must be free again.
     _finished_pids = {cn["proposal_id"] for cn in canaries if cn["stage"] == "smoke-failed"}
     existing_canary_pids = {
         pid for c in experimental + open_experimental
@@ -325,12 +400,14 @@ def run_deferred(ledger_path, ssot_path, since=None, last=None, now=None, adopti
     cells_by_key = defaultdict(list)
     for c in non_experimental:
         cells_by_key[cell_key(c)].append(c)
-
     cell_aggs = {key: aggregate_cell(cohorts, epoch, value_floor) for key, cohorts in cells_by_key.items()}
 
     cell_entries = []
     for key, agg in sorted(cell_aggs.items()):
-        proposal, status = cell_proposal(key, agg, epoch, existing_canary_pids, _finished_pids, rejected)
+        proposal, status = cell_proposal(
+            key, agg, epoch, existing_canary_pids, _finished_pids, rejected,
+            defaults_by_backend=defaults_by_backend, adoptions=adoptions,
+        )
         task_class, model, reasoning, backend = key
         cell_entries.append({
             "task_class": task_class, "model_authored": model, "reasoning_authored": reasoning,
@@ -341,19 +418,19 @@ def run_deferred(ledger_path, ssot_path, since=None, last=None, now=None, adopti
                                 if model in prices else None),
         })
 
+    evcc_canaries = evcc_canary_candidates(_load_scorecard(scorecard_path))
     apex = apex_revisit(complete)
     tts = time_to_signal(class_defaults, provider, cell_aggs, now)
     dih = did_it_help(non_experimental, adoptions)
-    markdown = render_markdown(cell_entries, canaries, apex, epoch)
-
+    markdown = render_markdown(cell_entries, canaries, apex, epoch, evcc_canaries=evcc_canaries)
     costs = cost_cells([r for c in complete + incomplete + open_cohorts for r in c["records"]])
     return _report(
         now=now, epoch=epoch, value_floor=value_floor, provider=provider,
         boundary=boundary, total_lines=total_lines, malformed=malformed, ratio=ratio,
         records_in_scope=records_in_scope, complete=complete, incomplete=incomplete,
         open_cohorts=open_cohorts, experimental=experimental, cell_entries=cell_entries,
-        canaries=canaries, apex=apex, tts=tts, dih=dih, markdown=markdown,
-        ledger_path=ledger_path, is_filtered=is_filtered, costs=costs)
+        canaries=canaries, evcc_canaries=evcc_canaries, apex=apex, tts=tts, dih=dih,
+        markdown=markdown, ledger_path=ledger_path, is_filtered=is_filtered, costs=costs)
 
 
 def reject(ledger_path, ssot_path, pid, reason, now=None):
@@ -380,6 +457,7 @@ def main():
     ap.add_argument("--since", default=None, help="only records with ts on/after YYYY-MM-DD")
     ap.add_argument("--last", type=int, default=None, help="keep only the last N cohorts (sessions) by ts")
     ap.add_argument("--ssot", default=None, help="path to model-routing.yaml (default: the live repo file)")
+    ap.add_argument("--scorecard", default=None, help="path to EVCC scorecard JSON for [CANARY-CANDIDATE] screening")
     ap.add_argument("--reject", metavar="PROPOSAL_ID", default=None,
                     help="record an operator rejection of this proposal in rejections.ndjson, then exit")
     ap.add_argument("--reason", default="", help="why the operator rejected it (with --reject)")
@@ -394,7 +472,9 @@ def main():
             sys.exit(f"refused: {e}")
         return
 
-    out, commit = run_deferred(ledger_path, ssot_path, since=args.since, last=args.last)
+    out, commit = run_deferred(
+        ledger_path, ssot_path, since=args.since, last=args.last, scorecard_path=args.scorecard,
+    )
     json.dump(out, sys.stdout, indent=1)
     print()
     sys.stdout.flush()

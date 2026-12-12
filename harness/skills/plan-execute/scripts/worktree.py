@@ -466,14 +466,11 @@ def commit_member(plan_dir, manifest, session_id, message):
     import plan_ship    # lazy (cycle). Never stages the FROZEN `_plans/` copy: §8.b
     if not _porcelain(path) or not plan_ship.stage(path):     # refuses ships over it
         return None
-    rc, out, err = git(["commit", "-m", message], path)
-    if rc != 0 and _hooks_rewrote_the_tree(path):
-        # A formatting pre-commit hook (trailing-whitespace, end-of-file-fixer,
-        # a formatter) fails the FIRST commit and fixes the files in place; the
-        # standard response is to re-stage and commit again. Without this the
-        # orchestrator halts the whole plan on a hook that already did its job.
-        plan_ship.stage(path)
-        rc, out, err = git(["commit", "-m", message], path)
+    import auto_hygiene  # noqa: PLC0415
+    import auto_policy  # noqa: PLC0415
+    rc, out, err = auto_hygiene.safe_commit_with_autofix_retry(
+        path, ["commit", "-m", message], plan_dir, session_id,
+        auto_mode=auto_policy.get_auto_mode(plan_dir), slug=None)
     if rc != 0:
         # `git add -A` respects .gitignore, so an all-ignored worktree can stage
         # nothing. Say so instead of failing opaquely — the content is still on
@@ -529,8 +526,9 @@ def containment_report(plan_dir, manifest, group):
     operator's checkout is not in this report's input at all.
     """
     state = load_state(plan_dir, group) or {}
-    root = gs.merge_root(state, plan_dir)
-    baseline = set(state.get("baseline_dirty") or [])
+    root, baseline = gs.merge_root(state, plan_dir), set(state.get("baseline_dirty") or [])
+    if not Path(root).is_dir():
+        return {"stray": [], "empty": [], "shared_tree_dirty": [], "baseline_dirty": sorted(baseline), "merge_root_missing": True}
     dirty_now = [p for p in _status_paths(_porcelain(root)) if p not in baseline]
     dirty_now = [p for p in dirty_now if not _under_plan_dir(plan_dir, root, p)
                  and not p.startswith(WORKTREE_DIRNAME + "/")]
@@ -552,29 +550,24 @@ def containment_report(plan_dir, manifest, group):
 
 
 def merge_group(plan_dir, manifest, group, *, integration_session):
-    """Producer-first merge of every member branch into the group's MERGE ROOT —
-    the PLAN WORKTREE under isolation (V3-2 §3 rule 5), never the primary checkout.
-
-    Order is manifest document order (see ``group_members``). A conflict ABORTS
-    the merge and returns ``status: "conflict"`` with every branch intact — never
-    an automated resolution, because an agent "resolving" a merge is how work
-    disappears (contract §3 rule 5; S02 §7 measured the loud failure).
-
-    A clean merge here does NOT mean a working tree. The integration session's
-    own gates — which the contract forces to be a superset of the members' —
-    are what catch the semantic break that merges without complaint.
-    """
+    """Producer-first merge of every member branch into the group's MERGE ROOT
+    (the PLAN WORKTREE under isolation, never the primary checkout). Conflicts
+    abort and return ``status: "conflict"`` with every branch intact."""
     state = load_state(plan_dir, group)
     if not state:
         raise WorktreeError(f"no worktree state for parallel_group {group!r}")
-    root = gs.merge_root(state, plan_dir)
-    slug = state.get("plan_slug")
+    root, slug = gs.merge_root(state, plan_dir), state.get("plan_slug")
     order = [s["id"] for s in group_members(manifest, group)]
+    branches = {sid: member_branch(group, sid, slug) for sid in order}
+    if gs.all_merged(order, state, root, git):
+        return {"status": "merged", "group": group, "order": order, "merge_root": str(root),
+                "merged": [], "containment": {"stray": [], "clean": True},
+                "base_ref": state["base_ref"], "branches": branches}
     contain = containment_report(plan_dir, manifest, group)
     if contain["stray"]:
         return {"status": "containment", "group": group, "order": order, "merge_root": str(root),
                 "containment": contain, "merged": [], "base_ref": state["base_ref"],
-                "branches": {sid: member_branch(group, sid, slug) for sid in order}}
+                "branches": branches}
 
     # The integration session's review base is the tree BEFORE these merges; derived
     # at its later first dispatch it is the merged tip and the gates review nothing.
@@ -728,10 +721,9 @@ def cleanup_group(plan_dir, group, *, force=False):
     if not state:
         return {"status": "noop", "group": group, "reason": "no worktree state"}
     root = repo_root(plan_dir) or Path(state["repo_root"])
-    # `branch -d` is judged against the CURRENT branch, so it asks the MERGE ROOT:
-    # under isolation a member merges into the plan branch, and the outer checkout
-    # (on `main`) would call every one unmerged and keep every ref forever.
     broot = gs.merge_root(state, plan_dir, fallback=root)
+    if not Path(broot).is_dir():
+        broot = root
     removed, recovered, preserved, branches_kept, notes = [], [], [], [], []
     for sid, entry in sorted((state.get("members") or {}).items()):
         path = root / WORKTREE_DIRNAME / gs.member_dirname(group, sid, state.get("plan_slug"))

@@ -1,0 +1,6 @@
+interface:
+  display_name: "Review Alias"
+  short_description: "Route reviews to fast or adversarial review"
+  default_prompt: "Use $review --fast for a quick review or $review --deep for adversarial review."
+policy:
+  allow_implicit_invocation: false

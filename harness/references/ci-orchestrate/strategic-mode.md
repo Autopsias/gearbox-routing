@@ -1,5 +1,15 @@
 # CI Orchestration: Strategic Mode
 
+## Contents
+
+- Mode Triggers
+- Auto-Escalation Check
+- Strategic Phase 1: Research & Analysis (PARALLEL)
+- Strategic Phase 2: Infrastructure (if --strategic, not --research)
+- Strategic Phase 3: Documentation (if --strategic or --docs)
+- Phase Flow Control
+- Strategic Agent Quick Reference
+
 This file contains the full strategic mode workflow including research, infrastructure building, and documentation generation phases.
 
 ## Mode Triggers
@@ -16,8 +26,11 @@ This file contains the full strategic mode workflow including research, infrastr
 Analyze git history for recurring CI fix attempts:
 ```bash
 # Count recent "fix CI" commits on current branch
-BRANCH=$(git branch --show-current)
-CI_FIX_COUNT=$(git log --oneline -20 | grep -iE "fix.*(ci|test|lint|type)" | wc -l | tr -d ' ')
+git branch --show-current > /tmp/ci-branch-$$.txt
+IFS= read -r BRANCH < /tmp/ci-branch-$$.txt
+git log --oneline -20 | grep -iE "fix.*(ci|test|lint|type)" | wc -l | tr -d ' ' > /tmp/ci-fix-count-$$.txt
+IFS= read -r CI_FIX_COUNT < /tmp/ci-fix-count-$$.txt
+rm -f /tmp/ci-branch-$$.txt /tmp/ci-fix-count-$$.txt
 
 echo "CI fix commits in last 20: $CI_FIX_COUNT"
 
@@ -36,7 +49,7 @@ Launch research agents simultaneously:
 ```
 ### NEXT_ACTIONS (PARALLEL) ###
 Execute these simultaneously:
-1. Task(subagent_type="ci-strategy-analyst", description="Research CI best practices", prompt="...")
+1. Task(subagent_type="general-purpose", model="opus", description="Research CI best practices (read-only)", prompt="...")
 2. Task(subagent_type="digdeep", description="Root cause analysis", prompt="...")
 
 After ALL complete: Synthesize findings before proceeding
@@ -45,12 +58,14 @@ After ALL complete: Synthesize findings before proceeding
 
 ### Agent Prompts
 
-**For ci-strategy-analyst (model="opus"):**
+**For strategic CI analysis via general-purpose (model="opus", read-only):**
 ```
-Task(subagent_type="ci-strategy-analyst",
+Task(subagent_type="general-purpose",
      model="opus",
-     description="Research CI best practices",
-     prompt="Analyze CI/CD patterns for this project. The user is experiencing recurring CI failures.
+     description="Research CI best practices (read-only)",
+     prompt="Perform READ-ONLY Five Whys root-cause analysis and CI/CD pattern research for this project. The user is experiencing recurring CI failures.
+
+CONSTRAINT: Read-only diagnosis ONLY — do NOT edit any code, test, or configuration files.
 
 Context: \"$ARGUMENTS\"
 
@@ -162,7 +177,7 @@ DO NOT include file contents.")
 
 | Agent | Model | Phase | Purpose |
 |-------|-------|-------|---------|
-| ci-strategy-analyst | opus | 1 (Research) | CI best practices research |
+| general-purpose (strategic analysis — read-only Five Whys, no code edits) | opus | 1 (Research) | CI best practices research |
 | digdeep | opus | 1 (Research) | Five Whys root cause analysis |
 | ci-infrastructure-builder | sonnet | 2 (Infra) | CI config improvements |
 | general-purpose (docs) | haiku | 3 (Docs) | Runbook/strategy docs |

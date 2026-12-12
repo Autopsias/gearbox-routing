@@ -1,5 +1,11 @@
 # Facade Pattern for Backward Compatibility
 
+## Contents
+
+- PHASE 1: Create Facade Structure
+- LANGUAGE DETECTION
+- CLUSTER-AWARE OPERATION
+
 ## PHASE 1: Create Facade Structure
 
 **Goal:** Create directory + facade that re-exports everything. External imports unchanged.

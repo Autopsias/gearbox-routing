@@ -33,12 +33,17 @@ Set these flags (all default false unless flag present):
 |---|---|
 | `--quick` | Skip Phase 0 + Phase 3. |
 | `--interactive-grill` | Phase 1: run `/grill-with-docs` interactively (pause for the user's answers). **Auto-accept is the DEFAULT** (operator standing order): without this flag, grilling auto-accepts its own recommended answers. `--auto-grill` is still accepted as a no-op for back-compat. Composes with `--quick`. |
+| `--interactive` | Restore every decision card. **The default does not ask** (owner 2026-12-09: 34 of 34 answers after PR #451 took the pick): each card site below takes its recommended option and logs it (S.1c). `/plan-builder --harden` forwards `--interactive` only when the owner passes it, and still forwards `--quick`. |
 | `--plan-file PATH` | Override plan auto-detection. |
 | `--from-phase N` | Resume from phase N (0/1/2/3/4). **Loads the prior findings ledger** — see S.1b. |
 | `--no-memory` | Force-skip Fork A. |
 | `--no-research` | Force-skip Fork B. |
 | `--no-edge-cases` | Force-skip Fork C. |
 | `--no-blindspot` | Force-skip Fork D. |
+
+### S.1c: Default card rule (no `--interactive`)
+
+At every decision card below (S.2b, grill auto-accept, reviewability election, §4.0b parallelization, §4.1 DEADLOCK) take the card's recommended option and append `- <card>: chose <option> because <reason>` to `## Auto decisions` in the review log, with the open finding IDs per round. **Before applying any recommended edit, or a grill auto-accepted answer, that changes the spec, call `auto_edit_allowed(plan_dir, proposed_spec)` in `skills/plan-builder/scripts/rebuild_drift_guard.py`.** It builds the edit in a temp dir and never writes the live plan. On `park` (a Rails 1-4 item: an auto-safety-contract subject incl. a core scope cut, a checkpoint move, a started-session edit, or `--allow-state-drift`) do NOT apply it: show one card and log `- PARKED rail=<n>: <card>`. Only the §4.1 focused-round loop has its own stop rule instead of "take the pick". With `--interactive` every card is shown and none is auto-taken.
 
 ### S.1b: Load the prior findings ledger (`--from-phase`, or any re-run)  *(2026-08-21)*
 
@@ -65,16 +70,34 @@ across two passes of one plan. The review log IS the ledger — do not maintain 
 
 Set `PLAN_FILE = <resolved path>`. Read it once and remember its content for Phase 1 context-passing.
 
+### S.2b: Run-state and owner check (plan-builder plans)
+
+A plan that already runs has finished code behind its started sessions, and its open verify and shipping state binds to the manifest digest. Hardening those sessions sends finished code back to review against new rules (2026-12-08: owner pick D2 moved such edits into a new session).
+
+1. **Run state.** Run `python3 ~/.claude/skills/plan-execute/scripts/run.py status <plan-dir>` (read-only). If any session is DOING, BLOCKED or DONE, harden only the TODO sessions. For a finding against a started session, give the owner a card before editing it (for example: move the fix into a new TODO session); by default (S.1c) take that recommended move when `auto_edit_allowed` says `allow`, and park when it says `park`. Before any rebuild, message the orchestrator named in `run_state.json` `last_batch.orchestrator_terminal` (`orca orchestration send`). `build_plan.py` refuses a rebuild that changes the manifest under open verify or shipping state; never pass `--allow-state-drift` without the owner's yes.
+2. **One writer.** Read `<plan-dir>/.harden-owner.json`. If it names another session and is under 6 hours old, write no plan file: message its `orca_terminal`, run read-only phases only, and wait for its done reply. Otherwise write `{"session": "$CLAUDE_CODE_SESSION_ID", "orca_terminal": "$ORCA_TERMINAL_HANDLE", "started_at": <iso>}` there, and delete it after the §4 final rebuild.
+
 ### S.3: Detect available enrichment sources (orchestrator-side, BEFORE forks)
 
 Pass detection results to forks as explicit args — do NOT make forks self-introspect.
 
 **Memory file detection**:
 ```bash
-# Determine the canonical cwd slug
-PROJECT_SLUG=$(pwd | sed 's|/|-|g')   # path-encoding fallback
+# Determine the canonical cwd slug (parameter expansion avoids $(...), which your-vault-egress-guard refuses)
+PROJECT_SLUG=${PWD//\//-}   # path-encoding fallback
 # Note: leading dash is intentional ("/Users/foo/bar" → "-Users-foo-bar")
 MEMORY_PATH="$HOME/.claude/projects/${PROJECT_SLUG}/memory/MEMORY.md"
+if [ ! -f "$MEMORY_PATH" ] && [ -n "${PLAN_FILE:-}" ]; then
+  # Worktree fallback: when running from a linked worktree, check the plan's own main checkout root
+  if git -C "${PLAN_FILE%/*}" rev-parse --path-format=absolute --git-common-dir >/tmp/ph-commondir 2>/dev/null; then
+    read -r COMMON_GIT </tmp/ph-commondir
+    rm -f /tmp/ph-commondir
+    MAIN_ROOT=${COMMON_GIT%/.git}
+    PLAN_SLUG=${MAIN_ROOT//\//-}
+    CANDIDATE="$HOME/.claude/projects/${PLAN_SLUG}/memory/MEMORY.md"
+    [ -f "$CANDIDATE" ] && MEMORY_PATH="$CANDIDATE"
+  fi
+fi
 if [ -f "$MEMORY_PATH" ]; then
   echo "MEMORY_AVAILABLE=true (path: $MEMORY_PATH)"
 else
@@ -82,7 +105,7 @@ else
 fi
 ```
 
-**Caveat**: cwd-slug is lossy (paths `/Users/foo/bar-baz/proj` and `/Users/foo/bar/baz/proj` encode identically). Worktrees may show double-dash artifacts (`-...--claude-worktrees-...`); if encountered AND the file does not exist at that exact path, mark `MEMORY_AVAILABLE=false` rather than risk reading the wrong project's memory.
+**Caveat**: cwd-slug is lossy (paths `/Users/foo/bar-baz/proj` and `/Users/foo/bar/baz/proj` encode identically). Worktrees may show double-dash artifacts (`-...--claude-worktrees-...`); fall back only to the verified main checkout root of `PLAN_FILE` via `--git-common-dir`, and if neither exact path exists, mark `MEMORY_AVAILABLE=false` rather than risk reading the wrong project's memory.
 
 **Research MCP detection**: scan your own available-tools system message for these tool names; if present, the corresponding tier is available:
 - Tier 1: `mcp__perplexity-ask__perplexity_ask`
@@ -127,13 +150,13 @@ If `--from-phase N` was supplied AND N > 0, jump to that phase. Otherwise start 
 
 ## PHASE 0 — Pre-grill enrichment (Workflow-primary; Agent forks as fallback)
 
-**Safe point.** From the main conversation (never inside a fork or a Workflow agent), run `[ -f ~/.claude/hooks/compact-policy.py ] && python3 ~/.claude/hooks/compact-policy.py safe-point --session "$CLAUDE_CODE_SESSION_ID" --state ok --phase phase-0 || true` — SETUP is done, and the only state it carries is the handful of scalars §S.4 just printed to the user, so a compaction here loses nothing. It marks a boundary, so it runs whether or not the phase below is skipped; the same holds for every safe point in this file. **This and §4.3 are the ONLY two `--state ok` points in this command**, because from Phase 0's forks onward every phase consumes `ENRICHMENT_FINDINGS` (and Phase 4 consumes `PREMORTEM`), which live in context and on no disk — so every boundary between them is a `hold`, and an `ok` there would permit exactly the compaction that destroys the next phase's input. This `ok`'s window therefore ends at the fork-dispatch hold below: it covers only the SETUP boundary behind it, never the fan-out. The `[ -f … ] && … || true` guard on this and every safe-point line below is the same fail-open pattern the settings.json hook entries use: the hook ships at deploy time, so on a tree where it is absent the line is a silent no-op (exit 0, no output), never an error the operator has to interpret. **`--session "$CLAUDE_CODE_SESSION_ID"` is mandatory on every safe-point line in this file and must not be dropped.** `safe-point` never guesses a session id for a write: it refuses whenever a worker marker is set, and `CLAUDE_CODE_CHILD_SESSION`/`CLAUDE_CODE_FORK_SUBAGENT` both read `1` in the MAIN conversation's own Bash subprocess too (measured, re-confirmed) — so the bare form refuses HERE, prints `Nothing written.` to stderr, and exits 0. Measured with a known-positive control: the bare call left the policy file byte-identical while the `--session` call wrote `safe_point`. Every safe point in this command was therefore inert until this flag was added. The variable resolves in a main conversation, and an empty one falls back to the same refusal, so the explicit form is never worse than the bare one.
+**Safe point.** From the main conversation (never inside a fork or a Workflow agent), run `python3 ~/.claude/scripts/safe_point.py --session "$CLAUDE_CODE_SESSION_ID" --state ok --phase phase-0 || true` — SETUP is done, and the only state it carries is the handful of scalars §S.4 just printed to the user, so a compaction here loses nothing. It marks a boundary, so it runs whether or not the phase below is skipped; the same holds for every safe point in this file. **This and §4.3 are the ONLY two `--state ok` points in this command**, because from Phase 0's forks onward every phase consumes `ENRICHMENT_FINDINGS` (and Phase 4 consumes `PREMORTEM`), which live in context and on no disk — so every boundary between them is a `hold`, and an `ok` there would permit exactly the compaction that destroys the next phase's input. This `ok`'s window therefore ends at the fork-dispatch hold below: it covers only the SETUP boundary behind it, never the fan-out. The `[ -f … ] && … || true` guard on this and every safe-point line below is the same fail-open pattern the settings.json hook entries use: the hook ships at deploy time, so on a tree where it is absent the line is a silent no-op (exit 0, no output), never an error the operator has to interpret. **`--session "$CLAUDE_CODE_SESSION_ID"` is mandatory on every safe-point line in this file and must not be dropped.** `safe-point` never guesses a session id for a write: it refuses whenever a worker marker is set, and `CLAUDE_CODE_CHILD_SESSION`/`CLAUDE_CODE_FORK_SUBAGENT` both read `1` in the MAIN conversation's own Bash subprocess too (measured, re-confirmed) — so the bare form refuses HERE, prints `Nothing written.` to stderr, and exits 0. Measured with a known-positive control: the bare call left the policy file byte-identical while the `--session` call wrote `safe_point`. Every safe point in this command was therefore inert until this flag was added. The variable resolves in a main conversation, and an empty one falls back to the same refusal, so the explicit form is never worse than the bare one.
 
 **Skip this entire phase if `--quick` was passed. Note in the final summary: `enrichment ⊘ (--quick)`.**
 
 **Workflow seam rule (shared with /plan-execute):** a Workflow is bounded analysis that returns a structured report; all human interaction (S.2 plan resolution, Phase 1 grilling, Phase 4 decisions) stays in the main conversation — workflows cannot pause for input. Phase 0 contains no human-input point, so it is a clean fit.
 
-**Fork-dispatch hold.** Immediately before dispatching the forks — on EITHER path below — run `[ -f ~/.claude/hooks/compact-policy.py ] && python3 ~/.claude/hooks/compact-policy.py safe-point --session "$CLAUDE_CODE_SESSION_ID" --state hold --phase phase-0 || true`. The forks return `ENRICHMENT_FINDINGS` into context and onto no disk, and `compact-policy.py`'s verdict answers `allow (safe_point_ok)` on a stored `ok` BEFORE it ever reaches the planning-session branch — so leaving Phase 0's `ok` standing through the fan-out permits an auto-compaction in exactly the window where the findings land. This is the hold the run carries until §4.3 releases it (under `--quick` the forks never run, so the hold starts at Phase 1 instead).
+**Fork-dispatch hold.** Immediately before dispatching the forks — on EITHER path below — run `python3 ~/.claude/scripts/safe_point.py --session "$CLAUDE_CODE_SESSION_ID" --state hold --phase phase-0 || true`. The forks return `ENRICHMENT_FINDINGS` into context and onto no disk, and `compact-policy.py`'s verdict answers `allow (safe_point_ok)` on a stored `ok` BEFORE it ever reaches the planning-session branch — so leaving Phase 0's `ok` standing through the fan-out permits an auto-compaction in exactly the window where the findings land. This is the hold the run carries until §4.3 releases it (under `--quick` the forks never run, so the hold starts at Phase 1 instead).
 
 ### Primary path — ONE Workflow call (schema-forced forks)
 
@@ -156,7 +179,7 @@ Full fork prompt templates (each with its embedded JSON output schema) + fork-ou
 
 ## PHASE 1 — Grill with enrichment
 
-**Safe point — `hold`, not `ok`.** Run `[ -f ~/.claude/hooks/compact-policy.py ] && python3 ~/.claude/hooks/compact-policy.py safe-point --session "$CLAUDE_CODE_SESSION_ID" --state hold --phase phase-1 || true` before starting (skipped phase or not): §1.2 passes `ENRICHMENT_FINDINGS` VERBATIM out of context into the grill's `args` and nothing wrote them to disk, so a compaction in this window destroys Phase 1's input.
+**Safe point — `hold`, not `ok`.** Run `python3 ~/.claude/scripts/safe_point.py --session "$CLAUDE_CODE_SESSION_ID" --state hold --phase phase-1 || true` before starting (skipped phase or not): §1.2 passes `ENRICHMENT_FINDINGS` VERBATIM out of context into the grill's `args` and nothing wrote them to disk, so a compaction in this window destroys Phase 1's input.
 
 **Skip this phase only if `--from-phase` was supplied with N>1.**
 
@@ -172,7 +195,7 @@ Phase 1: invoking /grill-with-docs (mode=<interactive|auto-accept>) with <N> enr
 
 ### 1.2: Invoke the grilling skill with enrichment in args
 
-**Hold (refresh).** Re-run `[ -f ~/.claude/hooks/compact-policy.py ] && python3 ~/.claude/hooks/compact-policy.py safe-point --session "$CLAUDE_CODE_SESSION_ID" --state hold --phase phase-1 || true` here — every safe point expires after 30 minutes and the grill reads many sources for longer than that. The grill should not write its own safe points while nested under this command (`skills/grill-with-docs/SKILL.md` carries that rule, and its between-section `--state ok --phase <section>` rewrites both `current_phase` and `safe_point_phase`, which would read as `ok` at its first section boundary) — but that rule lives in ANOTHER repository this command does not ship, so it is belt-and-braces, never the control. The control is the caller's own re-assert after the grill returns, below.
+**Hold (refresh).** Re-run `python3 ~/.claude/scripts/safe_point.py --session "$CLAUDE_CODE_SESSION_ID" --state hold --phase phase-1 || true` here — every safe point expires after 30 minutes and the grill reads many sources for longer than that. The grill should not write its own safe points while nested under this command (`skills/grill-with-docs/SKILL.md` carries that rule, and its between-section `--state ok --phase <section>` rewrites both `current_phase` and `safe_point_phase`, which would read as `ok` at its first section boundary) — but that rule lives in ANOTHER repository this command does not ship, so it is belt-and-braces, never the control. The control is the caller's own re-assert after the grill returns, below.
 
 Pass the enrichment findings VERBATIM via the Skill `args` field. The Skill tool surfaces args in the executing skill's conversation context as an `ARGUMENTS:` line, which the executing Claude reads and uses to ground questions. (Behavior empirically verified 2026-05; the probe command used has since been removed.)
 
@@ -221,6 +244,9 @@ For each grilling question you would normally ask the user, instead:
   4. Treat the recommended answer as accepted and proceed to the next branch.
   5. Continue until you would otherwise have decided shared understanding is
      reached (per your normal stop condition). Then return.
+Before applying any auto-accepted answer that edits the spec, the caller runs
+`auto_edit_allowed(plan_dir, proposed_spec)` (rebuild_drift_guard.py); on `park`
+it asks that one question instead (S.1c) and logs `- PARKED rail=<n>`.
 Apply CONTEXT.md / ADR / plan-file edits per your normal rules using the
 auto-accepted answers. Do NOT ask the user to confirm those edits either.
 ```
@@ -232,16 +258,51 @@ Allow the grilling to run until either:
 - The skill itself decides shared understanding has been reached (per its existing logic).
 - In auto-accept mode (the default), the skill stops on its own shared-understanding signal only (the user-signal bullet does not apply — there is no user in the loop).
 
-**Hold (re-assert, on return).** The moment the grill returns — before reading its output, before anything else — run `[ -f ~/.claude/hooks/compact-policy.py ] && python3 ~/.claude/hooks/compact-policy.py safe-point --session "$CLAUDE_CODE_SESSION_ID" --state hold --phase phase-1 || true` again. This re-assert exists precisely because the callee's cooperation cannot be relied on: the DIRECTORY `skills/grill-with-docs` is a tracked symlink (git mode 120000, target `../../.agents/skills/grill-with-docs`) into `~/.agents` — nothing under it is tracked in this repository, and `ls -l` on a file inside it follows the link and reports a regular file, which is the target file in `~/.agents`, not one this repo ships — so on any other checkout the grill may still write `--state ok --phase <section>` at its section boundaries and clear the hold above. The safe-point store is last-writer-wins with no writer identity, so the caller who owns the window overwrites whatever the callee wrote, on every return, rather than trusting a rule in the callee's file. (`ENRICHMENT_FINDINGS` is still only in context — §3.1 and §4.1 read it later.) Apply this same on-return re-assert after EVERY nested Skill invocation in this command that could write a safe point; the other such call site is §2.2.
+**Hold (re-assert, on return).** The moment the grill returns — before reading its output, before anything else — run `python3 ~/.claude/scripts/safe_point.py --session "$CLAUDE_CODE_SESSION_ID" --state hold --phase phase-1 || true` again. This re-assert exists precisely because the callee's cooperation cannot be relied on: the DIRECTORY `skills/grill-with-docs` is a tracked symlink (git mode 120000, target `../../.agents/skills/grill-with-docs`) into `~/.agents` — nothing under it is tracked in this repository, and `ls -l` on a file inside it follows the link and reports a regular file, which is the target file in `~/.agents`, not one this repo ships — so on any other checkout the grill may still write `--state ok --phase <section>` at its section boundaries and clear the hold above. The safe-point store is last-writer-wins with no writer identity, so the caller who owns the window overwrites whatever the callee wrote, on every return, rather than trusting a rule in the callee's file. (`ENRICHMENT_FINDINGS` is still only in context — §3.1 and §4.1 read it later.) Apply this same on-return re-assert after EVERY nested Skill invocation in this command that could write a safe point; the other such call site is §2.2.
 
 The grilling skill may itself mutate the plan file (or `CONTEXT.md` / `docs/adr/`). That's fine — Phase 2 reads the post-grill plan, not the pre-grill plan.
+
+### 1.3: Ontology Sync (domain-touching plans only; skipped under `--quick`)
+
+**Skip cleanly** if `--quick` was passed OR if the plan is non-domain (does not introduce, rename, or modify domain entities, enums, lifecycles, policies, relations, measures, data notes, or `runtime_guards`). Record `ontology-sync ⊘ (--quick)` or `ontology-sync ⊘ (non-domain plan)` in the Phase 4 summary.
+
+For every domain-touching plan in full mode, run this deterministic sync sequence against the target repository root `$REPO`:
+
+1. **Resolve `$CONTRACT` once (two-path, non-symlink, inside `$REPO`):**
+   - Inspect `$REPO/domain-contract.json` first: if it exists, verify it is a regular file (not a symlink) whose resolved realpath stays inside `$REPO`, and select it.
+   - Else inspect `$REPO/.claude/domain-contract.json`: if it exists, verify it is a regular file (not a symlink) whose resolved realpath stays inside `$REPO`, and select it. Never create `$REPO/domain-contract.json` when `$REPO/.claude/domain-contract.json` already exists (never shadow `.claude/domain-contract.json`).
+   - Else (absent at both paths), select `$REPO/domain-contract.json` for initialization.
+   - If either candidate path is a symlink (especially one pointing outside `$REPO`), abort Ontology Sync and emit a 🔴 finding naming the offending path.
+2. **Discover or merge and inspect diffs:**
+   - If `$CONTRACT` does not exist yet, initialize a draft contract:
+     ```bash
+     python3 "$HOME/.claude/scripts/ontology_discover.py" --repo "$REPO" --output "$CONTRACT"
+     ```
+   - If `$CONTRACT` already exists, merge discovered changes in place and emit a diff report to a scratch path `$REPORT` (not `$CONTRACT`):
+     ```bash
+     python3 "$HOME/.claude/scripts/ontology_discover.py" --repo "$REPO" --merge "$CONTRACT" --output "$CONTRACT" --report "$REPORT"
+     ```
+   - Inspect `$REPORT` (`discovered_counts`, `source_changes`, `unmapped_sources`, `skipped_rejected`, `unresolved_dependencies`) and explicitly reconcile every diff against existing `status: "certified"` records before promoting anything.
+3. **Stage promoted records with scenarios to `$CANDIDATE` (do not write `status: "certified"` into `$CONTRACT` yet):**
+   - Read `$CONTRACT` and record its pre-edit SHA-256 digest (`expected_sha256`).
+   - Stage the promoted contract into a temporary candidate file `$CANDIDATE` (not `$CONTRACT`): for every approved entity, enum, lifecycle, policy, and `runtime_guard` touched by the plan, promote `status: "draft"` to `status: "certified"` and add both positive and counterexample `scenarios` proving the rule or schema constraint.
+   - Keep unapproved guard candidates in `data_notes` — never write unapproved candidates into `runtime_guards`.
+4. **Validate, certify, and scan `$CANDIDATE` (all three must pass before publishing to `$CONTRACT`):**
+   ```bash
+   python3 "$HOME/.claude/scripts/ontology_cli.py" validate --contract "$CANDIDATE"
+   python3 "$HOME/.claude/scripts/ontology_cli.py" certify --contract "$CANDIDATE" --json
+   python3 "$HOME/.claude/scripts/ontology_cli.py" scan --repo "$REPO" --contract "$CANDIDATE"
+   ```
+   - **ALL THREE** checks MUST pass on `$CANDIDATE` before publishing `$CANDIDATE` to `$CONTRACT`: `validate` exits 0; `certify --json` exits 0 with `certified == true` and `scenarios.passed_count > 0` (with zero unpromoted `status: "draft"` entries remaining among the plan's approved domain records); AND `scan` exits 0. If ANY of the three exits non-zero, do NOT publish `$CANDIDATE` — leave `$CONTRACT` unchanged and surface the failure (fix `$CANDIDATE` or the repo violation and re-run; never publish an unverified candidate into `$CONTRACT`, which would activate `domain-contract-guard.py` before all three checks pass).
+5. **Publish `$CANDIDATE` into `$CONTRACT` via locked CAS write (only after step 4 passes):**
+   - Write the verified `$CANDIDATE` bytes into `$CONTRACT` through `lib.ontology.spec_extract.write_contract_locked(path, text, expected_sha256, repo_root=repo)` compare-and-swap (CAS) under the same parent-directory `flock` lock used by `ontology_discover.py`, passing the SHA-256 digest recorded in step 3 so concurrent merges cannot be lost between read and publish (on `ContractConflictError`, re-read `$CONTRACT`, re-stage `$CANDIDATE`, re-run step 4, and retry).
 
 
 ---
 
 ## PHASE 2 — Adversarial review (dual-model)
 
-**Safe point — `hold`, not `ok`.** Run `[ -f ~/.claude/hooks/compact-policy.py ] && python3 ~/.claude/hooks/compact-policy.py safe-point --session "$CLAUDE_CODE_SESSION_ID" --state hold --phase phase-2 || true` before starting (skipped phase or not): the grill's edits are on disk, but `ENRICHMENT_FINDINGS` — which §3.1 still reads and §4.1 still reports — is not.
+**Safe point — `hold`, not `ok`.** Run `python3 ~/.claude/scripts/safe_point.py --session "$CLAUDE_CODE_SESSION_ID" --state hold --phase phase-2 || true` before starting (skipped phase or not): the grill's edits are on disk, but `ENRICHMENT_FINDINGS` — which §3.1 still reads and §4.1 still reports — is not.
 
 **Skip if `--from-phase` > 2.**
 
@@ -269,6 +330,10 @@ round stop falling and the 3-round cap is reached with the document no closer to
 | < 60 KB | `whole-document` — the classic path below, unchanged. |
 | ≥ 60 KB | `targeted` — §2.1b. Say so in the Phase 2 status line: `scope=targeted (spec.json is N KB)`. |
 
+Measure again before each verify round: when the review's own fixes push the spec to 60 KB or
+more, switch to `targeted` for the next round (2026-12-06: a 42 KB spec grew to 64 KB and its
+whole-document round 2 did not converge).
+
 Hold the choice as `REVIEW_MODE`. This is a scope decision, never a depth or effort decision:
 `--quick` is the only thing that reduces rigour, and targeted mode reviews MORE, not less.
 
@@ -283,7 +348,7 @@ aimed at went from 7 findings to 1 on re-review.
 
 ### 2.1: Invoke
 
-**Hold (refresh).** Re-run `[ -f ~/.claude/hooks/compact-policy.py ] && python3 ~/.claude/hooks/compact-policy.py safe-point --session "$CLAUDE_CODE_SESSION_ID" --state hold --phase phase-2 || true` here — the review plus its Codex verify rounds run well past the safe point's 30-minute expiry, and this reads the whole plan plus both reviewers' findings.
+**Hold (refresh).** Re-run `python3 ~/.claude/scripts/safe_point.py --session "$CLAUDE_CODE_SESSION_ID" --state hold --phase phase-2 || true` here — the review plus its Codex verify rounds run well past the safe point's 30-minute expiry, and this reads the whole plan plus both reviewers' findings.
 
 ```
 Skill(skill="adversarial-review", args="Review the plan at <PLAN_FILE>. Apply hardenings inline.")
@@ -291,7 +356,7 @@ Skill(skill="adversarial-review", args="Review the plan at <PLAN_FILE>. Apply ha
 
 Append `RESOLVED_LEDGER` (S.1b) to those args whenever it is non-empty.
 
-This nested invocation relies on `/plan-harden`'s frontmatter declaring `Agent` in `allowed-tools` (which it does). The Skill tool executes within the main conversation, so `/adversarial-review`'s Phase 2b fork-spawning will run with this command's tool permissions, not the nested skill's frontmatter.
+This nested invocation relies on `/plan-harden`'s frontmatter declaring `Agent` in `allowed-tools` (which it does). The Skill tool executes within the main conversation, so `/adversarial-review`'s Phase 2b Claude agent dispatch will run with this command's tool permissions, not the nested skill's frontmatter.
 
 ### 2.1b: `targeted` mode — one unit at a time against a fixed contracts block
 
@@ -305,14 +370,14 @@ several units in parallel. **Full procedure, prompt contract and the measured ev
 ### 2.2: Wait for completion
 
 `/adversarial-review` is itself an orchestrator. It will:
-- Spawn a Claude fork via Agent
+- Spawn a Claude agent via Agent
 - Launch background Codex via `Bash(run_in_background: true)`
 - Wait for both, synthesize, and (Phase 3 of `/adversarial-review`) auto-edit `PLAN_FILE` with `[HARDENED:...]` tags
 - Then run a **default Codex verify loop** (`task --resume-last`, read-only, `--effort xhigh`) that re-checks the hardened plan and writes a `*-REVIEW-LOG.md` audit trail beside `PLAN_FILE`. Rounds 1–2 always run; a 3rd runs ONLY if round 2 keeps surfacing strong (new `[HIGH]`/`[CRITICAL]`) findings — the **convergence gate** stops at round 2 when only minor items remain (`converged@r2`, NOT a deadlock). If Codex still has strong unresolved findings at the 3-round cap it ends in a flagged **DEADLOCK** (it does NOT fake an approval).
 
 Do NOT kill it if it runs long — killing mid-write would corrupt the `/tmp/` artifacts. The verify loop adds up to 3 foreground Codex rounds, so let it run up to 15min, then warn user but still proceed.
 
-**Hold (re-assert, on return).** When `/adversarial-review` returns — success OR hard error — run `[ -f ~/.claude/hooks/compact-policy.py ] && python3 ~/.claude/hooks/compact-policy.py safe-point --session "$CLAUDE_CODE_SESSION_ID" --state hold --phase phase-2 || true` before anything else, exactly as §1.2 does after the grill: the nested skill runs in this session and may have written its own safe point into the last-writer-wins store, and the caller who owns the window re-asserts it on every return instead of relying on the callee's behaviour. (The measured fact behind that rule: the directory `skills/grill-with-docs` is a tracked symlink, git mode 120000, into `~/.agents`, with nothing under it tracked in this repository — so `ls -l` on a file inside it reports a regular file only because it follows the link, and neither callee's safe-point behaviour is code this command ships.)
+**Hold (re-assert, on return).** When `/adversarial-review` returns — success OR hard error — run `python3 ~/.claude/scripts/safe_point.py --session "$CLAUDE_CODE_SESSION_ID" --state hold --phase phase-2 || true` before anything else, exactly as §1.2 does after the grill: the nested skill runs in this session and may have written its own safe point into the last-writer-wins store, and the caller who owns the window re-asserts it on every return instead of relying on the callee's behaviour. (The measured fact behind that rule: the directory `skills/grill-with-docs` is a tracked symlink, git mode 120000, into `~/.agents`, with nothing under it tracked in this repository — so `ls -l` on a file inside it reports a regular file only because it follows the link, and neither callee's safe-point behaviour is code this command ships.)
 
 If `/adversarial-review` returns a hard error or both reviewers fail (no `[HARDENED:...]` tags applied):
 - Mark Phase 2 as ⊘ in the summary
@@ -326,7 +391,7 @@ If `/adversarial-review` returns a hard error or both reviewers fail (no `[HARDE
 
 ## PHASE 3 — Klein premortem
 
-**Safe point — `hold`, not `ok`.** Run `[ -f ~/.claude/hooks/compact-policy.py ] && python3 ~/.claude/hooks/compact-policy.py safe-point --session "$CLAUDE_CODE_SESSION_ID" --state hold --phase phase-3 || true` before starting (skipped phase or not): Phase 2's hardenings are applied to the plan file, but §3.1 reads `ENRICHMENT_FINDINGS.blindspot.findings` out of context.
+**Safe point — `hold`, not `ok`.** Run `python3 ~/.claude/scripts/safe_point.py --session "$CLAUDE_CODE_SESSION_ID" --state hold --phase phase-3 || true` before starting (skipped phase or not): Phase 2's hardenings are applied to the plan file, but §3.1 reads `ENRICHMENT_FINDINGS.blindspot.findings` out of context.
 
 **Skip if `--quick` was passed OR `--from-phase` > 3. Note in summary: `premortem ⊘ (--quick)`.**
 
@@ -366,7 +431,7 @@ Hold the result as `PREMORTEM = {paragraph: "...", class: "<tag>"}`.
 
 ## PHASE 4 — Synthesis (idempotent)
 
-**Safe point — `hold`, not `ok`.** Run `[ -f ~/.claude/hooks/compact-policy.py ] && python3 ~/.claude/hooks/compact-policy.py safe-point --session "$CLAUDE_CODE_SESSION_ID" --state hold --phase phase-4 || true` before starting: §3.2 holds `PREMORTEM` in context and this is the phase that aggregates it, so an `ok` here would permit exactly the compaction that destroys Phase 4's input. The release comes at §4.3, once §4.2 has written the summary to disk.
+**Safe point — `hold`, not `ok`.** Run `python3 ~/.claude/scripts/safe_point.py --session "$CLAUDE_CODE_SESSION_ID" --state hold --phase phase-4 || true` before starting: §3.2 holds `PREMORTEM` in context and this is the phase that aggregates it, so an `ok` here would permit exactly the compaction that destroys Phase 4's input. The release comes at §4.3, once §4.2 has written the summary to disk.
 
 This phase ALWAYS runs (regardless of skipped phases). Aggregates all phase outputs into a single summary section appended/replaced in `PLAN_FILE`.
 
@@ -441,7 +506,7 @@ recommends with evidence; the operator elects — a wrong grouping corrupts a sh
 run, and a silently isolated group also conscripts an integration session the operator
 never agreed to); a `data-dependency-in-prose` hit is a 🟡 correctness finding in its own
 right regardless of verdict; and on `opportunities` the ≤3-option decision card goes in
-the §4.3 output, with the operator's election (including "keep linear") recorded in the
+the §4.3 output (by default S.1c takes the recommended option; an elected grouping or isolation edit still goes through `auto_edit_allowed`), with the election (including "keep linear") recorded in the
 summary block so no later run silently re-opens it.
 
 *(Re-derived 2026-08-12, S08/PL-04.)* Since the executor honours
@@ -504,7 +569,7 @@ Three signals, and only the last one is evidence:
    look, never worth a flag on their own. Say "hint" in the output, not "finding".
 
 **Never split automatically.** Splitting changes the DAG, `depends_on`, gate placement and
-possibly a checkpoint's position — that is the operator's call. Emit a ≤3-option decision card:
+possibly a checkpoint's position — that is the operator's call. Emit a ≤3-option decision card (by default S.1c takes its recommended option and logs it):
 split at a named item boundary (name it from the session's own item list); extract the
 untestable part to its proper owner (what actually resolved the measured case — the code moved
 to the session that owns its test suite, and six findings closed at once); or accept, with the
@@ -520,7 +585,7 @@ Severity classification rule:
 
 **Quoted-evidence requirement for 🔴** (quote-the-line gate): a 🔴 plan-killer classification must carry quoted evidence — the verbatim motivating line or verbatim source quote plus its location (`file:line`, plan section, or review-log round). A finding that otherwise qualifies as 🔴 but has no verbatim evidence is reported as 🟡 with the note `(downgraded: no quoted evidence produced)`. DEADLOCK-unresolved findings satisfy this via their verbatim entry in `*-REVIEW-LOG.md`.
 
-A verify-loop **DEADLOCK** forces `recommend_exit_now = no` regardless of other counts: the plan carries findings a second model could not confirm fixed. Read the `*-REVIEW-LOG.md` for the unresolved set. A **`converged@r2`** outcome is NOT a deadlock — it means round 2 settled to only minor `[MEDIUM]`/`[LOW]` items (logged under "✓ CONVERGED"); classify those as 🟡 Polish / 🟣 Known-debt, and do NOT force `recommend_exit_now = no` on their account.
+A verify-loop **DEADLOCK** forces `recommend_exit_now = no` regardless of other counts: the plan carries findings a second model could not confirm fixed. Read the `*-REVIEW-LOG.md` for the unresolved set. **The one way out is one more Codex round, never a Claude reviewer.** Fix the unresolved items in the spec, rebuild, then run ONE focused Codex verify (same supervised runner) on those items only, plus any new defect the fixes caused. On `VERDICT: PASS` with no new defect, log it as round 4 (or the next round N), set `verify_outcome` to `converged@r4` (or `converged@rN`), and let `recommend_exit_now` follow the normal counts. Any item still open, or a new `[HIGH]`/`[CRITICAL]`, keeps the deadlock: fix those items, rebuild, and run another focused Codex round on them only, plus any new defect the fixes caused. Log each focused round as the next round N, and set `converged@rN` at the first PASS. **Focused-round loop (default; replaces the old cost card):** run focused Codex rounds with no card between them. Stop at `VERDICT: PASS` (`converged@rN`), at a round that closes no finding ID from the previous round's open set, at a Codex round that fails twice, or after 4 focused rounds. Only the last three stops show one card (rounds, minutes, open finding IDs); each round logs its open IDs under `## Auto decisions` (2026-12-09: rounds 4, 5 and 6 each returned REVISE and cost the owner 3 cards for checks of about 2 minutes; round 7 passed). With `--interactive`, card before the 2nd focused round. A fresh Claude fork or subagent verdict NEVER lifts a deadlock and NEVER turns an "UNRESOLVED AT DEADLOCK" entry into a 0-plan-killer count (2026-12-05: a Sonnet validator was used to offer a run on a deadlocked plan; the owner stopped it, and the focused Codex round then passed in 80 s). A **`converged@r2`** outcome is NOT a deadlock — it means round 2 settled to only minor `[MEDIUM]`/`[LOW]` items (logged under "✓ CONVERGED"); classify those as 🟡 Polish / 🟣 Known-debt, and do NOT force `recommend_exit_now = no` on their account.
 
 Pull findings from:
 - `ENRICHMENT_FINDINGS` (Phase 0)
@@ -575,14 +640,17 @@ rebuild that §4.2b REQUIRES destroys anything §4.2 writes into it. The order i
 1. Write the summary to a DURABLE sibling file — `PLAN-HARDEN-SUMMARY.md` — which no rebuild
    touches. This is the copy of record.
 2. Do §4.2b's backport and the LAST rebuild.
-3. ONLY THEN insert the summary into `PLAN.html`, between the idempotent anchors
-   `<!-- PLAN-HARDEN-SUMMARY:BEGIN -->` / `<!-- PLAN-HARDEN-SUMMARY:END -->` placed
-   immediately before `</main>`, stripping any prior block first.
-4. RENDER the result and confirm the section is in the live DOM. A byte count is not proof —
-   see Rule 12.
+3. The build itself puts `PLAN-HARDEN-SUMMARY.md` into `PLAN.html` before `</main>`, between
+   `<!-- PLAN-HARDEN-SUMMARY:BEGIN -->` / `<!-- PLAN-HARDEN-SUMMARY:END -->`, on every build
+   (`hardening_banner.insert_summary_block`). Never insert it by hand. When the summary's
+   `blockers_remaining` or `recommend_exit_now` differs from the `spec.json` stamp, the banner
+   reads "Hardened · Records disagree": re-stamp (§4.2b step 3) after ANY later summary edit,
+   including a verify follow-up after the run.
+4. RENDER the result and read the banner text and the summary section in the live DOM. A byte
+   count or a string match is not proof — see Rule 12. Without a browser MCP tool, dump the
+   rendered DOM with headless Chrome (`"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --dump-dom "file://<abs PLAN.html>" > /tmp/plan-dom.html`) and read the banner and summary text from that file (do not pipe into `python3 - <<'EOF'`, which overwrites stdin).
 
-Any later `--rebuild` wipes step 3 again; that is expected, and step 1 is why it does not
-matter. On a non-plan-builder plan (a plain `.md`) steps 2–4 do not apply and the summary
+A later `--rebuild` re-renders the summary from step 1's file. On a non-plan-builder plan (a plain `.md`) steps 2–4 do not apply and the summary
 goes straight into `PLAN_FILE`.
 
 Read `PLAN_FILE` once.
@@ -607,23 +675,22 @@ If `PLAN_FILE` lives in a **plan-builder plan directory** (a sibling `spec.json`
      --stamp-hardening '{"timestamp":"<ISO8601>","mode":"<full|quick>","hardenings_applied":<n>,"blockers_remaining":<n>,"verify_outcome":"<approved@rN|converged@rN|deadlock@rN|n/a>","recommend_exit_now":<true|false>}'
    ```
    (Add `--preserve-state` if the plan already has non-TODO sessions.)
-4. **Verify the round-trip:** rebuild to a NEW temp dir INSIDE the project's `_plans/` folder
-   (`build_plan.py spec.json <repo>/_plans/zz-rt-<slug>-<ts>`), remove that dir after the diff, and diff
-   [2026-11-21: a build under `/tmp` cannot find the project's `.claude/eval-gates.json` and exits 1
-   on any project-only gate; never fix that with `--register-in`, which also writes the project's
-   `.gitignore` and `_plans_index.md`]
-   the regenerated prompt bodies against the live ones. They must match **after normalising the
-   plan-directory path** — `build_plan.py` stamps the output directory into a header line
-   (*"The plan dashboard is at the sibling `PLAN.html` in this directory: `<dir>/`"*), so a
-   temp-dir build ALWAYS differs there and a literal byte-for-byte demand can never be met
-   [2026-08-21]. Normalise that one line, then require byte equality on everything else. Never
-   overwrite the live plan dir during verification.
+4. **Verify the round-trip with one command:**
+   `python3 ~/.claude/skills/plan-builder/scripts/check_roundtrip.py <plan-dir>`. It rebuilds into a
+   temp dir INSIDE the plan's `_plans/` folder, compares every session file byte for byte after
+   replacing the temp folder name (each build stamps its own folder name into the prompt header,
+   so a literal compare can never pass [2026-08-21, again 2026-12-03]), removes the temp dir, and
+   prints `ROUNDTRIP: identical` (exit 0), `differs` (exit 1, with each file) or `build failed`
+   (exit 2). Never hand-roll this compare. [2026-11-21: a build under `/tmp` cannot find the
+   project's `.claude/eval-gates.json`; never fix that with `--register-in`, which also writes the
+   project's `.gitignore` and `_plans_index.md`.] Never overwrite the live plan dir during
+   verification.
 
 Report the backport + round-trip result in the completion output. (Originating: 2026-06-21 — hardenings landed only in PLAN.html + prompt files; the user caught that a rebuild would wipe them. See `reference_in_place_revision_no_contradictory_layers.md`.)
 
 ### 4.3: Final user-facing output
 
-**Safe point — release.** Run `[ -f ~/.claude/hooks/compact-policy.py ] && python3 ~/.claude/hooks/compact-policy.py safe-point --session "$CLAUDE_CODE_SESSION_ID" --state ok --phase phase-4 || true` now: §4.2 wrote the summary to `PLAN-HARDEN-SUMMARY.md` and the plan file, nothing this run built lives only in context any more, and this clears the hold the run has carried since Phase 0's fork dispatch (since Phase 1, under `--quick`).
+**Safe point — release.** Run `python3 ~/.claude/scripts/safe_point.py --session "$CLAUDE_CODE_SESSION_ID" --state ok --phase phase-4 || true` now: §4.2 wrote the summary to `PLAN-HARDEN-SUMMARY.md` and the plan file, nothing this run built lives only in context any more, and this clears the hold the run has carried since Phase 0's fork dispatch (since Phase 1, under `--quick`).
 
 Print to user:
 
@@ -643,13 +710,13 @@ Next steps:
 
 On `opportunities`, follow this block with the §4.0b decision card; `linear-optimal` gets its one line and NO card.
 
-For a plan-builder plan, when `orca status --json` reports `result.app.running: true`, open the hardened `PLAN.html` in an Orca tab in the plan repository's own workspace (`orca tab create --url file://<abs PLAN.html> --worktree path:<repo root> --json`) and name the tab in the output; otherwise give the path only.
+For a plan-builder plan, when `orca status --json` reports `result.app.running: true`, check `orca tab list --worktree path:<cwd> --json` FIRST (and `--worktree path:<repo root>` when the plan repository's workspace differs): if a tab for `file://<abs PLAN.html>` is already open, reuse it via `orca tab switch --page <id> --worktree path:<cwd> --json` instead of opening a duplicate tab; call `orca tab create --url file://<abs PLAN.html> --worktree path:<cwd> --json` only when absent. Then confirm with `orca tab list --worktree path:<cwd> --json` and say the tab is open only when it lists the plan URL as loaded (an `ok: true` answer from `tab create` is not proof) and name the tab in the output; otherwise give the path only.
 
 ---
 
 ## --quick mode
 
-Behavior: skip Phase 0 + Phase 3. Phase 1 runs WITHOUT the enrichment-context print (just invokes `/grill-with-docs` directly). Phase 2 runs as normal. Phase 4 runs and notes the skipped phases as ⊘.
+Behavior: skip Phase 0 + Phase 1.3 (Ontology Sync) + Phase 3. Phase 1 runs WITHOUT the enrichment-context print and WITHOUT Ontology Sync (just invokes `/grill-with-docs` directly). Phase 2 runs as normal. Phase 4 runs and notes the skipped phases as ⊘.
 
 This is a thin wrapper around the user's existing manual chain (`/grill-with-docs` → `/adversarial-review`), eliminating only the ExitPlanMode-and-reenter friction. Token cost should be ≤ baseline × 1.2.
 
@@ -672,7 +739,7 @@ resumption preconditions, and the rough token-budget numbers per phase: `Read
 4. **Phase 4 is idempotent.** Re-running `/plan-harden` REPLACES the summary section, never appends a second one. Prior `[HARDENED:...]` tags survive untouched.
 5. **--quick is the friction-reduction wrapper.** Same flow as the user's manual chain, just chained.
 6. **Anti-sycophancy.** Do not praise the plan. State what changed and why.
-7. **Single-file mutation.** Only `PLAN_FILE` is ever edited by `/plan-harden`. Skills called via Skill may mutate other files (e.g. `CONTEXT.md`, ADRs) — that is their concern, not yours.
+7. **Single-file mutation (with Phase 1 domain-alignment carve-out).** Only `PLAN_FILE` is edited by `/plan-harden`, except for Phase 1.3 Ontology Sync on domain-touching plans, which may create or update the repo's resolved `$CONTRACT` (`domain-contract.json` or `.claude/domain-contract.json`) as a Phase 1 domain-alignment output alongside `CONTEXT.md` and `docs/adr/`. Skills called via Skill may mutate other files (e.g. `CONTEXT.md`, ADRs) — that is their concern, not yours.
 8. **Honest skip notices.** If a fork was skipped, say WHY in the summary (path, missing MCP, etc.) — not just "skipped".
 9. **Auto-accept is auditable.** In auto-accept mode (the default), all auto-accepted Q+A pairs MUST land in a `## Grill auto-accept log` section of the plan file so the user can review post-hoc what the grilling skill decided on their behalf. The Phase 4 summary's `mode=auto-accept` tag is the entry point to that log.
 10. **Plan-file required.** This command refuses to run without a resolvable plan file (Phase 4 must mutate something).

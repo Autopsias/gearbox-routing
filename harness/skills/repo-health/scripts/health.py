@@ -41,6 +41,7 @@ from probes import pending_checks
 from quality_checks import cq_file_size, cq_function_length
 import accepted
 import cf_route_state
+import external_results
 from routes import emit_handoff_rows, fix_rows
 from shape import (MANIFEST_LOOKED_FOR, detect_shape, tracked_files,
                    unpinned_requirements)
@@ -348,7 +349,10 @@ def ai_lockfiles(repo, shape, files=None):
 
 # ---------- orchestration ----------
 
-def collect(repo, fresh=False):
+def collect(repo, fresh=False, only_if_older_than_days=None):
+    if only_if_older_than_days is not None and external_results.card_is_recent(repo, only_if_older_than_days):
+        print(f"skipped {repo}: scorecard is within {only_if_older_than_days} day(s)")
+        return False
     files = tracked_files(repo)
     if not files:
         sys.exit("not a git repo (or nothing tracked): " + str(repo))
@@ -363,26 +367,27 @@ def collect(repo, fresh=False):
     probes = list(pending_checks(repo, shape, files))
     checks += probes
     key = tree_key(repo)
-    # Only a PROBE that came out pending is a candidate. Two conditions, not one:
-    # a deterministic check has just been recomputed from the tree and its fresh
-    # answer wins — and since one of them can now come out `pending` too (it read
-    # nothing it needed: see common.unmeasured), `status == "pending"` alone would
-    # let a recorded `pass` from a run that COULD read the file stand in for the
-    # measurement this run could not take. That is the stale-artifact shape.
+    # Only a pending probe is a candidate; deterministic checks are recomputed.
     probe_ids = {c["id"] for c in probes}
-    kept = recorded_probes(repo, key) if not fresh else {}
-    kept = {c["id"]: kept[c["id"]] for c in checks
-            if c["status"] == "pending" and c["id"] in kept and c["id"] in probe_ids}
-    for c in checks:
-        old = kept.get(c["id"])
-        if old:
-            c["status"], c["detail"] = old["status"], old["detail"]
-            if old.get("recorded"):     # carried, so the age bound keeps counting
-                c["recorded"] = old["recorded"]
-    rc, commit = run(["git", "rev-parse", "--short", "HEAD"], repo)
-    save_card(repo, {"repo": repo.name, "repo_path": str(repo),
-                     "commit": commit if rc == 0 else "?", "tree": key,
-                     "date": time.strftime("%Y-%m-%d"), "checks": checks})
+    head = external_results.resolve_commit(repo, "HEAD", allow_head=True)
+    with card_lock(repo):
+        if only_if_older_than_days is not None and external_results.card_is_recent(repo, only_if_older_than_days):
+            print(f"skipped {repo}: scorecard is within {only_if_older_than_days} day(s)")
+            return False
+        kept = recorded_probes(repo, key) if not fresh else {}
+        kept = {c["id"]: kept[c["id"]] for c in checks
+                if c["status"] == "pending" and c["id"] in kept and c["id"] in probe_ids}
+        for c in checks:
+            old = kept.get(c["id"])
+            if old:
+                c["status"], c["detail"] = old["status"], old["detail"]
+                if old.get("recorded"):     # carried, so the age bound keeps counting
+                    c["recorded"] = old["recorded"]
+        external_results.apply_to_checks(repo, checks, key, head=head)
+        card = {"repo": repo.name, "repo_path": str(repo),
+                "commit": head[:7] if head else "?", "tree": key,
+                "date": time.strftime("%Y-%m-%d"), "checks": checks}
+        save_card(repo, card)
     pend = [c["id"] for c in checks if c["status"] == "pending"]
     print(f"wrote {health_dir(repo) / 'scorecard.json'}")
     if kept:
@@ -408,6 +413,7 @@ def _set_result(repo, cid, status, detail):
     for c in card["checks"]:
         if c["id"] == cid:
             c["status"] = status
+            c.pop("external", None)
             # When, not just what: a world-dependent probe result is only allowed
             # to survive a re-collect while it is recent (see still_fresh).
             c["recorded"] = date.today().isoformat()
@@ -426,13 +432,16 @@ def main(argv):
     import argparse
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("cmd", choices=["collect", "set", "render", "fix-routes", "accepted", "project",
-                                       "ci-median",
-                                       "scan-secrets"])
+                                       "ci-median", "scan-secrets", "suite-remote", "scan-sast"])
     ap.add_argument("args", nargs="*")
     ap.add_argument("--repo", default=".", help="target repo (default: cwd)")
     ap.add_argument("--fresh", action="store_true",
                     help="collect: discard recorded probe results instead of "
                          "carrying the ones taken on this exact clean tree")
+    ap.add_argument("--only-if-older-than-days", type=int, default=None)
+    ap.add_argument("--commit", default=None)
+    ap.add_argument("--wait-lock", action="store_true")
+    ap.add_argument("--full", action="store_true")
     ap.add_argument("--advisory", action="store_true",
                     help="fix-routes: ALSO emit the advisory findings (SKILL.md "
                          "step 5's go-ahead); default is blocking only")
@@ -441,14 +450,13 @@ def main(argv):
     ns = ap.parse_args(argv)
     repo = Path(ns.repo).resolve()
     if ns.cmd == "collect":
-        collect(repo, fresh=ns.fresh)
+        collect(repo, fresh=ns.fresh, only_if_older_than_days=ns.only_if_older_than_days)
     elif ns.cmd == "set":
         if len(ns.args) < 2:
             sys.exit("usage: health.py set <check-id> <status> [detail] [--repo PATH]")
         set_result(repo, ns.args[0], ns.args[1], " ".join(ns.args[2:]))
-    elif ns.cmd == "scan-secrets":
-        import secrets_scan
-        secrets_scan.record(repo, _set_result)
+    elif ns.cmd in ("scan-secrets", "suite-remote", "scan-sast"):
+        external_results.dispatch_route(ns.cmd, repo, _set_result, ns)
     elif ns.cmd == "fix-routes":
         # One JSON object per line: greppable, and each line is a complete
         # dispatch on its own. Silence means every check in scope was MEASURED

@@ -164,47 +164,57 @@ def excluded(path, exclude):
 def diff_stat(cwd, base=None, scope=(), exclude=()):
     """One line per changed file for the reviewed diff, or None if git failed.
 
-    ``base`` is a git ref. With it the surface is ``git diff <base>`` — base
-    against the WORKING TREE, so it covers the session's COMMITS as well as any
-    uncommitted edit. Without it the surface is ``git diff HEAD``, which sees
-    nothing at all once a session has committed its work.
+    Excludes pure deletions (``--diff-filter=d``) from the count whenever
+    non-deleted files exist so retiring large fixture trees does not inflate
+    ``REVIEWED_FILES`` into ``short_review``. Pure-deletion diffs fall back to
+    listing all deleted paths so the surface is never falsely empty.
     """
-    argv = ["git", "diff", "--name-only", base or "HEAD"] + _pathspec(scope, exclude)
-    try:
-        proc = subprocess.run(argv, cwd=cwd, capture_output=True, text=True,
-                              check=False, timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if proc.returncode != 0:
-        return None
-    return sorted(ln.strip() for ln in proc.stdout.splitlines() if ln.strip())
+    ps = _pathspec(scope, exclude)
+    for extra in (["--diff-filter=d"], []):
+        try:
+            proc = subprocess.run(["git", "diff", "--name-only", *extra, base or "HEAD"] + ps,
+                                  cwd=cwd, capture_output=True, text=True, check=False, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if proc.returncode != 0:
+            return None
+        files = sorted(ln.strip() for ln in proc.stdout.splitlines() if ln.strip())
+        if files or not extra:
+            return files
+    return []
 
 
 def write_diff_file(cwd, base, out_path, scope=(), exclude=()):
     """Write the ACTUAL diff to a file, or None if git failed.
 
-    THE REVIEWER MUST NOT BE HANDED A GIT COMMAND. Measured: the gate
-    named `git diff 4d56d6dc0` -- 33 files including six production modules --
-    and the reviewer answered "the committed range is two documentation files",
-    which is exactly `git diff origin/main`. It re-derives its own range and
-    disregards the ref. Once a session pushes to main (post_session
-    `commit-push` makes that routine) its work is invisible, and an empty
-    findings array reads as PASS on a review of nothing.
-
-    A file has no range to re-derive.
+    Summarizes pure deletions as a compact path list instead of dumping tens of
+    thousands of deleted fixture lines into the reviewer context.
     """
-    argv = ["git", "diff", base or "HEAD"] + _pathspec(scope, exclude)
+    ps = _pathspec(scope, exclude)
     try:
-        proc = subprocess.run(argv, cwd=cwd, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace",
-                              check=False, timeout=120)
+        proc = subprocess.run(["git", "diff", "--diff-filter=d", base or "HEAD"] + ps,
+                              cwd=cwd, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", check=False, timeout=120)
+        dproc = subprocess.run(["git", "diff", "--name-only", "--diff-filter=D", base or "HEAD"] + ps,
+                               cwd=cwd, capture_output=True, text=True, check=False, timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    if proc.returncode != 0:
+    if proc.returncode != 0 or dproc.returncode != 0:
         return None
+    deleted = sorted(ln.strip() for ln in dproc.stdout.splitlines() if ln.strip())
+    body = proc.stdout
+    if not body and deleted and len(deleted) <= 10:
+        fproc = subprocess.run(["git", "diff", base or "HEAD"] + ps,
+                               cwd=cwd, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", check=False, timeout=120)
+        if fproc.returncode != 0:
+            return None
+        body = fproc.stdout
+    elif deleted:
+        body += f"\n=== DELETED FILES ({len(deleted)}) ===\n" + "\n".join(deleted) + "\n"
     try:
-        with open(out_path, "w", encoding="utf-8") as fh:
-            fh.write(proc.stdout)
+        with open(out_path, "w", encoding="utf-8") as fh:  # single-writer: fresh temp diff file per review invocation
+            fh.write(body)
     except OSError:
         return None
     return out_path

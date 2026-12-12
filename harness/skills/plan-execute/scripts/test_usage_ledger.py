@@ -464,3 +464,331 @@ def test_the_agent_id_finds_its_transcript_when_none_is_passed(tmp_path, isolate
     rsi.log_event(plan_dir, "dispatch_started", session_ids=["s01"])
     with pytest.raises(SystemExit):
         run.cmd_record_receipt(plan_dir, "s01", "abc", None, "claude")
+
+
+# --------------------------------------------------------------------------
+# RC-01 / RC-02 — omitted transcripts, fresh enrichment, resume safety, lock
+# --------------------------------------------------------------------------
+def _ts_msg(mid, ts, model, inp, out, cread, ccreate, stop="end_turn"):
+    return {"type": "assistant", "timestamp": ts, "message": {
+        "id": mid, "model": model, "stop_reason": stop, "content": [{"type": "text"}],
+        "usage": {"input_tokens": inp, "output_tokens": out,
+                  "cache_read_input_tokens": cread, "cache_creation_input_tokens": ccreate}}}
+
+
+def _log_dispatch_at(plan_dir, session_id, ts):
+    with open(Path(plan_dir) / "run.ndjson", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"ts": ts, "event": "dispatch_started", "session_ids": [session_id]}) + "\n")
+
+
+def test_record_receipt_omitted_path_prices_unique_agent(tmp_path, isolated, monkeypatch):
+    """Real `run.py record-receipt` CLI without --transcript resolves a unique
+    agent transcript at receipt time and prices it on outcomes.compose."""
+    import os
+    import subprocess
+    import transcript_find
+
+    root = tmp_path / "projects"
+    sub = root / "-proj" / "sess" / "subagents"
+    sub.mkdir(parents=True)
+    monkeypatch.setenv(transcript_find.ROOT_ENV, str(root))
+    plan_dir = make_plan(tmp_path, [SESS])
+    _log_dispatch_at(plan_dir, "s01", "2026-12-01T10:00:00+00:00")
+    tpath = sub / "agent-uniq01.jsonl"
+    _jsonl(tpath, [
+        {"type": "user", "timestamp": "2026-12-01T10:00:05+00:00",
+         "message": {"role": "user", "content": "work s01"}},
+        _ts_msg("m1", "2026-12-01T10:00:10+00:00", "claude-opus-5-5", 100, 250, 1000, 500),
+    ])
+    env = dict(os.environ, **{transcript_find.ROOT_ENV: str(root), outc.LEDGER_PATH_ENV: str(isolated)})
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPTS / "run.py"), "record-receipt", str(plan_dir),
+         "--session", "s01", "--agent-id", "uniq01", "--backend", "claude"],
+        env=env, capture_output=True, text=True, check=True,
+    )
+    payload = json.loads(proc.stdout)
+    assert payload["recorded"] is True and payload["attested"] is True
+    receipt = rsi.get_receipt(plan_dir, "s01")
+    assert receipt["attested"] == {"model": "claude-opus-5-5", "reasoning": None}
+    assert receipt["usage"]["source"] == "subagent-transcript"
+    assert (receipt["usage"]["input_tokens"], receipt["usage"]["output_tokens"]) == (100, 250)
+    assert receipt["usage"]["cost_usd"] is None
+
+    row = outc.compose(plan_dir, "s01", resolution="cli", result="done_unverified", verified=False)
+    assert row["model_ran_source"] == outc.SOURCE_ATTESTED
+    assert row["model_ran"] == "claude-opus-5-5"
+    assert row["usage"]["source"] == "subagent-transcript"
+    assert row["usage"]["cost_source"] == "model_prices"
+    # 100*4 + 250*20 + 1000*0.2 + 500*5 = 8,100 µ$ -> 0.0081
+    assert row["usage"]["cost_usd"] == 0.0081
+
+    # Stable sibling lockfile created and kept on write
+    outc.write(plan_dir, "s01", resolution="cli", result="done_unverified", verified=False)
+    assert isolated.with_name(isolated.name + ".lock").exists()
+
+
+def test_fresh_receipt_retries_incomplete_explicit_transcript(tmp_path, isolated):
+    """An explicit transcript that was partial at receipt time is retried at
+    compose time once final stop_reason lines land, priced, and persisted."""
+    plan_dir = make_plan(tmp_path, [SESS])
+    path = tmp_path / "explicit.jsonl"
+    _dispatch_and_record(plan_dir, _jsonl(path, AGENT_PARTIAL), agent="exp-1")
+    assert rsi.get_receipt(plan_dir, "s01")["usage"]["output_tokens"] is None
+
+    _jsonl(path, WORKFLOW_FINAL)
+    row = outc.compose(plan_dir, "s01", resolution="unit", result="done_unverified", verified=False)
+    assert row["model_ran_source"] == outc.SOURCE_ATTESTED
+    assert row["usage"]["source"] == "subagent-transcript"
+    assert row["usage"]["output_tokens"] == 2241
+    assert row["usage"]["cost_usd"] == 0.334789
+    assert rsi.get_receipt(plan_dir, "s01")["usage"]["output_tokens"] == 2241
+
+
+def _subagent_user(ts, text="work"):
+    return {"type": "user", "timestamp": ts, "message": {"role": "user", "content": text}}
+
+
+def _mk_subplan(tmp_path, name):
+    d = tmp_path / name
+    d.mkdir()
+    return make_plan(d, [SESS])
+
+
+def test_omitted_transcript_resumed_agent_requires_proven_base(tmp_path, isolated, monkeypatch):
+    """Cumulative resumed transcripts require a proven complete prior base,
+    matching in-window model, single-read byte parsing, and no post-window rows."""
+    import transcript_find
+
+    root = tmp_path / "projects"
+    sub = root / "-proj" / "sess" / "subagents"
+    sub.mkdir(parents=True)
+    monkeypatch.setenv(transcript_find.ROOT_ENV, str(root))
+
+    # (a) Prior receipt without persisted usage -> cumulative transcript stays unavailable
+    plan_a = _mk_subplan(tmp_path, "a")
+    _log_dispatch_at(plan_a, "s01", "2026-12-01T10:00:00+00:00")
+    run.cmd_record_receipt(plan_a, "s01", "res-a", None, "claude")
+    _log_dispatch_at(plan_a, "s01", "2026-12-01T10:10:00+00:00")
+    _jsonl(sub / "agent-res-a.jsonl", [
+        _subagent_user("2026-12-01T10:01:00+00:00", "d1"),
+        _ts_msg("m1", "2026-12-01T10:02:00+00:00", "claude-opus-5-5", 10, 100, 500, 200),
+        _ts_msg("m2", "2026-12-01T10:11:00+00:00", "claude-opus-5-5", 20, 200, 600, 300),
+    ])
+    run.cmd_record_receipt(plan_a, "s01", "res-a", None, "claude")
+    assert outc.compose(plan_a, "s01", resolution="a", result="done_unverified",
+                        verified=False)["usage"] == attestation.UNAVAILABLE
+
+    # (b) + (f) Compose-time enrichment on dispatch 1 persists to run_state.json for dispatch 2
+    plan_b = _mk_subplan(tmp_path, "b")
+    _log_dispatch_at(plan_b, "s01", "2026-12-01T11:00:00+00:00")
+    run.cmd_record_receipt(plan_b, "s01", "res-b", None, "claude")
+    t_b = sub / "agent-res-b.jsonl"
+    d1 = [_subagent_user("2026-12-01T11:00:05+00:00", "d1"),
+          _ts_msg("m1", "2026-12-01T11:00:10+00:00", "claude-opus-5-5", 10, 100, 500, 200)]
+    _jsonl(t_b, d1)
+    assert outc.compose(plan_b, "s01", resolution="b1", result="rework",
+                        verified=False, attempt=1)["usage"]["output_tokens"] == 100
+    assert rsi.get_receipt(plan_b, "s01")["usage"]["output_tokens"] == 100
+
+    _log_dispatch_at(plan_b, "s01", "2026-12-01T11:10:00+00:00")
+    d2 = d1 + [_ts_msg("m2", "2026-12-01T11:11:00+00:00", "claude-opus-5-5", 30, 250, 700, 400)]
+    _jsonl(t_b, d2)
+    run.cmd_record_receipt(plan_b, "s01", "res-b", None, "claude")
+    u_b2 = outc.compose(plan_b, "s01", resolution="b2", result="rework", verified=False, attempt=2)["usage"]
+    assert (u_b2["input_tokens"], u_b2["output_tokens"], u_b2["cache_read_tokens"],
+            u_b2["cache_creation_tokens"], u_b2["cost_source"]) == (30, 250, 700, 400, "model_prices")
+
+    # (c) Smaller different-model (Sonnet) appended to Opus transcript -> unavailable, NEVER $0
+    _log_dispatch_at(plan_b, "s01", "2026-12-01T11:20:00+00:00")
+    _jsonl(t_b, d2 + [_ts_msg("m3", "2026-12-01T11:21:00+00:00", "claude-sonnet-5-5", 5, 10, 0, 0)])
+    run.cmd_record_receipt(plan_b, "s01", "res-b", None, "claude")
+    assert outc.compose(plan_b, "s01", resolution="c", result="done_unverified",
+                        verified=False, attempt=3)["usage"] == attestation.UNAVAILABLE
+
+    # (d) Single-read proof: mutating the file between validation and parsing never alters parsed bytes
+    plan_d = _mk_subplan(tmp_path, "d")
+    _log_dispatch_at(plan_d, "s01", "2026-12-01T12:00:00+00:00")
+    t_d = sub / "agent-res-d.jsonl"
+    d_base = [_subagent_user("2026-12-01T12:00:05+00:00", "d1"),
+              _ts_msg("m1", "2026-12-01T12:00:10+00:00", "claude-opus-5-5", 10, 100, 500, 200)]
+    _jsonl(t_d, d_base)
+    run.cmd_record_receipt(plan_d, "s01", "res-d", None, "claude")
+    _log_dispatch_at(plan_d, "s01", "2026-12-01T12:10:00+00:00")
+    _jsonl(t_d, d_base + [_ts_msg("m2", "2026-12-01T12:11:00+00:00", "claude-opus-5-5", 20, 150, 300, 100)])
+    real_validate, mutated = attestation._validate_subagent_window, []
+
+    def _validate_and_append(events, window, base):
+        res = real_validate(events, window, base)
+        if not mutated:
+            mutated.append(True)
+            with open(t_d, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(_ts_msg("m_late", "2026-12-01T12:12:00+00:00",
+                                            "claude-sonnet-5-5", 999, 999, 0, 0)) + "\n")
+        return res
+
+    with monkeypatch.context() as mp:
+        mp.setattr(attestation, "_validate_subagent_window", _validate_and_append)
+        run.cmd_record_receipt(plan_d, "s01", "res-d", None, "claude")
+    assert mutated == [True]
+    u_d = outc.compose(plan_d, "s01", resolution="d", result="done_unverified", verified=False, attempt=2)["usage"]
+    assert (u_d["input_tokens"], u_d["output_tokens"]) == (20, 150)
+
+    # (e) Later same-model post-window request already present before read -> rejected, never priced
+    plan_e = _mk_subplan(tmp_path, "e")
+    _log_dispatch_at(plan_e, "s01", "2026-12-01T13:00:00+00:00")
+    _log_dispatch_at(plan_e, "s02", "2026-12-01T13:05:00+00:00")
+    _jsonl(sub / "agent-res-e.jsonl", [
+        _subagent_user("2026-12-01T13:00:05+00:00", "s01"),
+        _ts_msg("m1", "2026-12-01T13:01:00+00:00", "claude-opus-5-5", 10, 100, 500, 200),
+        _ts_msg("m2", "2026-12-01T13:06:00+00:00", "claude-opus-5-5", 50, 500, 500, 200),
+    ])
+    run.cmd_record_receipt(plan_e, "s01", "res-e", None, "claude")
+    assert outc.compose(plan_e, "s01", resolution="e", result="done_unverified",
+                        verified=False)["usage"] == attestation.UNAVAILABLE
+
+
+def test_inline_fix_omitted_path_keeps_usage_unavailable(tmp_path, isolated, monkeypatch):
+    """Reusing a real agent ID with --inline-fix and no --transcript never
+    auto-recovers or prices that agent's transcript."""
+    import transcript_find
+
+    root = tmp_path / "projects"
+    sub = root / "-proj" / "sess" / "subagents"
+    sub.mkdir(parents=True)
+    monkeypatch.setenv(transcript_find.ROOT_ENV, str(root))
+    plan_dir = make_plan(tmp_path, [SESS])
+    _log_dispatch_at(plan_dir, "s01", "2026-12-01T14:00:00+00:00")
+    _jsonl(sub / "agent-real1.jsonl", [
+        {"type": "user", "timestamp": "2026-12-01T14:00:05+00:00", "message": {"role": "user", "content": "s01"}},
+        _ts_msg("m1", "2026-12-01T14:00:10+00:00", "claude-opus-5-5", 100, 250, 1000, 500),
+    ])
+    run.cmd_record_receipt(plan_dir, "s01", "real1", None, "claude", inline_fix="orchestrator hotfix")
+    receipt = rsi.get_receipt(plan_dir, "s01")
+    assert receipt["inline_fix"] == "orchestrator hotfix"
+    assert receipt["transcript"] is None and receipt["attested"] is None and receipt["usage"] is None
+    row = outc.compose(plan_dir, "s01", resolution="inline", result="done_unverified", verified=False)
+    assert row["inline_fix"] == "orchestrator hotfix"
+    assert row["usage"] == attestation.UNAVAILABLE
+
+
+def test_skipped_receipt_gap_subtracts_explicit_and_rejects_omitted(tmp_path, isolated, monkeypatch):
+    """When attempt 2 skips record-receipt for a resumed agent, attempt 3 with
+    explicit --transcript still subtracts attempt 1 (no double charge), while
+    omitted --transcript rejects the non-contiguous cumulative base."""
+    import transcript_find
+
+    root = tmp_path / "projects"
+    sub = root / "-proj" / "sess" / "subagents"
+    sub.mkdir(parents=True)
+    monkeypatch.setenv(transcript_find.ROOT_ENV, str(root))
+
+    # (1) Explicit --transcript: attempt 1 recorded, attempt 2 skipped, attempt 3 explicit
+    plan_exp = _mk_subplan(tmp_path, "gap_exp")
+    t_exp = tmp_path / "gap-exp.jsonl"
+    d1 = [_subagent_user("2026-12-01T15:00:05+00:00", "d1"),
+          _ts_msg("m1", "2026-12-01T15:00:10+00:00", "claude-opus-5-5", 100, 1000, 500, 200)]
+    _log_dispatch_at(plan_exp, "s01", "2026-12-01T15:00:00+00:00")
+    run.cmd_record_receipt(plan_exp, "s01", "gap-x", _jsonl(t_exp, d1), "claude")
+    _log_dispatch_at(plan_exp, "s01", "2026-12-01T15:10:00+00:00")  # attempt 2 skips record-receipt
+    _log_dispatch_at(plan_exp, "s01", "2026-12-01T15:20:00+00:00")  # attempt 3
+    d3 = d1 + [
+        _ts_msg("m2", "2026-12-01T15:11:00+00:00", "claude-opus-5-5", 50, 500, 200, 100),
+        _ts_msg("m3", "2026-12-01T15:21:00+00:00", "claude-opus-5-5", 150, 1500, 300, 100),
+    ]
+    run.cmd_record_receipt(plan_exp, "s01", "gap-x", _jsonl(t_exp, d3), "claude")
+    u_exp = outc.compose(plan_exp, "s01", resolution="exp", result="done_unverified",
+                         verified=False, attempt=3)["usage"]
+    # Attempt 1 (100, 1000, 500, 200) is subtracted, never double-charged
+    assert (u_exp["input_tokens"], u_exp["output_tokens"],
+            u_exp["cache_read_tokens"], u_exp["cache_creation_tokens"]) == (200, 2000, 500, 200)
+    assert u_exp["cost_source"] == "model_prices"
+
+    # (2) Omitted --transcript: same skipped-receipt gap rejects cumulative recovery
+    plan_omit = _mk_subplan(tmp_path, "gap_omit")
+    t_omit = sub / "agent-gap-y.jsonl"
+    _log_dispatch_at(plan_omit, "s01", "2026-12-01T16:00:00+00:00")
+    _jsonl(t_omit, [
+        _subagent_user("2026-12-01T16:00:05+00:00", "d1"),
+        _ts_msg("m1", "2026-12-01T16:00:10+00:00", "claude-opus-5-5", 100, 1000, 500, 200),
+    ])
+    run.cmd_record_receipt(plan_omit, "s01", "gap-y", None, "claude")
+    assert rsi.get_receipt(plan_omit, "s01")["usage"]["output_tokens"] == 1000
+    _log_dispatch_at(plan_omit, "s01", "2026-12-01T16:10:00+00:00")  # attempt 2 skips record-receipt
+    _log_dispatch_at(plan_omit, "s01", "2026-12-01T16:20:00+00:00")  # attempt 3
+    _jsonl(t_omit, [
+        _subagent_user("2026-12-01T16:00:05+00:00", "d1"),
+        _ts_msg("m1", "2026-12-01T16:00:10+00:00", "claude-opus-5-5", 100, 1000, 500, 200),
+        _ts_msg("m2", "2026-12-01T16:11:00+00:00", "claude-opus-5-5", 50, 500, 200, 100),
+        _ts_msg("m3", "2026-12-01T16:21:00+00:00", "claude-opus-5-5", 150, 1500, 300, 100),
+    ])
+    run.cmd_record_receipt(plan_omit, "s01", "gap-y", None, "claude")
+    u_omit = outc.compose(plan_omit, "s01", resolution="omit", result="done_unverified",
+                          verified=False, attempt=3)["usage"]
+    assert u_omit == attestation.UNAVAILABLE
+
+
+def test_null_usage_attempt_carries_usage_base_non_contiguous(tmp_path, isolated, monkeypatch):
+    """Attempt 1 explicit, attempt 2 omitted with no transcript found -> attempt 3
+    explicit subtracts attempt 1 (never double-charging it), while attempt 3 omitted
+    stays unavailable; a subsequent attempt 4 explicit still subtracts attempt 1."""
+    import transcript_find
+
+    root = tmp_path / "projects"
+    sub = root / "-proj" / "sess" / "subagents"
+    sub.mkdir(parents=True)
+    monkeypatch.setenv(transcript_find.ROOT_ENV, str(root))
+
+    # (1) Attempt 1 explicit (100,1000,500,200), attempt 2 omitted (no file), attempt 3 explicit (+1,2,3,4)
+    plan_exp = _mk_subplan(tmp_path, "carry_exp")
+    t_exp = tmp_path / "carry-exp.jsonl"
+    d1 = [_subagent_user("2026-12-01T17:00:05+00:00", "d1"),
+          _ts_msg("m1", "2026-12-01T17:00:10+00:00", "claude-opus-5-5", 100, 1000, 500, 200)]
+    _log_dispatch_at(plan_exp, "s01", "2026-12-01T17:00:00+00:00")
+    run.cmd_record_receipt(plan_exp, "s01", "carry-x", _jsonl(t_exp, d1), "claude")
+
+    _log_dispatch_at(plan_exp, "s01", "2026-12-01T17:10:00+00:00")
+    run.cmd_record_receipt(plan_exp, "s01", "carry-x", None, "claude")
+    r2 = rsi.get_receipt(plan_exp, "s01")
+    assert r2["usage"] is None and r2["usage_base"]["output_tokens"] == 1000
+
+    _log_dispatch_at(plan_exp, "s01", "2026-12-01T17:20:00+00:00")
+    d3 = d1 + [_ts_msg("m3", "2026-12-01T17:21:00+00:00", "claude-opus-5-5", 1, 2, 3, 4)]
+    run.cmd_record_receipt(plan_exp, "s01", "carry-x", _jsonl(t_exp, d3), "claude")
+    assert rsi.get_receipt(plan_exp, "s01")["usage_base"]["contiguous"] is False
+    u3 = outc.compose(plan_exp, "s01", resolution="exp", result="done_unverified",
+                      verified=False, attempt=3)["usage"]
+    assert (u3["input_tokens"], u3["output_tokens"],
+            u3["cache_read_tokens"], u3["cache_creation_tokens"]) == (1, 2, 3, 4)
+    assert u3["cost_source"] == "model_prices"
+
+    # (2) Attempt 1 explicit, attempt 2 omitted (no file), attempt 3 omitted (file present) -> unavailable;
+    #     then attempt 4 explicit (+5,6,7,8 on top of d3) still subtracts attempt 1 across multiple null attempts
+    plan_omit = _mk_subplan(tmp_path, "carry_omit")
+    t_omit = sub / "agent-carry-y.jsonl"
+    t_omit_exp = tmp_path / "carry-y-exp.jsonl"
+    d1_omit = [_subagent_user("2026-12-01T18:00:05+00:00", "d1"),
+               _ts_msg("m1", "2026-12-01T18:00:10+00:00", "claude-opus-5-5", 100, 1000, 500, 200)]
+    _log_dispatch_at(plan_omit, "s01", "2026-12-01T18:00:00+00:00")
+    run.cmd_record_receipt(plan_omit, "s01", "carry-y", _jsonl(t_omit_exp, d1_omit), "claude")
+
+    _log_dispatch_at(plan_omit, "s01", "2026-12-01T18:10:00+00:00")
+    run.cmd_record_receipt(plan_omit, "s01", "carry-y", None, "claude")
+    assert rsi.get_receipt(plan_omit, "s01")["usage"] is None
+
+    _log_dispatch_at(plan_omit, "s01", "2026-12-01T18:20:00+00:00")
+    d3_omit = d1_omit + [_ts_msg("m3", "2026-12-01T18:21:00+00:00", "claude-opus-5-5", 1, 2, 3, 4)]
+    _jsonl(t_omit, d3_omit)
+    run.cmd_record_receipt(plan_omit, "s01", "carry-y", None, "claude")
+    assert rsi.get_receipt(plan_omit, "s01")["usage_base"]["contiguous"] is False
+    u3_omit = outc.compose(plan_omit, "s01", resolution="omit", result="rework",
+                           verified=False, attempt=3)["usage"]
+    assert u3_omit == attestation.UNAVAILABLE
+
+    _log_dispatch_at(plan_omit, "s01", "2026-12-01T18:30:00+00:00")
+    d4 = d3_omit + [_ts_msg("m4", "2026-12-01T18:31:00+00:00", "claude-opus-5-5", 5, 6, 7, 8)]
+    run.cmd_record_receipt(plan_omit, "s01", "carry-y", _jsonl(t_omit_exp, d4), "claude")
+    u4 = outc.compose(plan_omit, "s01", resolution="exp4", result="done_unverified",
+                      verified=False, attempt=4)["usage"]
+    assert (u4["input_tokens"], u4["output_tokens"],
+            u4["cache_read_tokens"], u4["cache_creation_tokens"]) == (6, 8, 10, 12)
+    assert u4["cost_source"] == "model_prices"

@@ -1,6 +1,6 @@
 ---
 name: janitor-status
-description: Health readout for the agent janitor (the background reaper/pruner installed with the agent janitor). Reports whether both launchd jobs are alive, what was killed/deleted lately, and flags issues worth fixing — a stale heartbeat, failed runs, refused blast-radius caps, growing report-only counts. Use when the user says "janitor status", "is the janitor running", "what has the janitor done", "what did the janitor kill/delete", or asks whether the background cleanup is healthy. Not for stopping it (that's /janitor-stop) and not for general disk usage questions.
+description: Health readout for the agent janitor (the background reaper/pruner installed with the agent janitor). Reports whether both launchd jobs are alive, what was killed/deleted lately, and flags issues worth fixing — a stale heartbeat, failed runs, refused blast-radius caps, growing report-only counts. Use when the user says "janitor status", "is the janitor running", "what has the janitor done", "what did the janitor kill/delete", or asks whether the background cleanup is healthy. Not for stopping it (that's /janitor-stop) and not for general disk usage questions (mac-disk-audit).
 allowed-tools: [Bash, Read]
 effort: low  # mechanical: run three commands, classify their output against a fixed issue table
 disable-model-invocation: true

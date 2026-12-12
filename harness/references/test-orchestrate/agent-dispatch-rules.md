@@ -48,24 +48,24 @@
 Before launching agents, detect overlapping file scopes to prevent conflicts:
 
 **SAFE TO PARALLELIZE (different test domains):**
-- unit-test-fixer + e2e-test-fixer -> Different test directories
-- api-test-fixer + database-test-fixer -> Different concerns
+- general-purpose (unit tests, `model: sonnet`) + general-purpose (E2E tests, `model: sonnet`) -> Different test directories
+- general-purpose (API tests, `model: sonnet`) + general-purpose (database tests, `model: sonnet`) -> Different concerns
 - vitest tests + pytest tests -> Different frameworks
 
 **MUST SERIALIZE (overlapping files):**
-- unit-test-fixer + import-error-fixer -> Both may modify conftest.py -> SEQUENTIAL
-- type-error-fixer + any test fixer -> Type fixes affect test expectations -> RUN FIRST
+- general-purpose (unit tests, `model: sonnet`) + general-purpose (import errors, `model: haiku`) -> Both may modify conftest.py -> SEQUENTIAL
+- general-purpose (type errors, `model: sonnet`) + any test fixer -> Type fixes affect test expectations -> RUN FIRST
 - Multiple fixers for same test file -> RUN SEQUENTIALLY
 
 **Execution Phases:**
 ```
-PHASE 1 (First): type-error-fixer, import-error-fixer
+PHASE 1 (First): general-purpose (type errors, model: sonnet), general-purpose (import errors, model: haiku)
    └── These fix foundational issues that other agents depend on
 
-PHASE 2 (Parallel): unit-test-fixer, api-test-fixer, database-test-fixer
+PHASE 2 (Parallel): general-purpose (unit / API / database tests, model: sonnet)
    └── These target different test categories, safe to run together
 
-PHASE 3 (Last): e2e-test-fixer
+PHASE 3 (Last): general-purpose (E2E tests, model: sonnet — inspect Playwright traces/screenshots)
    └── E2E depends on backend fixes being complete
 
 PHASE 4 (Validation): Run full test suite to verify all fixes
@@ -90,19 +90,22 @@ Before spawning test fixers, identify shared fixtures and conftest dependencies:
 echo "=== Test Dependency Analysis ==="
 
 # Find all conftest.py files
-CONFTEST_FILES=$(find tests/ -name "conftest.py" 2>/dev/null)
+find tests/ -name "conftest.py" 2>/dev/null | paste -sd' ' - > /tmp/to-conftest-$$.txt || true
+IFS= read -r CONFTEST_FILES < /tmp/to-conftest-$$.txt || CONFTEST_FILES=""
 echo "Shared fixture files: $CONFTEST_FILES"
 
 # For each failing test file, find its fixture dependencies
 for TEST_FILE in $FAILING_TEST_FILES; do
     # Find imports from conftest
-    FIXTURE_IMPORTS=$(grep -E "^from.*conftest|@pytest.fixture" "$TEST_FILE" 2>/dev/null | head -10)
+    grep -E "^from.*conftest|@pytest.fixture" "$TEST_FILE" 2>/dev/null | head -10 > /tmp/to-fimports-$$.txt || true
 
     # Find shared fixtures used
-    FIXTURES_USED=$(grep -oE "[a-z_]+_fixture|@pytest.fixture" "$TEST_FILE" 2>/dev/null | sort -u)
+    grep -oE "[a-z_]+_fixture|@pytest.fixture" "$TEST_FILE" 2>/dev/null | sort -u | paste -sd' ' - > /tmp/to-fused-$$.txt || true
+    IFS= read -r FIXTURES_USED < /tmp/to-fused-$$.txt || FIXTURES_USED=""
 
     echo "  $TEST_FILE -> fixtures: [$FIXTURES_USED]"
 done
+rm -f /tmp/to-conftest-$$.txt /tmp/to-fimports-$$.txt /tmp/to-fused-$$.txt
 ```
 
 ### Group Test Files by Shared Fixtures
@@ -180,9 +183,10 @@ Include scope information when dispatching test fixers:
 
 ```
 Task(
-    subagent_type="unit-test-fixer",
+    subagent_type="general-purpose",
+    model="sonnet",
     description="Fix unit tests in {test_file}",
-    prompt="Fix failing tests in this file:
+    prompt="Fix failing unit tests in this file:
 
     TEST FILE CONTEXT:
     - file: {test_file}
@@ -284,28 +288,29 @@ If no intent block is present, classify on objective grounds only.]
 
 | Agent Type | Model | Rationale |
 |------------|-------|-----------|
-| ci-strategy-analyst | opus | Complex research + Five Whys |
-| unit/api/database/e2e-test-fixer | sonnet | Balanced speed + quality |
-| type-error-fixer | sonnet | Type inference complexity |
-| import-error-fixer | haiku | Simple pattern matching |
+| general-purpose (strategic analysis — read-only Five Whys, no code edits) | opus | Complex research + Five Whys |
+| general-purpose (unit, API, database, E2E test failure categories) | sonnet | Balanced speed + quality (include Playwright trace/screenshot inspection for E2E) |
+| general-purpose (type errors) | sonnet | Type inference complexity |
+| general-purpose (import errors) | haiku | Mechanical import/module resolution |
 | linting-fixer | haiku | Rule-based fixes |
 | general-purpose (docs) | haiku | Template-based docs |
 
 ## Dispatch Example (with Model Strategy + JSON Output)
 
-Primary template — agents SHOULD emit the canonical `findings-contract/v1` shape directly:
+Primary template — agents SHOULD emit the canonical `findings-contract/v1` shape directly (for E2E failures, also instruct the agent to inspect Playwright traces, screenshots, and video artifacts before editing selectors/waits):
 
 ```
-Task(subagent_type="unit-test-fixer",
+Task(subagent_type="general-purpose",
      model="sonnet",
      description="Fix unit test failures (P1)",
-     prompt="[FULL ENHANCED CONTEXT TEMPLATE]
+     prompt="Category: unit test failures.
+[FULL ENHANCED CONTEXT TEMPLATE]
 
 MANDATORY OUTPUT FORMAT - Return ONLY JSON (findings-contract/v1, see
 ~/.claude/references/shared/findings-contract.md):
 {
   \"schema\": \"findings-contract/v1\",
-  \"source\": \"unit-test-fixer\",
+  \"source\": \"general-purpose\",
   \"decision\": \"PASS|CONCERNS|FAIL\",
   \"post_fix_verified\": true|false,
   \"findings\": [ { \"id\": \"r1\", \"severity\": \"error|warning|info\", \"file\": \"path/to/file.py\", \"line\": 0, \"description\": \"...\", \"action\": \"no-op|auto-fix|ask-user\", \"status\": \"open|fixed|escalated\" } ],
@@ -319,10 +324,11 @@ treated as ask-user+blocking, NEVER auto-fix), but no longer the recommended tem
 new dispatches:
 
 ```
-Task(subagent_type="api-test-fixer",
+Task(subagent_type="general-purpose",
      model="sonnet",
      description="Fix API test failures (P2)",
-     prompt="[FULL ENHANCED CONTEXT TEMPLATE]
+     prompt="Category: API test failures.
+[FULL ENHANCED CONTEXT TEMPLATE]
 
 MANDATORY OUTPUT FORMAT - Return ONLY JSON (legacy, adapter-mapped):
 {

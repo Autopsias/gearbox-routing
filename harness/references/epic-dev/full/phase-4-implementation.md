@@ -1,11 +1,16 @@
-# Phase 4: Dev Story - Implementation (sonnet)
+# Phase 4: Dev Story - Implementation (opus)
+
+## Contents
+
+- Phase 4: Dev Story, implementation
+- Verification Gate 4.5: Post-Implementation Test Verification
 
 **Execute when:** `phase == "atdd_complete"` OR `phase == "dev_story"`
 
 This phase implements the story (TDD GREEN phase for coding; prose writing for documentation).
 
 ```
-Output: "=== [Phase 4/8] Implementing story: {story_key} (sonnet) ==="
+Output: "=== [Phase 4/8] Implementing story: {story_key} (opus) ==="
 
 Update session:
   - phase: "dev_story"
@@ -110,12 +115,15 @@ WHILE verification_iteration < max_verification_iterations:
 
   # Orchestrator directly runs tests (not delegated)
   ```bash
-  cd {project_root}
-  TEST_OUTPUT=$(cd apps/api && uv run pytest tests -q --tb=short 2>&1 || true)
+  OUT="/tmp/epic-test-output-{story_key}-$$.txt"
+  : > "$OUT"
+  cd {project_root}/apps/api && uv run pytest tests -q --tb=short > "$OUT" 2>&1 || printf 'ERROR: test gate failed (exit %s)\n' "$?" >> "$OUT"
+  tail -50 "$OUT"
+  rm -f "$OUT"
   ```
 
   # Check for failures
-  IF TEST_OUTPUT contains "FAILED" OR "failed" OR "ERROR":
+  IF the test output above contains "FAILED" OR "failed" OR "ERROR":
     verification_iteration += 1
     Output: "VERIFICATION ITERATION {verification_iteration}/{max_verification_iterations}: Tests failing"
 
@@ -128,7 +136,7 @@ WHILE verification_iteration < max_verification_iterations:
         prompt="Fix failing tests for story {story_key} (verification iteration {verification_iteration}).
 
 Test failure output (last 50 lines):
-{TEST_OUTPUT tail -50}
+{Orchestrator: paste the last 50 lines of test output printed by the Bash step above}
 
 Fix the failing tests. Do NOT modify test files unless absolutely necessary.
 Run tests after fixing. Return JSON: {fixes_applied, tests_passing, status}"

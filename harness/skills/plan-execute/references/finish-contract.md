@@ -1,7 +1,8 @@
-# Finish contract — FROZEN 2026-10-01 (v1, rework 2)
+# Finish contract — FROZEN 2026-10-01 (v1, rework 2; multi-push parts superseded for a two-lane land by R8)
 
 ## Contents
 
+- [Superseded by Two-Lane PR Land (R8)](#superseded-by-two-lane-pr-land-r8-2026-11-27)
 - [Operator decisions — recorded, not open](#operator-decisions-2026-10-01--recorded-not-open)
 - [Decisions taken in s01](#decisions-taken-in-s01)
 - [When `plan` returns `finish`](#when-plan-returns-finish)
@@ -19,6 +20,42 @@ never repairs code. Repair happens before the push, in `land` (see "The
 build it; where code and this page disagree, this page wins until it is amended
 by `plan-isolation-contract.md` §14. The contract changes it forces are
 revisions R1–R5 in that file (v2).
+
+## Superseded by Two-Lane PR Land (R8)
+
+**This section applies only to a two-lane land.** Two-lane land is the default
+(owner decision); `PLAN_EXECUTE_TWO_LANE=0` or `--legacy-land` opts
+out. A land whose `land.json` holds `lane` is a two-lane land too. A legacy land
+runs unchanged, and the full text below governs it. A two-lane land goes through `plan-isolation-contract.md` §19. In
+the PR Lane the plan's record is committed onto `plan/<slug>` and rides the
+pull request, so the merge publishes code and record together. These parts do
+not apply to a two-lane land:
+
+- **Step 1, Record** — the separate record commit and its compare-and-swap push
+  against `origin_sha`, with its re-sync loop. Nothing is left to push.
+- **Preflight 2, `landed_base` from `land_push.step_push`** — the base is the
+  `base_sha` §19.2 merged in, and `landed_sha` is the merge commit on
+  `<default>`.
+- **The table row "Push one commit confined to `_plans/<slug>/`"** — finish
+  pushes nothing after a PR Lane land. The few post-merge record fields stay in
+  the outer plan folder and are named in `LAND_NOTICE.txt` (isolation contract
+  §19.2 step 3).
+- **§8.c2's final-record push** (in the isolation contract), which this page's
+  step 1 extended.
+
+**Kept, unchanged in meaning:**
+
+- **Decision 1 — repair before the merge.** Red gates and plan-caused red PR
+  checks get at most 3 repair rounds, `lr1` to `lr3`, on `plan/<slug>`, then a
+  park (§19.6). The `land-repair` directive below still describes the session.
+- **Decision 2 — fast-forward only when provably safe.** Step 3, Checkout, is
+  unchanged.
+- Steps 2 (Leftovers) and 4 (CI), `finish.json` and `RUNTIME_LOCAL` (decision a).
+
+Every other land, including one that started on the old path before the switch
+was turned on, finishes under the full text below. `finish.py` asks
+`land_route.finish` first: for a two-lane land it reconciles a merged pull
+request, then runs steps 2–4; for any other land it runs the steps below.
 
 ## Operator decisions — recorded, not open
 
@@ -138,7 +175,8 @@ keeps decision 4 without a burst of unasked pushes across old plans.
 
 ## The four steps, in order
 
-1. **Record.** In the checkout holding `<dir>` (the one the orchestrator
+1. **Record.** *(Superseded by R8 for lands after the cutover: the record rides
+   the pull request. See the section at the top.)* In the checkout holding `<dir>` (the one the orchestrator
    writes, §8.a), find every path under `_plans/<slug>/`, minus `.gitignore`d
    and `RUNTIME_LOCAL` paths, whose bytes differ from `origin_sha` or are absent
    there. Add this plan's one row in `_plans_index.md` (the line linking
@@ -163,30 +201,70 @@ keeps decision 4 without a burst of unasked pushes across old plans.
    a. **Owner is behind.** The owner is on `<default>` and
       `git merge-base --is-ancestor HEAD <target_sha>` exits 0. If not, the
       owner is ahead or diverged: `blocked`, `why: owner-not-behind`.
-   b. **Dirty paths are this plan's, unstaged and byte-identical.** List them
-      with `git status --porcelain` (ignored files excluded). An untracked
+   b. **Dirty paths are this plan's, unstaged and byte-identical (or a safe
+      keep-through-fast-forward `_plans_index.md`).** List them with
+      `git status --porcelain` (ignored files excluded). An untracked
       `RUNTIME_LOCAL` path of this plan is not a blocker and is left in place.
       Every other path must have no staged change (index column ` ` or `?`,
       else `why: staged`), must be under `_plans/<slug>/`, be
       `_plans_index.md`, or be `.gitignore`, AND its working-tree bytes must
-      equal `git show <target_sha>:<path>`.
+      equal `git show <target_sha>:<path>` (or differ only in line/file ends
+      for `_plans_index.md`, checked first). Only when that restore check is
+      false may a dirty `_plans_index.md` take the **keep** path (owner
+      decision A2): it must exist as a regular blob in both old
+      `HEAD` and `target_sha`, old `HEAD`'s non-self lines must be a direct
+      ordered subsequence of `target_sha`'s non-self lines, this plan's own
+      rows in the worktree must equal `target_sha`'s, `target_sha`'s lines
+      (with duplicates) must be a direct ordered subsequence of the worktree's
+      lines with exact counts for every line whose count rose from old `HEAD`
+      to `target_sha`, the file must be regular, unstaged, mode-matched
+      against both old `HEAD` and `target_sha`, and free of checkout EOL
+      conversion (`core.autocrlf`, `core.eol=crlf`, `i/lf`+`w/crlf` /
+      `eol=crlf`, or incoming `.gitattributes` changes). Out-of-build-order
+      rows sitting above an already-committed row still block by design.
    c. **The lease is still ours** (else `why: lease-lost`).
-   If all hold, restore exactly those paths (`git checkout -- <path>` for
-   tracked; delete an untracked one) and run `git merge --ff-only <target_sha>`.
-   If HEAD already equals `target_sha` and nothing needed restoring, the
-   status is `up-to-date`. Otherwise change nothing and print the §4.3
-   command, naming each blocking path and the plan that owns it.
+   If all hold, restore the restorable paths (`git checkout -- <path>` for
+   tracked; delete an untracked one), quarantine any kept `_plans_index.md`
+   under `<git-dir>/finish-quarantine/<slug>/<attempt>/` (exclusive attempt
+   directory, sha256-verified, JSON sidecar written `"status": "pending"`
+   before the first mutation), recheck bytes, unstaged index state, and mode
+   right before `git checkout HEAD -- _plans_index.md`, run
+   `git merge --ff-only <target_sha>`, and then write the saved bytes back
+   only when the worktree still equals `blob(owner, target_sha, path)`,
+   preserving mode and verifying both bytes and mode. If HEAD already equals
+   `target_sha` and nothing needed restoring or keeping, the status is
+   `up-to-date`. Otherwise change nothing and print the §4.3 command, naming
+   each blocking path and the plan that owns it.
+   **Three short undetectable windows (accepted known debt):** (1) *restore*:
+   a write or stage seen by the pre-restore recheck blocks with no change; a
+   write between that recheck and `git checkout HEAD --` is overwritten;
+   (2) *write-back*: a write seen by the post-merge re-read is kept and
+   reported as `kept_failed` (with the quarantine path and restore command);
+   a write between that re-read and `os.replace` is not detectable;
+   (3) *rollback*: on `ff-failed`, saved bytes return only when `HEAD` still
+   equals old `HEAD` and the worktree equals old `HEAD`'s bytes; a write
+   between that check and the rollback write-back is not detectable. The
+   quarantine copy holds only the bytes saved before the merge and is never
+   swept automatically.
    **If `merge --ff-only` still fails after a restore** (the owner changed
-   between the check and the merge): status `ff-failed`, git's message in the
-   brief, no retry, no reset. Nothing is lost, because every restored path held
-   bytes equal to `target_sha`'s copy. The brief prints
-   `git -C <owner> merge --ff-only <target_sha>` and, per restored path,
-   `git -C <owner> restore --source <target_sha> --worktree -- <path>`.
-   **Concurrent plans block this by design**: another plan's `_plans/<other>/`
-   directory or index row is dirt this plan does not own, and the local
-   `_plans_index.md` carries their rows. Expect `blocked` whenever another plan
-   is in flight. Comparing only this plan's row is a possible follow-up, and an
-   operator decision.
+   between the check and the merge): status `ff-failed` (unless `HEAD`
+   already moved to `target_sha`, e.g. a slow `post-merge` hook timeout, in
+   which case finish enters guarded write-back and returns `fast-forwarded`),
+   git's message in the brief, no retry, no reset. On `ff-failed` with a kept
+   index, `index_outcome` is `"blocked"` when rollback restores the saved
+   bytes and `"kept_failed"` when rollback leaves both versions. The brief
+   prints `git -C <owner> merge --ff-only <target_sha>` and, per restored
+   path, `git -C <owner> restore --source <target_sha> --worktree -- <path>`.
+   **Concurrent plans and `_plans_index.md` (amended, owner
+   decision A2):** another plan's `_plans/<other>/` path blocks
+   (`other-plan`) only when its bytes or mode differ from the target; a path
+   identical to the target (for example an untracked copy) is restored like any other
+   (amended). A dirty `_plans_index.md` carrying
+   other plans' uncommitted rows now uses the guarded keep-through-fast-forward
+   path above when every target line is already present in order; any other
+   index state (deletion, reorder, out-of-build-order row above a committed
+   row, missing line, mode change, staged edit, or EOL conversion) still
+   blocks as before.
 4. **CI.** `finish_ci.ci_verdict(root, ci_sha, branch=<default>, timeout_s=…,
    base_sha=<pinned base_sha>, carried=<the gate ids the land carried>)`. Report only. `red` names the failing
    workflows and checks, and says whether the base had them too. `pending`
@@ -202,19 +280,17 @@ unless `--apply` is passed (see Mode).
 
 | May | May never |
 |---|---|
-| Push one commit confined to `_plans/<slug>/`, its own index row and missing ignore lines | Stage any other path, another plan's row, or any other `.gitignore` line |
-| Restore byte-identical paths in the owner, then `merge --ff-only <target_sha>` | `git branch -f`, `fetch --update-head-ok`, `update-ref refs/heads/<default>`, `reset`, `stash`, `--force` |
+| Push one commit confined to `_plans/<slug>/`, its own index row and missing ignore lines (legacy lands only, R8) | Stage any other path, another plan's row, or any other `.gitignore` line |
+| Restore byte-identical paths in the owner (and quarantine + restore + write back a safe dirty `_plans_index.md`), then `merge --ff-only <target_sha>` | `git branch -f`, `fetch --update-head-ok`, `update-ref refs/heads/<default>`, `reset`, `stash`, `--force` |
 | Retry a preserved teardown once, without force, via `teardown_plan_tree` | Delete a branch §15.1 keeps, or a worktree holding uncommitted files |
 | Write `plan-state/<slug>/finish.json`; append `plan_finish*` events to `run.ndjson` | Change any other tracked file; edit code; re-run or cancel a workflow; untrack an old committed runtime file |
 
 A preflight or record-push failure parks finish before its git steps
-(`finish-parked`, the plan stays at `finish`). One park comes later: a busy
-lease when the CI result is saved parks with `ci-save-busy` (the top-level
-`park_reason`, never `preflight.park_reason`) AFTER the git steps ran (the
-record may be pushed, the checkout fast-forwarded); only the CI result is
-unsaved. The brief names the lease holder and gives `run.py finish <dir>
---no-wait` to run once it has released the lease; that re-run skips the git
-steps and goes straight to CI. A blocked
+(`finish-parked`, the plan stays at `finish`). Once the git steps have
+finished and released the `git:<root>` lease, saving the CI result into this
+plan's own `finish.json` uses only the per-plan `finish.json.lock` (matching
+`arm`), so another plan's `git:<root>` lease never blocks CI settlement
+(`ci-save-busy` remains in the contract enum for backward compatibility). A blocked
 fast-forward, a second teardown refusal and any CI verdict are reports; finish
 still records `finished_at`.
 
@@ -247,7 +323,12 @@ Allowed values (no others):
 | `leftovers.plan_branch_remote` | `null` (not isolated, or no cleanup recorded), else land's `cleanup.branch_remote` after any retry: `deleted`, `already-gone`, `not-pushed`, `no-remote`, `worktree-preserved`, or `{"kept": "<reason>"}` (see 2026-10-03 below) |
 | `leftovers.retried` | list of `{"target": "worktree" or "branch" or "remote-branch", "path": str, "result": "removed" or "refused", "reason": str or null}`; a `remote-branch` path is `<remote>/<branch>` |
 | `checkout.status` | `fast-forwarded`, `up-to-date`, `blocked`, `ff-failed`, `no-owner`, `would-fast-forward`, `no-remote`, `skipped` |
-| `checkout.blocking` | list of `{"path": str or null, "why": "outside-record" or "differs-from-origin" or "other-plan" or "staged" or "owner-not-behind" or "lease-lost", "plan": slug or null}`; `path` is `null` only for `owner-not-behind` and `lease-lost` |
+| `checkout.kept` | list of paths kept through fast-forward (default `[]` across `_skipped()` and all `checkout()` exits) |
+| `checkout.kept_failed` | list of `{"path": str, "quarantine": str, "command": str}` (default `[]` across `_skipped()` and all `checkout()` exits) |
+| `checkout.would_keep` | list of paths that would be kept on dry run (`apply=False`, with `index_outcome: "none"`; popped into the brief by `finish.py`) |
+| `checkout.index_overlap` | boolean: `true` when `_plans_index.md` was dirty and incoming (default `false` across `_skipped()` and all `checkout()` exits) |
+| `checkout.index_outcome` | `"kept"`, `"kept_failed"`, `"blocked"`, or `"none"` (default `"none"` across `_skipped()` and all `checkout()` exits; `"none"` on dry run; on `ff-failed`, `"blocked"` when rollback restores saved bytes and `"kept_failed"` when rollback leaves both versions) |
+| `checkout.blocking` | list of `{"path": str or null, "why": "outside-record" or "differs-from-origin" or "other-plan" or "staged" or "owner-not-behind" or "lease-lost" or "pending-quarantine", "plan": slug or null}`; `path` is `null` only for `owner-not-behind` and `lease-lost` |
 | `finish.json` keys | `armed_at`, `mode`, `origin_sha`, `ci_sha`, `base_sha`, `target_sha`, `steps_done_at`, `steps`, `generation`, `reported_at` (report-only), `finished_at`, `ci`, `checked_at` |
 | `ci` | `null` (no remote, or finish parked), else the `ci_verdict` dict |
 
@@ -637,14 +718,35 @@ that session is already in the plan, the directive adds
   remote branch note says the remote is gone, with no command, when the
   repository has no remote any more.
 
+- **2026-11-30 (finish-keeps-index-edits, FIN-01; owner decision A2; additive shape change).**
+  Measured on `plan-execute-closeout-schema-2026-11-29`: `run.py finish` parked
+  ~10 times (~25 min) because `_plans_index.md` carried 6 other plans'
+  uncommitted rows while `origin/main` added only this plan's row. Step 3b now
+  supports guarded keep-through-fast-forward for `_plans_index.md` via
+  `finish_index.py`: quarantine copy under
+  `<git-dir>/finish-quarantine/<slug>/<attempt>/` with JSON sidecar and
+  restart recovery across all six interruption boundaries. `checkout` carries
+  uniform defaults `kept: []`, `kept_failed: []`, `index_overlap: false`,
+  `index_outcome: "none"`, and both `plan_finish` and `plan_finish_ci` events
+  log `checkout`, `index_overlap`, `index_outcome`, and `target_sha`.
+
+- **2026-12-06 (improve: finish-waits-on-repo-wide-git-lock; no shape change).**
+  `_settle()` in `finish.py` no longer takes the repo-wide `git:<root>` lease
+  before writing this plan's private `$GIT_COMMON_DIR/plan-state/<slug>/finish.json`.
+  `_write_if()` already serializes every read-compare-write under the per-plan
+  `finish.json.lock` (`fcntl.flock`, matching `arm()`), and CI settlement
+  touches zero shared git state. Steps 1–3 (`record`, `leftovers`, `checkout`)
+  keep the repo-wide `git:<root>` lease unchanged; `ci-save-busy` stays in the
+  contract enum for backward compatibility.
+
 ### GAT-01 — gate classes, carried gates, a stronger CI check
 
 Registry field `phase2` (`fast` | `carry`; missing or unknown means `fast`). A review
 gate always carries. On a disjoint main move a carried gate keeps its recorded pass,
-copied with `carried_from` and never invoked (`land_gate_split.py`). A carried
-`ci-check` pass is reused at most 4 times in a row and never when its last full run
-(`full_at`, stamped by `land_gate` when the gate really ran; `land_gate_split.py` reads it)
-is over 24 hours old. The test-only helper `land_phase2.streak_ok` reads a separate
+copied with `carried_from` and never invoked (`land_gate_split.py`). Since LND-03
+(2026-12-06) only a review pass carries: `ci-check`, `full-suite-gate` and every other
+non-review gate run again after any main move, on the code route, the docs-only reuse path
+(`land_regate.py`) and in an open phase-2 window, so land writes no `ci_only_gates`. The test-only helper `land_phase2.streak_ok` reads a separate
 `carry_streaks.<gate>.last_run_pass_at` and is not on the land path. The land brief lists "carried from M0", "ran on M1"
 and the files that moved since the ack. For a land that carried a gate, `ci_verdict(...,
 carried=<the carried gate ids>)` (non-empty) accepts only a run on the pushed sha (no descendant), and a red,

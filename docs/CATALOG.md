@@ -20,7 +20,7 @@ Cmd+F) to look for a word.
 - **Hook** — Claude Code runs it on the event shown. It does nothing until
   you wire it in your own `~/.claude/settings.json`, as its card shows.
 
-Counts: 38 skills · 68 commands · 41 subagents · 14 hooks.
+Counts: 42 skills · 68 commands · 32 subagents · 14 hooks.
 
 ## By what you want to do
 
@@ -56,6 +56,8 @@ Counts: 38 skills · 68 commands · 41 subagents · 14 hooks.
 
 - `/blindspot` — Before you touch unfamiliar code, finds its traps from git history and the current files.
 - `/diagnose` — Disciplined diagnosis loop for hard bugs and performance regressions.
+- `/ontology` — Inspect, install, initialize, merge, validate, certify, or drift-scan a repository's domain contract …
+- `/state-machine-audit` — Audits a repo for implicit state machines (a lifecycle that lives in scattered status strings, flags, exit …
 
 **[Decision memos](modules/memo-loop.md)** · install: `./install-module memo-loop`
 
@@ -129,7 +131,7 @@ Counts: 38 skills · 68 commands · 41 subagents · 14 hooks.
 
 **[Git safety guard](modules/git-safety.md)** · install: `./install-module git-safety`
 
-- `git-tree-guard.py` — Refuse a tree-wide destructive git command while the working tree carries tracked modifications. *(hook, runs on PreToolUse (Bash))*
+- `git-tree-guard.py` — Refuse a tree-wide destructive git command while the working tree carries tracked modifications. *(hook, runs on PreSkillShellCommand (Bash|PowerShell), PreToolUse (Bash))*
 
 **[Context compaction policy](modules/compaction.md)** · install: `./install-module compaction`
 
@@ -178,6 +180,8 @@ Counts: 38 skills · 68 commands · 41 subagents · 14 hooks.
 
 **[General commands](modules/general-commands.md)** · install: `./install-module general-commands`
 
+- `/glm-bridge` — From a GLM (z.ai) session, sends one prompt to a real Anthropic model (Opus, Sonnet, Haiku) and returns its …
+- `/improve` — Review the current conversation and recent session history to suggest improvements to the project's …
 - `/nextsession` — Writes a prompt that lets a new session continue this one.
 - `/pr` — Manages Git PR workflows: stage, commit, push, create PRs, check status, sync branches, and merge.
 - `/research` — Marks a session as research, so automatic compaction waits much longer.
@@ -199,7 +203,7 @@ Counts: 38 skills · 68 commands · 41 subagents · 14 hooks.
 | Skill | How you start it | What it does | Module card |
 |---|---|---|---|
 | `blindspot` | `/blindspot`, or Claude starts it | Runs a "blindspot pass" over an unfamiliar code/vault area before you touch it — digs through git history and current files to surface unknown unknowns (landmines … | [Investigation](modules/investigation.md) |
-| `codex-skill-sync` | `/codex-skill-sync` only | Mirror the canonical Claude skills, agents, commands and enabled-plugin skills into ~/.agents/skills so Codex loads the same set. | [Skill authoring](modules/skill-authoring.md) |
+| `codex-skill-sync` | `/codex-skill-sync` only | Mirrors canonical Claude skills, commands and enabled-plugin skills into ~/.agents/skills so Codex loads the same set. | [Skill authoring](modules/skill-authoring.md) |
 | `cost-audit` | `/cost-audit`, or Claude starts it | Measures what Claude Code sessions actually cost and why, from the local transcripts — prompt-cache hit rate, what caused each cache rewrite, the effort level used per … | [Cost and usage](modules/cost-and-usage.md) |
 | `deck-architect` | `/deck-architect`, or Claude starts it | The Office Trust Layer's PowerPoint front door — it builds the deck's ARGUMENT before any slide exists, then renders and validates it. | [Office trust layer](modules/trust-layer.md) |
 | `declutter` | `/declutter`, or Claude starts it | Deep, evidence-gated overengineering audit of a whole repository: deterministic dead-code recon, then area-sharded read-only auditors that classify every finding … | [Code quality](modules/code-quality.md) |
@@ -209,8 +213,10 @@ Counts: 38 skills · 68 commands · 41 subagents · 14 hooks.
 | `epic-dev-conductor` | `/epic-dev-conductor`, or Claude starts it | Conducts a BMAD /epic-dev build for any project. | [BMAD method and epic builds](modules/bmad.md) |
 | `evidence-map` | `/evidence-map`, or Claude starts it | The Office Trust Layer's cross-app evidence layer for decks — it ties every slide claim to the workbook cell and source that back it and writes the proof into the … | [Office trust layer](modules/trust-layer.md) |
 | `flake-detective` | `/flake-detective`, or Claude starts it | Statistically confirms then root-causes flaky pytest tests under xdist parallelism and CI drift. | [Flake detective](modules/flake-detective.md) |
+| `glm-bridge` | `/glm-bridge`, or Claude starts it | From a GLM (z.ai) session, sends one prompt to a real Anthropic model (Opus, Sonnet, Haiku) and returns its answer. | [General commands](modules/general-commands.md) |
 | `grill-me` | `/grill-me`, or Claude starts it | Interview the user relentlessly about a plan or design until reaching shared understanding, resolving each branch of the decision tree. | [Grilling](modules/grilling.md) |
 | `grill-with-docs` | `/grill-with-docs`, or Claude starts it | Grilling session that challenges your plan against the existing domain model, sharpens terminology, and updates documentation (CONTEXT.md, ADRs) inline as decisions … | [Grilling](modules/grilling.md) |
+| `improve` | `/improve`, or Claude starts it | Review the current conversation and recent session history to suggest improvements to the project's configuration — AGENTS.md, CLAUDE.md, skills, frameworks, memory … | [General commands](modules/general-commands.md) |
 | `improve-codebase-architecture` | `/improve-codebase-architecture`, or Claude starts it | Find deepening opportunities in a codebase, informed by the domain language in CONTEXT.md and the decisions in docs/adr/. | [Engineering skills](modules/engineering-skills.md) |
 | `janitor-status` | `/janitor-status` only | Health readout for the agent janitor (the background reaper/pruner installed with the agent janitor). | [Agent janitor](modules/agent-janitor.md) |
 | `janitor-stop` | `/janitor-stop` only | Immediately stop the agent janitor's unattended cleanup — unload both launchd jobs (reap + prune) and remove their plists, then verify nothing is still scheduled. | [Agent janitor](modules/agent-janitor.md) |
@@ -221,12 +227,14 @@ Counts: 38 skills · 68 commands · 41 subagents · 14 hooks.
 | `nlm-skill` | `/nlm-skill` only | Expert guide for the NotebookLM CLI (`nlm`) and MCP server - interfaces for Google NotebookLM. | [NotebookLM](modules/notebooklm.md) |
 | `office-source-packet` | `/office-source-packet`, or Claude starts it | The Office Trust Layer's truth layer, built before any file. | [Office trust layer](modules/trust-layer.md) |
 | `office-update` | `/office-update`, or Claude starts it | The Office Trust Layer's recurring-refresh primitive. | [Office trust layer](modules/trust-layer.md) |
+| `ontology` | `/ontology`, or Claude starts it | Inspect, install, initialize, merge, validate, certify, or drift-scan a repository's domain contract (`domain-contract.json` or its per-checkout starter cache). | [Investigation](modules/investigation.md) |
 | `plan-builder` | `/plan-builder`, or Claude starts it | Build an executable multi-session plan — interview the user, compile a JSON spec, and emit a plan directory (self-contained PLAN.html dashboard + manifest.json dispatch … | [Plan pipeline](modules/plan-pipeline.md) |
 | `plan-execute` | `/plan-execute`, or Claude starts it | The plan already exists — now run it. | [Plan pipeline](modules/plan-pipeline.md) |
 | `repo-health` | `/repo-health` only | The one front door for whole-repo reviews. | [Repo health](modules/repo-health.md) |
 | `routing-retro` | `/routing-retro`, or Claude starts it | Retrospective over recent session transcripts + the misroute ledger to judge whether model/effort routing is actually working — over-modeled, under-modeled, cost … | [Routing skills](modules/routing-skills.md) |
 | `routing-update` | `/routing-update`, or Claude starts it | Research a model-landscape change and regenerate every routing surface through one operator-approved changeset. | [Routing skills](modules/routing-skills.md) |
 | `setup-matt-pocock-skills` | `/setup-matt-pocock-skills` only | Sets up an `## Agent skills` block in AGENTS.md (legacy fallback: CLAUDE.md) and `docs/agents/` so the engineering skills know this repo's issue tracker (GitHub or local … | [Engineering skills](modules/engineering-skills.md) |
+| `state-machine-audit` | `/state-machine-audit`, or Claude starts it | Audits a repo for implicit state machines (a lifecycle that lives in scattered status strings, flags, exit codes, NULLs or timestamps instead of one named state type) … | [Investigation](modules/investigation.md) |
 | `tdd` | `/tdd`, or Claude starts it | Test-driven development with red-green-refactor loop. | [Engineering skills](modules/engineering-skills.md) |
 | `tldr` | `/tldr`, or Claude starts it | Turn one or many long, complex sources (a report, a paper, a contract, a folder of documents, URLs, transcripts, a codebase, knowledge-base notes) into a decision-ready … | [Executive summaries](modules/tldr.md) |
 | `travel-class-router` | `/travel-class-router`, or Claude starts it | The Office Trust Layer's front door — classifies how far a file will travel (Internal / Travels / Board-or-Regulatory), auto-escalates the class when the content itself … | [Office trust layer](modules/trust-layer.md) |
@@ -300,13 +308,13 @@ Counts: 38 skills · 68 commands · 41 subagents · 14 hooks.
 | `coverage` | `/coverage` | Analyzes test coverage gaps, prioritizes by risk, and orchestrates improvement. | [Test and CI commands](modules/test-and-ci.md) |
 | `create-test-plan` | `/create-test-plan` | Generates structured test plans from requirements: epics, stories, features, or custom functionality. | [Test and CI commands](modules/test-and-ci.md) |
 | `epic-dev` | `/epic-dev` | Orchestrates BMAD development: standard, TDD/ATDD (--full), UAT (--uat), or end-of-epic validation (--end). | [BMAD method and epic builds](modules/bmad.md) |
-| `nextsession` | `/nextsession` | Creates a self-contained continuation prompt capturing current context, progress, and next steps for seamless handoff to a new Claude Code session. | [General commands](modules/general-commands.md) |
+| `nextsession` | `/nextsession` | Creates a self-contained prompt to continue work in a new session. | [General commands](modules/general-commands.md) |
 | `plan-harden` | `/plan-harden` | Pre-flight harden plan before exit. | [Plan pipeline](modules/plan-pipeline.md) |
 | `pr` | `/pr` | Manages Git PR workflows: stage, commit, push, create PRs, check status, sync branches, and merge. | [General commands](modules/general-commands.md) |
 | `research` | `/research` | Mark this session as research/analysis so the compaction policy keeps the full 1M window (auto-compaction is deferred to ~817k on a 1M model instead of the 300k window). | [General commands](modules/general-commands.md) |
 | `review` | `/review` | [ROUTING ALIAS — demoted s08] /review now routes to a canonical reviewer. | [General commands](modules/general-commands.md) |
 | `ship-tail` | `/ship-tail` | Ship-tail: run the full ops chain — fix local tests → quality commit → push + open PR → watch CI to green (auto-fix + re-push on red) — as one named, explicit step. | [Test and CI commands](modules/test-and-ci.md) |
-| `test-orchestrate` | `/test-orchestrate` | Analyzes test failures and dispatches parallel specialist agents (unit-test-fixer, api-test-fixer, database-test-fixer, e2e-test-fixer) to fix them. | [Test and CI commands](modules/test-and-ci.md) |
+| `test-orchestrate` | `/test-orchestrate` | Analyzes test failures and dispatches parallel general-purpose agents (unit, API, database, E2E test failure categories) to fix them. | [Test and CI commands](modules/test-and-ci.md) |
 | `usertestgates` | `/usertestgates` | Discovers the next unrun test gate from epic/story definitions and executes it. | [Test and CI commands](modules/test-and-ci.md) |
 | `wait-what` | `/wait-what` | Re-explain your last reply in plain words, because it did not land. | [General commands](modules/general-commands.md) |
 
@@ -314,15 +322,10 @@ Counts: 38 skills · 68 commands · 41 subagents · 14 hooks.
 
 | Subagent | How it starts | What it does | Module card |
 |---|---|---|---|
-| `api-test-fixer` | A command, a skill or Claude dispatches it | Fixes API endpoint test failures, HTTP client issues, and API contract validation problems (Flask, Django, FastAPI, Express). | [Support agents](modules/support-agents.md) |
 | `aws-cost-calculator` | A command, a skill or Claude dispatches it | Calculates AWS cost scenarios from real-time pricing data. | [Support agents](modules/support-agents.md) |
 | `aws-service-researcher` | A command, a skill or Claude dispatches it | Researches AWS services, architecture patterns and best practices from real-time web data. | [Support agents](modules/support-agents.md) |
 | `ci-infrastructure-builder` | A command, a skill or Claude dispatches it | Creates CI infrastructure: reusable GitHub Actions, pytest/vitest config, workflow optimizations, cleanup scripts, test isolation. | [Support agents](modules/support-agents.md) |
-| `ci-strategy-analyst` | A command, a skill or Claude dispatches it | Strategic CI/CD analysis with Five Whys root-cause methodology; use PROACTIVELY when CI failures recur 3+ times or the --strategic/--research flag is used. | [Support agents](modules/support-agents.md) |
-| `code-quality-analyzer` | A command, a skill or Claude dispatches it | Analyzes and refactors files over the quality limits (file >500 LOC, function >100 lines). | [Code quality](modules/code-quality.md) |
-| `database-test-fixer` | A command, a skill or Claude dispatches it | Fixes database mock-client, fixture, stored-procedure, computed-column, SQL-validation and transaction test failures; use PROACTIVELY for database integration test … | [Support agents](modules/support-agents.md) |
 | `digdeep` | A command, a skill or Claude dispatches it | Analysis-only root-cause investigation (Five Whys + deep research) that never executes code. | [Investigation](modules/investigation.md) |
-| `e2e-test-fixer` | A command, a skill or Claude dispatches it | Fixes Playwright E2E failures (selectors, timeouts, race conditions, browser-specific) using screenshots/traces/videos; use PROACTIVELY when E2E tests fail. | [Support agents](modules/support-agents.md) |
 | `epic-atdd-writer` | A command, a skill or Claude dispatches it | Generates FAILING acceptance tests (TDD RED phase). | [BMAD method and epic builds](modules/bmad.md) |
 | `epic-code-reviewer` | A command, a skill or Claude dispatches it | Adversarial code review. | [BMAD method and epic builds](modules/bmad.md) |
 | `epic-implementer` | A command, a skill or Claude dispatches it | Implements stories (TDD GREEN phase). | [BMAD method and epic builds](modules/bmad.md) |
@@ -333,9 +336,7 @@ Counts: 38 skills · 68 commands · 41 subagents · 14 hooks.
 | `epic-test-fixer` | A command, a skill or Claude dispatches it | Makes failing pytest green in the verification gate loops (Gates 2.5/3.5/4.5/5.5/6.5/7.5) by fixing IMPLEMENTATION code only \u2014 tests, golden vectors and … | [BMAD method and epic builds](modules/bmad.md) |
 | `epic-test-reviewer` | A command, a skill or Claude dispatches it | Reviews test quality against best practices (Phase 7). | [BMAD method and epic builds](modules/bmad.md) |
 | `general-purpose` | A command, a skill or Claude dispatches it | General-purpose agent for researching complex questions, searching for code, and executing multi-step tasks. | [Support agents](modules/support-agents.md) |
-| `import-error-fixer` | A command, a skill or Claude dispatches it | Fixes Python import errors, module resolution and dependency issues; use PROACTIVELY when imports fail. | [Support agents](modules/support-agents.md) |
 | `linting-fixer` | A command, a skill or Claude dispatches it | Fixes Python lint/format issues with ruff, mypy, black and isort; use PROACTIVELY after code changes. | [Code quality](modules/code-quality.md) |
-| `pr-workflow-manager` | A command, a skill or Claude dispatches it | Git PR workflow orchestrator for any project: branches, PRs, status checks, validation, merging. | [General commands](modules/general-commands.md) |
 | `safe-refactor` | A command, a skill or Claude dispatches it | Test-safe file refactoring: splits large files behind a facade with incremental migration and test gates. | [Code quality](modules/code-quality.md) |
 | `security-scanner` | A command, a skill or Claude dispatches it | Scans Python and TypeScript/React code for security vulnerabilities with bandit, semgrep and ESLint; use PROACTIVELY before commits. | [Support agents](modules/support-agents.md) |
 | `session-effort-worker` | A command, a skill or Claude dispatches it | plan-execute dispatch agent for a session whose declared model and effort pair has no tier agent (every max, sonnet xhigh). | [Plan pipeline](modules/plan-pipeline.md) |
@@ -343,18 +344,16 @@ Counts: 38 skills · 68 commands · 41 subagents · 14 hooks.
 | `tier-fable-medium` | A command, a skill or Claude dispatches it | plan-execute dispatch tier - fable at medium effort, reached from Opus-high on the SSOT's standing escalation ladder when a session still needs more than Opus can give. | [Plan pipeline](modules/plan-pipeline.md) |
 | `tier-fable-xhigh` | A command, a skill or Claude dispatches it | plan-execute dispatch tier - fable at xhigh effort, the RARE apex of the SSOT's standing escalation ladder - reached from Opus-high only when the session is one of the … | [Plan pipeline](modules/plan-pipeline.md) |
 | `tier-haiku` | A command, a skill or Claude dispatches it | plan-execute dispatch tier — haiku at low effort, for mechanical work — renames, formatting, codemods, doc edits. | [Plan pipeline](modules/plan-pipeline.md) |
-| `tier-opus-high` | A command, a skill or Claude dispatches it | plan-execute dispatch tier — opus at high effort, for agentic build and linchpin work — multi-file integration, non-obvious debugging, one-shot irreversible calls. | [Plan pipeline](modules/plan-pipeline.md) |
+| `tier-opus-high` | A command, a skill or Claude dispatches it | plan-execute dispatch tier — opus at high effort, for linchpin work and agentic_build escalation — one-shot irreversible calls, hard multi-file integration, non-obvious … | [Plan pipeline](modules/plan-pipeline.md) |
 | `tier-opus-low` | A command, a skill or Claude dispatches it | plan-execute dispatch tier — opus at low effort, an EXPERIMENT tier for the deep_reasoning downgrade canary; no task class defaults here. | [Plan pipeline](modules/plan-pipeline.md) |
 | `tier-opus-max` | A command, a skill or Claude dispatches it | plan-execute dispatch tier (zai lane) — opus at max effort, the GLM frontier ceiling for hard work — agentic builds, deep reasoning, linchpin calls. | [Plan pipeline](modules/plan-pipeline.md) |
 | `tier-opus-medium` | A command, a skill or Claude dispatches it | plan-execute dispatch tier — opus at medium effort, for deep reasoning — architecture, security, ambiguous or hard root-cause work. | [Plan pipeline](modules/plan-pipeline.md) |
 | `tier-opus-xhigh` | A command, a skill or Claude dispatches it | plan-execute dispatch tier - opus at xhigh effort, an escalation-only rung (v1.20) reached from opus-high by the stuck protocol before the ladder crosses into Fable. | [Plan pipeline](modules/plan-pipeline.md) |
-| `tier-sonnet-high` | A command, a skill or Claude dispatches it | plan-execute dispatch tier — sonnet at high effort, for agentic build work — multi-file changes, integration, light debugging. | [Plan pipeline](modules/plan-pipeline.md) |
+| `tier-sonnet-high` | A command, a skill or Claude dispatches it | plan-execute dispatch tier — sonnet at high effort, the agentic_build escalation rung — multi-file changes, integration, non-obvious debugging. | [Plan pipeline](modules/plan-pipeline.md) |
 | `tier-sonnet-low` | A command, a skill or Claude dispatches it | plan-execute dispatch tier — sonnet at low effort. | [Plan pipeline](modules/plan-pipeline.md) |
 | `tier-sonnet-max` | A command, a skill or Claude dispatches it | plan-execute dispatch tier (zai lane) — sonnet at max effort, the GLM workhorse rung for normal build work. | [Plan pipeline](modules/plan-pipeline.md) |
-| `tier-sonnet-medium` | A command, a skill or Claude dispatches it | plan-execute dispatch tier — sonnet at medium effort, for standard build work — CRUD, wiring, templated features, scaffolds. | [Plan pipeline](modules/plan-pipeline.md) |
-| `type-error-fixer` | A command, a skill or Claude dispatches it | Fixes Python type errors and adds missing annotations; use PROACTIVELY when mypy errors appear. | [Code quality](modules/code-quality.md) |
-| `uat-script-generator` | A command, a skill or Claude dispatches it | Generates UAT scripts with three-tier execution classification (auto, auto+verify, manual) against the DEPLOYED system, never source inspection. | [Support agents](modules/support-agents.md) |
-| `unit-test-fixer` | A command, a skill or Claude dispatches it | Fixes Python pytest/unittest failures (assertions, mocks, fixtures); use PROACTIVELY when unit tests fail. | [Support agents](modules/support-agents.md) |
+| `tier-sonnet-medium` | A command, a skill or Claude dispatches it | plan-execute dispatch tier — sonnet at medium effort, the agentic_build default — multi-file changes, integration, non-obvious debugging. | [Plan pipeline](modules/plan-pipeline.md) |
+| `ui-craft-reviewer` | A command, a skill or Claude dispatches it | Blind UI reviewer dispatched by ui-craft REVIEW step 4 and DIRECTION step 4 (class standard_build). | [UI design and review](modules/ui-craft.md) |
 
 ## Hooks
 
@@ -365,12 +364,12 @@ Counts: 38 skills · 68 commands · 41 subagents · 14 hooks.
 | `claude-hook.sh` | PostCompact |  | — |
 | `compact-policy.py` | SessionStart (compact), UserPromptSubmit, PreCompact (auto), PostCompact | Compaction policy for Claude Code: classify the session, then decide whether an automatic compaction may proceed. | [Context compaction policy](modules/compaction.md) |
 | `dispatch-audit.py` | PreToolUse (Agent) | Record what model + effort every subagent dispatch actually asked for, so tier drift is VISIBLE instead of silent. | [Routing skills](modules/routing-skills.md) |
-| `git-tree-guard.py` | PreToolUse (Bash) | Refuse a tree-wide destructive git command while the working tree carries tracked modifications. | [Git safety guard](modules/git-safety.md) |
+| `git-tree-guard.py` | PreSkillShellCommand (Bash\|PowerShell), PreToolUse (Bash) | Refuse a tree-wide destructive git command while the working tree carries tracked modifications. | [Git safety guard](modules/git-safety.md) |
 | `governor-hook.py` | PreToolUse (Bash) | Refuse a heavy command that skipped govrun. | [Machine governor](modules/govrun.md) |
 | `improve-nudge.py` | SessionStart (startup), UserPromptSubmit, PostToolUse (Bash) | Nudge the agent to offer /improve at the right moments (NUDGE-01). | [General commands](modules/general-commands.md) |
 | `instructions-inventory.py` | InstructionsLoaded | BD-01 — measure which instruction files actually load, per project. | [Small hooks](modules/small-hooks.md) |
 | `routing-cadence-check.py` | SessionStart | Nudge when routing outcomes have piled up unanalyzed. | [Small hooks](modules/small-hooks.md) |
-| `safe-refactor-advisory.sh` | PreToolUse (Write) | Safe Refactor Advisory Hook (Interactive) Detects potential file splitting/refactoring and lets user choose to use the safe-refactor agent | [Safe refactor](modules/safe-refactor.md) |
+| `safe-refactor-advisory.sh` | PreToolUse (Write) | Safe Refactor Advisory Hook Detects potential file splitting/refactoring and blocks direct Write calls so the safe-refactor workflow is used. | [Safe refactor](modules/safe-refactor.md) |
 | `skill-usage-log.py` | PreToolUse (Skill) | Record every skill invocation, so popularity and undertriggering are MEASURABLE instead of guessed. | [Small hooks](modules/small-hooks.md) |
 | `turnend-guard.py` | Stop | No turn ends blind on a plan this session runs. | [Plan pipeline](modules/plan-pipeline.md) |
 | `verify-state-guard.py` | PreToolUse (Bash\|Write\|Edit\|MultiEdit\|NotebookEdit) | A DISPATCHED AGENT may read a plan's `_verify_state/`, never write it. | [Plan pipeline](modules/plan-pipeline.md) |

@@ -35,6 +35,10 @@ allowed CDNs); this skill owns the craft and the review.
 
 1. Read `$V/references/craft.md` in full, then `$K/references/real-pages.md` (how each rule
    reads on a real page, and what real pages need that Stageshow does not cover).
+   When building interactive HTML/CSS/JS primitives (dialogs, popovers, forms, dark mode, focus
+   or accessibility), query `DISABLE_TELEMETRY=1 npx -y modern-web-guidance@1.0.4 search "<2-5 words>" --telemetry=false`
+   and `retrieve <id>` before writing custom JS/CSS (trial due 2026-12-31, worth-adopting ledger
+   row 2026-12-09; keep `~/.mwgrc` `{"telemetry": false}`).
 2. Build. Put the heaviest marks on the page's next action, say each state once, and give
    the phone its own layout.
 3. Run REVIEW steps 1 to 3 and fix the largest visible failure first; repeat. Never report
@@ -43,10 +47,10 @@ allowed CDNs); this skill owns the craft and the review.
 ## REVIEW
 
 ```
-- [ ] 1. Frames: shoot.mjs, every changed page, 1366 and 390, real seeded state; then every route into the changed part (menu entry, next-step button, in-page link): click it and note where it lands
+- [ ] 1. Frames: shoot.mjs, the jury capture and states.mjs, every changed page, 1366 and 390, real seeded state; then every route into the changed part (menu entry, next-step button, in-page link): click it and note where it lands
 - [ ] 2. Box fit: layout.mjs on each page at both widths
-- [ ] 3. Self-check: answer verify.md, as real-pages.md reads it, from the frames
-- [ ] 4. Two blind reviewers: a fresh Sonnet agent and Codex get the rules and the frames, nothing else
+- [ ] 3. Self-check: read report.json and the states.mjs findings, then answer verify.md, as real-pages.md reads it, from the frames
+- [ ] 4. Two blind reviewers: the ui-craft-reviewer agent and Codex get the rules and the frames, nothing else
 - [ ] 5. Open the frame for every claim; drop what the frame does not show
 - [ ] 6. Mark each surviving finding new or known (the design ledger, earlier reviews, decisions)
 - [ ] 7. Show marked pictures first (mark.py), then the list: blocking, then polish
@@ -63,15 +67,44 @@ allowed CDNs); this skill owns the craft and the review.
    state (a reader's progress, a signed-in view) gets an `--init` script that seeds realistic
    data: placeholder state hides overlap and clipping. Never sign in with real credentials;
    build the page locally instead.
+   Then two more captures per page, into one scratch folder `S` (an absolute path with no
+   CLAUDE.md in it or in any parent folder up to `/`; check with a find-up loop before shooting;
+   the session scratchpad under `/private/tmp` qualifies). A CLAUDE.md beside a frame can still
+   load into an omitClaudeMd agent that reads it: s03's subfolder arm (ARM3 in
+   `scripts/probe_reviewer.sh`) measured that the agent followed the rule of a CLAUDE.md in the
+   folder it read from.
+   - Jury capture: pass a URL, never a bare file path (`file://` absolute, or serve the folder
+     with `node $K/vendor/jury/serve.mjs`). Run it from the work copy with an absolute out
+     folder, one folder per page, because shoot.mjs deletes the PNGs in its out folder and
+     overwrites report.json: `cd "$W" && node $K/vendor/jury/shoot.mjs <url> --out S/jury/<page>`.
+     It costs about 2 minutes per page; run it with `run_in_background`. On a page with stored
+     state its report shows the first-visit view. In Codex, run `bash $K/scripts/fetch_vendor.sh jury`
+     first, or say that the capture was skipped.
+   - `cd "$W" && node $K/scripts/states.mjs <url> [--init seed.js]`: dead links and text
+     painted under another element, at both widths. Exit 0 nothing found, 1 findings, 2 not checked.
+   - Append one line per page to `~/.gearbox-state/skills/ui-craft-measured.ndjson`: date, page, a11y
+     measured, partial or skipped, and the states.mjs exit code.
 2. `cd "$W" && node scripts/layout.mjs <url> --width 1366`, then `--width 390`. It checks three
    things only: a control shorter than its text and padding, text against one edge of a
    control, and content eating a clipped container's bottom padding. "no-issues-detected" is
    not visual approval; exit 2 means "not checked".
-3. Answer `$V/references/verify.md` from the frames, read through `real-pages.md`. Stop
-   self-checking when the frame stops changing and go to step 4: a fresh eye.
-4. Dispatch one fresh agent (Sonnet). Its prompt names: `$V/references/review.md` (its
-   brief), `$V/references/craft.md`, `$V/references/verify.md`, `$K/references/real-pages.md`,
-   the frame paths, and one line on what the page is for and who reads it. It never gets the
+3. Read `S/jury/<page>/report.json`: `a11y` (contrast with ratios), `keyboard` (`skipLinkFirst`,
+   `noVisibleFocus`), `hover` (`noHoverChange`, `colorOnly`), `reduced` (`hiddenText`,
+   `moving`), `mobile` (`vitals`, `smallTargets`), and the states.mjs findings. A measured
+   fault is a finding with no reviewer needed. An `a11y` field that says `skipped`, or states.mjs
+   exit 2, means NOT MEASURED: say so in the report, and measure contrast on the frame pixels as
+   before; never read it as no fault. Axe runs in one browser context only (the reduced-motion
+   desktop view, `references/upstream.md`): name that view as the measured one, and the other views
+   as contrast NOT MEASURED by axe. A positive `contrastNeedsReview` count is partial coverage:
+   judge that text on the frame pixels, or report its contrast as NOT MEASURED. Then answer
+   `$V/references/verify.md` from the frames, read through `real-pages.md`. Stop self-checking
+   when the frame stops changing and go to step 4: a fresh eye.
+4. Copy `review.md`, `craft.md`, `verify.md` and `real-pages.md` and every frame (the jury
+   frames `h-`, `k-` and `r-` too) into `S`, and give the reviewer only those copies: a file read
+   at its skill path can load path-scoped rules or a CLAUDE.md there. Dispatch the
+   `ui-craft-reviewer` agent (blind: it starts without CLAUDE.md), not a fresh Sonnet agent. Its
+   prompt names the four copied rule files, the frame paths, and one line on what the page is for
+   and who reads it. It never gets the
    builder's plan, reasons, code or earlier reviews. Over about 40 frames, split the app into
    areas, one reviewer each, all dispatched at once. Ask for every finding the frames show,
    ranked, each with the frame file, the place in frame pixels, the rule quoted, a one-line
@@ -79,10 +112,13 @@ allowed CDNs); this skill owns the craft and the review.
    `real-pages.md`), and what it could not check. A cap on the count only moves the rest to
    the next review. At the same time, give Codex the same prompt and frames:
    `bash $K/scripts/codex_review.sh <brief.md> <answer.md> <frame.png>...`. A finding both
-   models report is strong; one that only one reports gets a closer look in step 5. In Codex,
-   skip the script and say that the second model was skipped.
-5. Open every frame a finding cites and look at the place. Keep a finding only if the frame
-   shows it.
+   models report is strong; one that only one reports gets a closer look in step 5. Codex has no
+   `ui-craft-reviewer`: in Codex the first reviewer is skipped and the report says so, as it does
+   when the second model is skipped. The Codex reviewer of `codex_review.sh` still loads its own
+   AGENTS.md, so "two blind reviewers" means one blind Claude reviewer and a Codex reviewer.
+5. Open every frame a finding cites and look at the place. Keep a reviewer's finding only if the
+   frame shows it. Keep a measured finding when `report.json` or the states.mjs output reproduces
+   it, even when no frame shows it.
 6. Match each finding against the project's design ledger first (the Design ledger section
    of `real-pages.md`; create it on the first review), then read the project's earlier design
    reviews (its memory notes, docs or issues) and mark each finding new or known. Report the
@@ -98,7 +134,10 @@ allowed CDNs); this skill owns the craft and the review.
    never put in a fix brief: offer the owner a DIRECTION review for it. Add every new finding
    to the ledger.
 8. After the fixes land, re-shoot the changed pages and the pages that share their parts
-   (step 1), and run steps 4 to 7 on them with fresh reviewers. A fix often makes a new fault;
+   (step 1), and run steps 4 to 7 on them with fresh reviewers. Re-run the jury capture
+   (`run_in_background`) on every page in rounds 2 and 3 when a shared stylesheet, script, layout
+   or token file changed, or when the effect is unknown; reuse `report.json` only for a page none
+   of whose inputs changed. A fix often makes a new fault;
    this round is where it shows. Stop when a round adds no new blocking finding, or after 3
    rounds, and report what is still open in the ledger. Polish findings never keep the rounds
    open.
@@ -113,7 +152,7 @@ Read `$K/references/direction.md` for each step.
 - [ ] 1. Jobs: one line per page: what it is for, who reads it, its one next action
 - [ ] 2. Frames: REVIEW step 1 on the key pages, 1366 and 390
 - [ ] 3. References: 3 to 5 outside products that do the same job (Exa or web search, public pages only)
-- [ ] 4. Two blind reviewers: the structural brief to a fresh Sonnet agent and to Codex at the same time
+- [ ] 4. Two blind reviewers: the structural brief to the ui-craft-reviewer agent and to Codex at the same time
 - [ ] 5. Directions: 2 or 3, each with a mock-up of the key page at both widths
 - [ ] 6. The owner picks; record the pick as a decision; then BUILD and REVIEW
 ```
@@ -156,7 +195,8 @@ the pinned copy and report the update.
 - **2026-11-07, Kuzushi full review.** 3 reviewers, 40 claims: 12 new findings confirmed,
   about 20 already known, 1 wrong (a phone frame's 2x pixels read as CSS pixels: "28px text"
   was 16px), 3 too small to check. Measure what a frame cannot show in the browser:
-  table overflow, tap sizes and contrast each took one script there.
+  table overflow, tap sizes and contrast each took one script there. Since 2026-12-05 the jury
+  `report.json` (`a11y`, `mobile.smallTargets`) measures tap sizes and contrast: read it first.
 - **2026-11-07, Kuzushi trial.** 9 of the 15 findings repeated the project's earlier reviews.
   Without step 6 the owner gets old news as new.
 - **2026-11-07, Kuzushi trial.** The owner asked for pictures, not prose: "you need to explain

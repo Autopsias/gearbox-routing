@@ -59,7 +59,7 @@ def kill_group(proc):
         pass
 
 
-def run(argv, cwd=None, timeout=None, env=None, input=None):  # noqa: A002 — subprocess.run's name
+def run(argv, cwd=None, timeout=None, env=None, input=None, on_start=None):  # noqa: A002 — subprocess.run's name
     """`subprocess.run`-shaped, but the TIMEOUT kills the whole process tree.
 
     Returns a CompletedProcess. Raises `subprocess.TimeoutExpired` on timeout,
@@ -76,6 +76,8 @@ def run(argv, cwd=None, timeout=None, env=None, input=None):  # noqa: A002 — s
                             stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             text=True, start_new_session=True)
+    if on_start is not None:
+        on_start(proc.pid)
 
     def _reap(signum, _frame):
         kill_group(proc)

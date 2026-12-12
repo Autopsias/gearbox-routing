@@ -31,7 +31,7 @@ story, nothing parallelizes (BMAD's TDD pipeline RED→GREEN→review is inheren
 
 ## Mechanism (orchestrator-driven; manual worktrees for controllable merge-back)
 
-1. **Base.** Commit/clean the epic branch. `BASE=$(git rev-parse HEAD)`.
+1. **Base.** Commit/clean the epic branch. `git rev-parse HEAD > /tmp/epic-base-$$.txt && IFS= read -r BASE < /tmp/epic-base-$$.txt; rm -f /tmp/epic-base-$$.txt`.
 2. **Worktree + branch per story** (for the declared group, up to the concurrency cap):
    ```bash
    git worktree add -b "epic{N}/story-{Si}" "{worktree_root}/{Si}" "$BASE"

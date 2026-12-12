@@ -185,3 +185,51 @@ def test_a_deferred_compaction_pairs_with_its_measured_row(tmp_path):
         "the measured row is the SECOND record of ONE compaction, never a "
         "second compaction"
     )
+
+
+def test_subagent_blind_reads_and_errors_surface_in_report(tmp_path):
+    """Subagent decisions stay out of main-session counts and never fire
+    sessions_with_lines_but_no_heartbeat, while subagent blind reads, hook
+    errors, and unrecognized decisions raise blind=True and appear in the
+    top-level subagents block, verdict_line, and decision_card."""
+    decisions = [
+        _dec("s1", "2026-08-22T12:30:00Z", event="pre-compact", reason="subagent_deferred",
+             decision="block", agent_id="a1"),
+        _dec("s1", "2026-08-22T12:31:00Z", event="pre-compact",
+             reason="unreadable_context:measurement_unavailable:missing",
+             decision="allow", agent_id="a2"),
+        _dec("s1", "2026-08-22T12:32:00Z", event="pre-compact", reason="hook-error",
+             decision="allow", agent_id="a3"),
+        _dec("s1", "2026-08-22T12:33:00Z", event="pre-compact", reason="drift",
+             decision="bogus_verdict", agent_id="a4"),
+        _dec("s2_no_hb", "2026-08-22T12:34:00Z", event="compacted", reason="trigger:auto",
+             decision=None, agent_id="a5", ctx_before=260000, ctx_after=50000),
+        # Filtered out: probe and stale policy_version must not leak into subagents.
+        _dec("s1", "2026-08-22T12:35:00Z", event="pre-compact", reason="hook-error",
+             decision="allow", source="probe", agent_id="a6"),
+        _dec("s1", "2026-08-22T12:36:00Z", event="pre-compact", reason="subagent_deferred",
+             decision="block", policy_version=99, agent_id="a7"),
+    ]
+    root = _root(tmp_path, activations=[_act("hooks", T)], decisions=decisions,
+                 sessions=[_hb("s1", "2026-08-22T12:30:00Z")])
+    block = crep.build(_scan([_sess("s1", "2026-08-22T12:30:00Z",
+                                    "2026-08-22T12:40:00Z")]), root=str(root))
+    assert block["subagents"] == {
+        "pre_compact_blocks": 1,
+        "pre_compact_allows": 1,
+        "compacted": 1,
+        "hook_errors": 1,
+        "measurement_unavailable": 1,
+        "unrecognized_decisions": 1,
+        "unique_agents": 5,
+    }
+    row = block["type_table"][0]
+    assert row["compactions"] == 0 and row["vetoes"] == 0 and row["allows"] == 0
+    b = block["blindness"]
+    assert b["blind"] is True
+    assert b["subagent_hook_error_records"] == 1
+    assert b["subagent_measurement_unavailable_records"] == 1
+    assert b["subagent_unrecognized_decision_records"] == 1
+    assert b["sessions_with_lines_but_no_heartbeat"] == 0
+    assert "INSTRUMENT BLIND:" in block["verdict_line"]
+    assert any("Close the instrument's blind spots" in c["title"] for c in block["decision_card"])
