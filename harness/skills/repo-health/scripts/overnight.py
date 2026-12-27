@@ -63,7 +63,7 @@ def default_config() -> dict:
         "repos": [
             {"name": "your-private-harness", "path": "~/your-private-harness"},
             {"name": "example-project", "path": "~/DeveloperFolder/example-project"},
-            {"name": "profile-a-brain", "path": "~/DeveloperFolder/profile-a-brain", "suite": {
+            {"name": "example-project", "path": "~/DeveloperFolder/example-project", "suite": {
                 "python": ".venv/bin/python", "pythonpath": "src", "import_check": "brain", "workers": 4, "cap_s": SUITE_CAP_S,
             }},
         ],

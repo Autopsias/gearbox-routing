@@ -361,7 +361,7 @@ means no project `at_land` gates. **Discovery reads the candidate merged tree's 
 that arrived on origin while the plan ran is still found. **A gitignored registry
 is read from the main checkout instead** (`land_at_land._ignored_local`): the land
 worktree is a fresh checkout and never holds an ignored file, so without this a
-repo's overrides (profile-a-brain's HIGH-only `llm-review-high`) went unread at
+repo's overrides (example-project's HIGH-only `llm-review-high`) went unread at
 land. Only when the candidate has no file of its own AND git ignores the path; a
 tracked registry is unchanged. The same copy stands in for origin's in the
 plan-changes note, so it never reads as a plan change. An `at_land` gate is

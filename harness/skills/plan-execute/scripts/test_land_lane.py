@@ -113,7 +113,7 @@ MATRIX = list(itertools.product([True, False], repeat=6))
 @pytest.mark.parametrize("is_git,github,has_pr,match,disabled,unreadable", MATRIX)
 def test_invariant_matrix(tmp_path, is_git, github, has_pr, match, disabled, unreadable):
     remotes = []
-    if github or disabled:  # disabled without github = a cleanroom export remote (profile-a-brain)
+    if github or disabled:  # disabled without github = a cleanroom export remote (example-project)
         url = GH_URL if github else "/srv/export/brain.git"
         remotes.append(("origin", url, "DISABLED://export-only" if disabled else None))
     wfs = {"ci.yml": PR_FILTERED if has_pr else PUSH_ONLY}
@@ -151,7 +151,7 @@ def test_matrix_oracle_reaches_every_lane():
      "park", "remote-unrecognised"),
 ])
 def test_named_repo_shapes(tmp_path, remotes, workflows, changed, lane, reason):
-    """The four shapes the plan names: GitHub+matching CI, push-disabled (profile-a-brain),
+    """The four shapes the plan names: GitHub+matching CI, push-disabled (example-project),
     zero or unmatched CI (td-transcripts, a docs-only diff), plus a non-GitHub remote."""
     got = ll.classify(make_repo(tmp_path / "r", remotes=remotes, workflows=workflows), changed, slug="s")
     assert (got["lane"], got["reason"]) == (lane, reason), got

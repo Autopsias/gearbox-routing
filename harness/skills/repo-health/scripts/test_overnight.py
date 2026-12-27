@@ -386,7 +386,7 @@ def test_dry_run_lists_steps_with_caps_without_mutating(tmp_path, monkeypatch):
     text = overnight.format_dry_run(
         overnight.default_config(), config_path=cfg_path, state_dir=state_dir, govrun="/fake/govrun",
     )
-    assert "profile-a-brain" in text
+    assert "example-project" in text
     assert "cap=7200s" in text
     assert "cap=10800s" in text
     assert "taskpolicy -b" in text

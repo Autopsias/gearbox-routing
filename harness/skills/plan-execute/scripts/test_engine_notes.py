@@ -103,7 +103,7 @@ def test_n3_rebuild_from_the_plans_own_spec_keeps_canary(tmp_path, monkeypatch):
     assert s["verify"]["max_rework"] == 4
 
 
-# Note 4 — a-passing-verify-gate-leaves-no-tally (profile-a-brain)
+# Note 4 — a-passing-verify-gate-leaves-no-tally (example-project)
 # Claim: verify-run keeps a gate's output only when the gate FAILS; a pass leaves no tally.
 @pytest.mark.xfail(strict=True, reason=(
     "OPEN: _run_gate on a pass saves only the verdict (verify.py `outcome == 'pass'` branch). "
@@ -123,7 +123,7 @@ def test_n4_passing_gate_output_is_kept(tmp_path):
     assert "42 passed" in blob
 
 
-# Note 5 — plan-execute-evidence-paths-cwd (profile-a-brain)
+# Note 5 — plan-execute-evidence-paths-cwd (example-project)
 # Claim: a repo-root-relative evidence path false-fails when the orchestrator's cwd is the plan dir.
 def test_n5_repo_root_relative_evidence_resolves_from_plan_dir_cwd(tmp_path, monkeypatch):
     plan_dir = make_plan(tmp_path, [{**S1, "verify": {"require_evidence": True}}])
@@ -136,7 +136,7 @@ def test_n5_repo_root_relative_evidence_resolves_from_plan_dir_cwd(tmp_path, mon
     assert why is None or "does not exist" not in why, why
 
 
-# Note 6 — apply-needs-a-clean-closeout-file-not-the-output (profile-a-brain)
+# Note 6 — apply-needs-a-clean-closeout-file-not-the-output (example-project)
 # Claim: apply --output-file on a transcript (closeout followed by trailing metadata) sets the halt flag.
 @pytest.mark.xfail(strict=True, reason=(
     "OPEN: cmd_apply BLOCKs the session and halts on any bad closeout file, trailing text "
@@ -158,7 +158,7 @@ def test_n6_trailing_text_after_closeout_does_not_halt(tmp_path, capsys):
     assert not _halted(plan_dir)
 
 
-# Note 7 — plan-execute-ship-record-sequencing (profile-a-brain)
+# Note 7 — plan-execute-ship-record-sequencing (example-project)
 # Claim: ship-record after a deferred ship-begin (no shipping state) sets a spurious halt.
 def test_n7_ship_record_with_no_state_does_not_halt(tmp_path):
     sessions = [{**S1, "dispatch": {"requires_human_checkpoint": True,

@@ -24,8 +24,8 @@ owner makes to a verdict, a rank, or the reach of a proposal.
 
 **Target.** The target is the repo the session runs in: gearbox when the session runs in `~/your-private-harness`,
 `~/.claude` or the home folder (2026-11-19: "target gearbox obviously"), and that repo otherwise (2026-12-11, a
-run started in profile-a-brain judged gearbox: "you were supposed to compare the worth adding with your-vault repo
-(profile-a-brain) instead of gearbox!"). A repo the owner names wins. When the session folder is not a repo, ask.
+run started in example-project judged gearbox: "you were supposed to compare the worth adding with your-vault repo
+(example-project) instead of gearbox!"). A repo the owner names wins. When the session folder is not a repo, ask.
 "Gearbox" or "the harness" means `~/your-private-harness`, the source repo. `~/.claude` is only its
 deployed copy, so read and cite the source repo.
 

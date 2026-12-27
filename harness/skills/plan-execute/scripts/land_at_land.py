@@ -75,7 +75,7 @@ def _bundled(land_path):
 def _ignored_local(land_path):
     """The MAIN checkout's ``.claude/eval-gates.json`` when the repo gitignores that
     path, else None. A land worktree is a fresh checkout, so an ignored registry is
-    never in it and the repo's own overrides went unread at land: profile-a-brain's
+    never in it and the repo's own overrides went unread at land: example-project's
     HIGH-only ``llm-review-high`` fell back to the empty-findings default (measured
     2026-11-17). That copy is outside git, so no plan branch can have written it.
     A tracked registry is never "ignored" here, so a tracked one still wins."""
