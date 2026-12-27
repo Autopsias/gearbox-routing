@@ -124,7 +124,7 @@ def _write_config(tmp_path: Path, payload: dict) -> Path:
 
 def test_dependency_reference_forms():
     pr.validate_relations(_spec(depends_on_plans=["auth-v2", "api/auth-v2", "other_repo/plan.1"]))
-    pr.validate_relations(_spec(target_repos=["your-private-harness", "profile-a-brain", "api_v2"]))
+    pr.validate_relations(_spec(target_repos=["your-private-harness", "example-project", "api_v2"]))
 
     bad_deps = [
         "auth-v2",
