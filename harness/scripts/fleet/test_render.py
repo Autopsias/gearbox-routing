@@ -13,7 +13,6 @@ missing binary FAILS here rather than skipping.
 import json
 import os
 import re
-import shlex
 import sys
 from pathlib import Path
 
@@ -25,9 +24,7 @@ sys.path.insert(0, str(HERE / "assets"))
 
 import render  # noqa: E402
 import render_pages  # noqa: E402
-import shell  # noqa: E402
-from _chrome_harness import (find_chrome, interact, measure,  # noqa: E402
-                             screenshot)
+from _chrome_harness import find_chrome, measure, screenshot  # noqa: E402
 
 FIXTURE = HERE / "fixtures" / "snapshot.realistic.json"
 # Unset: the test saves under its own tmp folder. A repo-relative default left an
@@ -53,34 +50,6 @@ def site(tmp_path_factory, snap):
     render.write(out, "index.html", render.index_page(snap))
     render_pages.render(snap, out)
     return out
-
-
-def _make_executable_launcher(base_dir, *parts):
-    launcher = base_dir.joinpath(*parts)
-    launcher.parent.mkdir(parents=True, exist_ok=True)
-    launcher.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    launcher.chmod(0o755)
-    return launcher
-
-
-@pytest.fixture(scope="session")
-def site_with_plan_board(tmp_path_factory, snap):
-    root = tmp_path_factory.mktemp("plan board checkout with spaces")
-    launcher = _make_executable_launcher(
-        root,
-        "very long nested gearbox checkout directory with spaces",
-        "scripts",
-        "plan-board",
-    )
-    out = tmp_path_factory.mktemp("site-plan-board")
-    prev = shell.PLAN_BOARD_LAUNCHER
-    shell.PLAN_BOARD_LAUNCHER = launcher
-    try:
-        render.write(out, "index.html", render.index_page(snap))
-        render_pages.render(snap, out)
-    finally:
-        shell.PLAN_BOARD_LAUNCHER = prev
-    return out, launcher
 
 
 @pytest.fixture(scope="session")
@@ -214,9 +183,9 @@ def test_rows_naming_an_unlisted_project_are_counted_not_dropped(snap):
     stray["repo"] = "a-project-not-in-this-snapshot"
     odd["plans"].append(stray)
     assert len(render.orphans(odd)["plans"]) == 1
-    assert "name a project this snapshot does not list" in render.index_page(odd)
+    assert "name a repository this snapshot does not list" in render.index_page(odd)
     assert render.orphans(snap)["plans"] == [] and render.orphans(snap)["alerts"] == []
-    assert "name a project this snapshot does not list" not in render.index_page(snap)
+    assert "name a repository this snapshot does not list" not in render.index_page(snap)
 
 
 def test_collector_failure_banner(snap, tmp_path):
@@ -291,37 +260,15 @@ def test_long_alert_message_scrolls_in_place(snap):
 
 # ------------------------------------------------------- browser measurements
 
+@pytest.mark.planted("scripts/fleet/assets/style.css", ".wrap { max-width: 1180px;", ".wrap { width: 1500px;")
 @pytest.mark.parametrize("page", PAGES)
 @pytest.mark.parametrize("width", [400, 1280])
-def test_no_horizontal_overflow(chrome, site, site_with_plan_board,
-                                tmp_path_factory, page, width):
+def test_no_horizontal_overflow(chrome, site, tmp_path_factory, page, width):
     tmp = tmp_path_factory.mktemp("chrome")
     sw, iw, _sh, _bg = measure(chrome, tmp, site / page, width)
     assert iw == width, "viewport was %s, not %s" % (iw, width)
     assert sw <= iw, "%s overflows at %spx: scrollWidth %s > innerWidth %s" % (
         page, width, sw, iw)
-    if width == 400:
-        pb_site, _launcher = site_with_plan_board
-        tmp_pb = tmp_path_factory.mktemp("chrome-pb")
-        probe = json.loads(interact(chrome, tmp_pb, pb_site / page, """
-          var btn = d.querySelector(".plan-board-copy");
-          var r = btn ? btn.getBoundingClientRect() : null;
-          return JSON.stringify({
-            sw: d.documentElement.scrollWidth,
-            iw: w.innerWidth,
-            ih: w.innerHeight,
-            btn: r ? {left: r.left, right: r.right, top: r.top, bottom: r.bottom,
-                      width: r.width, height: r.height} : null
-          });
-        """, width=400))
-        assert probe["iw"] == 400, probe
-        assert probe["sw"] <= probe["iw"], "%s overflows with plan-board banner: %s" % (
-            page, probe)
-        btn = probe["btn"]
-        assert btn is not None, "copy button missing on %s" % page
-        assert btn["width"] > 0 and btn["height"] > 0, btn
-        assert btn["left"] >= 0 and btn["right"] <= probe["iw"], btn
-        assert btn["top"] >= 0 and btn["bottom"] <= probe["ih"], btn
 
 
 def test_screenshots_both_themes(chrome, site, tmp_path_factory):
@@ -347,104 +294,3 @@ def test_screenshots_both_themes(chrome, site, tmp_path_factory):
     for path in made:
         assert path.stat().st_size > 1000, "%s is empty" % path
     print("\n".join(str(p) for p in made))
-
-
-# ------------------------------------------------- post-session recommendations
-
-
-# --------------------------------------------------------- plan-board banner
-
-def test_plan_board_banner_requires_launcher(snap, tmp_path, monkeypatch):
-    missing = tmp_path / "scripts" / "plan-board"
-    monkeypatch.setattr(shell, "PLAN_BOARD_LAUNCHER", missing)
-    assert 'class="wrap plan-board-banner"' not in render.index_page(snap)
-
-    missing.parent.mkdir(parents=True, exist_ok=True)
-    missing.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    missing.chmod(0o644)
-    assert 'class="wrap plan-board-banner"' not in render.index_page(snap)
-
-    missing.chmod(0o755)
-    assert 'class="wrap plan-board-banner"' in render.index_page(snap)
-
-
-def test_plan_board_banner_copy_payload(snap, tmp_path, monkeypatch):
-    launcher = _make_executable_launcher(
-        tmp_path, "gearbox checkout with spaces", "scripts", "plan-board")
-    other_cwd = tmp_path / "unrelated working dir"
-    other_cwd.mkdir()
-    monkeypatch.setattr(shell, "PLAN_BOARD_LAUNCHER", launcher)
-    monkeypatch.chdir(other_cwd)
-
-    expected = "%s serve --open" % shlex.quote(str(launcher.resolve()))
-    html = render.index_page(snap)
-    banner = html.split('<div class="plan-board-strip">', 1)[1].split(
-        "</aside></div>", 1)[0]
-    assert 'data-copy="%s"' % render.e(expected) in banner
-    assert '<code class="plan-board-cmd">%s</code>' % render.e(expected) in banner
-    assert "~/.gearbox-state/plan-board/index.html" in banner
-    assert "href=" not in banner and "file://" not in banner
-    assert "127.0.0.1" not in banner and "localhost:" not in banner
-
-
-def test_plan_board_banner_on_every_rendered_page(site_with_plan_board):
-    out, launcher = site_with_plan_board
-    expected = "%s serve --open" % shlex.quote(str(launcher.resolve()))
-    html_files = sorted(out.rglob("*.html"))
-    assert len(html_files) >= len(PAGES), html_files
-    for path in html_files:
-        text = path.read_text(encoding="utf-8")
-        assert text.count('class="wrap plan-board-banner"') == 1, path
-        banner = text.split('<div class="plan-board-strip">', 1)[1].split(
-            "</aside></div>", 1)[0]
-        assert 'class="copy plan-board-copy"' in banner, path
-        assert 'data-copy="%s"' % render.e(expected) in banner, path
-        assert 'aria-live="polite"' in banner, path
-        assert "~/.gearbox-state/plan-board/index.html" in banner, path
-        assert "href=" not in banner, path
-        assert "file://" not in banner, path
-        assert "127.0.0.1" not in banner and "localhost:" not in banner, path
-
-
-def test_plan_board_banner_copy_and_clipboard_failure(
-        chrome, site_with_plan_board, tmp_path_factory):
-    out, launcher = site_with_plan_board
-    expected = "%s serve --open" % shlex.quote(str(launcher.resolve()))
-    tmp = tmp_path_factory.mktemp("chrome-pb-copy")
-    probe = json.loads(interact(chrome, tmp, out / "index.html", """
-      var copied = null;
-      var btn = d.querySelector(".plan-board-copy");
-      var status = d.querySelector(".plan-board-banner .copy-status");
-      var cmd = d.querySelector(".plan-board-cmd");
-
-      Object.defineProperty(w.navigator, "clipboard", {configurable: true, value: {
-        writeText: function (t) { copied = t; return {then: function (ok) { ok(); }}; }}});
-      btn.click();
-      var okText = status.textContent;
-      var okErr = status.classList.contains("err");
-
-      Object.defineProperty(w.navigator, "clipboard", {configurable: true, value: {
-        writeText: function () {
-          return {then: function (_ok, fail) { fail(new w.Error("blocked")); }};
-        }}});
-      d.execCommand = function () { return false; };
-      btn.click();
-      return JSON.stringify({
-        copied: copied,
-        okText: okText,
-        okErr: okErr,
-        failText: status.textContent,
-        failErr: status.classList.contains("err"),
-        ariaLive: status.getAttribute("aria-live"),
-        cmdText: cmd.textContent,
-        userSelect: w.getComputedStyle(cmd).userSelect
-      });
-    """))
-    assert probe["copied"] == expected, probe
-    assert probe["okText"] == "Copied command to clipboard.", probe
-    assert probe["okErr"] is False, probe
-    assert "Could not copy" in probe["failText"], probe
-    assert probe["failErr"] is True, probe
-    assert probe["ariaLive"] == "polite", probe
-    assert probe["cmdText"] == expected, probe
-    assert probe["userSelect"] != "none", probe

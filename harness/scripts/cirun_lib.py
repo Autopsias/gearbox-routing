@@ -34,6 +34,15 @@ def no_password(text):
     return re.sub(r"(://)[^/\s'\"]*@", r"\1***@", text)
 
 
+RUNNER = re.compile(r"^(    runs-on: )(.*)$", re.M)  # the machine of each job in the workflow; "runs-on=..." is a RunsOn machine on AWS
+
+
+def on_aws(workflow):
+    """False only when every job of this workflow text names another machine. A text without a label counts as AWS, so the cost limit holds."""
+    labels = [label for _, label in RUNNER.findall(workflow)]
+    return not labels or any(x.startswith("runs-on=") for x in labels)
+
+
 class Fail(Exception):
     """A defined outcome: exit code plus reason (contract section 2)."""
 
@@ -303,7 +312,7 @@ def check_targets(text, name):
     for k, t in targets.items():
         _check_target(k, t)
     if name not in targets:
-        raise _bad(f"no target {name!r} in {TARGET_FILE}")
+        raise _bad(f"no target {name!r} in {TARGET_FILE}; it has: {', '.join(targets)}")
     t = targets[name]
     return wf, obj.get("public", False), {"argv": t["argv"], "cwd": t.get("cwd", "."), "shards": t.get("shards", 1),
                                            "timeout": t.get("timeout", 1800), "report": t.get("report", "none")}

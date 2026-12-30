@@ -47,7 +47,7 @@ def home(tmp_path, monkeypatch):
 @pytest.fixture
 def port(home):
     server = board_server.Server(("127.0.0.1", 0), board_server.Handler)
-    server.board = SimpleNamespace(token=TOKEN, today=SimpleNamespace(picks=home / "picks.ndjson"), reread=lambda: None)  # ty: ignore[invalid-assignment]
+    server.board = SimpleNamespace(token=TOKEN, today=SimpleNamespace(picks=home / "picks.ndjson"), reread=lambda: None, projects=SimpleNamespace(page=lambda path: None))  # ty: ignore[invalid-assignment]
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield server.server_address[1]
     server.shutdown()
@@ -76,7 +76,7 @@ def records(home):
 
 
 def test_each_address_shows_its_page_with_the_top_bar_and_the_token(port):
-    for path, words in (("/money", b"Fleet Costs"), ("/projects", b"<title>First Mate"), ("/followups", b"Every check booked"),
+    for path, words in (("/money", b"Fleet Costs"), ("/repositories", b"Every repository"), ("/followups", b"Every check booked"),
                         ("/project/beacon-recall.html", b"beacon-recall")):
         code, body, headers = ask(port, path)
         assert code == 200 and words in body and b'<meta name="board-token" content="t0ken">' in body, path

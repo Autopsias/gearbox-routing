@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""cirun - run a repository's tests on a RunsOn AWS runner and return the verdict as an exit code.
+"""cirun - run a repository's tests on a fresh machine (RunsOn on AWS, GitHub's own or your runner) and return the verdict as an exit code.
 
 One command: snapshot the working tree (HEAD, index and files untouched), push it to a throw-away ref, dispatch the
 repo's cirun workflow, wait, read the result artifact, delete the ref. Contract: docs/reference_cirun_contract.md
@@ -320,7 +320,7 @@ def flow(st, a, extra):
         step(st)
     if reuse(st, extra, a.fresh):  # before supersede: a hit must not cancel a run of this key that still works
         return 0, "passed"
-    for step in (C.hold, supersede, owned, push, owned):  # hold: the cost limit stops before anything is cancelled or pushed
+    for step in (C.hold_on_aws, supersede, owned, push, owned):  # hold: the cost limit stops before anything is cancelled or pushed
         step(st)
     dispatch(st, cfg, timeout, args_json)
     return verdict(st, wait(st, timeout), cfg)
@@ -459,7 +459,7 @@ def main(argv=None):
     i = argv.index("--") if "--" in argv else len(argv)
     argv, extra = argv[:i], argv[i + 1:]
     p = Parser(prog="cirun", description=__doc__.split("\n")[0],
-               epilog="Set up a repository: cirun init --repo PATH [--target NAME=COMMAND]... [--gate GATE=TARGET]...; check it: cirun doctor --repo PATH; the AWS cost: cirun status [--refresh]")
+               epilog="Set up a repository: cirun init --repo PATH [--runner LABEL] [--target NAME=COMMAND]... [--gate GATE=TARGET]...; check it: cirun doctor --repo PATH; the AWS cost: cirun status [--refresh]")
     p.add_argument("--repo", default=".")
     p.add_argument("--target", default="default", type=_name)
     p.add_argument("--key", type=_name)

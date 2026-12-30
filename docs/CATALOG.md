@@ -20,7 +20,7 @@ Cmd+F) to look for a word.
 - **Hook** — Claude Code runs it on the event shown. It does nothing until
   you wire it in your own `~/.claude/settings.json`, as its card shows.
 
-Counts: 52 skills · 69 commands · 34 subagents · 14 hooks.
+Counts: 53 skills · 69 commands · 34 subagents · 14 hooks.
 
 ## By what you want to do
 
@@ -35,6 +35,10 @@ Counts: 52 skills · 69 commands · 34 subagents · 14 hooks.
 - `/plan-harden` — Pre-flight harden plan before exit.
 - `turnend-guard.py` — No turn ends blind on a plan this session runs. *(hook, runs on Stop)*
 - `verify-state-guard.py` — A DISPATCHED AGENT may read a plan's `_verify_state/`, never write it. *(hook, runs on PreToolUse (Bash|Write|Edit|MultiEdit|NotebookEdit))*
+
+**[Open plans in one order](modules/plans-tidy.md)** · install: `./install-module plans-tidy`
+
+- `/plans-tidy` — Puts all open plans of all your repositories in one numbered order with one page, and keeps it true.
 
 **[Spec builder](modules/spec-builder.md)** · install: `./install-module spec-builder`
 
@@ -271,6 +275,7 @@ Counts: 52 skills · 69 commands · 34 subagents · 14 hooks.
 | `ontology` | `/ontology`, or Claude starts it | Inspect, install, initialize, merge, validate, certify, or drift-scan a repository's domain contract (`domain-contract.json` or its per-checkout starter cache). | [Investigation](modules/investigation.md) |
 | `plan-builder` | `/plan-builder`, or Claude starts it | Build an executable multi-session plan — interview the user, compile a JSON spec, and emit a plan directory (self-contained PLAN.html dashboard + manifest.json dispatch … | [Plan pipeline](modules/plan-pipeline.md) |
 | `plan-execute` | `/plan-execute`, or Claude starts it | The plan already exists — now run it. | [Plan pipeline](modules/plan-pipeline.md) |
+| `plans-tidy` | `/plans-tidy`, or Claude starts it | Puts all open plans of all your repositories in one numbered order with one page, and keeps it true. | [Open plans in one order](modules/plans-tidy.md) |
 | `repo-health` | `/repo-health` only | The one front door for whole-repo reviews. | [Repo health](modules/repo-health.md) |
 | `repo-review` | `/repo-review`, or Claude starts it | Reviews how well a repository serves its intended users. | [Repo review](modules/repo-review.md) |
 | `repo-tidy` | `/repo-tidy`, or Claude starts it | Brings one git repository to a clean state and answers what is not merged, not released or left behind. | [Repo tidy and worktree clean-up](modules/repo-tidy.md) |

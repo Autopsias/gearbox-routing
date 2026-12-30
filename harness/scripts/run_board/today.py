@@ -267,6 +267,7 @@ class Today:
         self.passed: list[dict[str, Any]] = []         # all directions of 24 hours of the /coordinate tab, also those from before its newest start
         self.boss: Path | None = None                  # the transcript of the last /coordinate tab: what it settled stays settled when the tab closes
         self.facts: dict[str, Any] = {"cards": [], "plans": [], "directions": [], "tabs": [], "coordinator": None, "read_at": None, "jobs": []}
+        self.more: Any = list                          # gives the items of the projects (project_facts.py)
         self.contexts: dict[str, Any] = {}             # {the mark of a question's message: what stands behind it}; kept, so that it does not change under the reader
         self.ledger_at = 0.0
 
@@ -379,7 +380,7 @@ class Today:
         more, items = self.agents(), Items(read_snapshot(self.snapshot))
         shown, picks = self.asked(tabs, boss, items), {p["card"]: p for p in ow.picks(self.picks)}
         shown += closed([c for c in self.facts["cards"] if not given(c, picks)], shown, [t for t in tabs if t is not boss], SHOW_SENT_S)
-        for c in shown:
+        for c in (c for c in shown if "project" not in c):                # a look at a prototype deletes nothing, whatever its question says
             c["options"] = [{**o, "risk": option_risk(c, o)} for o in c["options"]]
         self.boss = boss["path"] if boss else self.boss
         told = directions(self.told.lines(self.boss), time.time() - DAY_S, {t["address"]: t["name"] for t in tabs}) if self.boss and self.boss.is_file() else []
@@ -416,7 +417,7 @@ class Today:
             if row and not (key in items.merged() and still_merged(row, folder, ow.epoch(items.snap.get("generated_at")))):
                 job = items.still(*key) if row["shows"] == "still" and key not in asked else None
                 plans.append({**row, "job": job and job["id"]})
-        shown += [{"request": None, **c} for c in fleet_cards(items, asked)]
+        shown += [{"request": None, **c} for c in fleet_cards(items, asked) + self.more()]
         plans.sort(key=lambda p: ({"still": 0, "works": 1, "waits": 2}[p["shows"]], p["left_s"] if p["left_s"] is not None else 1e9))
         self.open = [{"said": t["now"], **{k: t[k] for k in ("name", "session", "status", "changed", "now", "said_at", "said", "prompt", "cwd", "path") if k in t}} for t in tabs + more]
         jobs = [shown_job(j) for j in items.jobs if j["kind"] != "plan" or (j["repo"], j["plan"]) not in asked]

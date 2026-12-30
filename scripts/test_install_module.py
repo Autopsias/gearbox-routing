@@ -111,6 +111,31 @@ def test_installed_routing_report_reads_a_turn(tmp_path, with_optional):
     assert "advice table" in missing["error"] and missing["display_verdict"] == "broken"
 
 
+def test_installed_pipeline_reads_a_new_plan(tmp_path):
+    """The pipeline loads some files by path. The import check above cannot see a missing one."""
+    home, repo = tmp_path / ".claude", tmp_path / "code/shop"
+    for module in ("plan-pipeline", "plans-tidy"):
+        im.install(module, home, dry=False, with_optional=False)
+    skills, env = home / "skills", {**os.environ, "HOME": str(tmp_path)}
+    spec = json.loads((skills / "plan-builder/scripts/fixtures/sample-spec.json").read_text())
+    for s in spec["sessions"]:
+        if s["dispatch"].get("requires_human_checkpoint"):
+            s["dispatch"]["checkpoint"] = {"reason": "Customers see the new price.", "decision": "Switch it on?"}
+    (tmp_path / "spec.json").write_text(json.dumps(spec))
+    subprocess.run(["git", "init", "-q", repo], env=env, check=True)
+
+    def run(script, *args):
+        r = subprocess.run([sys.executable, skills / script, *args], cwd=repo, env=env, capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+        return r.stdout
+
+    run("plan-builder/scripts/build_plan.py", tmp_path / "spec.json")
+    plan, = (repo / "_plans").iterdir()
+    assert '"next"' in run("plan-execute/scripts/run.py", "status", plan)
+    run("plans-tidy/scripts/plans_scan.py", "--init", tmp_path / "code", "--write")
+    assert "#1=harden" in run("plans-tidy/scripts/open_plans_page.py")
+
+
 def _hook_file(group):
     return {m for h in group["hooks"] for m in re.findall(r"hooks/([\w.-]+)", h["command"])}
 

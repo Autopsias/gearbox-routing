@@ -57,6 +57,8 @@ cp -R harness/skills/plan-builder harness/skills/plan-execute ~/.claude/skills/
 cp harness/agents/tier-*.md harness/agents/session-effort-worker.md ~/.claude/agents/
 cp harness/scripts/resolve_route.py harness/scripts/resolve_route_demo.py harness/scripts/model_prices.py \
    harness/scripts/session_senders.py harness/scripts/worktree_archive.py harness/scripts/worktree_facts.py ~/.claude/scripts/
+cp harness/scripts/merge_when_green.py harness/scripts/_merge_*.py harness/scripts/_workflow_yaml.py harness/scripts/harvest_hold.py \
+   harness/scripts/verified_trailer.py harness/scripts/commit_verification_count.py ~/.claude/scripts/
 cp -R harness/scripts/plan_board ~/.claude/scripts/
 cp -n harness/model-routing.yaml ~/.claude/model-routing.yaml    # -n: never replace your own
 ```
@@ -66,7 +68,7 @@ Optional add-ons:
 ```bash optional
 # Plan helpers and /plan-harden
 mkdir -p ~/.claude/references ~/.claude/commands
-cp harness/scripts/harvest_hold.py harness/scripts/repo-profile-cache.py ~/.claude/scripts/
+cp harness/scripts/repo-profile-cache.py ~/.claude/scripts/
 cp -R harness/references/shared harness/references/plan-harden ~/.claude/references/
 cp harness/commands/plan-harden.md ~/.claude/commands/
 

@@ -1,4 +1,4 @@
-"""The Projects page's blocks around the project cards. What waits on the operator is
+"""The Repositories page's blocks around the repository cards. What waits on the operator is
 asked on Run Board's Today view, so this page holds no list of it.
 
     Banner           a collector that did not run, so a quiet page is not read as a quiet fleet
@@ -97,5 +97,5 @@ def closed_block(snap):
 
 
 def overview(snap, projects_html):
-    return ("<section><h1>Every project</h1></section>" + banner(snap) + projects_html
+    return ("<section><h1>Every repository</h1></section>" + banner(snap) + projects_html
             + lower_block(snap) + closed_block(snap))

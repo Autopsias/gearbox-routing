@@ -20,6 +20,7 @@
   }
   function count(n, one, many) { return n + "\u00a0" + (n === 1 ? one : many); }
   function source(card) { return card.tab ? "Asked in “" + card.tab + "” " + when(card.asked) : card.source; }
+  function project(card) { var link = el("a", "", card.source); link.href = "/projects/" + card.project + "#q" + card.id; return link; }
 
   function post(path, body) {              // one click; an answer to a read from before it would show the old state
     clicks += 1;
@@ -63,7 +64,7 @@
 
   /* ---- one decision ---- */
   function option(card, one) {
-    var radio = el("input"), name = el("b", "", null, [el("i", "", one.key)]);
+    var radio = el("input"), name = el("b", "", null, card.project ? [] : [el("i", "", one.key)]);
     radio.type = "radio"; radio.name = card.id; radio.value = one.key;
     radio.checked = one.key === card.pick;
     name.append(one.text);
@@ -86,14 +87,14 @@
   }
   function foot(card, box) {
     var row = el("div", "send"), button = el("button"), yes = el("button", "loud"), no = el("button", "quiet", "Cancel"), note = el("input"), ask = el("p");
-    function on() { return Array.from(box.querySelectorAll("input[type=radio]:checked")).map(function (r) { return r.value; }); }
+    function on() { return !card.options.length && !card.steps.length ? ["own"] : Array.from(box.querySelectorAll("input[type=radio]:checked")).map(function (r) { return r.value; }); }
     function risk() {
       if (card.steps.length) { return on().map(function (v, i) { return v === "do" && card.steps[i].risk; }).filter(Boolean)[0]; }
       return (card.options.filter(function (o) { return o.key === on()[0]; })[0] || {}).risk;
     }
     function name() { return card.steps.length ? (card.steps.length > 1 ? "" : " “" + { "do": "Do it", done: "I did it", skip: "Skip" }[on()[0]] + "”") : on()[0] === "own" ? " my words" : " " + (on()[0] || "…"); }
     function able() { button.disabled = !on().length || on()[0] === "own" && !note.value.trim(); }
-    function ready() { button.textContent = "Send" + name(); able(); row.replaceChildren(note, button); }
+    function ready() { button.textContent = card.project ? "Save" : "Send" + name(); able(); row.replaceChildren(note, button); }
     function go(sure) {
       send(card, card.steps.length ? { steps: on() } : { key: on()[0] }, note.value, sure, [button, yes], box, ready);
     }
@@ -111,7 +112,7 @@
       });
     }
     note.addEventListener("input", function () { keep(); able(); });
-    note.maxLength = 600; note.placeholder = "Your words (no passwords)"; note.setAttribute("aria-label", "Your own words about: " + card.title);
+    note.maxLength = 600; note.placeholder = (!card.project ? "Your words" : card.options.length ? "What to change" : "Your answer") + " (no passwords)"; note.setAttribute("aria-label", "Your own words about: " + card.title);
     button.addEventListener("click", function () {
       var why = risk();
       if (!why) { go(false); return; }
@@ -124,12 +125,13 @@
     ready();
     return row;
   }
-  function visit(name, body) {              // the owner can always read the tab itself
-    var button = el("button", "visit", "Open in Orca"), problem = el("p", "said");
-    button.type = "button"; button.setAttribute("aria-label", "Open in Orca: the tab “" + name + "”");
+  function visit(name, body) { return opener("Open in Orca", "Open in Orca: the tab “" + name + "”", "/visit", body); }      // the owner can always read the tab itself
+  function opener(words, label, path, body) {
+    var button = el("button", "visit", words), problem = el("p", "said");
+    button.type = "button"; button.setAttribute("aria-label", label);
     button.addEventListener("click", function () {
       button.disabled = true;
-      post("/visit", body).then(function () { return ""; }, function (fault) { return fault.message; })
+      post(path, body).then(function () { return ""; }, function (fault) { return fault.message; })
         .then(function (said) { button.disabled = false; problem.textContent = said; $("told").textContent = said; });
     });
     return [button, problem];
@@ -139,13 +141,13 @@
     title.id = "t" + card.id; box.id = "c" + card.id;
     box.setAttribute("aria-labelledby", title.id);
     if (card.steps.length) { fields = el("ol", "todo", null, card.steps.map(function (one, i) { return step(card, one, i); })); }
-    else { fields.append(el("legend", "told", card.title), ...card.options.map(function (one) { return option(card, one); }), ...(card.box ? [] : [ownWords(card)])); }
+    else { fields.append(el("legend", "told", card.title), ...card.options.map(function (one) { return option(card, one); }), ...(card.box || card.project || !card.options.length ? [] : [ownWords(card)])); }
     box.append(title);
-    if (!second) { box.append(el("div", "from", null, [el("p", "", source(card))].concat(card.tab ? visit(card.tab, { card: card.id }) : []))); }
+    if (!second) { box.append(el("div", "from", null, [card.project ? el("p", "", null, [project(card)]) : el("p", "", source(card))].concat(card.tab ? visit(card.tab, { card: card.id }) : card.project && card.show !== null ? opener("Show it", "Show it: " + card.title, "/open", { project: card.project, file: card.show }) : []))); }
     if (card.typed) { box.append(el("p", "back", "Somebody typed in this tab " + when(card.typed) + ", after this question.")); }
     if (card.back) { box.append(el("p", "back", "The coordinator gave this back to its tab " + when(card.back) + ".")); }
     if (card.request && !second && !(card.about && card.about.led.some(function (m) { return m.who === "typed"; }))) { box.append(...request(card.request).filter(Boolean)); }
-    if (reason) { box.append(el("p", "why", reason)); }
+    (card.project ? card.why : [reason]).filter(Boolean).forEach(function (why) { box.append(el("p", "why", why)); });
     if (!card.job) { box.append(fields); }
     if (card.idle) { box.append(el("p", "idle-cost", "If you do nothing: " + card.idle)); }
     if (card.box) {
@@ -153,7 +155,7 @@
       box.append(el("p", "idle-cost", "This question is an open box in the tab “" + card.tab + "”. Claude Code takes the answer only there."));
     } else if (card.job) { box.append(...starter(card.job, card.start, card.cannot, card.title).filter(Boolean)); }
     else { box.append(el("p", "said"), foot(card, box)); }
-    if (!card.about && (card.text || card.why.length > 1)) { box.append(whole(card.text || card.why.join("\n\n"))); }
+    if (!card.about && !card.project && (card.text || card.why.length > 1)) { box.append(whole(card.text || card.why.join("\n\n"))); }
     return box;
   }
   function led(m) {                         // one earlier message: its first words, and all of it behind them
@@ -188,8 +190,8 @@
   function past(card) {                   // answered: one line. Words that the owner wrote in the tab may be no answer, so its card stays inside
     var sent = card.sent, from = card.tab ? " In “" + card.tab + "”." : "";
     var passed = card.wrote && card.wrote.by, ok = passed || sent && sent.delivered;
-    var got = passed ? "The coordinator passed it on" : !sent ? "You wrote there" : sent.delivered ? "The tab has it" : state.coordinator || state.boss.mode === "on" ? "The coordinator passes it on" : "Waits for a coordinator";
-    var said = !sent ? [(passed ? "The coordinator wrote: “" : "You wrote: “") + card.wrote.text + "”"] : [card.steps.length ? "" : sent.key + " "].concat(rich(sent.option), sent.note ? " Your words: " + sent.note : "");
+    var got = card.project ? "A tab of the project gets it" : passed ? "The coordinator passed it on" : !sent ? "You wrote there" : sent.delivered ? "The tab has it" : state.coordinator || state.boss.mode === "on" ? "The coordinator passes it on" : "Waits for a coordinator";
+    var said = !sent ? [(passed ? "The coordinator wrote: “" : "You wrote: “") + card.wrote.text + "”"] : card.project ? [sent.key === "own" ? "" : sent.option + " ", sent.note] : [card.steps.length ? "" : sent.key + " "].concat(rich(sent.option), sent.note ? " Your words: " + sent.note : "");
     return el("li", "", null, [el("time", "", clock((sent || card.wrote).ts)), el("p", "", card.title || "A decision", [el("small", "", null, said.concat(from))]), el("em", ok ? "done" : "wait", got),
       sent || card.closed ? null : el("details", "", null, [el("summary", "", "Answer it here too"), sheet({ cards: [card] })])]);
   }

@@ -57,13 +57,13 @@ def test_init_then_doctor_then_a_changed_block_is_left_alone(mk, capsys):
     assert code == 1 and "MISSING  workflow on default branch" in out and "MISSING  targets valid" in out
 
     gates_before = (top / ".claude" / "eval-gates.json").read_text()
-    code, out, _ = run(capsys, "init", "--repo", str(top), "--gate", "unit=test")
+    code, out, _ = run(capsys, "init", "--repo", str(top), "--gate", "unit=default")
     assert code == 0 and "+++ b/cirun.yml" in out and "nothing committed or pushed" in out and "merge to main" in out
     wf = top / I.WORKFLOW
     assert wf.exists() and (top / L.TARGET_FILE).exists()
     gates = json.loads((top / ".claude" / "eval-gates.json").read_text())
-    t = json.loads((top / L.TARGET_FILE).read_text())["targets"]["test"]
-    assert gates["unit"]["remote"] == "test" and gates["unit"]["remote_pin"] == {"argv": t["argv"], "cwd": "."} and gates["unit"]["remote_timeout"] == 1800
+    t = json.loads((top / L.TARGET_FILE).read_text())["targets"]["default"]  # the target of a cirun with no --target
+    assert gates["unit"]["remote"] == "default" and gates["unit"]["remote_pin"] == {"argv": t["argv"], "cwd": "."} and gates["unit"]["remote_timeout"] == 1800
     assert gates["other"] == GATES["other"]
     # the gate file changed only by the three inserted lines
     assert "".join(ln for ln in (top / ".claude" / "eval-gates.json").read_text().splitlines(True) if '"remote' not in ln) == gates_before
@@ -90,7 +90,7 @@ def test_init_then_doctor_then_a_changed_block_is_left_alone(mk, capsys):
 
 def test_doctor_exits_non_zero_for_each_missing_part(mk, capsys, monkeypatch, tmp_path):
     top, _ = mk()
-    run(capsys, "init", "--repo", str(top), "--gate", "unit=test")
+    run(capsys, "init", "--repo", str(top), "--gate", "unit=default")
     publish(top)
     assert run(capsys, "doctor", "--repo", str(top))[0] == 0
     gf = top / ".claude" / "eval-gates.json"
@@ -120,7 +120,7 @@ def test_doctor_exits_non_zero_for_each_missing_part(mk, capsys, monkeypatch, tm
 @pytest.mark.parametrize("edit,check", [
     (lambda t: t.replace("contents: read", "contents: write"), "judge equals template"),
     (lambda t: t.replace("      - name: Install gitleaks", "      - run: echo \"${{ secrets.TOKEN }}\"\n      - name: Install gitleaks"), "no secrets"),
-    (lambda t: t.replace("runs-on: runs-on=", "runs-on: ubuntu-latest #", 1), "runson label"),
+    (lambda t: t.replace("runs-on: runs-on=", "runs-on: ubuntu-latest #", 1), "runner label"),
 ])
 def test_doctor_reads_the_workflow_on_the_default_branch(mk, capsys, edit, check):
     top, _ = mk()
@@ -201,11 +201,11 @@ def test_init_refuses_what_it_cannot_read_and_writes_nothing(mk, capsys):
     code, _, err = run(capsys, "init", "--repo", str(top))
     assert code == 2 and "no recognisable repository part" in err and wf.read_text() == "name: mine\non: push\n" and not (top / L.TARGET_FILE).exists()
     wf.unlink()
-    code, _, err = run(capsys, "init", "--repo", str(top), "--gate", "nope=test")
+    code, _, err = run(capsys, "init", "--repo", str(top), "--gate", "nope=default")
     assert code == 2 and not wf.exists()
     gf = top / ".claude" / "eval-gates.json"
     gf.write_text(json.dumps({**GATES, "unit": {**GATES["unit"], "expect": "passed"}}))   # a remote run has no output to match
-    code, _, err = run(capsys, "init", "--repo", str(top), "--gate", "unit=test")
+    code, _, err = run(capsys, "init", "--repo", str(top), "--gate", "unit=default")
     assert code == 2 and "expect" in err and not wf.exists() and "remote" not in gf.read_text()
 
 
@@ -234,3 +234,29 @@ def test_init_never_writes_through_a_link(mk, capsys, tmp_path, rel):
     assert code == 2 and "is a link or sits behind one" in err
     assert list(outside.iterdir()) == [] if outside.is_dir() else outside.read_text() == "{}\n"
     assert not (top / L.TARGET_FILE).exists() or rel == L.TARGET_FILE           # nothing else was written
+
+
+def test_a_repository_without_aws_uses_githubs_own_machines(mk, capsys):
+    top, _ = mk()
+    code, out, _ = run(capsys, "init", "--repo", str(top), "--runner", "ubuntu-latest")
+    assert code == 0 and "RunsOn" not in out.split("cirun init:")[-1]
+    wf = top / I.WORKFLOW
+    text = wf.read_text()
+    assert text.count("\n    runs-on: ubuntu-latest\n") == 2 and "runs-on: runs-on=" not in text and not L.on_aws(text)
+    publish(top)
+    code, out, _ = run(capsys, "doctor", "--repo", str(top))
+    assert code == 0 and "ok       runner label: ubuntu-latest" in out and "ok       judge equals template" in out and "runson access:" not in out
+    # a refresh repairs the judge part and keeps the machine; "aws" goes back to RunsOn
+    wf.write_text(text.replace("contents: read", "contents: write"))
+    run(capsys, "init", "--repo", str(top))
+    assert wf.read_text() == text
+    run(capsys, "init", "--repo", str(top), "--runner", "aws")
+    assert I.split(wf.read_text())[0] == I.split(I.TEMPLATE.read_text())[0]
+
+
+@pytest.mark.parametrize("label", ["", "a b", "x\n    env: {}", "${{ secrets.T }}"])
+def test_a_runner_label_cannot_add_lines_to_the_workflow(mk, capsys, label):
+    top, _ = mk()
+    with pytest.raises(SystemExit):
+        run(capsys, "init", "--repo", str(top), "--runner", label)
+    assert not (top / I.WORKFLOW).exists()

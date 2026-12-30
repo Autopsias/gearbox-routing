@@ -3,6 +3,9 @@ import json
 import subprocess
 from urllib.parse import quote
 
+REPEAT_S = 240  # RunsOn starts a stopped run again by itself 9 to 123 s after its end (7 runs, 2026-12-29 and 30)
+STOPPED = "AWS interrupted the EC2 Spot instance"
+
 
 def _api(path):
     # A diagnostic must not use the merge gate's multi-minute network retries.
@@ -22,6 +25,30 @@ def switch_hint(repo, checkout, branch, default):
     return f" && git -C {checkout} switch {default}; the pull request of {branch} is merged, so leave that branch"
 
 
+def _stopped(repo, job):
+    notes = _api(f"repos/{repo}/check-runs/{job['id']}/annotations") if isinstance(job.get("id"), int) else None
+    return isinstance(notes, list) and any(isinstance(n, dict) and STOPPED in str(n.get("message")) for n in notes)
+
+
+def repeat_is_due(repo, runs, held, now):
+    """True while a red run can still start again by itself because AWS took its machine back. It only delays a refusal: a red run never merges."""
+    newest = {r["path"]: r for r in sorted(runs, key=lambda r: r.get("id") or 0) if r["event"] == "pull_request"}
+    due = False
+    for run in newest.values():
+        if run["status"] != "completed" or run["conclusion"] != "failure":
+            continue
+        key = (run["id"], run.get("run_attempt") or 1)
+        if key not in held:
+            data = _api(f"repos/{repo}/actions/runs/{key[0]}/attempts/{key[1]}/jobs?per_page=100")
+            jobs = (data.get("jobs") if isinstance(data, dict) else None) or []
+            hit = any(isinstance(j, dict) and j.get("conclusion") == "failure" and _stopped(repo, j) for j in jobs)
+            held[key] = now + REPEAT_S if hit else now
+            if hit:
+                print(f"merge-when-green: {STOPPED} of {run['path']}; waiting up to {REPEAT_S} s for its automatic repeat", flush=True)
+        due = due or now < held[key]
+    return due
+
+
 def previous_reason(repo, run_id, attempt):
     data = _api(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
     jobs = data.get("jobs") if isinstance(data, dict) else None
@@ -37,10 +64,8 @@ def previous_reason(repo, run_id, attempt):
                 if isinstance(step, dict) and step.get("conclusion") == "failure":
                     detail += f" at {step.get('name')}"
                     break
-        if isinstance(job.get("id"), int):
-            notes = _api(f"repos/{repo}/check-runs/{job['id']}/annotations")
-            if isinstance(notes, list) and any(isinstance(n, dict) and "AWS interrupted the EC2 Spot instance" in str(n.get("message")) for n in notes):
-                return "AWS interrupted the EC2 Spot instance"
+        if _stopped(repo, job):
+            return STOPPED
         return detail
     return "no failed job reported"
 

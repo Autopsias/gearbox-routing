@@ -1,4 +1,4 @@
-"""The First Mate pages at Today's address: Money, Projects, one per project, and Follow-ups with its buttons.
+"""The First Mate pages at Today's address: Money, Repositories, one per repository, and Follow-ups with its buttons.
 
 `fleet render` writes the pages in ~/.gearbox-state/fleet/site. This module maps an address to one of those files,
 builds the site again when the code is newer than it, and takes the one click these pages have.
@@ -24,7 +24,7 @@ from today import append, ident  # noqa: E402
 
 SITE = Path.home() / ".gearbox-state" / "fleet" / "site"
 SNAPSHOT = SITE.parent / "snapshot.json"
-NAMES = {"/money": "costs.html", "/projects": "index.html", "/followups": "followups.html"}
+NAMES = {"/money": "costs.html", "/repositories": "index.html", "/followups": "followups.html"}
 KEYS = {"answer": "done", "move": "move", "drop": "drop"}
 NO_SITE = (b"<!doctype html><meta charset=utf-8><p>This page is not built yet. "
            b"The hourly job builds it, or run: python3 ~/.claude/scripts/fleet/snapshot.py</p>")

@@ -4,7 +4,9 @@
 
     scripts/run-board --open
 
-It also shows the First Mate pages (fleet_pages.py): /money, /projects and /followups.
+"Projects": every project with its plans, requirements, prototypes and documents (project_facts.py), read only.
+
+It also shows the First Mate pages (fleet_pages.py): /money, /repositories and /followups.
 
 A click can start a tab for a job that nobody does (POST /start, start_tab.py), and it can change four things: an item of the follow-up ledger (POST /followup), the owner's order of the runs that WAIT (queue_line.click), the
 owner's pick on an open question, which the coordinator passes on (Today.pick), and the coordinator
@@ -26,6 +28,7 @@ import threading
 import time
 import traceback
 import webbrowser
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -38,6 +41,8 @@ import queue_line  # noqa: E402
 from ci_runs import CiRuns  # noqa: E402
 from coordinator import Coordinator  # noqa: E402
 from history import History  # noqa: E402
+from project_answers import Answers  # noqa: E402
+from project_facts import Projects  # noqa: E402
 from start_tab import Starts, copy_launch  # noqa: E402
 from today import Today  # noqa: E402
 
@@ -61,6 +66,8 @@ FILES = {"/": (HERE / "today.html", "text/html; charset=utf-8"),
          "/today.css": (HERE / "today.css", "text/css; charset=utf-8"),
          "/message.js": (HERE / "message.js", "text/javascript; charset=utf-8"),
          "/today.js": (HERE / "today.js", "text/javascript; charset=utf-8"),
+         "/projects.css": (HERE / "projects.css", "text/css; charset=utf-8"),
+         "/projects.js": (HERE / "projects.js", "text/javascript; charset=utf-8"),
          "/board.css": (HERE / "board.css", "text/css; charset=utf-8"),
          "/board.js": (HERE / "board.js", "text/javascript; charset=utf-8"),
          **{"/fonts/%s.woff2" % name: (FONTS / ("%s.woff2" % name), "font/woff2")
@@ -115,6 +122,8 @@ class Board:
         self.coordinator = Coordinator(self.today, ledger)
         self.today.ordered = self.coordinator.directions
         self.starts = Starts(self.today, self.coordinator)
+        self.projects = Projects(self.today)
+        self.answers, self.today.more = Answers(self.projects, self.today, self.starts), self.projects.now
         self.problem, self.scanning = {}, threading.Lock()
         self.token = secrets.token_urlsafe(32)          # in memory only; also tells an open page that the server is new
 
@@ -177,6 +186,11 @@ class Board:
         self.scan_mac()                             # the answer already shows the new order
         return problem
 
+    def pick(self, body):
+        """An answer to an item of a project, or to any other question of Today. Returns an error text, or None."""
+        card = self.projects.item(body.get("card"))
+        return self.answers.pick(card, body) if card else self.today.pick(body)
+
     def read_today(self):
         self.today.read()
         self.starts.sync()
@@ -232,6 +246,14 @@ def reload_when_changed(began):
             os.execv(sys.executable, [sys.executable, __file__, *(a for a in sys.argv[1:] if a != "--open")])
 
 
+def project_html(title, body, token):
+    """The body goes in last: words of a specification must not be able to name another gap of the page."""
+    page = (HERE / "projects.html").read_text(encoding="utf-8")
+    for gap, words in (("token", token), ("time", time.strftime("%H:%M")), ("title", escape(title)), ("body", body)):
+        page = page.replace("{{%s}}" % gap, words, 1)
+    return page.encode()
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     board: Board
@@ -272,6 +294,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, self.server.board.state())
         if path == "/today.json":
             return self._json(200, self.server.board.today_state())
+        project = self.server.board.projects.page(path)
+        if project is not None:
+            return self._send(200, project_html(*project, self.server.board.token), "text/html; charset=utf-8")
         shown = fleet_pages.page(path)
         if shown is not None:
             meta = b'<meta name="board-token" content="%s">' % self.server.board.token.encode()
@@ -287,10 +312,11 @@ class Handler(BaseHTTPRequestHandler):
         item {"card": id, "seen": its mark, "key": option or "steps": [do | done | skip, ...], "note": text, "confirmed": bool}, or /check with {}: read all tabs now, or /visit with {"card": id} or {"session": id}: show its tab in Orca,
         or /coordinator with {"do": start | pause | resume | stop | order, "text": the owner's words},
         or /followup with {"op": answer | move | drop, "id": ledger id, "text": the owner's words},
-        or /start with {"job": id}: start a tab for this job (start_tab.py)."""
+        or /start with {"job": id}: start a tab for this job (start_tab.py),
+        or /open with {"project": address, "file": its place in the list}: show a file of a project (project_facts.py)."""
         if not self._own_host():
             return None
-        if self.path not in ("/order", "/pick", "/check", "/visit", "/coordinator", "/followup", "/start"):
+        if self.path not in ("/order", "/pick", "/check", "/visit", "/coordinator", "/followup", "/start", "/open"):
             return self._send(404, b"not found", "text/plain")
         kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         sent = (self.headers.get("X-Board-Token") or "").encode()
@@ -302,6 +328,9 @@ class Handler(BaseHTTPRequestHandler):
         if body is None:
             return self._json(400, {"error": "The board could not read the click."})
         board = self.server.board
+        if self.path == "/open":
+            problem = board.projects.open(body)
+            return self._json(409 if problem else 200, {"error": problem} if problem else {})
         if self.path in ("/pick", "/followup") and getattr(board, "copy", False):       # they write the real record and ledger
             return self._json(409, {"error": "This is a test copy of the page, so it takes no answer."})
         if self.path == "/followup":
@@ -309,7 +338,7 @@ class Handler(BaseHTTPRequestHandler):
             if code == 200:
                 board.reread()                      # only a new read sees the ledger's change
             return self._json(code, out)
-        act, show = {"/pick": (board.today.pick, board.today_state), "/check": (board.today.check, board.today_state), "/visit": (board.today.visit, board.today_state),
+        act, show = {"/pick": (board.pick, board.today_state), "/check": (board.today.check, board.today_state), "/visit": (board.today.visit, board.today_state),
                      "/coordinator": (board.coordinator.click, board.today_state), "/start": (board.starts.start, board.today_state), "/order": (board.click, board.state)}[self.path]
         problem = act(body)
         board.count()

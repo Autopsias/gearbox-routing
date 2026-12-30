@@ -6,6 +6,22 @@ All notable changes to the Gearbox routing policy and framework. Format follows
 
 ## [Unreleased]
 
+### Added (two tools that now work for each user, 2026-12-30)
+- **[Open plans](docs/modules/plans-tidy.md)** (`/plans-tidy`), a new module: one numbered order and
+  one local page for the open plans of all your repos. `plans_scan.py --init <folder>` finds the
+  plans that you already have. It works with or without the Orca app.
+- **[Remote test runs](docs/modules/remote-tests.md)**: `cirun init --runner ubuntu-latest` uses
+  GitHub's own machines, and `--runner <label>` your own runner. AWS is now one choice of three, and
+  the AWS cost limit counts only runs on AWS.
+- **[Run Board](docs/modules/run-board.md)**: one page for each project, with its plans, its
+  requirements and what waits for you.
+
+### Fixed (2026-12-30)
+- **[Plan pipeline](docs/modules/plan-pipeline.md)**: a fresh install could not run or show a plan
+  (`FileNotFoundError: … merge_when_green.py`, since 2026-12-12). The card now copies all files that
+  the pipeline loads, and a test builds and reads a plan from an installed copy. If you installed it
+  earlier, run `./install-module plan-pipeline` again.
+
 ### Added (eight new modules, 2026-12-30)
 Parts that were private until now. Each has a module card, and nothing starts by itself:
 you install a module, and each scheduled job is a separate step.
@@ -52,7 +68,6 @@ New in existing modules:
   memos and private notes.
 - `/clean-my-ai-harness` (no licence found) and three security skills of `/repo-health`
   that other projects wrote. Get those from their own projects.
-- `/plans-tidy`: it needs a private page job.
 
 ### Changed (routing policy v2.10.0, 2026-12-30)
 - **`claude/model-routing.yaml` → v2.10.0 (MINOR: model ids).** Each value was

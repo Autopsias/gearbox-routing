@@ -44,6 +44,15 @@ def render(judge, services, setup):
     return judge[0] + services + judge[1] + setup + judge[2]
 
 
+def labels(judge):
+    return [label for part in judge for _, label in L.RUNNER.findall(part)]
+
+
+def with_runner(judge, label):
+    """The judge part with this machine in each job."""
+    return tuple(L.RUNNER.sub(lambda m: m[1] + label, part) for part in judge)
+
+
 def default_branch(top):
     """The default branch of cirun's remote (main, master, ...), or None when it cannot be read."""
     try:
@@ -57,7 +66,7 @@ def default_branch(top):
 # ---- init ----
 def _targets_text(named):
     targets = {n: {"argv": ["bash", "-c", c], "cwd": ".", "shards": 1, "timeout": 1800, "report": "none"} for n, c in named}
-    targets = targets or {"test": {"argv": ["make", "test"], "cwd": ".", "shards": 1, "timeout": 1800, "report": "none"}}
+    targets = targets or {"default": {"argv": ["make", "test"], "cwd": ".", "shards": 1, "timeout": 1800, "report": "none"}}
     return json.dumps({"version": 1, "workflow": "cirun.yml", "public": False, "targets": targets}, indent=2) + "\n"
 
 
@@ -71,19 +80,28 @@ def _gate_text(text, gate, target, t):
     return text[:m[0].end()] + "".join(f"{m[0].group(1)}  {ln}\n" for ln in lines) + text[m[0].end():]
 
 
-def plan_init(top, named_targets, gate_pairs):
-    """[(path, old text or None, new text)] for the files that change; raises Fail before anything is written."""
-    top, out, notes = Path(top), [], []
+def _workflow_text(old, runner, notes):
+    """The new text of the workflow file; `old` is its present text or None."""
     tj, tsvc, tsetup = split(TEMPLATE.read_text())
-    wf = top / WORKFLOW
-    old = wf.read_text() if wf.exists() else None
     mine = split(old) if old is not None else (tj, tsvc, tsetup)
     if mine is None:
         raise Fail(2, "bad_input", f"{WORKFLOW} exists but has no recognisable repository part; move it aside or edit it by hand")
-    new = render(tj, mine[1], mine[2])
+    kept = {x for x in labels(mine[0]) if not x.startswith("runs-on=")}
+    label = runner or (kept.pop() if len(kept) == 1 else "aws")
+    if old is None and not runner:
+        notes.append("the tests run on RunsOn machines in your AWS account; for GitHub's own machines: --runner ubuntu-latest")
     if old is not None and (mine[1], mine[2]) != (tsvc, tsetup):
         notes.append("kept this repository's own setup block")
-    out.append((wf, old, new))
+    return render(tj if label == "aws" else with_runner(tj, label), mine[1], mine[2])
+
+
+def plan_init(top, named_targets, gate_pairs, runner=None):
+    """[(path, old text or None, new text)] for the files that change; raises Fail before anything is written.
+    `runner` is the label of the machine, or "aws" for the template's own. None keeps a label that is not a RunsOn one."""
+    top, out, notes = Path(top), [], []
+    wf = top / WORKFLOW
+    old = wf.read_text() if wf.exists() else None
+    out.append((wf, old, _workflow_text(old, runner, notes)))
     tf = top / L.TARGET_FILE
     ttext = tf.read_text() if tf.exists() else _targets_text(named_targets)
     if not tf.exists():
@@ -119,9 +137,9 @@ def _refuse_links(top, paths):
             raise Fail(2, "bad_input", f"{path} is a link or sits behind one; init writes only plain files of this repository")
 
 
-def init(top, named_targets, gate_pairs):
+def init(top, named_targets, gate_pairs, runner=None):
     _refuse_links(top, [Path(top) / rel for rel in (L.TARGET_FILE, WORKFLOW, GATES)])
-    changes, notes = plan_init(top, named_targets, gate_pairs)
+    changes, notes = plan_init(top, named_targets, gate_pairs, runner)
     for path, old, new in changes:
         print("".join(difflib.unified_diff((old or "").splitlines(True), new.splitlines(True), f"a/{path.name}", f"b/{path.name}")), end="")
     for path, _old, new in changes:
@@ -208,26 +226,27 @@ def doctor(top):
         rows.append(("MISSING", "targets not ignored", f"git ignores {L.TARGET_FILE}: the snapshot would not carry it"))
     text, why = _on_default_branch(top, f".github/workflows/{wf}")
     sp = split(text) if text is not None else None
-    names = ("judge equals template", "gitleaks", "runson label", "no secrets")
+    names = ("judge equals template", "gitleaks", "runner label", "no secrets")
     if text is None:
         rows.append((why[0], "workflow on default branch", why[1]))
         rows += [(why[0], n, "no workflow to read") for n in names]
     else:
         rows.append(("ok", "workflow on default branch", wf))
         tsp = split(TEMPLATE.read_text())
-        rows.append(("ok", names[0], "") if sp and tsp and sp[0] == tsp[0] else
+        rows.append(("ok", names[0], "") if sp and tsp and with_runner(sp[0], "") == with_runner(tsp[0], "") else
                     ("MISSING", names[0], "differs from scripts/cirun_template.yml (or no repository part): run cirun init"))
         block = (sp[1] + sp[2]) if sp else text
         has = _has_lines(block, _install_step(TEMPLATE.read_text()))
         local = shutil.which("gitleaks")
         rows.append(("ok", names[1], "") if has and local else
                     ("MISSING", names[1], "; ".join(w for w, bad in (("no gitleaks install in the workflow", not has), ("no gitleaks on PATH", not local)) if bad)))
-        labels = re.findall(r"^\s*runs-on:\s*(.*)$", text, re.M)
-        rows.append(("ok", names[2], "") if labels and all(x.startswith("runs-on=") for x in labels) else ("MISSING", names[2], "a job has no runs-on= label"))
+        found = {"RunsOn on AWS" if x.startswith("runs-on=") else x for x in re.findall(r"^\s*runs-on:\s*(.*)$", text, re.M)}
+        rows.append(("ok" if len(found) == 1 else "MISSING", names[2], ", ".join(sorted(found)) if len(found) == 1 else "the jobs name no machine or different ones: run cirun init"))
         rows.append(("MISSING", names[3], "the repository block reads secrets") if "secrets." in block else ("ok", names[3], ""))
     status, note = _pins(top, targets)
     rows.append((status, "each remote gate has a pin", note))
-    rows.append(("unknown", "runson access", "advisory: the RunsOn app's access to this repository cannot be read from here; a green run proves it"))
+    if text is None or L.on_aws(text):
+        rows.append(("unknown", "runson access", "advisory: the RunsOn app's access to this repository cannot be read from here; a green run proves it"))
     return rows
 
 
@@ -237,7 +256,10 @@ def main(argv):
     p.add_argument("--repo", default=".")
     p.add_argument("--target", action="append", default=[], metavar="NAME=COMMAND", help="init: starter target that runs COMMAND with bash -c (build, acceptance check; not pytest)")
     p.add_argument("--gate", action="append", default=[], metavar="GATE=TARGET", help="init: give this gate of .claude/eval-gates.json remote, remote_timeout and remote_pin")
+    p.add_argument("--runner", metavar="LABEL", help="init: the machine of the tests: ubuntu-latest (GitHub's own), the label of your own runner, or aws (RunsOn; the default)")
     a = p.parse_args(argv)
+    if a.runner is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", a.runner):
+        p.error("--runner needs one label of letters, digits, . _ or -")
     pairs = []
     for key, vals in (("target", a.target), ("gate", a.gate)):
         for v in vals:
@@ -254,7 +276,7 @@ def main(argv):
         return 2
     if a.command == "init":
         try:
-            return init(top, [(n, v) for k, n, v in pairs if k == "target"], [(n, v) for k, n, v in pairs if k == "gate"])
+            return init(top, [(n, v) for k, n, v in pairs if k == "target"], [(n, v) for k, n, v in pairs if k == "gate"], a.runner)
         except Fail as f:
             print(f"cirun: {f.code} {f.reason} {f.msg}", file=sys.stderr)
             return f.code
@@ -263,7 +285,7 @@ def main(argv):
         print(f"{s:8} {n}" + (f": {note}" if note else ""))
     missing = sum(s == "MISSING" for s, _, _ in rows)
     unknown = sum(s == "unknown" and n != "runson access" for s, n, _ in rows)
-    print(f"cirun doctor: {missing} missing, {unknown} unknown (plus the advisory runson access)")
+    print(f"cirun doctor: {missing} missing, {unknown} unknown (the line runson access is only a note)")
     return 1 if missing else 4 if unknown else 0
 
 

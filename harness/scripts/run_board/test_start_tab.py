@@ -495,7 +495,7 @@ def test_the_address_has_the_checks_of_a_pick(headers, code):
     clicks: list = []
     server = board_server.Server(("127.0.0.1", 0), board_server.Handler)
     page: Any = SimpleNamespace(pick=None, check=None, visit=None)
-    server.board = SimpleNamespace(token="t", today=page, coordinator=SimpleNamespace(click=None), click=None, state=None, today_state=dict, count=lambda: None, starts=SimpleNamespace(start=clicks.append))  # ty: ignore[invalid-assignment]
+    server.board = SimpleNamespace(token="t", pick=None, today=page, coordinator=SimpleNamespace(click=None), click=None, state=None, today_state=dict, count=lambda: None, starts=SimpleNamespace(start=clicks.append))  # ty: ignore[invalid-assignment]
     threading.Thread(target=server.serve_forever, daemon=True).start()
     host = "127.0.0.1:%d" % server.server_address[1]
     link = http.client.HTTPConnection(host, timeout=30)

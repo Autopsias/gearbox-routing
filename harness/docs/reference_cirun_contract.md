@@ -128,6 +128,7 @@ write `{"error": "bad_input"}`, which cirun maps to exit 2 `bad_input` (section 
 - `permissions: {contents: read}` at top level. No repository secrets, no `secrets:` use.
 - Runner: `runs-on=${{ github.run_id }}/${{ vars.CIRUN_RUNSON_SPEC || '<in-file default>' }}`, the label form verify.yml uses. **Changed:** the
   proposal named CI_RUNSON_SPEC; it does not exist. One new optional variable name, CIRUN_RUNSON_SPEC, in each repo.
+  **Changed:** a repository can name another machine for its jobs, for example `ubuntu-latest` (section 11). Such a run costs nothing on AWS, so the cost limit (section 12) does not count or stop it.
 - Injection guard: never interpolate `inputs.*` inside a `run:` script; pass them through `env:`.
 - Runner credentials: the tests are arbitrary code, so read what the runner role can do before you run untrusted code. A public repo must not use this
   lane (section 7).
@@ -317,19 +318,20 @@ The one exception to "every other code is final": a gate with `remote_rerun_loca
 ## 11. One template, one installer, one check 
 
 **One template.** scripts/cirun_template.yml is the workflow every repository uses. Everything in it is the judge (sections 4 and 5: input checks, shard runner, summary) and is
-byte-equal in every repository, except two stretches that belong to the repository: the shard job's `services:` (between its `timeout-minutes` line and `strategy:`) and the setup
+byte-equal in every repository, except the machine of the jobs (`runs-on:`) and two stretches that belong to the repository: the shard job's `services:` (between its `timeout-minutes` line and `strategy:`) and the setup
 steps (between the checkout and the step "Run the target"). There are no marker lines, because your-private-harness's own .github/workflows/cirun.yml had none and its blob must not change: a changed blob
 stops every run until it is on the default branch. test_cirun_init.py proves the template, given that file's two stretches, makes the file byte for byte.
 
-**`cirun init --repo PATH [--target NAME=COMMAND]... [--gate GATE=TARGET]...`** writes three things and prints a diff of each change before it writes:
+**`cirun init --repo PATH [--runner LABEL] [--target NAME=COMMAND]... [--gate GATE=TARGET]...`** writes three things and prints a diff of each change before it writes:
 1. `.github/workflows/cirun.yml`: the template, with the repository's own two stretches kept when the file exists. A changed block is never overwritten; a stale judge part is refreshed. A file with no recognisable repository part is refused (exit 2, nothing written).
-2. `.claude/cirun-targets.json`, only when absent: one `test` target (`make test`), or one target per `--target NAME=COMMAND` (run with `bash -c`, report `none`: a build or an acceptance check, not pytest).
+2. `.claude/cirun-targets.json`, only when absent: one `default` target (`make test`), the one that `cirun` runs without `--target`, or one target per `--target NAME=COMMAND` (run with `bash -c`, report `none`: a build or an acceptance check, not pytest).
 3. For each `--gate`, three lines in `.claude/eval-gates.json`: `remote`, `remote_timeout` (the target's timeout) and `remote_pin` (the target's argv and cwd), inserted after the gate's opening line; the rest of the file is untouched. A gate that already declares `remote` is left alone.
+`--runner` names the machine: `ubuntu-latest` (GitHub's own), the label of your own runner, or `aws` (RunsOn, the default). A refresh without `--runner` keeps a label that is not RunsOn's.
 It never commits and never pushes. It prints the default branch of origin (read from origin, so `master` works) because the workflow only counts once it is on that branch. A gate without `remote` keeps the local run (test_a_gate_without_remote_does_not_touch_cirun).
 
-**`cirun doctor --repo PATH`** prints one line per check (`ok`, `MISSING` or `unknown`): targets valid; workflow on origin's default branch; its judge part equal to the template; gitleaks (installed by the workflow and on PATH here); every `runs-on` is a `runs-on=` label; the repository block reads no `secrets.`;
+**`cirun doctor --repo PATH`** prints one line per check (`ok`, `MISSING` or `unknown`): targets valid; workflow on origin's default branch; its judge part equal to the template; gitleaks (installed by the workflow and on PATH here); all jobs name the same machine (and which one); the repository block reads no `secrets.`;
 every gate with `remote` has a `remote_pin` equal to its target. It does one `git fetch origin <default branch>` and writes nothing else. Exit 1: something is MISSING. Exit 4: nothing missing, but a check could not be read (origin unreachable). Exit 0: all ok.
-The RunsOn app's access to the repository cannot be read from here: that line is always `unknown` and advisory (it does not change the exit code); a green run is the proof.
+The RunsOn app's access to the repository cannot be read from here: that line (only for a repository on RunsOn) is always `unknown` and advisory (it does not change the exit code); a green run is the proof.
 
 ## 12. The AWS cost limit (cirun_cost.py)
 

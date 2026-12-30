@@ -155,6 +155,12 @@ def hold(st):
         raise L.Fail(75, "cost_limit", f"AWS limit reached (about ${total:.0f} of ${cap:.0f}): run the tests on this Mac")
 
 
+def hold_on_aws(st):
+    """hold(), but not for a repository whose jobs run on another machine: that costs nothing on AWS."""
+    if L.on_aws(L.run(["git", "show", f"{st.sha}:.github/workflows/{st.workflow}"], cwd=st.top).stdout):
+        hold(st)
+
+
 def started(st):
     """GitHub accepted the run."""
     with best_effort("cost state not updated"), state_lock() as s:
