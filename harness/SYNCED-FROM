@@ -12,5 +12,5 @@
 # Fields here are a closed allowlist enforced by the pre-push scan
 # (check_provenance_stamp in scripts/sync_scan.py): adding any other key
 # to this file blocks the push.
-exported_at: 2026-12-30T22:51:46Z
+exported_at: 2026-12-30T23:15:16Z
 pipeline_version: 3

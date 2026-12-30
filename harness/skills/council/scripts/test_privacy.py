@@ -505,8 +505,13 @@ def test_the_users_own_client_names_stop_a_request(tmp_path: Path) -> None:
     assert client_names._own_names(tmp_path / "none.txt") == ()
     with pytest.raises(OSError):
         client_names._own_names(tmp_path)  # there, but not readable as a list
+    (tmp_path / "link.txt").symlink_to(tmp_path / "gone.txt")
+    with pytest.raises(OSError):
+        client_names._own_names(tmp_path / "link.txt")  # a broken link is not "no list"
     names = tmp_path / "names.txt"
     names.write_text("\ufeffTyrell\n", encoding="utf-8")
+    with pytest.raises(NotADirectoryError):
+        client_names._own_names(names / "names.txt")  # only "does not exist" means no list; a closed folder raises too
     assert client_names._own_names(names) == ("Tyrell",)  # a byte-order mark is not part of the name
     for bad in ("T\u00e9chnica", "Acme (UK)"):
         names.write_text(bad + "\n", encoding="utf-8")

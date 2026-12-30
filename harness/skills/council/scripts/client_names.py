@@ -19,9 +19,13 @@ def _own_names(path: Path) -> tuple[str, ...]:
 
     A file that exists but cannot be read, or a name that /repo-review cannot find in raw bytes, raises:
     a request must not run with a part of the list."""
-    if not path.exists():
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        if path.is_symlink():  # a broken link is not "no list"
+            raise
         return ()
-    names = [line.split("#", 1)[0].strip() for line in path.read_text(encoding="utf-8-sig").splitlines()]
+    names = [line.split("#", 1)[0].strip() for line in text.splitlines()]
     for name in filter(None, names):
         if not re.fullmatch(r"[A-Za-z0-9 .,&'+@_-]+", name):
             raise ValueError(f"{path}: {name!r} has a letter that the file scan cannot match. Write only the part "
