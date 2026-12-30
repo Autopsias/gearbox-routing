@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 import re
 import subprocess
 
-from auto_land_py_ast import check_py_test_file
+from auto_land_py_ast import _import_aliases, _node_has_forbidden_construct, check_planned_py_test_file, check_py_test_file
 import safe_json as sj
 from worktree import git
 
@@ -21,6 +22,8 @@ _TEST_CONFIG_RE = re.compile(
     re.IGNORECASE,
 )
 _PYPROJECT_PYTEST_RE = re.compile(r"\[tool\.pytest|\bpytest\b|\baddopts\b", re.IGNORECASE)
+_JS_SUFFIXES = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"}
+_EMPTYING_METHODS = {"clear", "pop", "popitem", "remove", "discard", "difference_update", "intersection_update"}
 _PKG_TEST_SCRIPT_RE = re.compile(
     r"(?:^|[:_.-])(?:pre|post)?(?:test|tests|spec|specs|jest|vitest|cypress|playwright|mocha|ava|karma)(?:$|[:_.-])",
     re.IGNORECASE,
@@ -68,7 +71,10 @@ def _is_test_or_config_file(path: str) -> bool:
     if _is_test_config_file(path):
         return True
     p = Path(path)
-    if any(part.lower() in _TEST_DIR_NAMES for part in p.parts[:-1]):
+    folders = {part.lower() for part in p.parts[:-1]}
+    if p.parts[0].lower() == "docs" and p.suffix.lower() not in _JS_SUFFIXES:
+        folders -= {"spec", "specs"}              # a specification; pytest finds a test by its file name
+    if any(part in _TEST_DIR_NAMES for part in folders):
         return True
     suffix = p.suffix.lower()
     if suffix == ".bats":
@@ -142,18 +148,113 @@ def _check_package_json(old_src: str, new_src: str, path: str) -> str | None:
     return None
 
 
-def _check_non_py_test_file(old_src: str, new_src: str, path: str) -> str | None:
-    if old_src and old_src != new_src:
+def _path_declared(path: str, declared: set[str] | None) -> bool:
+    if not declared:
+        return False
+    norm = path.lstrip("./")
+    for raw in declared:
+        d = raw.lstrip("./").rstrip("/")
+        if d and (norm == d or norm.startswith(d + "/")):
+            return True
+    return False
+
+
+def _check_non_py_test_file(old_src: str, new_src: str, path: str, *, planned: bool = False) -> str | None:
+    if old_src and old_src != new_src and not planned:
         return f"refused: existing non-Python test file modified: {path}"
-    if old_src:
+    if old_src and not planned:
         return None
-    bad_added = [ln.strip()[:80] for ln in new_src.splitlines() if _NON_PY_FORBIDDEN_RE.search(ln)]
+    old_lines = set(old_src.splitlines()) if old_src else set()
+    added_lines = [ln for ln in new_src.splitlines() if ln not in old_lines]
+    bad_added = [ln.strip()[:80] for ln in added_lines if _NON_PY_FORBIDDEN_RE.search(ln)]
     if bad_added:
         return f"refused: diff adds disallowed/skip/disable construct in {path}: {bad_added[:3]}"
     return None
 
 
-def _check_py_test_file(old_src: str, new_src: str, path: str) -> str | None:
+class _ComputedValues(ast.NodeTransformer):
+    """Put a literal where a NEW test file computes its cases or defaults: it has no older test to weaken.
+
+    Only cases that are provably not empty and carry no marks change. All others stay, so the checks refuse them.
+    """
+
+    def __init__(self, tree: ast.Module) -> None:
+        self.tree, self.aliases = tree, _import_aliases(tree)
+
+    def _added(self, name: str) -> list[ast.expr]:
+        return [s.value for s in self.tree.body if isinstance(s, ast.AugAssign) and isinstance(s.op, ast.Add)
+                and ast.unparse(s.target) == name]
+
+    def _bound_once(self, name: str) -> ast.expr | None:
+        """The value of a module constant that nothing binds again or empties; `+=` can only add."""
+        values = [s.value for s in self.tree.body if isinstance(s, ast.Assign)
+                  and any(ast.unparse(t) == name for t in s.targets)]
+        bound = 0
+        for stmt in self.tree.body:                # any other use at import time could empty it
+            if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
+                isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Load) for n in ast.walk(stmt)
+            ):
+                return None
+        for n in ast.walk(self.tree):
+            if name in (getattr(n, "name", None), getattr(n, "asname", None), getattr(n, "rest", None)):
+                return None                        # an import, a function, a class or a match binds it
+            if isinstance(n, ast.Name):
+                bound += n.id == name and not isinstance(n.ctx, ast.Load)
+            elif isinstance(n, ast.Attribute) and n.attr in _EMPTYING_METHODS and ast.unparse(n.value) == name:
+                return None
+            elif isinstance(n, ast.Subscript) and not isinstance(n.ctx, ast.Load) and ast.unparse(n.value) == name:
+                return None
+        return values[0] if len(values) == 1 and bound == 1 + len(self._added(name)) else None
+
+    def _refused(self, node: ast.expr) -> bool:
+        late = {k for n in ast.walk(node) if isinstance(n, ast.Lambda) for k in ast.walk(n)}      # runs in the test
+        marked = any(isinstance(n, ast.keyword) and n.arg in (None, "marks") and n not in late for n in ast.walk(node))
+        return marked or _node_has_forbidden_construct(node, self.aliases) is not None
+
+    def _cases(self, node: ast.expr) -> ast.expr:
+        value, added = (self._bound_once(node.id), self._added(node.id)) if isinstance(node, ast.Name) else (node, [])
+        if isinstance(value, ast.Dict):
+            filled = any(k is not None for k in value.keys)
+        else:
+            filled = isinstance(value, (ast.List, ast.Tuple, ast.Set)) and any(
+                not isinstance(e, ast.Starred) for e in value.elts)
+        if value is None or not filled or any(self._refused(v) for v in [value, *added]):
+            return node
+        return ast.List([ast.Constant(0)], ast.Load())
+
+    def _plain(self, node: ast.expr) -> ast.expr:
+        return node if self._refused(node) else ast.Constant(None)
+
+    def _literals_in(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> ast.AST:
+        self.generic_visit(node)
+        node.args.defaults = [self._plain(d) for d in node.args.defaults]
+        node.args.kw_defaults = [d and self._plain(d) for d in node.args.kw_defaults]
+        for dec in node.decorator_list:
+            if isinstance(dec, ast.Call) and ast.unparse(dec.func).endswith("parametrize"):
+                dec.args[1:2] = [self._cases(a) for a in dec.args[1:2]]
+                for kw in dec.keywords:
+                    if kw.arg == "argvalues":
+                        kw.value = self._cases(kw.value)
+                    elif kw.arg == "ids":
+                        kw.value = self._plain(kw.value)
+        return node
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.AST:
+        return self._literals_in(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> ast.AST:
+        return self._literals_in(node)
+
+
+def _check_py_test_file(old_src: str, new_src: str, path: str, *, planned: bool = False) -> str | None:
+    if not old_src:
+        try:
+            new_tree = ast.parse(new_src)
+            new_src = ast.unparse(_ComputedValues(new_tree).visit(new_tree))
+        except SyntaxError:
+            pass                                  # check_py_test_file names it
+    if planned and old_src:
+        return check_planned_py_test_file(old_src, new_src, path)
     return check_py_test_file(old_src, new_src, path)
 
 
@@ -193,7 +294,10 @@ def _read_config_pair(
     return old_src, new_src, None
 
 
-def _check_one_test_file(tree: str | Path, base_sha: str, head_sha: str, status: str, path: str) -> str | None:
+def _check_one_test_file(
+    tree: str | Path, base_sha: str, head_sha: str, status: str, path: str,
+    *, declared_paths: set[str] | None = None,
+) -> str | None:
     if _is_pyproject_toml(path) or _is_package_json(path):
         old_src, new_src, cfg_err = _read_config_pair(tree, base_sha, head_sha, status, path)
         if cfg_err is not None or old_src is None or new_src is None:
@@ -216,12 +320,17 @@ def _check_one_test_file(tree: str | Path, base_sha: str, head_sha: str, status:
         if old_dec is None:
             return old_err
         old_src = old_dec
+    planned = _path_declared(path, declared_paths)
     if not _is_python_file(path):
-        return _check_non_py_test_file(old_src, new_src, path)
-    return _check_py_test_file(old_src, new_src, path)
+        return _check_non_py_test_file(old_src, new_src, path, planned=planned)
+    return _check_py_test_file(old_src, new_src, path, planned=planned)
 
 
-def _check_test_diff(tree: str | Path, base_sha: str, head_sha: str, slug: str) -> str | None:
+def _check_test_diff(
+    tree: str | Path, base_sha: str, head_sha: str, slug: str,
+    *, declared_paths: set[str] | None = None, asked: set[str] | frozenset[str] = frozenset(),
+) -> str | None:
+    """`asked`: files that start_merge.py asked the owner about, left out to learn if anything else stops the merge."""
     for ref in (base_sha, head_sha):    # an empty or option-shaped ref would diff nothing, or inject a flag
         if not isinstance(ref, str) or not ref.strip() or ref.startswith("-"):
             return f"test-diff guard got an empty or malformed ref {ref!r}"
@@ -233,12 +342,13 @@ def _check_test_diff(tree: str | Path, base_sha: str, head_sha: str, slug: str) 
         return f"could not read git diff for test-diff guard: {err[:300]}"
     tokens = [t for t in out.split("\0") if t]
     own_prefix = f"_plans/{slug}/"
+    errors: list[str] = []
     for i in range(0, len(tokens) - 1, 2):
         status, path = tokens[i], tokens[i + 1]
-        if path.startswith(own_prefix):
+        if path.startswith(own_prefix) or path in asked:
             continue
         if not (_is_test_or_config_file(path) or _is_pyproject_toml(path) or _is_package_json(path)):
             continue
-        if err_msg := _check_one_test_file(tree, base_sha, head_sha, status, path):
-            return err_msg
-    return None
+        if err_msg := _check_one_test_file(tree, base_sha, head_sha, status, path, declared_paths=declared_paths):
+            errors.append(err_msg)
+    return "\n".join(errors) or None

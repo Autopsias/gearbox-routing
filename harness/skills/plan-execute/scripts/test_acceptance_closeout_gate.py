@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+import acceptance_closeout_gate as acg
 import run
 import verify as vfy
 from worktree import git
@@ -106,6 +107,8 @@ def test_near_miss_reason(tmp_path):
 def test_after_landing_exemption_needs_the_leading_word(tmp_path):
     prompt = PROMPT.replace("**After-landing payoff**", "**Payoff**")
     gate(plan(tmp_path, report(c6="NEVER CHECKED"), prompt=prompt), passes=False)
+    prompt = PROMPT.replace("**After-landing payoff** (due later)", "After landing, due 7 days after the deploy")
+    gate(plan(tmp_path, report(c6="NEVER CHECKED"), prompt=prompt), passes=True)   # held a finished plan open, 2026-12-19
 
 
 @pytest.mark.parametrize("prompt", ["no list here\n", PROMPT.replace("2. Second", "1. Second")])
@@ -274,6 +277,7 @@ def test_land_reads_recorded_copy(land):
     (recorded / "_evidence" / "acceptance-review.md").unlink()
     out = land_gate_run(land, passes=False)               # an outer-only report does not count
     assert "acceptance session s01: report not recorded in the candidate" in out
+    assert "outer copy exists at" in out
 
 
 @pytest.mark.parametrize("missing", ["manifest.json", "sessions/s01.prompt.md"])
@@ -339,9 +343,34 @@ def test_runner_acceptance_closeout_verify(tmp_path, monkeypatch):
         return ran, final
 
     ran, final = close("NOT ACHIEVED")
-    assert ran["action"] == "rework" and final["action"] == "error", (ran, final)
+    assert ran["action"] == "rework" and final["action"] == "stale-closeout", (ran, final)
     assert "criterion 1 is NOT ACHIEVED under DONE" in Path(ran["feedback_file"]).read_text()
     run.cmd_begin(d, ["s01"])                        # the rework re-dispatch
     run.cmd_release(d)
     ran, final = close("ACHIEVED")
     assert final["action"] == "done" and final["final_status"] == "DONE", (ran, final)
+
+
+@pytest.mark.parametrize("text,refused", [
+    (report(c2="GAP", closeout="PARTIAL"), None),
+    (report(c2="GAP"), None),
+    (report(c2="GAP", c3="GAP", closeout="PARTIAL"), "criterion 3 is GAP"),       # not waived
+    (report(c2="GAP", closeout="BLOCKED"), "CLOSEOUT line(s) BLOCKED"),
+    (report(c2="GAP", c3="GAP?", closeout="PARTIAL"), "near-miss"),
+    (report(closeout="PARTIAL"), "CLOSEOUT line(s) PARTIAL"),                      # no waiver is used
+])
+def test_a_waiver_passes_only_its_own_criterion(text, refused):
+    wanted = {n: False for n in range(1, 7)}
+    problems = acg.done_problems(text, wanted, {2: "GAP"})
+    assert bool(problems) is bool(refused), problems
+    if refused:
+        assert any(refused in p for p in problems) and "set the closeout" not in " ".join(problems)
+
+
+def test_the_land_output_never_calls_a_waived_criterion_achieved(capsys):
+    waived = {2: {"criterion": 2, "verdict": "GAP", "words": "accepted",
+                  "criterion_sha256": acg.criterion_sha(PROMPT, 2)}}
+    acg.judge((PROMPT.encode(), Path("p")), (report(c2="GAP", closeout="PARTIAL").encode(), Path("r")), waived)
+    out = capsys.readouterr().out
+    assert "ACHIEVED: 1,3,4,5,6\n" in out and "pass by waiver, NOT ACHIEVED as written: C2 GAP" in out
+    assert "checked DONE" not in out

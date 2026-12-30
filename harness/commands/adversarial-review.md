@@ -78,33 +78,10 @@ Search for a plan in this priority order:
 - `PLAN_CONTENT = <full plan text>` (if detected -- you WILL need this in Phase 3)
 - `REVIEW_TIMESTAMP = <current epoch seconds>` (for unique artifact filenames)
 
-### 1c: Select Codex entry point (MANDATORY -- decide here, execute in Phase 2c)
+### 1c: Check the Codex reviewer
 
-**CRITICAL: This decision is final. Do NOT try one entry point and then fall back to another. Pick the correct one now.**
-
-**One version preflight, before the decision applies.** Run `codex --version`.
-The `adversarial-review` subcommand accepts `--model` (`-m`; codex-companion.mjs
-`handleReviewCommand` valueOptions) but its usage line does not show it; left
-unset, it asks for the `~/.codex/config.toml` model. On a CLI older than that
-model it fails HTTP 400 — worded either "requires a newer version of Codex"
-or, misleadingly, "not supported when using Codex with a ChatGPT account". When the preflight or the first call fails that way, rerun
-`adversarial-review` with `--model gpt-6.2-sol` (the pin the other Codex calls
-below use), say so in the report, and tell the operator the fix:
-`npm install -g @openai/codex@latest`. An entry-point failure is a version
-signal, never a reason to run Claude alone.
-
-The Codex companion CLI has two relevant subcommands:
-- **`adversarial-review`** -- ONLY reviews git diffs (working tree or branch deltas). It ignores stdin, ignores piped content. It calls `resolveReviewTarget()` which reads git state. If the working tree is clean, it finds nothing useful.
-- **`task`** -- accepts any arbitrary prompt via `--prompt-file`. Sends the prompt to Codex. Use this for ALL non-code-diff content.
-
-**Decision rules (no exceptions):**
-
-| Detected target | `CODEX_ENTRY_POINT` | Why |
-|---|---|---|
-| Code changes (dirty working tree OR branch delta) | `adversarial-review` | Built-in git diff reviewer |
-| Plan, architecture, PRD, document, prompt, skill, requirements, config -- **anything that is NOT a git diff** | `task` | Send document content to Codex with adversarial prompt |
-
-Set `CODEX_ENTRY_POINT = "adversarial-review"` or `CODEX_ENTRY_POINT = "task"`.
+Run `codex --version`. Use the supervised read-only reviewer for both diffs and documents.
+If the CLI rejects the review model, report the failure. Never substitute the interactive model.
 
 ### 1d: Check for `--synthesize` flag
 
@@ -118,7 +95,7 @@ If either is missing: error with message about which artifact is missing.
 ### Announce detection
 
 > **Context detected**: [target type]. Plan: [detected at <location> / not detected].
-> **Codex entry point**: `[adversarial-review | task]` -- [one-line reason]
+> **Codex entry point**: supervised task
 > **Review mode**: dual (Claude + Codex independently -> synthesis -> Codex verify-loop on the hardened plan)
 
 ---
@@ -127,33 +104,28 @@ If either is missing: error with message about which artifact is missing.
 
 Before either model reviews, acquire the review content.
 
-**For code changes** (`CODEX_ENTRY_POINT = "adversarial-review"`):
-- Run `git diff HEAD` silently. If staged changes exist, also run `git diff --cached`.
-- Store combined output as `REVIEW_CONTENT`.
-
-**For plans/documents** (`CODEX_ENTRY_POINT = "task"`):
-- Read the plan/document file (from `PLAN_LOCATION` or target file).
-- Store as `REVIEW_CONTENT`.
-- Write the Codex prompt file (`/tmp/adversarial-review-input.md`) with adversarial framing:
+For code changes, collect the requested branch delta or working tree diff, including staged changes once. Include in-scope untracked files.
+For documents, read the selected file. Store the source as `REVIEW_CONTENT`.
+- Write the Codex prompt file (`/tmp/adversarial-review-{REVIEW_TIMESTAMP}-input.md`) with neutral correctness/regression review framing (avoid "ATTACK" / "exploitable bypasses" wording, which can trigger a safety refusal on `gpt-6.3-astra`):
 
 ```bash
-cat > /tmp/adversarial-review-input.md << 'REVIEW_EOF'
-You are performing an ADVERSARIAL REVIEW of the document below. Your job is to ATTACK this document -- challenge the approach, design choices, assumptions, and tradeoffs.
+cat > /tmp/adversarial-review-{REVIEW_TIMESTAMP}-input.md << 'REVIEW_EOF'
+Review the code diff or document below for functional correctness, reliability, edge cases, error handling, regressions, and design flaws.
 
 Rules:
-- Find weaknesses, missing steps, edge cases, and failure modes
-- Be aggressive but defensible -- every finding must have concrete evidence from the document
-- Minimum 3 findings, maximum 12
+- Report concrete defects, missing guards, edge cases, and failure modes
+- Be thorough and defensible -- every finding must have concrete evidence from the source
+- Report every finding you can support, at most 12; zero findings is a valid result
 - Output each finding as: **[CRITICAL|HIGH|MEDIUM|LOW] -- [Title]** followed by Evidence, Impact, and Fix
 - Read the document itself before any author summary of it; treat the author's account as testimony, not evidence
 - A finding about a missing test asks to add or change one named test
 - No praise. No filler. No hedging.
-- End with "#### Top 3 Improvements" listing the highest-impact fixes
+- End with "#### Top 3 Improvements" listing the highest-impact fixes, or "none"
 
 Additional focus from user: $ARGUMENTS
 
 --- DOCUMENT TO REVIEW ---
-<INSERT FULL PLAN_CONTENT / DOCUMENT CONTENT HERE>
+<INSERT FULL REVIEW_CONTENT HERE>
 --- END DOCUMENT ---
 REVIEW_EOF
 ```
@@ -184,7 +156,7 @@ Spawn a new `Agent` with `model: "opus"` and no `subagent_type`, whose prompt:
 - Inlines the full `REVIEW_CONTENT` so the prompt is self-contained
 - Specifies the architecture/intent/operations lenses (see "Claude review specification" below) and the three review rules
 - Mandates writing the artifact to `/tmp/adversarial-review-{REVIEW_TIMESTAMP}-claude.md` in the exact format specified
-- Ends with: *"Before reporting completion, verify the artifact exists with `ls -la` and is >=500 bytes. Reply with only: artifact path, size, and finding count."*
+- Ends with: *"Before reporting completion, verify that the artifact exists and holds the line `## Findings`. Reply with only: artifact path, size, and finding count."*
 
 The agent starts with no conversation context, which keeps the review independent and keeps its reasoning out of the synthesis.
 
@@ -192,21 +164,9 @@ The agent starts with no conversation context, which keeps the review independen
 
 Simultaneously, in the same message, launch the Codex invocation via `Bash(run_in_background: true)`, redirecting combined output to the Codex artifact.
 
-**If `CODEX_ENTRY_POINT = "adversarial-review"` (code changes only):**
 ```typescript
 Bash({
-  command: `ls "$HOME"/.claude/plugins/cache/openai-codex/codex/*/scripts/codex-companion.mjs | sort -V | tail -1 > /tmp/codex-companion-{REVIEW_TIMESTAMP}.path && IFS= read -r COMPANION < /tmp/codex-companion-{REVIEW_TIMESTAMP}.path && node "$COMPANION" adversarial-review --wait '$ARGUMENTS' > /tmp/adversarial-review-{REVIEW_TIMESTAMP}-codex.raw.md 2>&1`,
-  description: "Codex adversarial review (parallel)",
-  run_in_background: true
-})
-```
-
-**Quote the focus text.** The brief usually holds `;`, `(` or `)`, which break an unquoted shell line (2026-12-09: a launch failed with `syntax error near unexpected token`). Keep the single quotes around `$ARGUMENTS` as written. If the brief itself holds a single quote, write it to a file and pass its text another way; never paste it bare.
-
-**If `CODEX_ENTRY_POINT = "task"` (plans, documents, any non-diff content) — USE THE SUPERVISED RUNNER:**
-```typescript
-Bash({
-  command: `python3 "$HOME/.claude/scripts/codex_supervised.py" --prompt-file /tmp/adversarial-review-input.md --out /tmp/adversarial-review-{REVIEW_TIMESTAMP}-codex.md --model gpt-6.2-sol --effort medium --service-tier fast --idle-timeout 600 --max-attempts 3 --total-deadline 5400 > /tmp/adversarial-review-{REVIEW_TIMESTAMP}-codex.status.json 2>&1`,
+  command: `python3 "$HOME/.claude/scripts/codex_supervised.py" --prompt-file /tmp/adversarial-review-{REVIEW_TIMESTAMP}-input.md --out /tmp/adversarial-review-{REVIEW_TIMESTAMP}-codex.md --model gpt-6.3-astra --effort medium --idle-timeout 600 --max-attempts 3 --total-deadline 5400 > /tmp/adversarial-review-{REVIEW_TIMESTAMP}-codex.status.json 2>&1`,
   description: "Codex adversarial review (parallel, supervised)",
   run_in_background: true
 })
@@ -215,17 +175,6 @@ Bash({
 This is the **longest single Codex call the command makes** and therefore the one most exposed to the
 mid-run transport stall (Rule 21; openai/codex #31376). The runner kills on `--idle-timeout` of zero
 output growth and RESUMES the same session, so a stall costs the idle window rather than the run.
-Three differences from the companion path, all of which simplify Phase 2c:
-
-- The verdict lands in `--out` **already clean** — it is codex's last message, so there are no `[codex]`
-  progress lines to strip. The JSONL event stream goes to `<out>.jsonl`.
-- The status JSON is the completion signal: `"status": "completed"` means a usable artifact exists;
-  `"failed"` means every attempt stalled or the deadline hit. **`"failed"` is a DEGRADED round, never a
-  finding and never a verdict.**
-- **No `codex_watchdog.py` polling is needed on this path** — idle detection is in-process. Keep the
-  watchdog only for the `adversarial-review --wait` companion path above, which is still unsupervised
-  (the companion builds the git-diff review itself; the runner cannot substitute for it).
-
 **Do not peek at either side's intermediate output.** The Claude agent notification arrives asynchronously; the background Bash is polled non-blockingly.
 
 ### Claude review specification (used by both agent and `--background` in-context paths)
@@ -287,7 +236,7 @@ Lenses: {list applied}
 ### 2. ...
 ```
 
-Constraints: min 2 findings, max 8. No severity field (rule 2 above; the orchestrator grades in Phase 2d). No filler. No implementation-level findings (that's Codex's job).
+Constraints: at most 8 findings, and zero is a valid result: never pad the list. With zero, write `None.` under `## Findings` and one line per lens that says what you checked. No severity field (rule 2 above; the orchestrator grades in Phase 2d). No filler. No implementation-level findings (that's Codex's job).
 
 ---
 
@@ -303,47 +252,19 @@ The Claude agent and the background Bash both run concurrently. Advance only whe
 2. **Agent completion** arrives as an async user-role notification in a later turn. Never fabricate or predict the agent's result. If the user asks a follow-up before it lands, report status honestly ("Claude agent still running, Codex %s" where %s is the BashOutput status).
 3. Whichever finishes first, keep waiting for the other.
 4. When both the Claude agent notification has arrived AND the Codex shell has exited, proceed to seal-and-sanitize (step below).
-5. **PATH-DEPENDENT LIVENESS CHECK.** Which check applies depends on how Phase 2b launched Codex:
-   - **Supervised path (`CODEX_ENTRY_POINT = "task"`, the default for plans/documents):** nothing to do.
-     Idle detection, the kill, and the resume all happen in-process. Read the status JSON when the shell
-     exits: `"completed"` -> the `--out` artifact is your sealed Codex review, already clean.
-     `"failed"` -> every attempt stalled or the deadline hit; treat it exactly like the `hung` branch
-     below (degrade to Claude-only, notify in-stream). **Never read `"failed"` as a finding or a verdict.**
-   - **Companion path (`CODEX_ENTRY_POINT = "adversarial-review"`, git diffs):** still unsupervised, so the
-     watchdog below is REQUIRED on every poll turn.
-
-6. **No-OUTPUT watchdog (OR-02, added) -- COMPANION PATH ONLY; run it on EVERY poll turn, not just when the shell looks stuck.** The incident this closes: the Codex sidecar once sat silent for 1h43m at 0% CPU inside a plan-harden run before a human noticed, because the old loop only checked whether the shell had *exited* -- a process can be alive (not exited) yet emit zero bytes indefinitely, and that hang is invisible to a bare `BashOutput` exit-code check. Each poll turn, also run:
-   ```
-   python3 "$HOME/.claude/scripts/codex_watchdog.py" check /tmp/adversarial-review-{REVIEW_TIMESTAMP}-codex.raw.md --no-output-window-s 600
-   ```
-   It compares the raw-output file's size against the last poll (a tiny on-disk `.watchdog.json` sidecar next to the raw file tracks this across turns -- no orchestrator-side state needed) and returns `{"status": "growing"|"stalled_ok"|"hung"}`.
-   - `growing` / `stalled_ok` -- keep polling normally.
-   - `hung` (>=10 minutes with zero growth) -- **kill, degrade, notify, do not keep waiting**: (a) `KillShell` the Codex background shell; (b) write a synthetic `/tmp/adversarial-review-{REVIEW_TIMESTAMP}-codex.md` noting `Source: codex (DEGRADED -- no-output watchdog killed a hung invocation after N minutes; findings below are Claude-only)`; (c) proceed to synthesis with Claude's review only (do not block the whole command on a dead sidecar); (d) tell the user explicitly, in the stream, that Codex was killed by the watchdog and the review is Claude-only for this run.
-   - Call `python3 "$HOME/.claude/scripts/codex_watchdog.py" reset <raw_path>` once, right after launching a FRESH Codex background invocation (Phase 2b and the verify-loop resume/fresh calls) -- otherwise a stale sidecar from a prior review on the same timestamp path could false-positive on turn 1.
-
-Do NOT re-enter the coordination loop more than once per orchestrator turn. Do NOT issue redundant `BashOutput` calls within the same turn.
-
-### Seal and sanitize Codex artifact
-
-**Supervised path:** nothing to seal. `codex_supervised.py --out` already wrote
-`/tmp/adversarial-review-{REVIEW_TIMESTAMP}-codex.md` as codex's last message, with no `[codex]`
-progress lines in it. Go straight to the size sanity check.
-
-**Companion path**, after the Codex background shell exits successfully:
-- Read `/tmp/adversarial-review-{REVIEW_TIMESTAMP}-codex.raw.md`
-- Strip `[codex]` progress lines
-- Write the cleaned output to `/tmp/adversarial-review-{REVIEW_TIMESTAMP}-codex.md`
+5. Read the supervisor status. Only `completed` supplies a sealed review in `--out`.
+   On failure, report the missing review and use the single-source rules below.
 
 ### Artifact existence + size sanity check
 
 Before advancing to Phase 2d, verify:
-- `/tmp/adversarial-review-{REVIEW_TIMESTAMP}-claude.md` exists AND is >=500 bytes
+- `/tmp/adversarial-review-{REVIEW_TIMESTAMP}-claude.md` exists AND holds the line `## Findings` (a clean review is short, so its size proves nothing)
 - `/tmp/adversarial-review-{REVIEW_TIMESTAMP}-codex.md` exists AND is non-empty
 
 ### Single-source fallbacks
 
 - **Codex failed but Claude succeeded** (Codex shell exited non-zero, or sanitized artifact missing/empty): proceed to Phase 2d with Claude-only findings. Phase 2d uses the "Claude-only" header (current fallback format).
-- **Claude agent failed but Codex succeeded** (no artifact, or agent returned without writing the file, or reported size <500 bytes): proceed to Phase 2d with Codex-only findings. Use a "Codex-only" header symmetric to the Claude-only one (replace model name and lens list in the fallback format; drop Claude sections).
+- **Claude agent failed but Codex succeeded** (no artifact, or agent returned without writing the file, or the file has no `## Findings` line): proceed to Phase 2d with Codex-only findings. Use a "Codex-only" header symmetric to the Claude-only one (replace model name and lens list in the fallback format; drop Claude sections).
 - **Both failed**: error out cleanly. Tell the user which side(s) failed and suggest re-running or using `--synthesize` with prior artifacts.
 
 ---
@@ -381,11 +302,36 @@ When in doubt, classify as unique rather than false-consensus.
 - **CLAUDE-UNIQUE**: Architecture/operations finding only Claude caught.
 - **CONFLICT**: Same scope, opposite conclusions. Present both without resolution.
 
+### Step 3b: Automatic Council conflict inquiry (SSOT-governed, material conflicts only)
+
+Zero calls on consensus or unique findings. Run this step AUTOMATICALLY whenever Step 3 identifies a real `CONFLICT` (two opposite findings on the same scope) — never on a single unique finding, never on two consistent assessments, and never before both Phase 2b/2c initial artifacts are sealed and immutable. Never turn one guest into two reviewers or count a Council guest as a missing required reviewer (missing required reviews still block readiness).
+
+Separate input rules across all three stages:
+1. **Independent initial review (Phase 2b):** receives original `REVIEW_CONTENT` only, with zero cross-exposure between reviewers.
+2. **Conflict inquiry (this step):** ALWAYS keep both reports local. Pass `--artifact <dispute.json>` with a neutral `question` and approved source facts in `findings`. Honor every privacy refusal.
+   Use a new private directory for the file. `findings` must be a nonempty JSON array. Exclude reviewer text, report paths, reasoning and logs.
+   For example, `{"question":"What limits retries?","findings":["The source sets max_retries = 3."]}`.
+   Without `~/.claude/skills/council/`, skip the inquiry, leave the conflict visibly unresolved and go on.
+   Invoke the SSOT-governed entrypoint under shared `GEARBOX_COUNCIL_BUDGET_TOKEN` (inherited from `/plan-harden` when nested so parent and child share one `max_initial_inquiries=1` cap and one follow-up cap):
+   ```bash
+   python3 ~/.claude/skills/council/scripts/policy_auto.py run-review-inquiry \
+     --caller adversarial-review \
+     --artifact <dispute.json> \
+     --budget-token <shared-token> \
+     --repo-root <repo-root>
+   ```
+   `policy_auto.py run-review-inquiry` checks canonical `model-routing.yaml` `council_auto_policy:`, validates the dispute file and builds the inquiry from its question and source facts, enforces trigger idempotency, egress/gitleaks/denylist/restricted-project guards, strict no-tool isolation, and shared budget caps, and logs metadata-only telemetry to `auto_events.ndjson`. Skip cleanly without crashing on egress or policy refusal (leave the conflict visibly unresolved). When `council_auto_policy` disables `adversarial-review` (or `enabled: false`), fall back to explicit user consent via `python3 ~/.claude/skills/council/scripts/council.py --caller adversarial-review --one-shot --budget-token <shared-token> --guest <guest> --approve-brief --payload-clearance NON_CONFIDENTIAL_OK --brief-file <cleared-brief-file>` (repeat `--guest` for up to 2 named guests; never `--build` or `--debate`). Require `"status": "ok"` and `"providers_called" >= 1` before accepting any proposed check — never treat a `"preview"` or failed/timed-out exit as evidence.
+3. **Subsequent independent verification (Phase 3d):** keeps its full contract (`references/adversarial-review/plan-revision-and-verify-loop.md`: transcript-free prior-finding ID inventory with per-finding `RESOLVED`/`UNRESOLVED` verdicts and round-2 `DECISION PRIMER`) with zero Council inquiry transcript leakage.
+
+Reproduce any proposed observation or check directly against the source before annotating either finding. Keep both original findings visible alongside the reproduced evidence; never overwrite or delete the initial findings. Report the conflict as unresolved on inconclusive results, unverified checks, egress/policy skip, or timeout/error. A vote cannot change severity, waive a blocker, or stamp readiness.
+
 ### Step 4: Unified verdict
 
 `NEEDS ATTENTION` if any finding has synthesized severity (the final grade: the Step 1 grade after any quote-the-line demotion, never a Codex raw grade) >= HIGH and confidence >= 0.6. Otherwise `APPROVE`.
 
-**When the brief states a blocking rule, that rule replaces the severity rule above.** A land or gate review brief may carry a `Blocking rule:` line, agreed with the owner BEFORE the review starts — for example "only a finding that breaks the plan's stated goal or invariant blocks". Then the verdict is `NEEDS ATTENTION` only for a finding that meets that rule. Every other finding keeps its severity label and goes under a `### Follow-up list (non-blocking)` heading, so nothing is dropped. Never widen the rule mid-review; a finding you think should block but does not meet the rule goes under a separate `### Owner calls` heading, prefixed `owner call:`, never into the plain follow-up list. With no `Blocking rule:` line, the severity rule above applies unchanged. A "known" or "accepted" list in a reviewer brief holds only items the owner accepted, each with the owner's words; ALWAYS leave your own deferrals out. NEVER record a gate as passed while a reviewer reports a HIGH or CRITICAL finding as blocking, until the owner says yes to that finding. (Both 2026-12-10: a deferral listed as "known" hid a real HIGH for two rounds.) Why: on the cloudflare-security-vendor land, an unscoped "find anything" review failed rounds 1-5, each on a new edge case in one mechanism; round 7, under a stated blocking rule, passed in one round (`_plans/cloudflare-security-vendor-2026-10-23/_evidence/land/adversarial-review-report*.md`).
+**When the brief states a blocking rule, that rule replaces the severity rule above.** A land or gate review brief may carry a `Blocking rule:` line, agreed with the owner BEFORE the review starts — for example "only a finding that breaks the plan's stated goal or invariant blocks". Then the verdict is `NEEDS ATTENTION` only for a HIGH or CRITICAL finding that meets that rule and that normal use, a data leak, data loss or a relevant attack can reach (owner decision). Every other finding keeps its severity label and goes under a `### Follow-up list (non-blocking)` heading, so nothing is dropped. Never widen the rule mid-review; a finding you think should block but does not meet the rule goes under a separate `### Owner calls` heading, prefixed `owner call:`, never into the plain follow-up list. With no `Blocking rule:` line, the severity rule above applies unchanged. A "known" or "accepted" list in a reviewer brief holds only items the owner accepted, each with the owner's words; ALWAYS leave your own deferrals out. NEVER record a gate as passed while a reviewer reports a HIGH or CRITICAL finding as blocking, until the owner says yes to that finding. (Both 2026-12-10: a deferral listed as "known" hid a real HIGH for two rounds.) Why: on the cloudflare-security-vendor land, an unscoped "find anything" review failed rounds 1-5, each on a new edge case in one mechanism; round 7, under a stated blocking rule, passed in one round (`_plans/cloudflare-security-vendor-2026-10-23/_evidence/land/adversarial-review-report*.md`).
+
+**A behaviour that a written decision already permits does not block (owner).** An accepted ADR, or an earlier owner ruling quoted word for word, may permit exactly the behaviour that a finding describes. Then list the finding under `### Follow-up list (non-blocking)` with the file and the quoted line, and send no decision card. This applies under the severity rule and under any `Blocking rule:` line, so write this clause into each `Blocking rule:` line you write. It never covers a caller who reads data they have no right to, data loss, or a decision that only mentions the topic. Why: a plan stopped for a card on a router-off difference that the repo's access ADR permitted.
 
 ### Output format
 
@@ -410,14 +356,16 @@ Recommendation: [unified]
 
 ### Codex-Unique Findings
 **[SEVERITY] -- [Title]** (Codex, confidence: X.XX)
+Scope: [location]
 [detail]
 
 ### Claude-Unique Findings
 **[SEVERITY] -- [Title]** (Claude, confidence: X.XX)
+Scope: [location]
 [detail]
 
 ### Conflicts
-[If any -- both perspectives without resolution]
+[If any -- both original findings remain visible; attach reproduced evidence from an opted-in check or mark unresolved]
 
 ### Owner calls
 [Only when the brief states a blocking rule: findings you think should block that do not meet it, each prefixed `owner call:`]
@@ -511,16 +459,8 @@ If the gate is not met, STOP. Do not mention Phase 3. Do not ask about plan revi
 14. **`--background` runs Claude review immediately; only Codex and synthesis are deferred.** Use `--synthesize` to complete.
 15. **Prefer unique findings over false consensus.** When matching is ambiguous, classify as unique.
 16. **Verify loop is default, not optional — and rounds 1–2 always run, round 3 is earned.**
-    Note the mechanism honestly: the loop PREFERS resuming the Phase-2 thread via the
-    companion's `--resume-last`, but `codex_supervised.py` (which Rule 21 mandates for these
-    calls) has no resume flag, so a round run through the supervised runner is a FRESH thread
-    carrying the restated findings ledger. Both are legitimate; the review log must say which
-    ran each round. Convergence is decided by the reviewer's own `## Convergence` answer, not
-    by the finding count — a large artifact can go quiet for a round and then yield a CRITICAL
-    inside the fix the loop ended on. After hardening a plan, the SAME Codex thread (at `gpt-6.2-sol` / `--effort medium`) re-reviews it via `task --resume-last` until it confirms its own fixes, converges to minor-only findings after round 2 (the convergence gate — round 3 skipped), or hits the 3-round cap (deadlock). No flag enables this -- it runs whenever a plan was hardened and Codex was available (foreground, non-`--synthesize` path).
-17. **Read-only every round; deadlock is honest; a blocked resume is not a round.** Verify-loop Codex calls never pass `--write` (the companion enforces a read-only sandbox without it). A `VERDICT: REVISE` at the round cap is reported as a DEADLOCK with its unresolved findings -- never silently upgraded to an approval. A missing or garbled verdict *from a genuine review* is read as REVISE. But a resume refused because a prior task is stuck (`still running` / `/codex:status`) is NOT a verdict at all -- never score it REVISE; fall back to a fresh reviewer thread per Phase 3d step 2 so the loop still gets a real second opinion.
-18. **Review log is the audit trail.** Every verify round is appended to `*-REVIEW-LOG.md` (round, verdict, resolved/unresolved, actions taken). It is the "why" record beside the plan's "what".
-19. **Never hardcode the plugin version in the companion path.** The codex cache dir is version-stamped (`…/openai-codex/codex/<ver>/scripts/codex-companion.mjs`) and keeps a single version, so a plugin update deletes the old path. Always resolve it at call time via temp file + `read` (never command substitution, which the egress guard refuses): `ls "$HOME"/.claude/plugins/cache/openai-codex/codex/*/scripts/codex-companion.mjs | sort -V | tail -1 > /tmp/codex-companion-$$.path && IFS= read -r COMPANION < /tmp/codex-companion-$$.path; rm -f /tmp/codex-companion-$$.path` (never re-introduce a literal version anywhere in this file). `installed_plugins.json` is the source of truth for the currently-installed version — check it (`python3 -c "import json;print(json.load(open('$HOME/.claude/plugins/installed_plugins.json'))['plugins'].get('codex@openai-codex'))"`) if the glob ever returns nothing.
-21. **Long Codex calls run under the SUPERVISED runner (`scripts/codex_supervised.py`).** Rule 20's watchdog only fires if the ORCHESTRATOR is polling every turn -- and the orchestrator's own Bash wrapper was killed, so nothing polled while two `xhigh` verify jobs hung for 28 and 20 minutes with `codex-companion status` still reporting `running`. `codex_supervised.py` closes that gap: it supervises the `--json` event stream IN-PROCESS, kills the process GROUP on `--idle-timeout` of zero growth, and RESUMES rather than restarts, bounded by `--max-attempts`/`--total-deadline`. Use it for Phase 2b (wired 2026-07-26 — that call is the longest the command makes) and every verify round. The `adversarial-review --wait` companion path for git diffs stays unsupervised because the companion builds that review itself; the watchdog still covers it. **Never respond to a stall by shrinking the prompt or lowering `--effort`** -- that degrades the review to dodge a transport bug (upstream openai/codex #31376: dead pooled connection, `stream_idle_timeout_ms` never fires), and it does not even help: the smallest prompt tried, 5 KB, hung too. Robustness comes from the supervisor, never from a weaker call. The standing pin is `--model gpt-6.2-sol --effort medium --service-tier fast` (operator decision: the newest model, on the Fast tier to cut wall time at 2x allowance; `gpt-6.1-sol` was the pin from 2026-10-01 and `gpt-6-astra` from 2026-09-16). Fast changes speed, not the model or the effort. Never pass a tier that `codex debug models` does not list for the model: Codex drops it with one warning line and runs at standard speed (measured with `ultrafast` on a plan without it) -- a deliberate default, not a stall response; this rule still forbids dropping BELOW it mid-run, and the full document stays inlined. Never switch these headless calls to Astra: `~/.claude/model-routing.yaml` flags it as interactive-only (its misalignment monitor can pause a tool-using run with nobody to answer). Never run these calls bare either -- the supervisor's `--idle-timeout` is what survives the transport stall.
-
-20. **Codex no-OUTPUT watchdog (OR-02).** The old failure mode was a live-but-silent Codex process (1h43m observed) that a plain "did the shell exit" check can't see. Phase 2c step 5 runs `codex_watchdog.py check` on every poll turn against the raw-output file's growth, not just its existence — 10 minutes of zero-byte growth is treated as hung: kill the shell, degrade to Claude-only findings, notify the user in-stream. Never silently wait past the window "just in case it's still working" — a live-but-silent process for >10 minutes at 0% CPU IS the definition of hung here.
+    Use a fresh supervised review with the findings ledger for each round.
+    Use the reviewer's convergence answer to decide whether to run round 3.
+17. Keep every review read-only. Report deadlock after the third round.
+18. Record each verdict, unresolved findings, and actions in the review log.
+19. Use the supervisor for every Codex review. A transport failure supplies no verdict.

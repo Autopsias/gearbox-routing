@@ -1,6 +1,6 @@
-# Phase 4.0c — the contradiction sweep: five deterministic checks
+# Phase 4.0c — the contradiction sweep: seven deterministic checks
 
-Read this from plan-harden.md's §4.0c (the mandate stays inline there; this file is the five
+Read this from plan-harden.md's §4.0c (the mandate stays inline there; this file is the seven
 sweeps themselves). No model call. Run after EVERY batch of hardenings, including the ones
 applied between verify rounds — not once at the end.
 
@@ -30,6 +30,16 @@ it replaced is gone:
    `deliverable` that still hardcodes the pre-deferral count fails verification.
 4. **Schema-vs-writer sweep.** Where a record shape is declared in one place and written in
    another, assert the field lists match exactly.
+5. **Symbol-caller & locked-test sweep.** ALWAYS run `git grep -n` across the target repo for
+   every function, constant, or version key a session removes, renames, or bumps; verify every
+   live caller and test is either in that session's `touches`, preserved via an explicit
+   compatibility stub, or not locked in a downstream session's `verify.locked`.
+6. **Guard-predicate, mirror & gitignore sweep.** Whenever a session introduces a repo-wide
+   static/AST/regex guard, run that exact predicate against target `HEAD` first and include
+   every live violation in `touches` (or serialize prerequisite fixes ahead of the guard);
+   check `git check-ignore -v` on every path a session promises to commit; and inspect
+   `.pre-commit-config.yaml` / packaging lockstep hooks for tracked mirror files whenever a
+   session edits a script or template.
 
 Record the sweep's result in the Phase 4 summary as `sweep ✓ N classes clean` or list the
 survivors. **A sweep that finds nothing must be probed with a known positive** before you trust

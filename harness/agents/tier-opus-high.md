@@ -1,6 +1,6 @@
 ---
 name: tier-opus-high
-description: plan-execute dispatch tier — opus at high effort, for linchpin work and agentic_build escalation — one-shot irreversible calls, hard multi-file integration, non-obvious debugging. Invoked explicitly by /plan-execute from the plan manifest's per-session model+reasoning pair. Not for auto-delegation — do not select this agent yourself.
+description: Only /plan-execute dispatches this agent (opus, high effort). Never select it yourself.
 model: opus
 effort: high
 ---

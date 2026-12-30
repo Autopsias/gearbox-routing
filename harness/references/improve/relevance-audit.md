@@ -128,7 +128,7 @@ place in the always-loaded file.
 
 ## Step 5 — presenting
 
-Show the audit table once, before any finding:
+Write the audit table into the details file (`skills/improve/SKILL.md`, "Proposal-Writing Standards"), and give its conclusion in the chat in two plain sentences:
 
 ```
 ## Relevance audit — <N> memories, <N> rules, <N> skill descriptions
@@ -145,7 +145,7 @@ AskUserQuestion** — Accept / Reject / Modify. Each one keeps its own question 
 though the default mode batches; this mode never offers 'Apply all'.
 **Nothing in this mode is ever auto-applied.** A deletion is the least reversible
 proposal `/improve` makes; it gets the same consent as an addition, and the item's
-current text is shown in full in the finding so the user can judge what disappears.
+current text is shown in full in the chat, under the plain item, so the user can judge what disappears.
 
 Tiering: **wrong** → Critical. **violated** → Critical or Improvement per 4d.
 **never relevant** and demotions → Maintenance. Order them as Phase 5 orders any

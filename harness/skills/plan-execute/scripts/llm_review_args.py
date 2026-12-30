@@ -16,7 +16,13 @@ def blocking_rule_block(blocking_rule, max_chars):
         "Give EVERY finding a `\"rule\"` field: the number of the listed condition it meets, "
         "or `\"none\"` when it meets no condition. A finding that meets no condition stays IN "
         "the array with `\"rule\": \"none\"`; never drop it. The gate blocks on the rule "
-        "NUMBER you give; a finding with no `rule` field blocks."
+        "NUMBER you give; a finding with no `rule` field blocks.\n"
+        "Only a HIGH or CRITICAL finding that can really happen stops the work; the rest goes to "
+        "a follow-up list. Rate a data leak, data loss or a break in normal use HIGH. Give EVERY "
+        "finding an `\"impact\"` field: `\"normal-use\"`, `\"leak\"`, `\"data-loss\"`, "
+        "`\"attack\"` (an attack this change must stop can reach it), or `\"edge\"` (it needs a "
+        "hand-damaged file, a state the product never writes, or several unlikely faults at once). "
+        "When you are not sure, do not use `edge`."
     )
 
 
@@ -34,12 +40,9 @@ def rule_too_long(args, max_chars):
 def parse_args(argv, description, levels):
     ap = argparse.ArgumentParser(description=description)
     ap.add_argument("--level", required=True, choices=levels, help="review level to run")
-    ap.add_argument("--reviewer", default="claude", choices=("claude", "codex"),
-                    help="which FAMILY reviews. `claude` is the on-box reviewer -- "
-                         "the default, and every line of this file's history. "
-                         "`codex` hands the SAME prepared surface to a read-only "
-                         "`codex exec`, so the code is read by a model that did "
-                         "not write it (see codex_review_backend.py).")
+    ap.add_argument("--reviewer", default=os.environ.get("PLAN_EXECUTE_REVIEWER"),
+                    help="Pin an allowed reviewer family (openai, google or anthropic).")
+    ap.add_argument("--cross-family-alias", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--reviewer-model", default="sonnet", choices=("opus", "sonnet"),
                     help="which Claude model reviews when the family is claude. `sonnet` is the "
                          "default from 2026-10-11 (operator decision): on 20 broken + 20 correct "
@@ -47,11 +50,8 @@ def parse_args(argv, description, levels):
                          "the cost. `opus` was the default before that date.")
     ap.add_argument("--cwd", default=".", help="directory the review runs in")
     ap.add_argument("--harness", choices=("claude", "codex"),
-                    default=os.environ.get("PLAN_EXECUTE_HARNESS", "claude"),
-                    help="which family BUILT the code under review (verify.py "
-                         "derives it from the session's own dispatch record). Under "
-                         "`codex` the cross-family reviewer is CLAUDE, which is "
-                         "opt-in: see verifier_park.refusal.")
+                    default=os.environ.get("PLAN_EXECUTE_HARNESS"),
+                    help="Legacy executor hint when the session has no recorded family.")
     ap.add_argument("--timeout", type=int, default=180,
                     help="per-attempt wall limit in seconds (the gate makes at "
                          "most 2 attempts, so budget the registry timeout at "
@@ -101,4 +101,7 @@ def parse_args(argv, description, levels):
     ap.add_argument("--require-repro", action="store_true",
                     help="review policy (canary): ask for `repro` on every blocking finding; "
                          "one without it is labelled policy=unproven and STILL blocks.")
+    ap.add_argument("--specialists", action="store_true",
+                    help="at land, in the first review round, add three specialist reviewers and a "
+                         "refuter to the general review (specialist_review.py). No effect elsewhere.")
     return ap.parse_args(argv)

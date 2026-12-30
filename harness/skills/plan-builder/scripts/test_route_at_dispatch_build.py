@@ -372,6 +372,14 @@ def test_the_integration_session_leaves_the_model_to_dispatch():
     assert (old["model"], old["reasoning"]) == ("Opus", "high")
 
 
+def test_the_integration_prompt_leaves_the_gate_set_to_plan_execute():
+    spec = _spec()
+    for s in spec["sessions"]:
+        s["dispatch"].update(parallel_group="g", isolation="worktree", depends_on=[])
+    prompt = bp.synthesize_integration_sessions(spec)[-1]["prompt"]
+    assert "after you close" in prompt and "Re-run the full gate set" not in prompt
+
+
 def test_the_docs_tell_a_new_spec_to_declare_the_current_version():
     refs = Path(__file__).resolve().parents[1]
     line = next(ln for ln in (refs / "references" / "schemas.md").read_text().splitlines()

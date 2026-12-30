@@ -431,7 +431,7 @@ The policy evaluator reads an **action record** with the following shape:
 - `target_id` (required string): identifier of the target record.
 - `fields` (required object): proposed field values or mutations; policy `constrained_fields` names keys of `fields`.
 - `context` (required object): state read by policy applicability (for example `thread_has_new_email`, `last_editor`).
-- `policy_id` (optional string): explicitly invokes one policy by ID and is outside applicability matching.
+- `policy_id` (optional string): names the policy that allows the action. The policy must still apply to the action, and a deny or escalate policy that applies still wins.
 - Policy `applicability` matches only `kind`, `target_entity`, and `context` keys.
 
 ---

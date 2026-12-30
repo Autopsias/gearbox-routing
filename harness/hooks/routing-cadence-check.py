@@ -162,7 +162,20 @@ def decay_and_cleanup_reminder(today=None):
               % (total, COMBINED_BYTE_LIMIT, pct))
 
 
-def main():
+def new_model_line(raw):
+    """One line when the session runs on a Claude model with no price row: an alias moved and nobody recorded it."""
+    try:
+        import model_prices
+        model = json.loads(raw).get("model")
+        table = model_prices.load(os.path.join(ROOT, "model-routing.yaml"))
+    except (ImportError, ValueError, AttributeError, OSError):
+        return
+    if isinstance(model, str) and model.startswith("claude-") and table and model_prices.rates(table, model) is None:
+        _emit("new model %s has no record in model-routing.yaml — run /routing-update" % model)
+
+
+def main(raw=""):
+    new_model_line(raw)
     review_reminder()
     routing_nudge()
     decay_and_cleanup_reminder()
@@ -205,4 +218,4 @@ def routing_nudge():
 
 
 if __name__ == "__main__":
-    main()
+    main("" if sys.stdin.isatty() else sys.stdin.read())

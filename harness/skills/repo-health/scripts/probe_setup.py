@@ -22,6 +22,10 @@ def add_remote(repo):
     git(repo, "remote", "add", "origin", "https://example.invalid/x.git")
 
 
+def commit_gate_off(repo):
+    (repo / ".git" / "hooks" / "pre-commit").unlink()
+
+
 def age_commit(repo):
     """Move the COMMITTER date back a year — %ct is what hyg.activity reads."""
     old = "2020-01-01T00:00:00+00:00"

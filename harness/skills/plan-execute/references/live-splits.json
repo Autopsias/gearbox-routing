@@ -1,0 +1,9 @@
+{
+  "_note": "Owner decision: give real multi-file coding sessions on Sonnet low or medium at random, so the log can say which one is enough. scripts/live_split.py picks the arm at `begin`. Set active:false to stop one by hand; it also stops by itself on its end date, or when one arm ends blocked clearly more often.",
+  "splits": [
+    {"id": "sonnet-agentic-low-medium-20261223", "active": false, "provider": "anthropic",
+     "task_class": "agentic_build", "starts": "2026-12-23", "ends": "2027-02-17", "control": "medium",
+     "arms": {"low": {"model": "sonnet", "reasoning": "low"},
+              "medium": {"model": "sonnet", "reasoning": "medium"}}}
+  ]
+}

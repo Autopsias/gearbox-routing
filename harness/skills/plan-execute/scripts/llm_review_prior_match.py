@@ -61,6 +61,14 @@ def effective_severity(r):
     return higher(_text(r.get("severity")).lower(), latest_severity(r))
 
 
+def follow_up_only(r):
+    """A finding a blocking rule may not stop a step for (owner decision): rated
+    medium or lower on every rating, or marked `"impact": "edge"` (it needs a state no normal use,
+    leak, data loss or attack reaches). A missing or unknown rating or impact is never one."""
+    impact = r.get("impact")
+    return _RANK.get(effective_severity(r), 9) <= 2 or (isinstance(impact, str) and impact.strip().lower() == "edge")
+
+
 def split_fields(p, f):
     """What a split row records: its words, its parent, and the parent's words it may never
     be cleared by (see prior_hit), plus the reviewer's proof (the --auto security check reads it)."""
@@ -102,6 +110,13 @@ def resolve(f, pid, prior_by_id, known):
     return (k, q, False) if q and q.get("status") in ("open", "unverifiable", "accepted") else (k, p, True)
 
 
+def noted_meta(f):
+    """Preserve `category`, `tags`, and `evidence` when a floor-demoted `noted` prior is re-reported."""
+    words, proof = _text(f.get("summary")), _text(f.get("evidence"))
+    ev = f"{words} -- {proof}" if words and proof and proof != words else (proof or f.get("summary"))
+    return {**{k: f[k] for k in ("category", "tags") if f.get(k)}, "evidence": ev}
+
+
 def split_fid(p, f):
     """The id of a different defect reported under prior `p`'s id: stable for the same file and
     words. The file is part of it, so a row accepted in one file never clears another file."""
@@ -130,6 +145,7 @@ def rereport(ctx, p, f, counts, blocking, noted_by_rule):
     base = {k: v for k, v in p.items() if k not in ("accept_reason", "accept_origin")}
     return {**base, "kind": "finding", "attempt": ctx.attempt, **st,
             "reported_severity": sev, "reported_summary": words,
+            **{k: f[k] for k in ("category", "tags") if f.get(k)},
             # `evidence` carries the current words too: readers that know only summary/evidence
             # (the --auto security check) must still see what the reviewer says now
             "evidence": f"{words} -- {proof}" if proof and proof != words else words}

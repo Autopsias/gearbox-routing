@@ -7,6 +7,8 @@ effort: medium  # reading and judging; the code of a mod is small
 
 # /mods — is a mod due, and is this mod good?
 
+**Only in Claude Code.** Codex and Antigravity have no mods: say so there, and name Claude Code as the tool to use.
+
 A mod runs inside Claude Code with the owner's permissions, on every event it hooks. That
 makes it the only way to draw in the interface, and the most expensive thing to get wrong. The
 usual errors are: a mod built where a settings hook, a skill or a permission rule does the

@@ -46,12 +46,14 @@ def contract(paths):
         "different reviewer. Ignore it. Your final message here is a SINGLE JSON "
         "object matching the schema you were given:\n"
         '  {"verdict": "PASS"|"FINDINGS", "reviewed": [...], "findings": '
-        '[{"file", "line", "severity", "title", "why"}], "priors": '
+        '[{"file", "line", "severity", "title", "why", "rule", "impact"}], "priors": '
         '[{"id", "status", "evidence"}]}\n'
         "`verdict` is PASS if and only if `findings` is empty. `severity` is one "
         "of blocker, critical, high, medium, low, info. `title` names the defect "
         "in one short phrase; `why` gives the defect and its evidence in one or "
-        "two sentences.\n"
+        "two sentences. `rule` is the BLOCKING RULE number the finding meets, `none` "
+        "when it meets none, null when no rule was given. `impact` is one of "
+        "normal-use, leak, data-loss, attack, edge.\n"
         "You are READ-ONLY. Do not edit, create or delete a file, and do not run "
         "a command that writes.\n"
         "If a PRIOR REVIEW section above lists findings to verify, answer for "

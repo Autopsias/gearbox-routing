@@ -25,7 +25,7 @@ not, is the table in [Rule ledger](#rule-ledger).
 - [Step 5 — decomposition opportunities](#step-5--decomposition-opportunities)
 - [Step 6 — verdict + decision card](#step-6--verdict--decision-card)
 - [Rule ledger](#rule-ledger)
-- [Never auto-apply](#never-auto-apply)
+- [Apply a safe split through the builder](#apply-a-safe-split-through-the-builder)
 
 ## Why this runs at Phase 4, not earlier
 
@@ -105,6 +105,15 @@ being a directory prefix of the other* (`parallel_contract._overlaps`).
 
 For an isolation-eligible pair this matrix is no longer a kill list — it is the
 **merge-cost estimate** Step 2 quantifies.
+
+**Zero-overlap serial chains:** Also inspect adjacent serial sessions
+where `B` depends on `A`, their `items[].touches` have zero write overlap, and Step 3
+finds no `data-dependency-in-prose`. When dropping the accidental serial edge leaves
+identical `depends_on`, check `verify.locked` sets too — a `parallel_group` with
+`dispatch.isolation: "worktree"` works cleanly when members share aligned
+`verify.locked` sets (files already present at the common base) so neither member
+touches the other's locked checks. Surface as a Step 6 `opportunities` option (never
+auto-apply).
 
 ## Step 2 — ask the contract checker (deterministic)
 
@@ -250,6 +259,19 @@ having — only for sessions that mix independent surfaces:
 
 Estimate wall-clock saved from the sessions' `effort` chips. State it per option.
 
+### Session size & convergence budget (always check, even when serial)
+
+Large sessions stall in review rework even with zero parallelism issues (e.g. a
+23-file / 6,000-line session drops into the ~28% single-pass LLM detection band
+and triggers 2–3 rework rounds). Flag any non-acceptance session that:
+
+- Declares **> 8 production files** or **> 12 total files** in `items[].touches` —
+  propose splitting into serial slices (each ≤ 6–8 prod files, ≤ 600–1,000 lines).
+- Stacks **> 1 LLM review gate** (e.g. `llm-review-high` + `adversarial-review`) on
+  a session with **> 6 files** — split by independent behavior. Retain every mandatory review gate.
+- Is `agentic_build`, `deep_reasoning`, or `linchpin` with **no `items[].touches`** —
+  require declared paths before approving the plan so size is checkable at build time.
+
 ## Step 6 — verdict + decision card
 
 Hold `PARALLEL_LINT = {verdict, blockers: [{pair, rule_id, evidence}], warnings:
@@ -259,7 +281,7 @@ Hold `PARALLEL_LINT = {verdict, blockers: [{pair, rule_id, evidence}], warnings:
   One line in the summary block; NO decision card; do not pad options.
 - `verdict: opportunities` — at most 3 options in the standard decision-card
   format (each with its trade-off in one line, a recommendation, and the
-  do-nothing outcome), presented in the Phase 4.3 output. Cite the blocker
+  do-nothing outcome), recorded in the Phase 4.3 output. Cite the blocker
   evidence for every pair you did NOT propose. An option that proposes isolation
   MUST name all three parts the operator has to accept: the members'
   `dispatch.isolation: "worktree"`, the integration session, and the quantified
@@ -268,7 +290,7 @@ Hold `PARALLEL_LINT = {verdict, blockers: [{pair, rule_id, evidence}], warnings:
   verdict — it is a correctness finding, not a parallelism one.
 
 The verdict line goes in the summary block's **Phases run** list either way, and
-an operator decision (either way, including "keep linear") is recorded in the
+the decision (including "keep linear") is recorded in the
 summary so the question is not silently re-opened by a later run.
 
 ## Rule ledger
@@ -295,13 +317,9 @@ the live `parallel_contract` and `verify.gate_cwd`, asserts every PLANT fires an
 ALLOW stays silent, and exits non-zero otherwise. Changing a rule here without a case
 there is how this file went stale the first time.
 
-## Never auto-apply
+## Apply a safe split through the builder
 
-This lint NEVER writes `parallel_group` or `isolation` itself. Setting either wrong
-corrupts a run, members must share identical `depends_on` sets, and gate
-concurrency-safety is a judgment the operator owns (M4 is explicitly not
-machine-enforced). Isolation raises the stakes rather than lowering them: a group the
-lint silently isolated would also need an integration session the operator never
-agreed to, owning the plan's only commit. The lint recommends with evidence; the
-operator elects; only then does an edit land (via the normal spec-edit → rebuild path
-for plan-builder plans, per §4.2b).
+The lint only reports. A split can serialize existing independent members. Do not introduce new concurrency without checking isolation and shared writes.
+In automatic mode record the recommended in-scope choice. Do not send a card for routine size or grouping decisions.
+Before a split verify scope, dependencies, gate coverage, owner checkpoints and absolute budgets. Follow the plan-hardening rebuild and review procedure.
+For an indivisible change, record `review_size_reason`. Keep protected changes parked until authorized.

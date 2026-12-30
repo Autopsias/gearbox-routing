@@ -76,6 +76,7 @@ from registry_owners import (  # noqa: F401 — re-exported for existing callers
 from registry_plans import (  # noqa: F401 — re-exported for existing callers
     classify_plan,
     discover_plans,
+    has_begun,
     lock_info,
     plan_lifecycle_active,
 )
@@ -144,13 +145,11 @@ def other_active_plans(plan_dir, repo_root=None, plans_root=None):
     if root is None:
         return []
     proot = plans_root or default_plans_root(root)
-    data = collect(root, proot)
-    this = str(Path(plan_dir).resolve())
-    return [
-        p for p in data["plans"]
-        if p["lifecycle"] == "active" and p.get("has_begun", True)
-        and str(Path(p["plan_dir"]).resolve()) != this
-    ]
+    this = Path(plan_dir).resolve()
+    # Plans only: `collect` also joins every branch and worktree, which this question never reads.
+    with memo_git_reads():
+        rows = [classify_plan(d) for d in discover_plans(proot) if has_begun(d) and d.resolve() != this]
+    return [p for p in rows if p["lifecycle"] == "active"]
 
 
 # --------------------------------------------------------------------------
@@ -237,23 +236,25 @@ def render_table(data):
 
 @contextlib.contextmanager
 def memo_git_reads():
-    """Ask git each repo-root and shared-git-dir question once per path.
+    """Ask git each repo-root, shared-git-dir and remotes question once per path.
 
     plans-status asked the same two questions 622 times for 76 plans and passed
-    the fleet snapshot's 120 s limit under load. Only for read-only scans: begin,
+    the fleet snapshot's 120 s limit under load; `begin` waited 66 s for the same
+    scan until 2026-12-26. Only for read-only scans: begin,
     land and teardown make and remove worktrees, so an old answer can be wrong."""
-    import ship_locks as sl  # noqa: PLC0415 — only this scan needs it
+    import land_state as lst  # noqa: PLC0415 — only this scan needs it
+    import ship_locks as sl  # noqa: PLC0415
 
     def once(ask):
         memo = {}
         return lambda path: memo[str(path)] if str(path) in memo else memo.setdefault(str(path), ask(path))
 
-    saved = wt.repo_root, sl._git_common_dir
-    wt.repo_root, sl._git_common_dir = once(saved[0]), once(saved[1])
+    saved = wt.repo_root, sl._git_common_dir, lst.writable_remotes
+    wt.repo_root, sl._git_common_dir, lst.writable_remotes = map(once, saved)
     try:
         yield
     finally:
-        wt.repo_root, sl._git_common_dir = saved
+        wt.repo_root, sl._git_common_dir, lst.writable_remotes = saved
 
 
 def cmd_plans_status(as_json=False):

@@ -53,7 +53,8 @@ _STUB_WORKER = (
 )
 
 _STUB_CIRUN = (
-    "#!/usr/bin/env python3\nimport json, time\nfrom pathlib import Path\n"
+    "#!/usr/bin/env python3\nimport json, sys, time\nfrom pathlib import Path\n"
+    "if sys.argv[1:2] == ['status']: sys.exit(0)\n"  # the gate asks the AWS cost first: that is not a test run
     "cfg = json.loads((Path(__file__).resolve().parent / 'cirun_cfg.json').read_text(encoding='utf-8'))\n"
     "trace, gid, sleep_s = Path(cfg['trace_file']), cfg['gate_id'], float(cfg['sleep_s'])\n"
     "with trace.open('a', encoding='utf-8') as f: f.write(json.dumps({'gate': gid, 'event': 'start', 'ts': time.time()}) + '\\n')\n"

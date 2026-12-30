@@ -23,6 +23,12 @@ VERDICT = re.compile(r"C(\d+): (ACHIEVED|GAP|NOT ACHIEVED|NEVER CHECKED|INSUFFIC
                      r"(?: [—-] evidence: .+)?")
 CLOSEOUT = re.compile(r"CLOSEOUT: (DONE|PARTIAL|BLOCKED)")
 RESULTS = ("DONE", "PARTIAL", "BLOCKED")
+LAND_REMEDY = ("remedy: change a verdict only with new command output, or record the owner's acceptance with "
+               "`run.py land-waive <plan-dir> --criterion <N> --words-file <F>`")
+MATCH_REMEDY = ("remedy: make the CLOSEOUT line match the closeout result; "
+                "change a verdict only with new command output")
+WAIVERS = "acceptance-waivers.json"     # in _evidence/, so record-plan commits it beside the report
+AFTER_LANDING = re.compile(r"after[- ]landing\b", re.I)     # 10 of 84 plans wrote it with a space
 AFTER_LANDING_OK = ("ACHIEVED", "NEVER CHECKED", "INSUFFICIENT DATA")
 # The headings plan-builder writes after the session body. No other line ends the criteria section.
 SECTION_END = re.compile(r"## (Verification gates|Implementation notes|If you hit|If you fail|"
@@ -60,12 +66,34 @@ def criteria(prompt):
             number = int(item[1])
             if number != len(found) + 1:
                 raise Fail(f"criteria must be numbered 1, 2, 3 in order: {number} after {len(found)} criteria")
-            found[number] = re.sub(r"[*_`]", "", item[2]).lstrip().lower().startswith("after-landing")
+            found[number] = bool(AFTER_LANDING.match(re.sub(r"[*_`]", "", item[2]).lstrip()))
         elif UNPARSED.match(ln):
             raise Fail(f"unparsed line that can be a criterion: {ln.strip()}; write each criterion as `<n>. `")
     if not found:
         raise Fail("criteria list not found")
     return found
+
+
+def criterion_text(prompt, number):
+    """Criterion `number`'s lines in the prompt."""
+    body, on = [], False
+    lines = iter(prompt.split("\n"))
+    for ln in lines:
+        if re.sub(r"[*_#`]", "", ln).strip().rstrip(":").strip().lower() == "acceptance criteria":
+            break
+    for ln in lines:
+        if SECTION_END.match(ln):
+            break
+        if item := re.match(r"\s*(\d+)\.(\s|$)", ln):
+            on = int(item[1]) == number
+        if on and ln.strip():
+            body.append(ln.strip())
+    return "\n".join(body)
+
+
+def criterion_sha(prompt, number):
+    """SHA-256 of criterion `number`'s lines in the prompt; a waiver holds for this text only."""
+    return hashlib.sha256(criterion_text(prompt, number).encode()).hexdigest()
 
 
 def normalize(line):
@@ -86,7 +114,8 @@ def final_block(report):
     return block[::-1]
 
 
-def done_problems(report, wanted):
+def done_problems(report, wanted, waived=None):
+    """`waived` is None at session verify; at land it is {criterion: verdict word the owner accepted}."""
     closeouts, verdicts, problems = [], {}, []
     for line in final_block(report):
         if m := CLOSEOUT.fullmatch(line):
@@ -98,9 +127,10 @@ def done_problems(report, wanted):
             verdicts[number] = m[2].split(" (")[0]
         else:
             problems.append(f"near-miss verdict line: {line}; expected C<n>: <WORD>[ — evidence: <text>]")
+    used = {n for n, w in (waived or {}).items() if n in wanted and verdicts.get(n) == w != "ACHIEVED"}
     if not closeouts:
         problems.append("no CLOSEOUT line in the final block")
-    elif closeouts != ["DONE"]:
+    elif closeouts != ["DONE"] and not (used and closeouts == ["PARTIAL"]):
         problems.append(f"CLOSEOUT line(s) {','.join(closeouts)}: one CLOSEOUT: DONE is required")
     for number in sorted(wanted.keys() | verdicts.keys()):
         word = verdicts.get(number)
@@ -108,9 +138,17 @@ def done_problems(report, wanted):
             problems.append(f"verdict for unknown criterion {number}")
         elif word is None:
             problems.append(f"no verdict line for criterion {number}")
-        elif word != "ACHIEVED" and not (wanted[number] and word in AFTER_LANDING_OK):
-            problems.append(f"criterion {number} is {word} under DONE")
-    return [f"{p}; {REMEDY}" for p in problems]
+        elif word != "ACHIEVED" and number not in used and not (wanted[number] and word in AFTER_LANDING_OK):
+            stale = (waived or {}).get(number)
+            problems.append(f"criterion {number} is {word}" + (" under DONE" if closeouts == ["DONE"] else "")
+                            + (f"; its waiver accepted {stale}: record a new one" if stale else ""))
+    remedy = LAND_REMEDY if waived is not None else REMEDY if closeouts in ([], ["DONE"]) else MATCH_REMEDY
+    return [f"{p}; {remedy}" for p in problems]
+
+
+def verdict_words(report):
+    """{criterion: verdict word} from the report's final block."""
+    return {int(m[1]): m[2].split(" (")[0] for line in final_block(report) if (m := VERDICT.fullmatch(line))}
 
 
 def read(path):
@@ -136,15 +174,58 @@ def read_inputs(paths):
     return data
 
 
-def judge(prompt, report):
+def waivers(path):
+    """{criterion: waiver} from `path`, the latest one per criterion; {} when there is no file."""
+    path = Path(path)
+    if not path.exists():
+        return {}
+    rows = sj.get_list(sj.load_dict(text_of(read(path), path)), "waivers")
+    if rows is None or not all(sj.get_int(r, "criterion") and sj.get_str(r, "verdict")
+                               and (sj.get_str(r, "words") or "").strip() for r in rows):
+        raise Fail(f"unreadable waiver record: {path}")
+    return {r["criterion"]: r for r in rows}
+
+
+def waiver_store(ctx):
+    """Where ``land-waive`` keeps its own copy: beside ``land.json`` under ``.git``, never in a plan folder."""
+    import land_state as lst  # noqa: PLC0415 - only a land reads waivers
+    return lst.state_path(ctx["root"], ctx["slug"]).with_name(WAIVERS)
+
+
+def by_land_waive(rows, outer):
+    """(the rows that `run.py land-waive` recorded, a problem line per other row). Every session writes in
+    ``_evidence/``, so a row there is the owner's only when the store holds the same row."""
+    if not rows:
+        return {}, []
+    import land_state as lst  # noqa: PLC0415 - only a land reads waivers
+    ctx = lst.context(outer) if outer is not None else None
+    stored = waivers(waiver_store(ctx)) if ctx else {}
+    good = {n: row for n, row in rows.items() if row == stored.get(n)}
+    return good, [f"waiver for criterion {n} ignored: `run.py land-waive` did not record it; record the owner's "
+                  "words again" for n in sorted(rows.keys() - good.keys())]
+
+
+def judge(prompt, report, waived=None):
     """Apply the DONE rules; `prompt` and `report` are (bytes or None, path)."""
-    wanted = criteria(text_of(*prompt))
+    asked = text_of(*prompt)
+    wanted = criteria(asked)
+    accepted = {n: w["verdict"] if w.get("criterion_sha256") == criterion_sha(asked, n) else "another criterion text"
+                for n, w in (waived or {}).items()}
     say(f"criteria parsed: {','.join(map(str, wanted))}; after-landing: "
         f"{','.join(str(n) for n, after in wanted.items() if after) or 'none'}")
-    problems = done_problems(text_of(*report), wanted)
+    text = text_of(*report)
+    problems = done_problems(text, wanted, None if waived is None else accepted)
     if problems:
         raise Fail(*problems)
-    say(f"checked DONE: {len(wanted)} criteria")
+    words = verdict_words(text)
+    by_waiver = {n: w["words"] for n, w in (waived or {}).items()
+                 if n in wanted and words[n] == accepted[n] != "ACHIEVED"}
+    if not by_waiver:
+        say(f"checked DONE: {len(wanted)} criteria")
+        return
+    say(f"ACHIEVED: {','.join(str(n) for n in wanted if words[n] == 'ACHIEVED') or 'none'}")
+    for n, owner in by_waiver.items():
+        say(f"pass by waiver, NOT ACHIEVED as written: C{n} {words[n]}; owner: {owner}")
 
 
 def valid_id(session):
@@ -164,25 +245,32 @@ def acceptance_session(path):
     return valid_id(found[0])
 
 
-def check_land(recorded):
+def check_land(recorded, outer=None):
     """The candidate tree's copies only: they are what the land pushes. record-plan never commits closeouts."""
     session = acceptance_session(recorded / "manifest.json")
     paths = {"report": recorded / "_evidence" / "acceptance-review.md",
              "prompt": recorded / "sessions" / f"{session}.prompt.md"}
     data = read_inputs(paths)
+    ignored = []
     try:
         if data["report"] is None:
-            raise Fail(f"report not recorded in the candidate: {paths['report']}")
-        judge((data["prompt"], paths["prompt"]), (data["report"], paths["report"]))
+            msg = f"report not recorded in the candidate: {paths['report']}"
+            if outer is not None and (outer / "_evidence" / "acceptance-review.md").is_file():
+                msg += (f" (outer copy exists at {outer / '_evidence' / 'acceptance-review.md'}; "
+                        f"copy it to {paths['report']} and commit before re-running land)")
+            raise Fail(msg)
+        accepted, ignored = by_land_waive(waivers(recorded / "_evidence" / WAIVERS), outer)
+        judge((data["prompt"], paths["prompt"]), (data["report"], paths["report"]), accepted)
     except Fail as failure:
-        raise Fail(*(f"acceptance session {session}: {p}" for p in failure.args)) from None
+        raise Fail(*(f"acceptance session {session}: {p}" for p in (*failure.args, *ignored))) from None
 
 
 def check(plan_dir, session):
     if not plan_dir or not session:
         raise Fail("plan dir and session are required (PLAN_EXECUTE_PLAN_DIR / PLAN_EXECUTE_SESSION)")
     if session == "land":
-        return check_land(Path("_plans") / Path(os.path.abspath(plan_dir)).name)
+        plan_path = Path(os.path.abspath(plan_dir))
+        return check_land(Path("_plans") / plan_path.name, outer=plan_path)
     valid_id(session)
     plan = Path(plan_dir)
     paths = {"report": plan / "_evidence" / "acceptance-review.md",

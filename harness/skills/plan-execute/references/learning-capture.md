@@ -1,5 +1,9 @@
 # Learning capture (closes the loop into project memory)
 
+## Contents
+- [Memory maintenance (when capture touches existing memories)](#memory-maintenance-when-capture-touches-existing-memories)
+- [Focused review handoff (automatic, separate from learning capture)](#focused-review-handoff-automatic-separate-from-learning-capture)
+
 <!-- Adopted 2026-07-09 from the everyinc/compound-engineering-plugin gap review
      (ce-compound / ce-compound-refresh / ce-debug mechanisms, adapted to the
      project-memory conventions plan-harden Fork A already reads). -->
@@ -55,3 +59,47 @@ no successor). Delete, don't archive — git history is the archive. Age alone
 is never a stale signal; contradiction with current reality is a strong
 Replace signal. If you find yourself rewriting a memory's solution, that is
 Replace, not Update.
+
+## Focused review handoff (automatic, separate from learning capture)
+
+On plan `complete` (plan-level only; never `scope: session` or per-worker
+closeouts) and on a **terminal halt** (`halted` or `blocked`, excluding
+`replan` and `repair-start-pending`), `run.py plan` on both Claude and Codex
+(`--harness codex`) invokes `skills/plan-execute/scripts/plan_improve_handoff.py`
+to pass structured current-plan facts to the shared evaluator
+(`scripts/improve_focus.py`, contract in `references/improve/targeted.md`).
+
+- **Reused plan facts:** reads `_closeouts/*.json`, `_verify_state/*.json`,
+  `run_state.json`, and `run.ndjson` (failure category, dated evidence, and
+  verified recoveries) without starting a child agent or reviewing each worker
+  separately.
+- **Explicit current-task scope, zero prompts:** always passes
+  `scope: "Current conversation only"` (`improve_scope_prompt: false`) so
+  automatic paths produce zero `improve-scope` prompts.
+- **Safety stops and protected halts stay in force:** a repeated technical stop
+  may set `suggest_repair: true` as advisory output without clearing the stop
+  (`halt_cleared: false`). Protected halts (policy/egress refusal,
+  `LOCKED_CHECK_EDITED`, permission, authentication/credentials, human
+  checkpoint/replan, indeterminate verifier, or safety rails) are never treated
+  as technical retries and never cleared. No halt, permission, or review rule
+  changes.
+- **Strict isolation from learning capture and durable writers:** the learning
+  capture pass above remains a separate pre-existing action operating on
+  original plan inputs only. Automatic focused findings never enter the plan
+  learning writer, project memory (`~/.claude/projects/<cwd-slug>/memory/`),
+  full-scope history (`~/.gearbox-state/improve/last-full-scope`), shared ledger
+  (`~/.claude/improve-ledger.json`), or approvals/promotion writers.
+- **Reconciliation, non-hook fallback, opt-out, and manual bypass:**
+  - Combined push, plan closeout, and ordinary completion sharing
+    `(canonical_project, task_id, revision)` reconcile to one evaluation via
+    atomic deduplication; duplicate delivery, retries after claim, and
+    recreated sessions return `duplicate`.
+  - Unavailability of the optional hook (`signal_seen: false`) uses the
+    documented non-hook inline check (`inline_checked: true`). An explicit
+    opt-out (`opt_out: true`, `IMPROVE_NUDGE=off`, `~/.gearbox-state/improve/DISABLED`,
+    or disabled `improve-harness` in `~/.codex/config.toml`) stops immediately
+    with no hook-only or inline fallback.
+  - Selecting explicit manual mode (`PLAN_EXECUTE_IMPROVE_MODE=manual`,
+    `/improve`, or `$improve-harness`) bypasses automatic review for that
+    episode while preserving explicit historical review and its 30-day
+    freshness reminder.

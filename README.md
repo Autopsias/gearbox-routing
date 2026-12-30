@@ -130,13 +130,13 @@ remove it.
 
 | Provider | Cheap tier | Workhorse tier | Strongest tier | Effort control |
 |---|---|---|---|---|
-| Anthropic | Claude Haiku 5.5 | Claude Sonnet 5.5 | Claude Opus 5.5 (Fable 5.2 as escalation-only top) | `effort` |
-| OpenAI | `gpt-6-luna` | `gpt-6.2-sol` | `gpt-6.2-astra` | `reasoning.effort` |
+| Anthropic | Claude Haiku 5.5 | Claude Sonnet 5.6 | Claude Opus 5.6 (Fable 5.2 as escalation-only top) | `effort` |
+| OpenAI | `gpt-6-luna` | `gpt-6.2-sol` | `gpt-6.3-astra` | `reasoning.effort` |
 | Gemini | `gemini-3.5-flash-lite` | `gemini-4-hydrogen` | `gemini-4-neon` | `thinking_level` |
 | Z.ai | `glm-5.3-flash` | `glm-5.3-flash` | `glm-5.4` | `reasoning_effort` |
 
 The model ids and prices were checked against each vendor's own pages on
-2026-11-28 (Z.ai ids re-checked live on 2026-11-27: `glm-5.4` is the flagship and
+2026-12-30 (Z.ai ids were last tried live on 2026-11-27: `glm-5.4` is the flagship and
 ships with no flash sibling, so the flash tiers stay on `glm-5.3-flash`). They
 are examples: check them before you rely on them
 ([`docs/PROVIDERS.md`](docs/PROVIDERS.md)).
@@ -286,7 +286,7 @@ Each example below comes from the "Check it works" part of its card.
 
 ## Status
 
-- **Routing framework:** policy version 2.9.0. CI runs the drift check, the
+- **Routing framework:** policy version 2.10.0. CI runs the drift check, the
   unit tests, a docs check and a scratch install on every pull request and on
   every push to `master`.
 - **Harness modules:** a copy of one person's daily setup, refreshed from time

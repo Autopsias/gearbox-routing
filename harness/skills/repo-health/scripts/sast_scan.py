@@ -10,10 +10,9 @@ State lives under the repo's COMMON git dir (never in the tracked tree):
     Moves after every finished scan (pass, warn, or fail); unchanged on cap,
     crash, or semgrep error. `last_full_scan` updates only on a finished FULL scan.
   * `repo-health-sast-open.json`: open findings (rule_id, path, severity,
-    fingerprint of the matched line — never code text). A ranged scan only adds
+    fingerprint, line, key for sast_read.py — never code text). A ranged scan only adds
     findings; an entry leaves only when a later FULL scan no longer reports it.
 """
-import hashlib
 import json
 import os
 import shlex
@@ -23,6 +22,7 @@ import time
 from datetime import date
 from pathlib import Path
 
+import sast_read
 from card import load_card
 from common import parse_json, run, typed
 from external_results import (
@@ -202,51 +202,33 @@ def full_scan_due(repo, *, head=None, version=None, config=None, today=None):
     return None
 
 
-def _usable_semgrep_text(val):
-    s = val.strip() if isinstance(val, str) else ""
-    return "" if not s or s.lower() == "requires login" else s
-
-
-def _finding_record(raw):
-    rule_id = str(raw.get("check_id") or "")
-    path = str(raw.get("path") or "")
-    extra = raw.get("extra") if isinstance(raw.get("extra"), dict) else {}
-    severity = str(extra.get("severity") or "WARNING").upper()
-    start = raw.get("start") if isinstance(raw.get("start"), dict) else {}
-    loc = f"{start.get('line', '')}:{start.get('col', '')}"
-    token = _usable_semgrep_text(extra.get("lines")) or _usable_semgrep_text(extra.get("fingerprint"))
-    seed = f"{rule_id}\0{path}\0{loc}\0{token}" if token else f"{rule_id}\0{path}\0{loc}"
-    fp = hashlib.sha256(seed.encode("utf-8", errors="replace")).hexdigest()[:32]
-    return {"rule_id": rule_id, "path": path, "severity": severity, "fingerprint": fp}
-
-
 def _merge_open_findings(existing, found, *, full):
     if full:
         dedup = {}
         for f in found:
-            key = (f["rule_id"], f["path"], f["fingerprint"])
-            dedup[key] = f
+            dedup[sast_read.identity(f)] = f
         items = list(dedup.values())
         return items, len(items)
-    merged = {(f.get("rule_id", ""), f.get("path", ""), f.get("fingerprint", "")): f for f in existing}
+    merged = {sast_read.identity(f): f for f in existing}
     added = 0
     for f in found:
-        key = (f["rule_id"], f["path"], f["fingerprint"])
+        key = sast_read.identity(f)
         if key not in merged:
             merged[key] = f
             added += 1
     return list(merged.values()), added
 
 
-def _summarize_open(open_findings, *, new_count, full, old_sha, head_sha):
+def _summarize_open(open_findings, *, new_count, full, old_sha, head_sha, note=""):
     high = sum(1 for f in open_findings if str(f.get("severity", "")).upper() in HIGH_SEVERITIES)
     total = len(open_findings)
     scope = f"full scan at {head_sha[:8]}" if full else f"scanned {old_sha[:8]}..HEAD"
+    scope += f"; {note}" if note else ""
     if high:
         return "fail", f"{total} open finding(s) ({high} high, {new_count} new this week); {scope}"
     if total:
         return "warn", f"{total} open finding(s) ({new_count} new this week); {scope}"
-    return "pass", (f"full scan clean at {head_sha[:8]}" if full else f"scanned {old_sha[:8]}..HEAD")
+    return "pass", (f"full scan clean at {head_sha[:8]}" if full and not note else scope)
 
 
 def _prune_worktrees(repo, timeout_s=30):
@@ -355,7 +337,7 @@ def _parse_semgrep_output(rc, stdout, stderr):
             return None, err_msg
     if rc == 1 and not data["results"]:
         return None, f"semgrep failed (exit 1): {_first_line(stderr) or 'no results'}"
-    return [_finding_record(r) for r in data["results"] if isinstance(r, dict)], ""
+    return [r for r in data["results"] if isinstance(r, dict)], ""
 
 
 def _resolve_target_commit(repo, commit, *, full):
@@ -398,11 +380,12 @@ def _run_in_worktree(repo, scan_commit, configs, old_sha, *,
             _prune_worktrees(repo, timeout_s=min(30, max(1, cap_deadline - time.monotonic())))
             cmd = semgrep_bin() + [
                 "scan", "--json", "--metrics=off", "--disable-version-check", "--timeout", "30",
+                "--exclude", "_plans",  # plan records, not product code; old copies there timed out rules
             ]
             for c in configs:
                 cmd += ["--config", c]
-            if not full:
-                cmd += ["--baseline-commit", old_sha]
+            # Full scan: 2 workers = the cores overnight.py reserves; the default (~10) overloaded the Mac and timed out rules.
+            cmd += ["--jobs", "2"] if full else ["--baseline-commit", old_sha]
             cmd.append(".")
             t_scan0 = time.monotonic()
             try:
@@ -481,19 +464,23 @@ def _record_locked(repo, scan_commit, *, full, cap_s, stop_deadline,
     if start_err:
         _emit(repo, scan_commit, "pending", start_err, source=source, seconds=time.monotonic() - t0, extra={"timings": timings})
         return
-    findings, parse_err = _parse_semgrep_output(rc, stdout, stderr)
-    if findings is None:
+    raw, parse_err = _parse_semgrep_output(rc, stdout, stderr)
+    if raw is None:
         _emit(repo, scan_commit, "pending", parse_err, source=source, seconds=time.monotonic() - t0, extra={"timings": timings})
         return
+    findings = sast_read.records(repo, scan_commit, raw)
     existing = [] if full else read_open_findings(repo)
     if existing is None:
         detail = "full scan due: open-findings record missing or corrupt; the overnight job runs it"
         _emit(repo, scan_commit, "pending", detail, source=source, seconds=time.monotonic() - t0, extra={"timings": timings})
         return
+    existing = sast_read.refresh(repo, scan_commit, existing)
     open_list, new_count = _merge_open_findings(existing, findings, full=full)
     write_open_findings(repo, open_list)
     write_marker(repo, scan_commit, ver, cfg_str, last_full)
-    status, detail = _summarize_open(open_list, new_count=new_count, full=full, old_sha=old_sha, head_sha=scan_commit)
+    counted, note = sast_read.split(repo, open_list, today)
+    status, detail = _summarize_open(counted, new_count=new_count, full=full, old_sha=old_sha,
+                                     head_sha=scan_commit, note=note)
     _emit(repo, scan_commit, status, detail, source=source, seconds=time.monotonic() - t0, extra={
         "mode": mode, "open": len(open_list), "new": new_count, "timings": timings,
     })

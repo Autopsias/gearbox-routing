@@ -21,7 +21,7 @@ from datetime import datetime
 
 from govrun_config import EXIT_QUEUE_TIMEOUT, POLL_SECONDS, _lock_path, state_dir
 from govrun_errors import Refused
-from govrun_queue import ahead, drop_ticket, take_ticket
+from govrun_queue import before, drop_ticket, order, take_ticket, wait_reason
 from govrun_reaper import reap
 
 # A queued job says so, and again every NOTE_SECONDS: a ci-class wait has no
@@ -125,7 +125,10 @@ def _try_lock(slot):
     return fd
 
 
-def acquire(slots, klass, max_wait, overflow=None):
+WHY = {"memory": " It waits for free memory.", "cpu": " It waits for a free CPU.", "hold": " The owner holds it on Run Board."}
+
+
+def acquire(slots, klass, max_wait, overflow=None, started_ns=None, room=None, note=None):
     """Wait in the slot queue until this job is first and a slot locks.
     Returns (slot, fd, waited_seconds).
 
@@ -137,6 +140,10 @@ def acquire(slots, klass, max_wait, overflow=None):
     exit code to leave with, or None to keep waiting. The ticket stays held (renamed
     out of other jobs' sight while cirun runs), so a cirun exit 75 resumes at the
     original position.
+
+    `room(waited)` (govrun_room) says why a job with a free slot must still wait, "" when it may
+    start. `note(why)` writes that reason into the job record, for Run Board. The time that the
+    owner holds a job does not count against --max-wait.
     """
     eligible = [s for s in slots if klass in s["classes"]]
     if not eligible:
@@ -144,27 +151,31 @@ def acquire(slots, klass, max_wait, overflow=None):
                       f"{sorted({c for s in slots for c in s['classes']})}")
     start = time.monotonic()
     next_note = 0.0
-    ticket_fd, ticket = take_ticket("slot")
+    ticket_fd, ticket = take_ticket("slot", started_ns)
+    seen = time.monotonic()
     reap()  # a dead or superseded holder frees the slot before we poll
     next_reap = time.monotonic() + REAP_SECONDS
     while True:
         if time.monotonic() >= next_reap:
             reap(sweep=False)
             next_reap = time.monotonic() + REAP_SECONDS
-        n_ahead = ahead(ticket)
-        first = n_ahead == 0
-        for slot in eligible if first else []:
+        orders = order()
+        first = before(ticket, orders)
+        n_ahead = len(first)
+        looked, seen = seen, time.monotonic()
+        if ticket.stem in orders["hold"]:
+            why = "hold"
+            start += seen - looked
+        else:
+            why = wait_reason(first, orders, room, time.monotonic() - start)
+        for slot in eligible if not why else []:
             fd = _try_lock(slot)
             if fd is not None:
                 drop_ticket(ticket_fd, ticket)
                 return slot, fd, time.monotonic() - start
-        t0 = time.monotonic()
-        code = overflow(n_ahead, ticket) if overflow else None
-        if code is None:
-            start += time.monotonic() - t0  # remote run time is not queue wait (--max-wait)
-        else:
-            drop_ticket(ticket_fd, ticket)
-            sys.exit(code)
+        if note:
+            note(why or "place")
+        start += try_aws(overflow, n_ahead, ticket_fd, ticket, orders, why)
         waited = time.monotonic() - start
         if max_wait and waited >= max_wait:
             sys.stderr.write(
@@ -176,10 +187,21 @@ def acquire(slots, klass, max_wait, overflow=None):
             sys.exit(EXIT_QUEUE_TIMEOUT)
         if waited >= next_note:
             sys.stderr.write(f"govrun: queued {waited:.0f}s for a free {klass!r} slot, "
-                             f"{ahead(ticket)} job(s) ahead. {_holders(eligible)}\n")
+                             f"{n_ahead} job(s) ahead. {_holders(eligible)}{WHY.get(why, '')}\n")
             sys.stderr.flush()
             next_note = waited + NOTE_SECONDS
         time.sleep(POLL_SECONDS)
+
+
+def try_aws(overflow, n_ahead, ticket_fd, ticket, orders, why):
+    """One poll of `overflow` for a waiting job: leaves with AWS's exit code, or returns the seconds spent there,
+    which are no queue wait (--max-wait)."""
+    t0 = time.monotonic()
+    code = overflow(n_ahead, ticket) if overflow and (why != "hold" or ticket.stem in orders["aws"]) else None
+    if code is None:
+        return time.monotonic() - t0
+    drop_ticket(ticket_fd, ticket)
+    sys.exit(code)
 
 
 def _holders(slots):

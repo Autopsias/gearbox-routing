@@ -9,8 +9,7 @@ re-sync and a re-gate, never a merge on the old results. Without `--auto`, or af
 checkpoint or an on-box review, the helper only waits (`--dry-run`) and the answer is `pr-ready`. A red gate, a refused
 merge and everything after a merge are `land_pr_repair`'s.
 
-Only the per-plan run lock is taken, never the repo's `git:` land lease: the helper waits for
-land holds, so a land holding one would wait for itself.
+Only the per-plan run lock is taken, never the repo's `git:` land lease: the helper waits for that one.
 """
 from __future__ import annotations
 
@@ -23,10 +22,12 @@ import time
 from pathlib import Path
 
 import auto_land as al
+import auto_land_guards as alg
 import land_answer as la
 import land_at_land as lal
 import land_env as lev
 import land_flaky as lfk
+import land_gate_parallel as lgp
 import land_gate as lgt
 import land_index_row as lir
 import land_lane as ll
@@ -39,6 +40,7 @@ import land_reservation as lr
 import land_state as lst
 import manifest_io as mio
 import plan_record as prc
+import publish_auth as pa
 import review_context as rvs
 import safe_json as sj
 import shipping as shp
@@ -78,7 +80,6 @@ def _run(argv, cwd, timeout=NET_TIMEOUT_S):
 
 
 # --- step 2 and 3: sync the plan branch, commit the record --------------------------------
-
 def _sync(ctx, st, plan_dir=None, auto=False):
     """Merge the default branch into the plan branch; returns the commit that was merged in."""
     tree = ctx["plan_tree"]
@@ -119,7 +120,6 @@ def _record(plan_dir, ctx):
 
 
 # --- step 4: push, then open or reuse the pull request ------------------------------------
-
 def _usable(pr, default):
     return sj.get_str(pr, "baseRefName") == default and sj.get_bool(pr, "isDraft") is False
 
@@ -165,9 +165,9 @@ def _open_pr(plan_dir, ctx, repo):
     return url, sj.get_int(good[0], "number")
 
 
-def _publish(plan_dir, ctx, st, reviewed):
-    """Push exactly `reviewed` to the land's one remote (CI starts), then record the pull request
-    before any merge call."""
+def _publish(plan_dir, ctx, st, reviewed, auth_source=None):
+    """Push `reviewed` to the remote, open/reuse the PR, and log `land_published` after both succeed."""
+    pa.stamp_pre_publish_auth(plan_dir, ctx, st, auth_source)
     rc, out, err = git(["push", ctx["remote"], f"{reviewed}:refs/heads/{ctx['branch']}"],
                        ctx["plan_tree"], timeout=NET_TIMEOUT_S)
     if rc:
@@ -175,13 +175,13 @@ def _publish(plan_dir, ctx, st, reviewed):
     url, number = _open_pr(plan_dir, ctx, ctx["github_repo"])
     st.update(state="pr-open", lane="pr", pr_url=url, pr_number=number, reviewed_sha=reviewed, pr_head=reviewed)
     lst.save(plan_dir, ctx, st)
+    pa.record_published(plan_dir, ctx, st, lane="pr", auth_source=auth_source, pr_url=url, reviewed_sha=reviewed)
 
 
 # --- step 5 and 6: the local gates, all of them (§19.3) -----------------------------------
-
-def _resolve(plan_dir, ctx, view, cover=False):
+def _resolve(plan_dir, ctx, view):
     try:
-        gates = lgt._resolve_all(plan_dir, ctx, view, cover=cover)   # the PR Lane covers no gate
+        gates = lgt._resolve_all(plan_dir, ctx, view)
     except lal.Unreadable as e:
         raise Stop("at-land-registry-unreadable", f"a gate registry could not be read: {e}") from e
     except shp.StepResolveError as e:
@@ -197,7 +197,7 @@ def _resolve(plan_dir, ctx, view, cover=False):
 def _unchanged(ctx, reviewed, after):
     """Park unless the plan worktree still is exactly the reviewed commit."""
     tree = ctx["plan_tree"]
-    if lst.rev(tree, "HEAD") != reviewed or lst.porcelain(tree).strip():
+    if lst.rev(tree, "HEAD") != reviewed or lst.porcelain(tree).strip() or lst.hidden(tree):
         raise Stop("head-moved", f"{tree} changed {after}, so {reviewed[:12]} is not what the gates "
                    "checked. Land again.")
 
@@ -304,18 +304,18 @@ def _gate_verdict(plan_dir, results):
                    f"Land again.{tail}", undecided=ids["skipped"], short_review=short)
 
 
-def _gates(plan_dir, ctx, st, base, tree=None, cover=False, restarts=None):
-    """Run the gates on `reviewed_sha`, checked out at `tree` (default: the plan worktree).
-    Returns a directive to answer first, or None."""
+def _gates(plan_dir, ctx, st, base, tree=None, restarts=None):
+    """Run the gates on `reviewed_sha`, checked out at `tree` (default: the plan worktree). A directive, or None."""
     view = {"land_path": tree or ctx["plan_tree"], "expected": base}   # never saved: finish removes a saved land_path
-    gates = _resolve(plan_dir, ctx, view, cover)
+    gates = _resolve(plan_dir, ctx, view)
+    st.update(covered=view["covered"], at_land_warning=view["at_land_warning"])     # for the person who approves
     tested = {**ctx, "plan_tree": view["land_path"]}
     key = f"{base}:{lpt.tree_id(tested, Stop)}:{lgt._gate_set_digest(gates)}:{','.join(lpt.excludes(ctx, base))}"
     carry = lpc.prepare_gates(plan_dir, ctx, st, gates, base, view, key)
     lpt.record_carry(st, carry)
     lpt.track_restart(restarts, carry, ctx, base, gates, lpc, MAX_BASE_RESTARTS, BaseMoved)
     results, refused = [], None
-    for gid, g in gates:
+    for gid, g in sorted(gates, key=lambda kv: (kv[0] != lgp.FIRST_GATE, not lgp.is_review(*kv))):
         if refused and vp.is_review_gate(g):
             # A person has to read this tree: no model is asked, and the gate waits on that person.
             results.append({"gate_id": gid, "outcome": lgt.ON_BOX, "cause": refused.get("cause"),
@@ -324,24 +324,27 @@ def _gates(plan_dir, ctx, st, base, tree=None, cover=False, restarts=None):
         rec = _run_gate(plan_dir, ctx, st, gid, g, view, key)
         if "action" in rec:
             return rec
+        if gid == lgp.FIRST_GATE and rec["outcome"] == "fail":     # before any model review
+            raise Stop("gate-failed", lgp.closeout_brief(plan_dir, rec), failed=[gid])
         refused = refused or (rec if rec["outcome"] in (lgt.ON_BOX, lgt.BLOCKED) else None)
         results.append(rec)
+        if rec["outcome"] == "fail" and lgp.is_review(gid, g):     # its repair changes the tree: no test runs on this one
+            break
     st["gates"] = [{k: v for k, v in r.items() if k != "gate_key"} for r in results]
-    st["gates_sha"] = st.get("reviewed_sha")
+    st.update(gates_sha=st.get("reviewed_sha"), gates_key=key)
     st["gate_digest"] = lst.gate_digest(results)
     if st.get("lane") == "pr":                   # what a merge made by someone else is checked against
         st["pr_gated"] = {"head": st["reviewed_sha"], "gate_key": key,
-                          "red": [r["gate_id"] for r in results if r["outcome"] not in lgt._SETTLED]}
+                          "red": sorted({gid for gid, _ in gates}     # a gate that did not run is not settled
+                                        - {r["gate_id"] for r in results if r["outcome"] in lgt._SETTLED})}
     lst.save(plan_dir, ctx, st)
-    repair = lpr.local_gate_repair(plan_dir, ctx, st, view, results, dict(gates))
-    if repair:
+    if repair := lpr.local_gate_repair(plan_dir, ctx, st, view, results, dict(gates)):
         return repair
     _gate_verdict(plan_dir, results)
     return None
 
 
 # --- step 7: the merge helper -------------------------------------------------------------
-
 def _held(plan_dir, st):
     """Why a person has to merge, or None."""
     on_box = sorted({*st.get("on_box_hold", []), *st.get("on_box_gates", {})})
@@ -389,7 +392,7 @@ def _merge(plan_dir, ctx, st, auto):
     if not merge:
         st["state"] = "pr-ready"
         lst.save(plan_dir, ctx, st)
-        why = f"A person merges it: {held}." if held else "Merge it, or land again with --auto."
+        why = alg.pr_ready_why(plan_dir, ctx, st, reviewed, held)
         return {"action": "pr-ready", **answer, "checks_green": True, "held": held,
                 "message": f"Pull request ready: {url}. {why} Checks are green."}
     merged = lpr.reconcile_merged_pr(plan_dir, st, ctx)
@@ -400,11 +403,8 @@ def _merge(plan_dir, ctx, st, auto):
 
 
 # --- the entry point ----------------------------------------------------------------------
-
 def _steps(plan_dir, ctx, st, auto, inv):
-    # Restart arithmetic (G8): one loop; count uncarried and carried base restarts separately;
-    # park with "base-moved" when uncarried restarts exceed MAX_BASE_RESTARTS (2) OR total
-    # restarts exceed MAX_CARRIED_BASE_RESTARTS (5), whichever comes first; enforce_plan_clock applies.
+    # Restart arithmetic (G8): uncarried <= MAX_BASE_RESTARTS (2), total <= MAX_CARRIED_BASE_RESTARTS (5).
     restarts = {"total": 0, "counted": 0, "uncarried": 0, "carried": 0, "can_carry": False}
     while True:
         again = restarts["total"]
@@ -425,9 +425,13 @@ def _steps(plan_dir, ctx, st, auto, inv):
             return {"action": "lane-not-pr", "lane": lane["lane"], "reason": lane["reason"], "base_sha": base}
         _start(plan_dir, ctx, st, lane, base, reviewed, auto, again=bool(again))
         inv["started"] = True
+        cand = {"plan_head": reviewed, "main_head": base, "gate_digest": pa.PR_PRE_PUBLISH_DIGEST, "merge_sha": None}
+        auth_src = pa.publish_authorization_source(plan_dir, st, lane="pr", cand=cand, plan_tree=ctx["plan_tree"], slug=ctx["slug"])
+        if pa.is_implicit_default_commit_only(plan_dir, st) and auth_src is None:
+            return pa.park_for_publish_ack(plan_dir, ctx, st, lane="pr", cand=cand)
         if auto:
             al.enforce_pre_publish(plan_dir, ctx, st, base, reviewed, ctx["plan_tree"])
-        al.run_with_transient_retry(plan_dir, ctx, st, auto, lambda: _publish(plan_dir, ctx, st, reviewed))
+        al.run_with_transient_retry(plan_dir, ctx, st, auto, lambda: _publish(plan_dir, ctx, st, reviewed, auth_source=auth_src))
         directive = al.run_with_transient_retry(plan_dir, ctx, st, auto, lambda: _gates(plan_dir, ctx, st, base, restarts=restarts))
         if directive:
             return directive

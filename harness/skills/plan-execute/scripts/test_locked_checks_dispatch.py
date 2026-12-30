@@ -267,9 +267,15 @@ def test_dispatch_preamble_parallel_member_locked_vs_unlocked(tmp_path, capsys, 
     )
 
     state = wt.load_state(plan_dir, "g") or {}
-    want_s02 = wt.prompt_preamble(
-        wt2, wt.member_branch("g", "s02", state.get("plan_slug")), state.get("base_ref", "")
-    ) + "\n---\n\n"
+    outer = Path(plan_dir).resolve()
+    want_s02 = (
+        wt.prompt_preamble(
+            wt2, wt.member_branch("g", "s02", state.get("plan_slug")), state.get("base_ref", "")
+        )
+        + f"\nPlan directory (OUTER, not the copy inside the worktree): `{outer}`\n"
+        + f"Evidence paths you declare as `_evidence/...` resolve in `{outer}` "
+        + "— write them there, never inside the worktree.\n\n---\n\n"
+    )
     p2 = ps.dispatch_preamble(plan_dir, by_id["s02"], "s02", wt2)
     assert p2 == want_s02
     assert "UV_PROJECT_ENVIRONMENT" not in p2

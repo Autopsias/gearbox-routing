@@ -6,7 +6,7 @@ Implements RL-02 and RL-03 for `/plan-execute --auto` so capped land modules sta
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 import os
 from pathlib import Path
 import re
@@ -20,8 +20,11 @@ from auto_land_guards import (  # noqa: F401
     enforce_pre_publish, pause_land_clock, pre_publish_check, start_land_clock,
 )
 import auto_policy as ap
+import auto_policy_state as aps
 import auto_rework as arw
 import land_state as lst
+import publish_auth as pa
+import run_state_io as rsi
 import safe_json as sj
 import scoped_claude_review as scr
 import verifier_park as vpk
@@ -42,7 +45,7 @@ def add_land_flags(sp: Any, *, env_name: str = "PLAN_EXECUTE_TWO_LANE") -> None:
     """Shared CLI flags for `land` and `land-resume` (reused by standalone `land.py`)."""
     import run_parsers as rp  # noqa: PLC0415
     sp.add_argument("--cost-report", default=None, help="path of the cost report to attach")
-    sp.add_argument("--auto", action="store_true", help="two-lane: merge once every gate is green")
+    sp.add_argument("--auto", action="store_true", default=None, help="two-lane: merge once every gate is green")
     sp.add_argument("--two-lane", action="store_true", help=f"use the two-lane router (default; or {env_name}=1)")
     sp.add_argument("--legacy-land", action="store_true", help=f"opt out to the legacy local land path (or {env_name}=0)")
     rp.add_auto_flags(sp, include_auto=False)
@@ -60,19 +63,37 @@ def _persisted_no_auto_land(plan_dir: str | Path) -> bool:
 
 
 def is_auto_active(plan_dir: str | Path, st: dict[str, Any] | None = None, args: Any = None) -> bool:
-    """Effective auto-land mode: `--no-auto`/`--no-auto-land` win; else `--auto`, `st`, persisted opt-out, or `auto_mode`."""
+    """Effective auto-land mode: opt-outs win; else explicit publish auto or manifest push/PR shipping."""
     if _no_auto_flag(args):
         return False
-    if getattr(args, "auto", False):
+    if getattr(args, "auto", None) is True:
         return True
     if st and (st.get("no_auto_land") or st.get("auto") is False):
         return False
     if _persisted_no_auto_land(plan_dir):
         return False
-    if st and st.get("auto"):
+    if st and st.get("auto") and not pa.is_implicit_default_commit_only(plan_dir, st, args):
+        return True
+    if pa.is_explicit_publish_auto(plan_dir, st, args):
+        return True
+    return (not pa._is_opted_out(plan_dir, st, args)) and pa.manifest_declares_publish(plan_dir)
+
+
+def _persist_explicit_auto_land(plan_dir: str | Path, enabled: bool) -> None:
+    """Persist `explicit_auto_land` in `run_state.json` without altering `auto_mode_source`."""
+    with aps.state_lock(plan_dir, "run_state.json"):
+        state = aps._load_run_state_strict(plan_dir)
+        if state.get("explicit_auto_land") != bool(enabled):
+            state["explicit_auto_land"] = bool(enabled)
+            rsi.save_state(plan_dir, state)
+
+
+def is_auto_repair_authorized(plan_dir: str | Path, st: dict[str, Any] | None = None) -> bool:
+    """True when `--auto` authorizes bounded land-repair rounds 1-3 (even if `--no-auto-land` opted out of auto-merge)."""
+    if is_auto_active(plan_dir, st):
         return True
     try:
-        return ap.get_auto_mode(plan_dir)
+        return bool(ap.get_auto_mode(plan_dir))
     except (OSError, ValueError, ap.CorruptStateError):
         return False
 
@@ -80,18 +101,27 @@ def is_auto_active(plan_dir: str | Path, st: dict[str, Any] | None = None, args:
 def apply_no_auto_land(
     plan_dir: str | Path, ctx: dict[str, Any] | None, st: dict[str, Any] | None, args: Any,
 ) -> bool:
-    """When `--no-auto` or `--no-auto-land` is set, persist the opt-out in `run_state.json` and `land.json`."""
+    """When `--no-auto` or `--no-auto-land` is set, persist the opt-out in `run_state.json` and `land.json`.
+
+    `--no-auto` turns off `auto_mode` plan-wide; `--no-auto-land` opts out of auto-merge only
+    while preserving `run_state.json["auto_mode"]` so bounded land-repair rounds stay authorized.
+    """
     if not _no_auto_flag(args):
         return False
-    try:
-        ap.set_auto_mode(plan_dir, False)
-    except (OSError, ValueError, ap.CorruptStateError):
-        pass
+    if getattr(args, "no_auto", False):
+        with suppress(OSError, ValueError, ap.CorruptStateError):
+            ap.set_auto_mode(plan_dir, False)
+    elif getattr(args, "no_auto_land", False):
+        with suppress(OSError, ValueError, ap.CorruptStateError):
+            arw.sync_auto_overrides(plan_dir, args)
+    with suppress(OSError, ValueError, ap.CorruptStateError):
+        _persist_explicit_auto_land(plan_dir, False)
     if ctx is not None:
         existing = st if (isinstance(st, dict) and st) else lst.load(str(plan_dir), ctx)
-        if existing:
+        if existing and existing.get("lane") in ("pr", "local"):
             existing["auto"] = False
             existing["no_auto_land"] = True
+            existing["explicit_auto_land"] = False
             lst.save(str(plan_dir), ctx, existing)
     return True
 
@@ -103,12 +133,15 @@ def sync_land_auto_mode(
     arw.sync_auto_overrides(plan_dir, args)
     if apply_no_auto_land(plan_dir, ctx, st, args):
         return False
-    if getattr(args, "auto", False):
+    if getattr(args, "auto", None) is True:
+        with suppress(OSError, ValueError, ap.CorruptStateError):
+            _persist_explicit_auto_land(plan_dir, True)
         if ctx is not None:
             existing = st if (isinstance(st, dict) and st) else lst.load(str(plan_dir), ctx)
-            if existing and (existing.get("no_auto_land") or existing.get("auto") is not True):
+            if existing and existing.get("lane") in ("pr", "local"):
                 existing.pop("no_auto_land", None)
                 existing["auto"] = True
+                existing["explicit_auto_land"] = True
                 lst.save(str(plan_dir), ctx, existing)
         return True
     return is_auto_active(plan_dir, st, args)

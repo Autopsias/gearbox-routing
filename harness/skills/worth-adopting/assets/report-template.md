@@ -1,7 +1,7 @@
 # <Title of the source>: worth adopting?
 
 <!-- One page. One or two lines per bullet. Say each point once. Leave out a section that has
-     nothing in it, except "Dropped", "Read coverage", "Above the target", "Drop challenge" and "Principles": write the last three as
+     nothing in it, except "Dropped", "Read coverage", "Above the target", "At full size", "Drop challenge" and "Principles": write the last three as
      "- none: <reason>" when empty, or `wa_ledger.py add-row` refuses the row. "Read coverage" needs one row per
      repo or part; a row with unread files makes add-row refuse unless the verdicts say "provisional". Delete this comment. -->
 
@@ -28,7 +28,7 @@
 - **Smallest form and route:** <delete … | one line in … | edit <existing part> | one new file | subsystem> — <build in this session | `/plan-builder`>
 - **Carry cost:** <always-loaded context, hook time, dependency, upkeep, data that leaves the machine, or "none found">
 - **How we will know:** <the command to run, a calendar date it is due (never only "after the next N …"), and for a TRIAL the result that makes it an ADOPT>
-- **Checked in this run:** <doc page quoted, command run, file re-opened>
+- **Checked in this run:** <Name the evidence, what it proved and what remains untested. For a test, name the specific error it caught.>
 
 ## Lets the target delete or simplify
 
@@ -37,6 +37,10 @@
 ## Above the target
 
 - <where else the idea applies: a product, an account feature, repeated work> — <verdict by the same bar, or "looked at and not taken: reason">
+
+## At full size
+
+- **<a large idea, in the source's words>** — full size: <the result, across which repos> — tested: <what, with the number> — same question: <yes | no> — <verdict; after "no" never DROP or PARK>
 
 ## Parked
 

@@ -82,7 +82,20 @@ python scripts/office_update.py --prev .trust/<prev>/ --current claim-set.json \
     --out .trust [--run-id <id>] [--now ISO] [--freshness-days N] \
     [--travel-class internal|travels|board-regulatory]
 python scripts/office_update.py --selftest
+python scripts/route_checks.py --xlsx <path.xlsx> --sheet <sheet> --cell <A1>
 ```
+
+## Local Route Resolution & Formula-Aware Reuse (`[choose-02:recurring-document:claude]` / `[choose-02:recurring-document:codex]`)
+
+This section applies only where `scripts/route_checks.py` exists. Without it, reuse no earlier check: recheck every claim.
+
+Before refreshing a recurring workbook, call `scripts/route_checks.py` (`run_document_workflow`, `read_xlsx_workbook`, `fingerprint_cell`) wired to `scripts/skill_routes.py` (`action_id="recurring-document"`):
+- Classify audience and sources first (`classify_audience_and_sources`). Missing or confidential inputs stay local (`local_only=True`, no external egress).
+- Keep `trust-review` explicit-only (`request_source="explicit_flag"`); NEVER auto-escalate into trust review.
+- Extract `<f>` formula text and `<v>` cached values with the pure-stdlib OOXML reader in `scripts/route_checks.py` (never `openpyxl` or `workbook-doctor` at runtime). Keep canonical `claim_id` unchanged via `office_update.identity_of`.
+- Fingerprint formula text and referenced inputs separately. If dependencies are external, dynamic, or unknown, use the whole workbook revision and refuse reuse.
+- Reuse an approved check ONLY when all six revisions match identically: input, dependency, tool, reviewer independence, policy, and audience. Recheck every changed claim or formula, and ALWAYS run `independent_final_check`.
+- Reserve once per `(task_id, action_id, evidence_revision)` via `ReservationLedger`; skip duplicates, share parent `ExecutionBudget`, never retry an uncertain side effect, and record `requested`, `selected`, `executed`, `skipped`, `failed`, and `verified` as distinct outcomes.
 
 ## Boundaries
 

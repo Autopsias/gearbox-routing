@@ -1035,6 +1035,10 @@ Four properties, each load-bearing:
   (§4.0). No
   local ref is written, so §4.3 still holds.
 
+A record holds files, never links. `record-plan` refuses a link before it
+copies anything, because a followed link publishes the text of a file outside the plan.
+A link at a runtime-local or git-ignored path is dropped, as that path always was.
+
 **8.c2 — Publishing the FINAL record, and why it needs its own push.** The land's
 own closeout, the cleanup entries and the abandon record are all written *after*
 the land push, so a single push cannot carry them. The draft said they were
@@ -1395,6 +1399,10 @@ refusal is a park, not a reason to reach for `--force`.
 The land worktree is the one exception for ignored files: nobody works in it, so a
 git-ignored file there is a land gate's own output and is removed with the worktree
 (`teardown_worktree(..., drop_ignored=True)`). Untracked and modified files still park it.
+The plan worktree gets the same exception once its work is on the default branch: its
+git-ignored files are first copied to `~/.gearbox-state/worktree-archive/` (`plan_teardown._save_merged`,
+owner decision). A file that can be a secret, more than 2 GB, or another worktree
+inside it still parks the removal.
 
 ---
 
@@ -1480,7 +1488,8 @@ inference.** Abandon releases the lease and removes the worktrees, but the branc
 — local and remote — survives until the operator confirms deletion **naming the
 branch**. An abandoned plan's branch is the only copy of work nobody merged;
 deleting it on a lifecycle transition is an irreversible delete authorised by a
-state machine rather than a human.
+state machine rather than a human. A branch whose work is already on the default
+branch is not such a copy: `retire-plan` deletes that local branch.
 
 **15.2 — `plan-adopt` and `plan-release` are the ONLY sanctioned exits from
 UNKNOWN.** §1.5 makes an unmappable branch or worktree untouchable, and §3.5 makes
@@ -3023,6 +3032,15 @@ by itself.
 answered for `reviewed_sha`, while CI runs on the pull request. Test gates,
 `ci-check` and PR CI always run fresh.
 
+**A cover is not a CI skip** (owner decision B1). `land_covered_by`
+counts in both lanes: the covering gate is an `at_land` gate of this same land,
+on the same tree, not PR CI. Why: 56 repeats took 468 minutes in four weeks and
+found no fault that `ci-check` missed.
+
+**Review levels are not a CI skip.** In both lanes, `llm-review-high` covers a
+`-low`/`-medium` gate whose command differs only in level and time limit; the
+land records it under `covered`.
+
 **One exception: review carry.** Eligible LLM review gates can carry their pass
 across a base move whose paths are disjoint from the plan's (§19.10).
 
@@ -3081,7 +3099,7 @@ across a base move whose paths are disjoint from the plan's (§19.10).
   land continues in the PR Lane, with the same `--auto`.
 - **PR Lane parks** besides the lane reasons: `sync-conflict`, `fetch-failed`,
   `record-plan-failed`, `push-failed`, `pr-lookup-failed`, `pr-create-failed`,
-  `pr-unusable`, `review-gate-unscoped`, `head-moved`, `pr-not-merged`,
+  `pr-unusable`, `review-gate-unscoped`, `head-moved`, `hidden-edit`, `pr-not-merged`,
   `base-moved`, `lane-changed` and the gate parks of the Local Lane.
 - **Flaky gates (LND-12).** Both lanes record every failing local gate run with
   `land_flaky`, as the old path does. Before the lane itself merges (PR Lane,

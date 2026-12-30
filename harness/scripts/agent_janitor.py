@@ -31,13 +31,15 @@ harness constant. There is deliberately NO config file: an untracked JSON in
 ~/.claude would be invisible to ``gearbox drift`` and unbacked-up while being
 the single input deciding what gets SIGKILLed.
 
-``prune`` reclaims disk over four ALLOWLISTED debris roots
+``prune`` reclaims disk over six ALLOWLISTED debris roots
 ONLY -- it never sweeps a parent directory:
 
-  1. scratchpad session dirs   /private/tmp/claude-<uid>/*/<session-id>/
+  1. scratchpad session dirs   /private/tmp/claude-<uid>/*/<session-id>/ and .../s/<number>/
   2. tmp cwd marker files      /private/tmp/claude-*-cwd
   3. plugin-cache temp clones  ~/.claude/plugins/cache/temp_git_*, temp_subdir_*
   4. codex session rollouts    ~/.codex/sessions/**/rollout-*.jsonl
+  5. old pytest folders        $TMPDIR/pytest-of-<user>/{pytest-N,garbage-*} (janitor_paths.scan_pytest)
+  6. old test homes            $TMPDIR/{brain-tests-home,repo-health-probe,...}-* (janitor_paths.scan_test_homes)
 
 Every candidate is checked against a hard PROTECT-LIST veto before unlink --
 veto wins over any allowlist match, always. A whole-directory delete (roots 1
@@ -57,6 +59,7 @@ import calendar
 import fcntl
 import fnmatch
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -73,8 +76,11 @@ from datetime import datetime, timezone
 # --------------------------------------------------------------------------
 
 UID = os.getuid()
-from janitor_paths import _is_unsafe, _resolved_inside, owner_only_slugs  # noqa: E402,F401
+from janitor_paths import (cwd_slug, _is_unsafe, _resolved_inside, dir_size, live_scratch_names,  # noqa: E402,F401
+                           lock_holder_is_dead, newest_mtime, owner_only_slugs, unsaved_git_work, PYTEST_ROOT, TEMP_ROOT, scan_pytest,
+                           scan_test_homes, sweep_pycache, _prune_empty_dirs)
 from janitor_codex_broker import BROKER_RE, classify_broker  # noqa: E402
+from janitor_lima import HOSTAGENT_RE, classify_hostagent, sweep_build_cache  # noqa: E402
 HOME = os.path.expanduser("~")
 
 SCRATCHPAD_BASE = f"/private/tmp/claude-{UID}"
@@ -95,7 +101,10 @@ CLAUDE_ROOT = f"{HOME}/.claude"
 CODEX_ROOT = f"{HOME}/.codex"
 TMP_CWD_DIR = "/private/tmp"  # not /tmp: that's a symlink to this on macOS
 
-AGE_SCRATCHPAD_S = 14 * 86400
+# macOS empties /private/tmp at startup, and nothing else starts until it is done. On 2026-12-26
+# that took 167 s after 11 days of session folders, and looked like a hang.
+AGE_SCRATCHPAD_S = 2 * 86400
+AGE_SCRATCHPAD_WORK_S = 14 * 86400  # a folder with git work that is saved nowhere else
 AGE_TMP_CWD_S = 7 * 86400
 AGE_PLUGIN_TEMP_S = 7 * 86400
 AGE_ROLLOUT_S = 60 * 86400
@@ -114,6 +123,10 @@ REAP_INTERVAL_S = 1800
 STALE_LOG_FACTOR = 2
 MAX_DELETE_BYTES = 20 * 1024 ** 3  # 20 GB: prune's blast-radius cap
 MAX_DELETE_PATHS = 500  # prune's blast-radius cap on path COUNT, independent of size
+# Scratchpad folders per run; the rest waits a day. One day made 576: over the cap
+# above, prune deletes nothing, and the pile only grows.
+MAX_SCRATCHPADS = 400
+MAX_SCRATCHPAD_BYTES = 15 * 1024 ** 3
 TERM_GRACE_S = 3.0
 KILL_PASSES = 3
 
@@ -164,6 +177,7 @@ PATTERNS = (
      _SCRATCHPAD_PATH_RE),
     ("codex-exec", frozenset({"codex"}), re.compile(r"(?:^|\s)exec(?:\s|$)")),
     ("codex-broker", frozenset({"node"}), BROKER_RE),
+    ("lima-hostagent", frozenset({"limactl"}), HOSTAGENT_RE),
 )
 
 
@@ -401,11 +415,6 @@ def _cwds(pids) -> dict:
     return cwds
 
 
-def cwd_slug(cwd: str) -> str:
-    """/Users/x/repo -> -Users-x-repo (how the scratchpad root is named)."""
-    return cwd.replace("/", "-")
-
-
 def session_dir_by_birth(slug: str, start: float):
     """(session_id, dir) for the scratchpad dir born when this session started.
 
@@ -480,7 +489,9 @@ def build_live_session_registry(procs=None, now=None) -> list:
         slug = cwd_slug(cwd) if cwd else None
         for uuid in _COMPANION_SESSION_RE.findall(blob):
             if slug:
-                found.setdefault(uuid.lower(), f"{SCRATCHPAD_BASE}/{slug}/{uuid}")
+                # A background session's daemon runs in ~, not in the session's folder.
+                real = _resolve_session_dir(uuid)[1]
+                found.setdefault(uuid.lower(), real or f"{SCRATCHPAD_BASE}/{slug}/{uuid}")
 
         argv_ids = set(found)
         born = session_dir_by_birth(slug, now - p.age) if slug else None
@@ -541,26 +552,6 @@ def session_ref(command: str):
     return f"{SCRATCHPAD_BASE}/{m.group(1)}/{m.group(2)}"
 
 
-def newest_mtime(path: str):
-    """Newest mtime in the whole tree, or None if unreadable.
-
-    The session directory's OWN mtime is useless: measured, a live
-    session's dir mtime was a day stale while a file two levels down had been
-    written seconds earlier.
-    """
-    try:
-        newest = os.stat(path).st_mtime
-    except OSError:
-        return None
-    for root, dirs, files in os.walk(path, onerror=lambda e: None):
-        for name in dirs + files:
-            try:
-                newest = max(newest, os.lstat(os.path.join(root, name)).st_mtime)
-            except OSError:
-                continue
-    return newest
-
-
 class Candidate:
     __slots__ = ("proc", "pattern", "cls", "session_root", "reason")
 
@@ -575,8 +566,11 @@ class Candidate:
 def classify(proc: Proc, pattern: str, now: float):
     """-> Candidate, or None if too young / not yet worth reporting."""
     root = session_ref(proc.command)
-    if pattern == "codex-broker":
-        cls, reason = classify_broker(proc.command)
+    if pattern in ("codex-broker", "lima-hostagent"):
+        verdict = (classify_broker if pattern == "codex-broker" else classify_hostagent)(proc.command)
+        if verdict is None:
+            return None
+        cls, reason = verdict
         threshold = AGE_DEAD_SESSION_S if cls == "dead-session" else AGE_BARE_S
     elif root is None:
         cls, reason, threshold = "bare", "no-session-evidence", AGE_BARE_S
@@ -719,18 +713,7 @@ def log_freshness(now=None):
 
 
 def notify(message: str):
-    try:
-        subprocess.run(
-            ["osascript", "-e",
-             f'display notification {json_str(message)} with title "agent-janitor"'],
-            capture_output=True, timeout=10,
-        )
-    except Exception:  # noqa: BLE001 — best-effort notification: a notification error must not change the caller result
-        pass
-
-
-def json_str(s: str) -> str:
-    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return None
 
 
 class Lock:
@@ -760,9 +743,9 @@ class Lock:
 class GearboxLock:
     """Non-blocking peek at ``<claude_root>/.gearbox.lock`` -- the SAME
     mkdir-based lock ``scripts/gearbox`` (line ~38) takes for the duration of a
-    deploy. One ``os.mkdir`` attempt, no retry, no reclaim-if-stale logic (that
-    is gearbox's own job): if it is held, ``.acquired`` is False and the caller
-    must skip its mutation for this tick rather than wait.
+    deploy. It never waits: if the lock is held, ``.acquired`` is False and the
+    caller must skip its mutation for this tick. A lock whose pid no longer runs is
+    removed first (``janitor_paths.lock_holder_is_dead``).
     """
 
     def __init__(self, claude_root=None):
@@ -770,13 +753,15 @@ class GearboxLock:
         self.acquired = False
 
     def __enter__(self):
+        if lock_holder_is_dead(self.dir):
+            shutil.rmtree(self.dir, ignore_errors=True)
         try:
             os.mkdir(self.dir)
         except OSError:
             self.acquired = False
             return self
         try:
-            with open(os.path.join(self.dir, "pid"), "w") as fh:
+            with open(os.path.join(self.dir, "pid"), "w") as fh:  # single-writer: this process made the lock folder
                 fh.write(str(os.getpid()))
         except OSError:
             pass
@@ -1066,26 +1051,7 @@ def cmd_status(args, out=None) -> int:
 # prune -- alias safety
 # --------------------------------------------------------------------------
 
-def dir_size(path: str) -> int:
-    """Total bytes of file CONTENT in a file or directory tree -- directory
-    entries themselves are not counted, so the number matches what a human
-    reading a reclaim total expects (bytes of data freed, not inode bookkeeping).
-    No-follow: a symlinked subtree must never inflate the reported total."""
-    try:
-        st_ = os.lstat(path)
-        total = st_.st_size if stat.S_ISREG(st_.st_mode) else 0
-    except OSError:
-        return 0
-    for root, _dirs, files in os.walk(path, onerror=lambda e: None, followlinks=False):
-        for name in files:
-            try:
-                total += os.lstat(os.path.join(root, name)).st_size
-            except OSError:
-                continue
-    return total
-
-
-def _scan_dir_veto(top: str, root_for_protect=None, root_kind=None):
+def _scan_dir_veto(top: str, root_for_protect=None, root_kind=None, links_ok=False):
     """First alias-safety or protect-list rule fired by `top` or ANY
     descendant, or None if the whole tree is clear.
 
@@ -1094,7 +1060,9 @@ def _scan_dir_veto(top: str, root_for_protect=None, root_kind=None):
     candidate whose contents were not individually checked. A symlinked
     descendant is listed (it appears in `dirs`/`files` from the parent's own
     listing) but never traversed into (`followlinks=False`), so its veto is
-    recorded without ever resolving what it points at.
+    recorded without ever resolving what it points at. ``links_ok`` accepts such
+    a descendant: rmtree removes the link, never its target. Without it, a project
+    copy or a .venv (both hold links) keeps its scratchpad until the next restart.
     """
     paths = [top]
     for dirpath, dirnames, filenames in os.walk(top, onerror=lambda e: None, followlinks=False):
@@ -1102,7 +1070,7 @@ def _scan_dir_veto(top: str, root_for_protect=None, root_kind=None):
         paths.extend(os.path.join(dirpath, n) for n in filenames)
     for full in paths:
         unsafe = _is_unsafe(full)
-        if unsafe:
+        if unsafe and not (links_ok and unsafe == "veto-symlink" and full != top):
             return unsafe
         if root_kind:
             rel = os.path.relpath(full, root_for_protect)
@@ -1133,21 +1101,44 @@ class PruneItem:
 # candidate is never trusted just because it matched a glob.
 # --------------------------------------------------------------------------
 
-def scan_scratchpad(now, scratchpad_base=None, registry=None):
-    """Whole session dirs under /private/tmp/claude-<uid>/*/<session-id>/.
+def _scratchpad_veto(path, age, registry, live_names):
+    """Why an idle session dir stays, or None."""
+    sid = os.path.basename(path)
+    if (live_names is None or sid.lower() in live_names or path in veto_sets(registry)[1]
+            or any(sid == e["session_id"] or f"{e['cwd']}/".startswith(f"{path}/") for e in registry)):
+        return "veto-live-session"
+    rule = _scan_dir_veto(path, links_ok=True)
+    if rule is None and age < AGE_SCRATCHPAD_WORK_S and unsaved_git_work(path):
+        return "veto-unsaved-git-work"
+    return rule
+
+
+def _one_run(items, vetoed):
+    """The session dirs one run may delete; the others join `vetoed` and wait a day."""
+    now, planned_bytes = [], 0
+    for item in items:
+        if len(now) >= MAX_SCRATCHPADS or planned_bytes + item.nbytes > MAX_SCRATCHPAD_BYTES:
+            vetoed.append((item.path, "veto-next-run"))
+            continue
+        planned_bytes += item.nbytes
+        now.append(item)
+    return now
+
+
+def scan_scratchpad(now, scratchpad_base=None, registry=None, live_names=()):
+    """Whole session dirs under /private/tmp/claude-<uid>/*/<session-id>/ and .../s/<number>/.
 
     Staleness is the newest mtime anywhere in the tree (a dir with one fresh
     file inside is LIVE). Staleness alone is not sufficient: cross-check
     every stale candidate against the live-session registry (imported
     UNCHANGED from reap) and veto any dir whose session id or path is
     claimed by a running claude/codex process -- a session paused for days on
-    a human checkpoint is idle, not dead.
+    a human checkpoint is idle, not dead. ``live_names`` is live_scratch_names():
+    None (unknown) keeps every dir. Unsaved git work keeps a dir for
+    AGE_SCRATCHPAD_WORK_S.
     """
     base = scratchpad_base or SCRATCHPAD_BASE
     registry = build_live_session_registry() if registry is None else registry
-    _, live_roots = veto_sets(registry)
-    live_ids = {e["session_id"] for e in registry if e["session_id"]}
-
     deleted, fresh = [], []
     slugs, vetoed = owner_only_slugs(base)  # see janitor_paths.owner_only_dir
     for slug in slugs:
@@ -1173,15 +1164,12 @@ def scan_scratchpad(now, scratchpad_base=None, registry=None):
             if now - newest < AGE_SCRATCHPAD_S:
                 fresh.append(path)
                 continue
-            if path in live_roots or sid in live_ids:
-                vetoed.append((path, "veto-live-session"))
-                continue
-            rule = _scan_dir_veto(path)
+            rule = _scratchpad_veto(path, now - newest, registry, live_names)
             if rule:
                 vetoed.append((path, rule))
                 continue
             deleted.append(PruneItem(path, True, dir_size(path), base))
-    return deleted, vetoed, fresh
+    return _one_run(deleted, vetoed), vetoed, fresh
 
 
 def scan_tmp_cwd(now, tmp_dir=None):
@@ -1309,26 +1297,6 @@ def scan_codex(now, codex_root=None):
     return deleted, vetoed, fresh
 
 
-def _prune_empty_dirs(sessions_dir: str):
-    """After rollout removal, rmdir now-empty YYYY/MM/DD dirs, bottom-up."""
-    removed = []
-    if not os.path.isdir(sessions_dir):
-        return removed
-    for dirpath, dirnames, filenames in os.walk(sessions_dir, topdown=False, followlinks=False):
-        if dirpath == sessions_dir:
-            continue
-        try:
-            if os.path.islink(dirpath) or os.listdir(dirpath):
-                continue
-            if not _resolved_inside(dirpath, sessions_dir):
-                continue
-            os.rmdir(dirpath)
-            removed.append(dirpath)
-        except OSError:
-            continue
-    return removed
-
-
 def _apply_delete(item: PruneItem, hashval: str) -> bool:
     """Delete one already-vetted item, re-verifying safety immediately before
     the mutation -- the scan and the delete are not the same instant."""
@@ -1352,7 +1320,7 @@ def _apply_delete(item: PruneItem, hashval: str) -> bool:
 
 
 def run_prune(apply: bool, *, now=None, claude_root=None, codex_root=None,
-              scratchpad_base=None, tmp_cwd_dir=None, registry=None) -> dict:
+              scratchpad_base=None, tmp_cwd_dir=None, pytest_root=None, temp_root=None, registry=None) -> dict:
     """The pruner. Always scans; mutates only when apply=True.
 
     -> {"deleted": [(path, nbytes)], "vetoed": [(path, rule_id)],
@@ -1368,6 +1336,8 @@ def run_prune(apply: bool, *, now=None, claude_root=None, codex_root=None,
     codex_root = codex_root or CODEX_ROOT
     scratchpad_base = scratchpad_base or SCRATCHPAD_BASE
     tmp_cwd_dir = tmp_cwd_dir or TMP_CWD_DIR
+    pytest_root = pytest_root or PYTEST_ROOT
+    temp_root = temp_root or TEMP_ROOT
     hashval = module_hash()
     empty = {"deleted": [], "vetoed": [], "skipped_fresh": [],
              "bytes_reclaimed": 0, "lock_busy": False, "refused": False}
@@ -1379,22 +1349,25 @@ def run_prune(apply: bool, *, now=None, claude_root=None, codex_root=None,
 
         items, vetoed, fresh = [], [], []
         for got_items, got_vetoed, got_fresh in (
-            scan_scratchpad(now, scratchpad_base, registry),
+            scan_scratchpad(now, scratchpad_base, registry, live_scratch_names()),
             scan_tmp_cwd(now, tmp_cwd_dir),
             scan_plugin_cache(now, claude_root),
             scan_codex(now, codex_root),
+            scan_pytest(now, pytest_root, PruneItem),
+            scan_test_homes(now, temp_root, PruneItem),
         ):
             items.extend(got_items)
             vetoed.extend(got_vetoed)
             fresh.extend(got_fresh)
 
         if apply:
-            planned_bytes = sum(i.nbytes for i in items)
-            if len(items) > MAX_DELETE_PATHS or planned_bytes > MAX_DELETE_BYTES:
-                log("ERROR", "refused-max-delete", planned_paths=len(items),
+            capped = [i for i in items if i.root not in (pytest_root, temp_root)]  # these have their own cap
+            planned_bytes = sum(i.nbytes for i in capped)
+            if len(capped) > MAX_DELETE_PATHS or planned_bytes > MAX_DELETE_BYTES:
+                log("ERROR", "refused-max-delete", planned_paths=len(capped),
                     planned_bytes=planned_bytes, max_paths=MAX_DELETE_PATHS,
                     max_bytes=MAX_DELETE_BYTES, hash=hashval)
-                notify(f"agent-janitor prune REFUSED: {len(items)} paths / "
+                notify(f"agent-janitor prune REFUSED: {len(capped)} paths / "
                        f"{planned_bytes} bytes exceed the blast-radius cap.")
                 return dict(empty, vetoed=vetoed, skipped_fresh=fresh, refused=True)
 
@@ -1458,6 +1431,33 @@ def _touch_prune_stamp():
     os.utime(path, None)
 
 
+# launchd gives a job only the system folders; `gh`, `docker` and the newer Python are not there.
+JOB_PATH = f"/usr/local/bin:{os.environ.get('PATH', '/usr/bin:/bin')}"
+
+
+def sweep_merged_uv(out, scripts=None):
+    """Run plan-execute's own sweep for the uv environments of merged plans. A separate
+    process: it needs a newer Python than launchd's /usr/bin/python3, and `gh`."""
+    scripts = scripts or os.path.join(CLAUDE_ROOT, "skills/plan-execute/scripts")
+    try:
+        p = subprocess.run([shutil.which("python3", path=JOB_PATH) or "python3",
+                            os.path.join(scripts, "plan_teardown.py"), "--prune-merged-uv", "--apply"],
+                           capture_output=True, text=True, timeout=3600, env={**os.environ, "PATH": JOB_PATH})
+        rows = json.loads(p.stdout)["plans"] if p.returncode == 0 else None
+        err = p.stderr.strip()[-300:]
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
+        rows, err = None, str(e)[-300:]
+    if rows is None:
+        log("WARN", "uv-merged-sweep-failed", error=err, hash=module_hash())
+        print(f"uv sweep of merged plans failed: {err}", file=out)
+        return
+    gone = [r for r in rows if r["result"] == "removed"]
+    log("INFO", "uv-merged-sweep", plans=len(rows), removed=len(gone), hash=module_hash(),
+        worker_folders=sum(r.get("worker_folders_removed", 0) for r in rows))
+    for r in gone:
+        print(f"removed uv environments of merged plan {r['plan_dir']} ({r['size']})", file=out)
+
+
 def cmd_prune(args, out=None) -> int:
     out = sys.stdout if out is None else out
     if args.apply and not getattr(args, "force", False) and not _prune_due():
@@ -1479,6 +1479,10 @@ def cmd_prune(args, out=None) -> int:
         return 3
     if args.apply:
         _touch_prune_stamp()
+        if not getattr(args, "claude_root", None):   # a sandboxed test run never touches ~/.gearbox-state
+            sweep_merged_uv(out)
+            sweep_build_cache(out, log, JOB_PATH)
+            sweep_pycache(out, log)
     _report_prune(result, out)
     return 0
 
@@ -1499,7 +1503,7 @@ LAUNCHD_SRC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "laun
 LAUNCHD_LABELS = {
     "reap": "com.gearbox.agent-janitor.reap",
     "prune": "com.gearbox.agent-janitor.prune",
-    "worktrees": "com.gearbox.agent-janitor.worktrees",  # report-only, scripts/worktree_report.py
+    "worktrees": "com.gearbox.agent-janitor.worktrees",  # daily clean-up of merged and old work, scripts/worktree_report.py
 }
 
 
@@ -1513,9 +1517,13 @@ def _install_one(name: str, out) -> bool:
     label = LAUNCHD_LABELS[name]
     dest = os.path.join(LAUNCHD_DIR, f"{label}.plist")
     target = f"gui/{UID}/{label}"
+    if name == "worktrees" and not os.path.exists(os.path.join(LAUNCHD_SRC_DIR, f"{label}.plist")):
+        print(f"skipped {label}: this copy has no worktree clean-up", file=out)  # the public export leaves it out
+        return True
     os.makedirs(LAUNCHD_DIR, exist_ok=True)
+    plist = _render_plist(name)  # before the open: a missing template must not leave an empty job file
     with open(dest, "w") as fh:
-        fh.write(_render_plist(name))
+        fh.write(plist)
     subprocess.run(["launchctl", "bootout", target], capture_output=True)  # first-run "no such service" swallowed
     r = subprocess.run(["launchctl", "bootstrap", f"gui/{UID}", dest],
                        capture_output=True, text=True)
@@ -1572,7 +1580,7 @@ def main(argv=None) -> int:
     st = sub.add_parser("status", help="report per-class counts without touching anything")
     st.set_defaults(func=cmd_status)
 
-    prune = sub.add_parser("prune", help="reclaim disk from the 4 allowlisted debris roots")
+    prune = sub.add_parser("prune", help="reclaim disk from the 5 allowlisted debris roots")
     g2 = prune.add_mutually_exclusive_group()
     g2.add_argument("--dry-run", action="store_true",
                     help="the default; list candidates and touch nothing")

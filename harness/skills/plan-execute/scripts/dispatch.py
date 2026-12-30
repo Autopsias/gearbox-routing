@@ -226,7 +226,7 @@ def _dispatch_or_checkpoint(batch, statuses, resume):
     # If the head session requires a human checkpoint and we're not resuming,
     # surface the checkpoint instead of dispatching.
     head = batch[0]
-    if head.get("dispatch", {}).get("requires_human_checkpoint") and not resume:
+    if head.get("dispatch", {}).get("requires_human_checkpoint") and statuses.get(head["id"], "TODO") == "TODO" and not resume:
         return {
             "action": "checkpoint",
             "sessions": [head["id"]],

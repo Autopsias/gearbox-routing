@@ -191,12 +191,12 @@ def test_pre_publish_restricted_path_names_files_and_hint(tmp_path, monkeypatch)
     head = lst.rev(ctx["plan_tree"], "HEAD")
     fake_hits = [f"hooks/h{i}.py" for i in range(6)]
     monkeypatch.setattr(lst, "range_files", lambda *_a: fake_hits)
-    monkeypatch.setattr(ap, "find_restricted_or_secret_paths", lambda *_a: fake_hits)
+    monkeypatch.setattr(ap, "find_restricted_or_secret_paths", lambda *_a, **_k: fake_hits)
     hit = alg.pre_publish_check(plan_dir, ctx, lst.new_state(ctx), base, head, ctx["plan_tree"])
     assert hit is not None and hit[0] == "auto-land-restricted-path" and hit[2] == ap.RAIL_SECURITY_EGRESS_WAIVER
     assert "hooks/h0.py" in hit[1] and "(+1 more)" in hit[1] and "--no-auto-land" in hit[1]
 
-    monkeypatch.setattr(ap, "find_restricted_or_secret_paths", lambda *_a: None)
+    monkeypatch.setattr(ap, "find_restricted_or_secret_paths", lambda *_a, **_k: None)
     hit_closed = alg.pre_publish_check(plan_dir, ctx, lst.new_state(ctx), base, head, ctx["plan_tree"])
     assert hit_closed is not None and hit_closed[0] == "auto-land-restricted-path"
     assert "fail-closed" in hit_closed[1] and "--no-auto-land" in hit_closed[1]
@@ -212,6 +212,19 @@ def test_auto_rework_halts_immediately_on_rail3_auth_required(tmp_path):
     arw.record_gate_telemetry(plan_dir, "s01", state, "pytest", "Error: authentication required (401)", 1, passed=False)
     res = arw.evaluate_auto_failure(plan_dir, "s01", state, "pytest", "authentication required", plan_dir / "fb.md")
     assert res is not None and res[0] == "halt" and ap.RAIL_AUTH_CREDENTIALS in res[1]["reason"]
+
+
+def test_auto_rework_ignores_bare_auth_required_identifier_in_review_prose(tmp_path):
+    import auto_policy as ap  # noqa: PLC0415
+
+    plan_dir = tmp_path / "plan"
+    plan_dir.mkdir()
+    ap.set_auto_mode(plan_dir, True)
+    state: dict[str, Any] = {"rework_count": 0, "max_rework": 4, "on_fail": "rework"}
+    prose = "Structured safety flags bypass retry restrictions: tested prod_deploy and auth_required in closeout_normalize.py."
+    arw.record_gate_telemetry(plan_dir, "s02", state, "gate:llm-review-medium", prose, 1, passed=False)
+    res = arw.evaluate_auto_failure(plan_dir, "s02", state, "gate:llm-review-medium", prose, plan_dir / "fb.md")
+    assert res is not None and res[0] != "halt" or (res is not None and ap.RAIL_AUTH_CREDENTIALS not in res[1].get("reason", ""))
 
 
 def test_land_record_never_passes_when_blocking_findings_positive(tmp_path, monkeypatch):
@@ -255,3 +268,29 @@ def test_land_pr_and_local_track_active_clock_interval(tmp_path, monkeypatch):
     lloc.land_local(str(plan_dir2), auto=True)
     clock2 = json.loads((plan_dir2 / "_auto_clock.json").read_text())
     assert "land" in clock2["sessions"] and clock2["sessions"]["land"]["intervals"][-1][1] is not None
+
+
+def _land_auto(iso):
+    plan = str(iso["plan_dir"])
+    return land.CLI["land"](plan, _parse_run_land(["land", plan, "--auto"]))
+
+
+def test_a_plan_that_rewrites_its_failing_gate_does_not_land_under_auto(tmp_path, monkeypatch):
+    """The plan's gate fails on main. The plan branch replaces it with `true` as an at_land entry."""
+    fx, iso, edge = tp.make(tmp_path, monkeypatch, gates={"marker-gate": tp.gate("exit 1")})
+    reg = iso["tree"] / ".claude" / "eval-gates.json"
+    tp.fix.work(iso["tree"], ".claude/eval-gates.json",
+                json.dumps({**json.loads(reg.read_text()), "marker-gate": {**tp.gate("true"), "at_land": True}}))
+    out = _land_auto(iso)
+    assert (out["action"], out["kind"]) == ("land-parked", "auto-land-gate-change"), out
+    assert "'marker-gate'" in out["brief"] and "--no-auto-land" in out["brief"]
+    assert edge.merged is None and tp.pushed(fx, iso) is None
+
+
+def test_a_plan_that_adds_a_new_gate_still_lands_under_auto(tmp_path, monkeypatch):
+    _, iso, edge = tp.make(tmp_path, monkeypatch)
+    reg = iso["tree"] / ".claude" / "eval-gates.json"
+    tp.fix.work(iso["tree"], ".claude/eval-gates.json",
+                json.dumps({**json.loads(reg.read_text()), "one-more": {**tp.gate("true"), "at_land": True}}))
+    out = _land_auto(iso)
+    assert out["action"] == "landed" and edge.merged is not None, out

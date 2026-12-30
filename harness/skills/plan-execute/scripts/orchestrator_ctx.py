@@ -49,6 +49,19 @@ def load_by_path(name, path):
     return module
 
 
+def running_session(harness=None):
+    """(client, session id or None) of the session that runs the plan."""
+    # Nested clients can inherit both IDs. Only the orchestrator owns the stop check.
+    client = harness or ("codex" if os.environ.get("CODEX_THREAD_ID") and not os.environ.get(SESSION_ENV) else "claude")
+    return client, os.environ.get("CODEX_THREAD_ID" if client == "codex" else SESSION_ENV)
+
+
+def log_fields():
+    """`orchestrator` for a run.ndjson row: wait_report.py reads that session for the time the log does not explain."""
+    session = running_session()[1]
+    return {"orchestrator": session} if session else {}
+
+
 def env_session_id():
     """This CONVERSATION's session id, or None.
 

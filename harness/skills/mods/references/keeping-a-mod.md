@@ -63,13 +63,21 @@ nothing"). `claude --debug` writes one line for every module that loads or is re
 
 ## 4. After each `claude update`
 
-Events and methods can change between releases. For every kept mod:
+Events and methods can change between releases. In `~/your-private-harness`:
 
 ```bash
-for m in ~/your-private-harness/mods/*/; do claude plugin validate "$m" && claude plugin test "$m"; done
+python3 scripts/check_mods.py
 ```
 
 A red result is a finding for `/mods improve`.
+
+The commit hook runs the same script when a commit changes `mods/`, and every plan merge runs
+it too. One limit remains: a pull request from a computer without Claude Code or without the
+commit hook is tested only at the next plan merge.
+
+Repair route: when a Claude update breaks a suite, every plan merge in this repository stops
+until one pull request repairs the suite. The plan then merges the repaired `main` and runs
+`land` again.
 
 ## 5. Record it
 

@@ -54,12 +54,9 @@ from codex_review_prompt import _norm, contract, prepared_paths  # noqa: F401
 INDETERMINATE = 2
 
 FAMILY = "codex"
-#: Review model (SSOT v43): the newest Sol on the Fast tier (see `flags`); the executor apex
-#: tier runs the same model at standard speed (v44). Needs codex-cli 0.170.0. `ultra` is forbidden and not reachable from here.
-MODEL = "gpt-6.2-sol"
-#: Gate level -> Codex reasoning effort. A review is a harder read than the work
-#: it reviews, so every rung sits one above the naive mapping.
-EFFORT = {"low": "medium", "medium": "high", "high": "xhigh"}
+# Review scope varies by level. The cost policy is fixed across fresh and resumed calls.
+MODEL = "gpt-6.3-astra"
+EFFORT = "medium"
 SCHEMA = Path(__file__).with_name("codex_review_findings.schema.json")
 #: scripts/codex_supervised.py, from skills/plan-execute/scripts/ — same relative
 #: layout in the source repo and in the deployed ~/.claude tree.
@@ -106,11 +103,13 @@ def identity(reviewer, level):
     a consumer finds BY PREFIX; pinning a parser to the text of line 1 is how a
     display string becomes an accidental API.
     """
+    if reviewer == "agy":
+        return f"[llm-review-gate] reviewer: family=agy model=gemini-4-neon-{level} effort={level}"
     if reviewer == FAMILY:
         exe = shutil.which("codex")
         ver = _version(exe) if exe else "absent"
         return (f"[llm-review-gate] reviewer: family=codex version={ver} "
-                f"model={MODEL} effort={EFFORT.get(level, 'xhigh')}")
+                f"model={MODEL} effort={EFFORT}")
     # THE ON-BOX REVIEWER IS NOT PROBED, and that is deliberate. `claude
     # --version` is one more invocation of the very binary this gate is about to
     # run -- it costs a process on every gate run, and the gate's own fixtures
@@ -163,13 +162,9 @@ def _stamp(led, record):
 
 
 def degrade(args, led, cause, reason):
-    """The on-box disposition: no verdict, no Codex, INDETERMINATE — and SAID SO.
-
-    Recorded in three places so no reader has to infer it: the marker lines on
-    stdout, a record in the findings ledger, and a stamp file the session's
-    closeout can carry as evidence.
-    """
-    rec = {"kind": "reviewer", "family": FAMILY, "identity": identity(FAMILY, args.level),
+    """Record the human disposition in stdout, the ledger and the closeout stamp."""
+    family = getattr(args, "family", FAMILY)
+    rec = {"kind": "reviewer", "family": family, "identity": identity(family, args.level),
            "verifier": "on_box_human", "degraded_from": cause, "reason": reason,
            "level": args.level, "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     print("VERIFIER: on_box_human")
@@ -177,11 +172,12 @@ def degrade(args, led, cause, reason):
     print(f"[llm-review-gate] cross-family review NOT performed: {reason}")
     stamped = _stamp(led, rec)
     if led is not None:
-        out = Path(led.plan_dir) / "_verify_state" / f"{led.session}.degraded.json"
-        out.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+        from safe_json import resolve_inside
+        out = resolve_inside(Path(led.plan_dir) / "_verify_state", f"{led.session}.degraded.json")
+        out.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")  # single-writer: per-session gate receipt
         print(f"[llm-review-gate] degrade stamp: {out} (ledger: {stamped})")
     print(f"llm-review-{args.level}: INDETERMINATE — this tree cannot be reviewed "
-          f"by the Codex family ({cause}). NOT a pass, and NOT a silent fall-back "
+          f"by {family} ({cause}). NOT a pass, and NOT a silent fall-back "
           f"to the on-box Claude reviewer. The disposition is on_box_human: a "
           f"human/on-box review recorded as an explicit VERIFIED-ON-BOX or BLOCKED.")
     return INDETERMINATE
@@ -228,8 +224,8 @@ def flags(level, out, schema=None):
     `mcp_servers` program OUTSIDE the read-only sandbox. Both flags stopped both.
     """
     return ["--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
-            "-c", 'sandbox_mode="read-only"', "-c", 'service_tier="fast"',
-            "-c", f"model_reasoning_effort={EFFORT.get(level, 'xhigh')}",
+            "-c", 'sandbox_mode="read-only"',
+            "-c", f"model_reasoning_effort={EFFORT}",
             "-m", MODEL,
             "--output-schema", str(schema or SCHEMA),
             "-o", str(out)]
@@ -357,7 +353,7 @@ def _summary(f):
     return summary or f"unspecified finding at {_clean(f.get('file'))}:{f.get('line')}"
 
 
-def adapt(payload, prepared, led, level):
+def adapt(payload, prepared, led, level, family=FAMILY):
     """The schema'd answer -> the `data["result"]` string the gate already parses.
 
     Everything downstream (`classify`, `reviewed_count`, `surface_attested`,
@@ -376,7 +372,7 @@ def adapt(payload, prepared, led, level):
     for f in payload["findings"]:
         rec = {"file": _norm(f.get("file")), "line": f.get("line"),
                "severity": str(f.get("severity", "")).lower(), "summary": _summary(f),
-               **({"rule": f["rule"]} if f.get("rule") is not None else {})}  # id ignores rule
+               **{k: f[k] for k in ("rule", "impact") if f.get(k) is not None}}  # id ignores both
         fid = ledger.fingerprint(rec)
         if fid in priors:
             # Codex emits no prior_id per finding, so the MATCH is made here, on the
@@ -387,19 +383,23 @@ def adapt(payload, prepared, led, level):
     # SILENCE IS NOT A FIX. Inferring `fixed` for a shown prior Codex did not
     # re-report let one pass that MISSED the defect clear an open HIGH (found in a
     # security review). Only an explicit `priors[].status == "fixed"` clears.
-    said_fixed = {str(p.get("id")): p for p in payload.get("priors") or []
-                  if isinstance(p, dict) and p.get("status") == "fixed"}
+    said = {str(p.get("id")): p for p in payload.get("priors") or [] if isinstance(p, dict)}
     for fid, p in priors.items():
-        if fid in matched or fid not in said_fixed or _norm(p.get("file") or "") not in shown:
-            # Re-reported, not declared fixed, or in a file nobody was shown:
+        if fid in matched or fid not in said or _norm(p.get("file") or "") not in shown:
+            # Re-reported, not answered, or in a file nobody was shown:
             # judge() decides (OPEN or UNVERIFIABLE), never this adapter.
             continue
-        out.append({"prior_id": fid, "prior": "fixed",
-                    "summary": _clean(said_fixed[fid].get("evidence")) or "declared fixed"})
+        proof = _clean(said[fid].get("evidence"))
+        out.append({"prior_id": fid, "prior": "fixed", "summary": proof or "declared fixed"}
+                   if said[fid].get("status") == "fixed" else  # open: the worker needs the reason
+                   {"prior_id": fid, "prior": "open", "relation": "same", "file": p.get("file"), "line": p.get("line"),
+                    "severity": ledger.pm.latest_severity(p), "summary": ledger.pm.wording(p),
+                    "evidence": proof, "rule": p.get("rule")})
     body = "\n".join(
         f"- {f['file']}:{f.get('line')} [{f.get('severity')}] {f['summary']}"
         for f in out if f.get("prior") != "fixed") or "(no finding)"
-    return (f"Codex review (model={MODEL}, effort={EFFORT.get(level, 'xhigh')}).\n"
+    title = f"Codex review (model={MODEL}, effort={EFFORT})." if family == FAMILY else "Gemini review."
+    return (f"{title}\n"
             f"{body}\n\nREVIEWED_FILES: {len(prepared)}\n\n```json\n"
             + json.dumps(out, indent=1) + "\n```")
 
@@ -428,13 +428,13 @@ def run(prompt, cwd, timeout, args, led, prepared, workdir=None):
                       + ", ".join(missing[:10])), False
     _stamp(led, {"kind": "reviewer", "family": FAMILY, "verifier": "cross_family",
                  "identity": identity(FAMILY, args.level), "level": args.level,
-                 "model": MODEL, "effort": EFFORT.get(args.level, "xhigh"),
+                 "model": MODEL, "effort": EFFORT,
                  "reviewed": len(prepared), "findings": len(payload["findings"]),
                  "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
     return {"result": adapt(payload, prepared, led, args.level)}, "", False
 
 
-def _reviewer(args, led, paths, diff_file=None, root=None):
+def _reviewer(args, led, paths, diff_file=None, root=None, base=None):
     """The gate's review callable — and the ONE marker block for the whole run.
 
     THE DISPOSITION IS NOT KNOWN UNTIL CODEX HAS ANSWERED. A usage/quota refusal
@@ -459,7 +459,7 @@ def _reviewer(args, led, paths, diff_file=None, root=None):
             # The prompt only exists now, so the text half of the guard runs
             # here, once, before the first byte is sent.
             reason = text_egress_reason(cwd, {"review prompt": prompt + contract(paths),
-                                              "review diff": _read(diff_file)})
+                                              "review diff": _read(diff_file)}, base)
             if reason:
                 said.append("degraded")
                 degrade(args, led, "cross_family", reason)
@@ -488,7 +488,7 @@ def backend(args, prepared_surface):
     gate must stop HERE — before a prompt is built, before a process is started,
     and without a verdict of any kind.
     """
-    led, _base, changed, new_files, diff_file, _expected = prepared_surface
+    led, base, changed, new_files, diff_file, _expected = prepared_surface
     paths = prepared_paths(args.cwd, changed, new_files)
     root = clean_copy(args.cwd) or args.cwd       # what Codex sees: no `.env*`, no links
     reason = env_change_reason(list(changed) + list(new_files), diff_file) or egress_reason(root)
@@ -497,4 +497,4 @@ def backend(args, prepared_surface):
     ok, why = availability()
     if not ok:
         return degrade(args, led, "cross_family_unavailable", why)
-    return _reviewer(args, led, paths, diff_file, root)
+    return _reviewer(args, led, paths, diff_file, root, base)

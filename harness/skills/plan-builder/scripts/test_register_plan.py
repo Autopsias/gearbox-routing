@@ -121,3 +121,22 @@ def test_rebuild_without_register_in_reads_the_project_gates(tmp_path, monkeypat
     spec["sessions"][0]["verify"]["gates"] = ["not-registered"]
     with pytest.raises(ValueError, match="on main first"):
         build_plan.build(spec, project / "_plans" / "fx2", project_root=str(project))
+
+
+def test_registration_stays_in_active_section_and_preserves_superseded_plan(tmp_path):
+    old = _plan_html(tmp_path / "_plans" / "old")
+    new = _plan_html(tmp_path / "_plans" / "new")
+    index = tmp_path / "_plans_index.md"
+    archive = "## Historical Plans Archive\n\n- **[Old](_plans/old/PLAN.html)** · Superseded by New."
+    index.write_text("# Active Plans\n\n## Active Plans\n\nKeep this intro.\n\n---\n\n" + archive)
+
+    for _ in range(2):
+        build_plan.register_plan_in_project(new, SPEC, tmp_path)
+    active, history = index.read_text().split("---\n\n")
+    assert active.index("## Active Plans") < active.index("_plans/new/PLAN.html")
+    assert active.count("_plans/new/PLAN.html") == 1
+    assert history == archive
+
+    before = index.read_text()
+    assert build_plan.register_plan_in_project(old, SPEC, tmp_path) == (None, None)
+    assert index.read_text() == before

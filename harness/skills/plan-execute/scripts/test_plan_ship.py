@@ -271,7 +271,7 @@ def test_a_formatting_hook_that_rewrites_the_tree_is_retried_once(iso):
     hooks = root / ".git" / "hooks"
     (hooks / "pre-commit").write_text(
         "#!/bin/sh\n"
-        "if [ ! -f .rewrote ]; then : > .rewrote; echo 'formatted' >> src/b.py; exit 1; fi\n"
+        "if [ ! -f .rewrote ]; then : > .rewrote; echo 'formatted' >> src/b.py; echo 'ruff format: reformatted src/b.py' >&2; exit 1; fi\n"
         "exit 0\n")
     (hooks / "pre-commit").chmod(0o755)
     _touch(tree, "src/b.py", "B = 1\n")

@@ -455,13 +455,13 @@ def test_check_types_end_to_end_against_a_planted_error(tmp_path: Path) -> None:
     bad.write_text('x: int = "not an int"\nimport nope_not_installed\n', encoding="utf-8")
     proj = str(tmp_path)
 
-    # --staged: nothing staged passes; a staged file blocks on its own error, never on the import
+    # --staged: unresolved-import enforced inside .venv-ci, skipped outside it
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     assert run("check_types.py", "--project", proj, "--staged").returncode == 0
     subprocess.run(["git", "add", "src/bad.py"], cwd=tmp_path, check=True)
     staged = run("check_types.py", "--project", proj, "--staged")
     assert staged.returncode == 1 and "invalid-assignment" in staged.stdout
-    assert "unresolved-import" not in staged.stdout
+    assert ("unresolved-import" in staged.stdout) == (Path(sys.prefix).name == ".venv-ci")
     bad.write_text('x: int = "not an int"\n', encoding="utf-8")
 
     first = run("check_types.py", "--project", proj)
@@ -684,7 +684,7 @@ def test_subprocess_ratchet_blocks_commit(tmp_path: Path) -> None:
     broken = commit_hook()
     assert broken.returncode == 1 and "tracked by git but missing from disk" in broken.stderr
     # A worktree that predates the checker never tracked it: the hook skips it instead of failing the commit.
-    for _dep in ("check_shared_append.py", "check_lock_lifecycle.py", "check_path_containment.py", "check_bare_noqa.py", "check_decode_guard.py", "check_shell_path_quoting.py"):
+    for _dep in ("check_shared_append.py", "check_lock_lifecycle.py", "check_path_containment.py", "check_bare_noqa.py", "check_decode_guard.py", "check_shell_path_quoting.py", "check_subprocess_timeouts.py", "check_subprocess_git_env.py", "check_toctou_reopen_and_symbolic_head.py", "check_vacuous_test_patterns.py"):
         (tmp_path / "scripts" / "quality" / _dep).unlink()
     git(tmp_path, "add", "-A")
     git(tmp_path, "commit", "-qm", "tree without the checker", "--no-verify")

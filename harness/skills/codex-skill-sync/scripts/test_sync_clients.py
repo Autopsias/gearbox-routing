@@ -1,4 +1,5 @@
 """Exercise the actual client command with isolated profiles and no provider settings."""
+import fcntl
 import os
 from pathlib import Path
 import shutil
@@ -35,6 +36,7 @@ def home(tmp_path: Path):
     write(cd / "references/guide.md", "shared reference")
     write(cd / "agents/example.md", "shared agent")
     write(cd / "model-routing.yaml", "profile")
+    write(cd / "settings.json", "{}")
     write(cd / "scripts/resolve_route.py", "resolver")
     write(glm / "CLAUDE.md", "@~/.claude/CLAUDE.md\nGLM override")
     (glm / "rules").symlink_to(cd / "rules")
@@ -94,6 +96,23 @@ def test_update_and_retire_only_owned_files(home: Path):
     assert (glm / "CLAUDE.md").read_text().endswith("GLM override")
 
 
+def test_gaps_are_listed_and_do_not_fail_the_check(home: Path):
+    cd = home / ".claude"
+    call = '{"command": "python3 $HOME/.claude/hooks/%s"}'
+    for name in ("both.py", "ours.py"):
+        write(cd / "hooks" / name, "")
+    write(cd / "settings.json", '{"env": {"X": "not-a-hook.py"}, "hooks": {"Stop": [%s, %s]}}' % (call % "both.py", call % "ours.py"))
+    write(home / ".gemini/config/hooks.json", '{"group": {"Stop": [%s, %s]}}' % (call % "both.py", call % "vendor.py"))
+    write(cd / "skills/said/SKILL.md", "---\nname: said\n---\n**Only in Claude Code.** In Codex, use demo.\nCall `Monitor`.")
+    write(cd / "skills/silent/SKILL.md", "---\nname: silent\n---\nCall `ScheduleWakeup`.")
+    write(cd / "skills/guided/SKILL.md", "---\nname: guided\n---\n`Monitor`, or read references/plan-clients.md")
+    run(home, "--apply")
+    listed = run(home).split("Gaps between the clients:")[1]
+    assert "Antigravity: 1 of 2 hooks do not run: ours.py" in listed and "Codex:" not in listed
+    assert "said: only in Claude Code. In Codex, use demo." in listed
+    assert "silent: NOT DECLARED, it uses ScheduleWakeup" in listed and "guided" not in listed and "demo:" not in listed
+
+
 def test_local_conflict_is_reported_without_blocking_other_profile(home: Path):
     run(home, "--apply")
     local = home / ".claude-glm/commands/ship-tail.md"
@@ -132,3 +151,77 @@ def test_codex_enabled_wrong_path_and_old_body_are_not_current(home: Path, monke
     assert not clients.codex_current("generic", source, set())
     write(source.parent / "references/new.md", "updated")
     assert not clients.codex_current("generic", source, enabled)
+
+
+@pytest.mark.parametrize("profile", [".claude-glm", ".gemini/config"])
+def test_profile_checks_share_a_read_lock(home: Path, profile: str):
+    run(home, "--apply")
+    fd = os.open(home / profile, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH)
+        assert run(home).count("0 changes, 0 local conflicts") == 2
+    finally:
+        os.close(fd)
+
+
+def test_update_times_out_without_writing_through_a_reader(home: Path):
+    glm = home / ".claude-glm"
+    client = home / ".claude/skills/codex-skill-sync/scripts/sync_clients.py"
+    text = client.read_text()
+    assert "PROFILE_WAIT_S = 90 " in text
+    client.write_text(text.replace("PROFILE_WAIT_S = 90 ", "PROFILE_WAIT_S = 0.3 "))  # this copy only: no 90 s test
+    fd = os.open(glm, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH)
+        assert "profile busy" in run(home, "--apply", code=1)
+        assert (glm / "commands/ship-tail.md").read_text() == "old copy"
+    finally:
+        os.close(fd)
+    run(home, "--apply")
+    assert "version one" in (glm / "commands/ship-tail.md").read_text()
+
+
+def test_check_retries_after_writer_releases_profile(tmp_path: Path, monkeypatch):
+    import sync_clients
+
+    writer = os.open(tmp_path, os.O_RDONLY)
+    reader = os.open(tmp_path, os.O_RDONLY)
+    waits = []
+
+    def finish_update(seconds):
+        waits.append(seconds)
+        fcntl.flock(writer, fcntl.LOCK_UN)
+
+    try:
+        fcntl.flock(writer, fcntl.LOCK_EX)
+        monkeypatch.setattr(sync_clients.time, "sleep", finish_update)
+        sync_clients.lock_profile(reader, False)
+        assert len(waits) == 1
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    finally:
+        os.close(reader)
+        os.close(writer)
+
+
+def test_update_outlasts_a_40_second_check(tmp_path: Path, monkeypatch):
+    """2026-12-23: a full check held the lock for 40 s, and two deploys gave up after 5 s."""
+    import sync_clients
+
+    reader, writer = (os.open(tmp_path, os.O_RDONLY) for _ in range(2))
+    clock = [0.0]
+
+    def tick(seconds):
+        clock[0] += seconds
+        if clock[0] >= 40:
+            fcntl.flock(reader, fcntl.LOCK_UN)
+
+    try:
+        fcntl.flock(reader, fcntl.LOCK_SH)
+        monkeypatch.setattr(sync_clients.time, "monotonic", lambda: clock[0])
+        monkeypatch.setattr(sync_clients.time, "sleep", tick)
+        sync_clients.lock_profile(writer, True)
+        assert clock[0] >= 40
+    finally:
+        os.close(reader)
+        os.close(writer)

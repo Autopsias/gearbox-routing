@@ -233,20 +233,95 @@ reader's judgement, checked against the files.
 5. **Autonomy readiness.** List the gates the repo has: the script's check
    files and verification base, and the health rows `ai.verify-command`,
    `ci.server-side-gate` and `ci.pre-commit` when the health check ran. Then
-   the share of pull requests merged in the last 90 days with no human review:
-   `gh pr list --state merged --search "merged:>=<date 90 days ago>" --limit 500 --json number,author,reviews`,
-   counting a pull request as reviewed when it has a review by someone other
-   than its author who is not a bot. When `gh` is missing, unauthenticated or
-   the repo has no remote, write "not measured", never 0%.
-6. **Summary rows.** In [the summary](#summary), this review's section gives
+   measure two read-only GitHub signals (keep all GitHub requests here; leave
+   local scorecard statuses and scores untouched):
+   - **90-day human-review share.** Run
+     `gh pr list --state merged --search "merged:>=<date 90 days ago>" --limit 500 --json number,author,reviews`,
+     counting a pull request as reviewed when it has a review by someone other
+     than its author who is not a bot. When `gh` is missing, unauthenticated or
+     the repo has no remote, write "not measured", never 0%.
+   - **Current branch rules vs pre-merge check results** (read-only; non-goals:
+     reconstructing historical branch policies, identifying who bypassed a
+     check, enforcing merges, or inferring the behavior of arbitrary workflow
+     programs):
+     1. **Resolve repo and default branch.** From `<repo>`, run
+        `gh repo view --json nameWithOwner,defaultBranchRef` to resolve
+        `<owner>/<repo>` and `<branch>`. If the host is unsupported or `gh`
+        cannot access the repo, report "no data" with the reason and stop this
+        subsection.
+     2. **Read current branch policy (keep distinct from historical merge
+        results and stamp the UTC query time).** Query:
+        - the branch record `repos/<owner>/<repo>/branches/<branch>` (read its
+          `protected` boolean);
+        - classic branch protection
+          `repos/<owner>/<repo>/branches/<branch>/protection`;
+        - every active ruleset page: paginated
+          `repos/<owner>/<repo>/rules/branches/<branch>` and paginated
+          `repos/<owner>/<repo>/rulesets?includes_parents=true`.
+        Inspect required status checks, their sources/apps, and relevant bypass
+        limits. Check the branch `protected` boolean before treating a classic
+        protection `404` as unprotected: a `404` alone proves nothing (for
+        example, `protected: true` with `404` or `403` means access-limited or
+        incomplete read, not unprotected). Distinguish confirmed absence from
+        denied or incomplete access.
+     3. **Sample recent default-branch merges (capped at 50).** Run
+        `gh pr list --state merged --base <branch> --limit 50 --json number,baseRefName,headRefOid,mergedAt,statusCheckRollup`.
+        Identify the project's documented expected check names (from
+        `.github/workflows/` or project docs); do not treat arbitrary green
+        jobs or optional checks as proof, and never let a passing optional
+        check hide an unsuccessful expected check.
+     4. **Evaluate exact head, check identity, and UTC completion time.**
+        Handle both `CheckRun` (`completedAt`, `conclusion`) and legacy
+        `StatusContext` (`createdAt`, `state`). Treat `statusCheckRollup` as
+        a summary only: perform complete paginated enumeration for
+        `<headRefOid>` whenever source/app identity is absent or unverified
+        in the rollup (including all-success rollups), or whenever the rollup
+        shows any `CheckRun` `completedAt` or `StatusContext` `createdAt`
+        after `mergedAt`, any non-success state, or 100 or more contexts:
+        - paginated `repos/<owner>/<repo>/actions/runs?head_sha=<headRefOid>`
+          and paginated
+          `repos/<owner>/<repo>/actions/runs/<run_id>/attempts/<attempt>/jobs`
+          for Actions retries;
+        - paginated
+          `repos/<owner>/<repo>/commits/<headRefOid>/check-runs?filter=all` so
+          earlier attempts are not omitted;
+        - paginated `repos/<owner>/<repo>/commits/<headRefOid>/statuses` for
+          legacy `StatusContext` history.
+        Exclude results completed or created after `mergedAt` (post-merge
+        passes do not prove pre-merge verification). For each expected check
+        identity (source/app plus check name), determine the state at merge
+        from the latest pre-merge attempt ordered by UTC `completedAt`
+        (`createdAt` for `StatusContext`), breaking equal timestamps by the
+        highest Actions run/attempt ID; if competing pre-merge attempts share
+        no deterministic ordering, classify the check as `unknown`. A timely
+        pre-merge retry that finishes `SUCCESS` at or before `mergedAt`
+        supersedes an earlier failed attempt of the same check identity, while
+        an unresolved non-success latest pre-merge attempt (such as `cancelled`
+        or `failed`) stays non-passing. Classify each expected check as timely
+        pass, `cancelled`, `failed`, `skipped`, `pending`, `missing`, or
+        `unknown` (report any unresolved, truncated, expired, or unreadable
+        history as `unknown`), and track optional-check skips separately.
+     5. **Report.** Print the policy query UTC timestamp and current branch
+        rules separately from the merge-sample counts: denominator, window
+        (earliest to latest `mergedAt`), cap (`50`), timely passes, `cancelled`,
+        `failed`, `skipped`, `pending`, `missing`, `unknown`, optional skips,
+        read errors, and direct links to every exception.
+6. **Old faults.** Also search the reviewed repo for places that still have a
+   fault already repaired elsewhere: list
+   the merged fixes of the last 60 days, group them by cause, and open three
+   diffs of each cause to confirm it. For a cause with 3 or more fixes, search
+   the code for places that still have the fault. Read only.
+7. **Summary rows.** In [the summary](#summary), this review's section gives
    the counts from step 1 in one line each, the surviving candidates (layer
    now → layer proposed, smallest form, `path:line`), the autonomy-readiness
-   lines, and the dropped candidates with one line on why. The section ends
-   with the clean-up trend: each exception list's length now and 30 days ago
-   ("none" for a missing file, never 0). **When no list shrank in 30 days, the
-   decision card's first option is "Build a clean-up plan"** (a plan that
-   works the old offenders down); otherwise the card leads with the top
-   graduation candidate.
+   lines (including the 90-day human-review share and, separately, the current
+   branch rules and pre-merge check counts with denominator, window, cap, read
+   errors, unknowns, optional skips and exception links), and the dropped
+   candidates with one line on why. The section ends with the clean-up trend:
+   each exception list's length now and 30 days ago ("none" for a missing file,
+   never 0). **When no list shrank in 30 days, the decision card's first option
+   is "Build a clean-up plan"** (a plan that works the old offenders down);
+   otherwise the card leads with the top graduation candidate.
 
 What this review does NOT do: it never designs the top-rung fix, and it changes
 nothing in the repo. A candidate is a proposal. It lands through a plan in that
@@ -333,9 +408,7 @@ decision card for everything that ran, including the health check.
    with at most three options, a marked recommendation, and what happens if
    the user does nothing; the path of `REVIEW.md`; the dashboard URL when the
    health check published one.
-3. When the findings need more than one round of fixes, one card option is
-   "Build a fix plan" ([`--plan`](../SKILL.md#--plan)); it takes the health rows
-   and these review findings into one plan.
+3. When the findings need more than one round of fixes, first check `_plans_index.md` in this checkout AND in the primary checkout / sibling worktrees (`git worktree list --porcelain`) for any active overlapping plan. When an active plan's goals match, recommend updating or merging into it first; otherwise offer `"Build a fix plan"` ([`--plan`](../SKILL.md#--plan)), taking the health rows and these review findings into one plan.
 4. Fix nothing without a go-ahead. After it, send health findings through
    [fix routing](../SKILL.md#fix-routing--reuse-never-rebuild), refactoring
    candidates to step 3 of `improve-codebase-architecture`, performance to

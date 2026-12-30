@@ -19,7 +19,7 @@ across outputs. Everything visual it delegates:
 |---|---|---|
 | Explainer page (HTML) | `eli5` skill for the story; `assets/explainer.css` + `scripts/figures.py` for the page and its charts | ledger, brief, storyboard, audience |
 | your-workspace deck (PPTX or interactive HTML) | `brand-tools` skill, Marp mode | brief, storyboard as claim headlines |
-| Narrated video (MP4) | `video-creator` skill | `brief.md`, storyboard as the script arc |
+| Narrated video (MP4) | `video-creator` skill, film route | `brief.md` and the ledger; `film.json` |
 | One-page brief (PDF, DOCX) | `scripts/render.sh` | the brief as HTML and Markdown |
 | Infographic poster (PNG) | `scripts/render.sh` + eli5's `svg_text_audit.py` | one poster HTML |
 | Layered pack (one HTML) | `scripts/build_pack.py` + `assets/pack/`; video from `lv.py phone` | every rendered output, the ledger |
@@ -48,7 +48,8 @@ Copy this checklist into your working notes and tick it as you go:
 [ ] page on assets/explainer.css; every chart from figures.py; no hand-written chart CSS
 [ ] full document: embed_full_doc.py run on the page; pointer is the last line of the brief and the last deck slide
 [ ] every page link clicked in a tab, a sandboxed blob frame and a srcdoc frame (references/full-document.md)
-[ ] video only: story.md storyline approved by the owner before any scene; story check PASS before render; lint 0 FAIL (motion check included); watch-through on motion strips after; /ui-craft pass with no open blocking or major finding
+[ ] facts.md fact sheet shown beside the storyline or spine and approved by the owner; fact_sheet_check.py 0 findings on every output
+[ ] video only: draft page and fact sheet approved by the owner before the final; `lv.py make` says VIDEO READY; every WARN of qa.md named in the delivery
 [ ] outputs rendered; each checked by its owner skill's own gate
 [ ] pack: pack_lint.py PASS with --ledger; pack_test.js ALL PASS in tab, blob, srcdoc and nojs
 [ ] ledger_check.py: 0 findings; ask verbatim in every output
@@ -286,64 +287,34 @@ Read every slide PNG. Without a built PPTX, say in the delivery message that
 there is no editable PowerPoint.
 
 **Video (only when the user asked for one).** Load the `video-creator` skill (it needs that skill; without it, skip the video and say so). Pick its theme by name from the audience
-before `lv.py init`, because the theme sets the colours, the font and the logo
+before you dispatch the maker, because the theme sets the colours, the font and the logo
 in every frame (`lv.py themes` lists the names):
 
 | Audience | Theme |
 |---|---|
-| A repo or a brand with its own theme pack | `--theme <name>`, the pack's name (the deck skill for that brand names it in its own text) |
-| Anyone else, or no brand named | `--theme neutral` |
+| A repo or a brand with its own theme pack | the pack's name (the deck skill for that brand names it in its own text) |
+| Anyone else, or no brand named | neutral |
 
-Default to widescreen 16:9 for a computer (`"format": "landscape"`,
-1920x1080) with an English Kokoro voice-over, 90 to 120 s, under 50 MB.
-Captions are never burned in: the video carries soft subtitles, and the
-player offers them off by default. Never default to the phone format; use
-`"portrait"` only when the user asks for a phone video.
+Follow the film route of `video-creator`: a `video-maker` agent writes one
+`film.json`, a `set-designer` agent builds the place and the objects of this
+film from its content, one command makes the draft, the owner approves the draft
+page, and one command makes the final video. Give the first agent:
 
-Offer the style before `lv.py init` (`--style`): modern (type, icons and
-animated charts; the default for a business TL;DR), hybrid (modern plus
-clean flat illustrations), or street (one illustrated place). Build nothing
-until the user picks. Before render, write video-creator's `claims.json`
-from this skill's claim ledger: every said or shown claim gets its source
-and passage, and render stops on any unsupported claim.
+- the brief and the claim ledger as its source. Each `facts` line copies a
+  ledger row with its passage, so the video says nothing the ledger does not hold;
+- the audience, the theme, and the spine word for word as the takeaway;
+- the length: 90 to 120 s, widescreen, English voice, unless the user asks for another.
 
-The video is a story, not a summary of the brief. Before any scene, follow
-video-creator's `STORY.md`: one recurring thread (a person, a place or a
-question) from the opening to the close; a beat sheet of opening scene,
-stakes, the answer (your spine), the catch, the turn, what it takes (the
-ask) and the close; a three-sentence retell; and the narration written for
-the ear. Show the owner the storyline and build nothing until they approve
-it, the same rule as an executive deck. Before render, run its story check
-(hook in the first 10 s, one catch and one turn, a payoff that returns to
-the opening, the retell still true); after render, its watch-through on
-motion strips (vehicles face their way of travel, nothing passes through
-another object, nothing half-built, no long still frames) and a /ui-craft
-REVIEW of the strips; fix every blocking and major finding before delivery.
-The close is a story moment on the thread, never a disclaimer or a line
-about who decides.
-Scenes are motion storytelling: a visual metaphor kept across scenes,
-charts that build on the word that says each number, transitions that
-carry the thread, not slides with captions.
-When the thread is a person or a vehicle in one place (a station, a
-shop, a site), use video-creator's `STREET.md`: one stage behind every
-scene, each number on the object it describes, and its continuity check
-on the motion strips before delivery.
+The video is a story, not a summary of the brief: one thread from the opening
+to the close, one catch and one turn, and a close that returns to the opening.
+The close is never a disclaimer or a line about who decides. Write numbers in
+words in `say` and map them in `say_as` to the ledger form
+(`"fifty million euros": "€50M"`), so the gate checks the captions too.
 
-Spell numbers for the ear in the narration and map each one back to its
-ledger form in `caption_replace` (`"fifty million euros": "€50M"`), so the
-gate checks the captions too. Shared brand names (Lidl, Fastned) already
-sit in video-creator's `design/pronounce-en.json`; put other hard names in
-`pronounce` as `"Name": "respelling"` and read the Whisper transcript that `lv.py qa`
-writes for each name, euro amount, percentage and unit. End on a card that
-names the full document, wrapped in `<!-- tldr:full-doc -->` and
-`<!-- /tldr:full-doc -->` so the gate skips its file facts.
-
-Name the theme in the delivery message. Write its `brief.md` from yours:
-the one takeaway is the spine, the key facts are ledger rows copied verbatim
-with their source, the constraints include "say nothing the ledger does not
-hold". Its scenes follow the approved `story.md` beats, not the order of the brief. Run the render in the background
-and report elapsed time; it takes minutes. video-creator owns lint, QA and
-the visual checklist.
+Show the draft page and the fact sheet (below) together, and render nothing
+before the owner approves both. A video set in one street or
+site uses `video-creator`'s HAND.md. Run the final in the
+background and report elapsed time. Name the theme in the delivery message.
 
 **The matrioska (layered pack): the top-level wrapper, the main deliverable when built.**
 One HTML file holds every output, nested by depth like Russian dolls, so a
@@ -420,6 +391,25 @@ iPhone file preview rules. Each was found on the owner's iPhone (2026-12-08/09);
 When the pack is built, it leads the delivery message; the other files follow.
 
 ## 7. Consistency gate, review, deliver
+
+**The fact sheet (seen).** At the approval step (the storyline,
+or the spine when there is no video), show the owner `facts.md`: every date,
+number, decision body and process step that any output will state, one line
+each, with its ledger id. Mark each date as a requirement, a plan milestone
+or our assumption: a source makes a claim traceable, not true. List on a
+`rare:` line each body that only rare cases reach. After approval, no build
+step adds a step, a date, a decision body or a claim that is not on the
+sheet; a needed addition goes back to the owner first. Run the gate on every
+output, and read each `REVIEW` line (a rare body in context):
+
+```bash
+python3 scripts/fact_sheet_check.py tldr-out/<slug>/facts.md <every output>
+```
+
+*Why:* a governance pack passed four review rounds with an end-of-January
+date that was a plan milestone in a source, and its video close added an
+ExCom approval step that no beat held. Ordinary decisions never reach the
+ExCom. The owner saw both only in the finished video.
 
 Run the gate over every rendered output. Name only the outputs you built: the
 gate reports a file that does not exist as `MISSING`.

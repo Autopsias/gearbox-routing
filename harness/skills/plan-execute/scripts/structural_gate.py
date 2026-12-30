@@ -91,7 +91,6 @@ ways:
 import json
 import os
 import re
-import shutil
 import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
@@ -99,6 +98,7 @@ from pathlib import Path
 import article_block as ab
 import parallel_contract as pcon
 import safe_json as sj
+from eslint_find import find_eslint
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 # Reuse plan-builder's hand-maintained allowlist rather than forking it — the
@@ -244,11 +244,11 @@ def check_js_parses(plan_dir):
     # Scratch file beside the config + cwd there are BOTH load-bearing.
     tmp = _ESLINT_CONFIG.parent / f"_dashboard_script_check.{os.getpid()}.mjs"
     tmp.write_text(combined)
-    eslint_bin = shutil.which("eslint")
+    eslint_bin = find_eslint()
     if eslint_bin:
         argv = [eslint_bin, "-c", str(_ESLINT_CONFIG), "--format", "json", str(tmp)]
     else:
-        # --offline: eslint lives only in the npx cache here; without it npx
+        # --offline: without it npx
         # asks the registry first (16-40 s measured, past the timeout).
         argv = ["npx", "--no-install", "--offline", "eslint",
                 "-c", str(_ESLINT_CONFIG), "--format", "json", str(tmp)]
@@ -258,7 +258,7 @@ def check_js_parses(plan_dir):
             env={**os.environ, "npm_config_yes": "false"},
             timeout=15, cwd=str(_ESLINT_CONFIG.parent),
         )
-    except FileNotFoundError as e:
+    except OSError as e:   # missing, or a cached copy the system cannot start
         return {"status": "skipped", "reason": f"node/npx not available ({e})"}
     except subprocess.TimeoutExpired:
         return {"status": "skipped", "reason": "eslint timed out"}

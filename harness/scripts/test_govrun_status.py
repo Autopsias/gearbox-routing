@@ -40,6 +40,9 @@ EXIT_MARKER_FAILED = 73
 
 # --- --status ---------------------------------------------------------------
 
+ONE_SLOT = {"GOVRUN_SLOTS": json.dumps([{"name": "shared", "workers": BUDGET, "classes": ["ci", "interactive"]}])}
+
+
 def _hook_env(tmp_path, literal=None, wired=False):
     settings = tmp_path / "settings.json"
     hook = tmp_path / "governor-hook.py"
@@ -110,6 +113,16 @@ def test_status_reports_a_settings_file_that_is_not_valid_json(state, tmp_path):
     result = govrun(state, "--status", env={"GOVRUN_SETTINGS": str(settings)})
     assert result.returncode == 0, result.stderr
     assert "hook: wired=unreadable" in result.stdout
+
+
+def test_status_says_if_antigravity_asks_the_hook(state, tmp_path):
+    env = {**_hook_env(tmp_path, literal=BUDGET, wired=True), "HOME": str(tmp_path)}
+    assert "Antigravity" not in govrun(state, "--status", env=env).stdout
+    hooks = tmp_path / ".gemini" / "config" / "hooks.json"
+    hooks.parent.mkdir(parents=True)
+    for text, shown in (("{}", "wired=no (gearbox deploy adds it)"), ('{"g": "python3 governor-hook.py"}', "wired=yes")):
+        hooks.write_text(text)
+        assert f"hook in Antigravity: {shown}\n" in govrun(state, "--status", env=env).stdout
 
 
 def test_status_tails_the_hook_error_log(state, tmp_path):
@@ -253,7 +266,7 @@ def test_an_immediate_slot_is_recorded_with_no_wait_and_a_big_record_rotates(sta
 
 def test_a_real_wait_is_recorded(state, jobs, fake_holder):
     release = fake_holder("shared")
-    job = jobs(state, ["true"], max_wait=0)
+    job = jobs(state, ["true"], max_wait=0, env=ONE_SLOT)
     queued_in(state, "slot")
     time.sleep(1)
     release()
@@ -264,7 +277,7 @@ def test_a_real_wait_is_recorded(state, jobs, fake_holder):
 
 def test_a_queue_timeout_exits_75_and_is_recorded(state, fake_holder):
     fake_holder("shared")
-    result = govrun(state, "--max-wait", "1", "--", "true")
+    result = govrun(state, "--max-wait", "1", "--", "true", env=ONE_SLOT)
     assert result.returncode == EXIT_QUEUE_TIMEOUT, result.stderr
     [line] = waits(state)
     assert line["outcome"] == "queue_timeout" and line["slot"] is None
@@ -290,7 +303,7 @@ def test_the_marker_is_written_only_after_the_cores_wait(state, tmp_path, start,
     marker = tmp_path / "acquired.json"
     release = fake_holder("core-0")
     job = start(*args, "--max-wait", "0", "--", "true",
-                env={"GOVRUN_ACQUIRED_FILE": str(marker),
+                env={"GOVRUN_ACQUIRED_FILE": str(marker), "GOVRUN_FREE_GB": "100", "GOVRUN_CPU_BUSY": "0",
                      "GOVRUN_CORE_BUDGET": "2" if args else str(BUDGET)})
     queued_in(state, "cores")
     time.sleep(1)
@@ -354,7 +367,7 @@ def test_a_job_waiting_longer_than_max_run_is_not_reaped(state, tmp_path, start,
     release = fake_holder(lock)
     grace = {"GOVRUN_KILL_GRACE": "3"}
     job = start("--max-run", "3", "--max-wait", "0", "--", "sleep", "60",
-                env={"CLAUDE_CODE_SESSION_ID": "wait-test",
+                env={"CLAUDE_CODE_SESSION_ID": "wait-test", "GOVRUN_FREE_GB": "100", "GOVRUN_CPU_BUSY": "0", **ONE_SLOT,
                      "GOVRUN_ACQUIRED_FILE": str(marker),
                      "GOVRUN_CORE_BUDGET": str(BUDGET)})
     queued_in(state, queue)

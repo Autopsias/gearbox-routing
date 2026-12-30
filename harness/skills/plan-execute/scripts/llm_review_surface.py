@@ -9,6 +9,7 @@ reported green on a surface it could not describe.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -61,12 +62,12 @@ def untracked_files(cwd, plan_dir=None, session=None, scope=(), exclude=()):
 # nothing: measured on s03, 9 of 21 listed new files were the
 # harness's own state. (This comment stood here TWICE, verbatim; the orphaned
 # copy is dropped rather than carried.)
-_BOOKKEEPING = ("/_verify_state/", "/_worktrees/")
+# Only in a plan's own folder: `src/_worktrees/x.py` is code that somebody wrote.
+_BOOKKEEPING = re.compile(r"_plans/[^/]+/(_verify_state|_worktrees)/")
 
 
 def parse_scope(raw):
     """`--scope`/PLAN_EXECUTE_REVIEW_SCOPE -> a list of path prefixes, or []."""
-    import re
     return [_norm(x) for x in re.split(r"[,:]", raw or "") if x.strip()]
 
 
@@ -74,7 +75,6 @@ def _norm(path):
     """Drop a leading `./` PREFIX -- never lstrip the character set, which turns
     `.file-size-exceptions` into `file-size-exceptions` and silently drops a
     root dotfile out of scope (found in the first manifest this produced)."""
-    import re
     return re.sub(r"^(\./)+", "", str(path).strip())
 
 
@@ -118,7 +118,7 @@ def _out_of_surface(path, plan_dir=None, session=None, scope=(), exclude=()):
     With no plan context (plan_dir unset) only the bookkeeping rule applies --
     the scoping rule cannot be evaluated, so it does not fire.
     """
-    if any(marker in f"/{path}" for marker in _BOOKKEEPING):
+    if _BOOKKEEPING.match(_norm(path)):
         return "harness bookkeeping"
     if not in_scope(path, scope):
         return f"outside this session's review_scope ({', '.join(scope)})"
@@ -193,8 +193,9 @@ def write_diff_file(cwd, base, out_path, scope=(), exclude=()):
     ps = _pathspec(scope, exclude)
     try:
         proc = subprocess.run(["git", "diff", "--diff-filter=d", base or "HEAD"] + ps,
-                              cwd=cwd, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", check=False, timeout=120)
+                              cwd=cwd, capture_output=True, check=False, timeout=120)
+        # bytes, not text=True: that turns a lone \r into a line break, so a file could
+        # write its own `diff --git` header line and misname the text below it
         dproc = subprocess.run(["git", "diff", "--name-only", "--diff-filter=D", base or "HEAD"] + ps,
                                cwd=cwd, capture_output=True, text=True, check=False, timeout=60)
     except (OSError, subprocess.TimeoutExpired):
@@ -202,14 +203,13 @@ def write_diff_file(cwd, base, out_path, scope=(), exclude=()):
     if proc.returncode != 0 or dproc.returncode != 0:
         return None
     deleted = sorted(ln.strip() for ln in dproc.stdout.splitlines() if ln.strip())
-    body = proc.stdout
+    body = proc.stdout.decode("utf-8", errors="replace")
     if not body and deleted and len(deleted) <= 10:
         fproc = subprocess.run(["git", "diff", base or "HEAD"] + ps,
-                               cwd=cwd, capture_output=True, text=True,
-                               encoding="utf-8", errors="replace", check=False, timeout=120)
+                               cwd=cwd, capture_output=True, check=False, timeout=120)
         if fproc.returncode != 0:
             return None
-        body = fproc.stdout
+        body = fproc.stdout.decode("utf-8", errors="replace")
     elif deleted:
         body += f"\n=== DELETED FILES ({len(deleted)}) ===\n" + "\n".join(deleted) + "\n"
     try:
@@ -268,6 +268,10 @@ def size_banner(size):
     if lines > 600:
         msg += (". EXPECT findings on a rework in code untouched by the fix: that is the "
                 "sample, not a regression. Smaller sessions converge; this one may not.")
+    if files > 10 or lines > 1500:
+        msg += (" SPLIT SIGNAL: >10 files or >1500 lines — consider splitting this session "
+                "into smaller slices (<=8 prod files, <=600-1000 lines) rather than burning "
+                "multiple rework rounds.")
     return msg
 
 
@@ -432,13 +436,8 @@ def prepare_surface(args, scope, exclude=()):
     # surface record, sees no file changed since it, and returns INDETERMINATE
     # without ever reviewing. Measured: four land runs, llm-review-medium
     # skipped in under 1.5s every time (fixed in 969feba).
-    # THE REVIEWER IS THE THIRD COMPONENT, the same bug one axis over:
-    # `cross-family-review-medium` and `llm-review-medium` share the LEVEL string,
-    # so the second gate to run would inherit the first's surface record and skip
-    # its review -- a cross-family gate that never ran. It is the DECLARED reviewer
-    # (`args.reviewer`), NEVER the family that runs (`args.family`): the harness
-    # flip is MANY-TO-ONE -- with the opt-in ON it maps BOTH values to claude, and
-    # the two argvs differ by `--reviewer codex` alone, so declared is the only axis.
+    # Keep the historical gate keys (claude for portable, codex for alias)
+    # even when both gates resolve to the same backend.
     sid, rev = args.session.strip(), getattr(args, "reviewer", "claude")
     led = ledger.context(args.plan_dir.strip(), f"{sid}.{args.level}.{rev}" if sid else "",
                          args.cwd, changed + list(new_files),

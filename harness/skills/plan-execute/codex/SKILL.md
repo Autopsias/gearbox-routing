@@ -68,6 +68,9 @@ Read `~/.claude/skills/plan-execute/references/dual-harness-contract.md` before 
 
 ## The loop
 
+**Automatic recovery takes precedence over the stop instructions below.** Read `recovery_limits` and `review_scope` before dispatch. When a review directive carries `review_base`, review the complete diff from that revision, including earlier batches. Follow `recovery.next`. On `continue_independent`, keep the failed session blocked, apply remaining sibling results and return to `plan`. On `report_blocker`, report the reason and budget once without a card. Never clear a halt, waive a check or grant another attempt to continue. For a real owner decision, record the displayed pick and actual reply with `owner_wait.py` as described in `~/.claude/skills/plan-execute/references/autonomous-mode.md`.
+On `format_retry: true`, reformat the same failed submission once. Preserve all findings, severity, evidence, rules and owner decisions. Return structured JSON through `verify-record --status failed` on the same revision. Do not edit code or repeat the review.
+Under `--auto`, run `run.py start-check <plan-dir>` once before the first dispatch, show the result and go on (`~/.claude/skills/plan-execute/references/autonomous-mode.md`).
 Repeat until `plan` reports `complete`, `checkpoint`, `blocked`, or `halted`.
 Use `--harness codex` on the commands shown with that option. Shared commands such as `apply` do not need it.
 
@@ -81,12 +84,12 @@ JSON `action`:
 
 | action | What you do |
 |---|---|
-| `halted` | STOP. Surface `halt.reason` + `halt.by_session`. The operator fixes the cause, then `run.py clear-halt <dir>`, then re-run. When the owner replies with words for the halted session, write the reply verbatim to `<plan dir>/_decisions/<sid>.halt-<n>.md` (n = the next clear number) with your file-writing tool, then run one `run.py clear-halt <dir> --answer-file <that file>` call (add `--decision` when the session is stuck); the words reach that session's next attempt once. |
+| `halted` | Follow automatic recovery first. For a protected stop, surface `halt.reason` and `halt.by_session`. Resume only after the cause is resolved. When the owner replies with words for the halted session, write the reply verbatim to `<plan dir>/_decisions/<sid>.halt-<n>.md` (n = the next clear number) with your file-writing tool, then run one `run.py clear-halt <dir> --answer-file <that file>` call (add `--decision` when the session is stuck); the words reach that session's next attempt once. |
 | `replan` | A session's closeout carried `plan_impact` — it learned something that invalidates work the plan has not done yet. Present the `replan[]` brief verbatim (invalidated sessions · reason · amend/retire/proceed) with YOUR recommendation, STOP. See "The REPLAN gate" below. |
-| `complete` | Every session terminal (a `complete` with `scope: session` answers only for the one named session while others are still open). If any session's manifest entry carries `acceptance_review: true`, the closing review reports each covered requirement id as ACHIEVED, GAP or NEVER CHECKED, and writes at least one line per covered id into the `## Results` section of SPEC.md (the section only grows, so a re-run adds lines; the newest line decides); if a line is missing, report it and do not report the plan as validated. Run the learning-capture pass (below), report, STOP. |
-| `land` | Every session is terminal and the plan runs on its own branch. Run `run.py land <dir> --harness codex`. `land-awaits-review`: show the `brief` verbatim, STOP; the operator approves with `land-ack`, and that same command pushes the approved result (`landed`), or returns `land-awaits-review` with a `moved` field when anything but runtime output moved on main, or `land-locked` (ack kept, re-run `land`), or `land-running` (nothing recorded, re-run it once the other run ends). `land-reserved` and `land-locked`: NOT a STOP. Another plan holds the lease or waits on its owner (`land-reserved` carries `reserved_by`, `reason`, `expires_at`, `retry_after_seconds`); use the long-command procedure below to wait until `expires_at` or until the reservation is gone, re-run `land`, at most 3 times, then surface the brief and STOP. Any other `land-parked`: surface the brief, STOP. `landed`: run `plan` again: it returns `finish`, which owns bringing the checkout to the landed commit. See "Landing and finishing" below. **Two-lane land (default, contract §19).** Two-lane land is the default (owner decision; opt out to the legacy local path with `PLAN_EXECUTE_TWO_LANE=0` or `--legacy-land`; `PLAN_EXECUTE_TWO_LANE=1` and `--two-lane` remain accepted). Under `--auto`, two-lane auto-land is ON by default unless `--no-auto-land` (persisted across `--resume`, honored identically by `run.py land`, `run.py land-resume`, and standalone `land.py`) or `--no-auto` is passed. The PR Lane opens a GitHub pull request and `scripts/merge_when_green.py` merges it; it runs when a pull_request workflow runs for the diff. Otherwise the Local Lane merges locally, gates the merged tree, then publishes. A land that started two-lane (`land.json` holds `lane`) continues two-lane on `land-resume` without the switch. A land that started on the old path stays there. When `/plan-execute --auto` is active (without `--no-auto-land`), pass `--auto` to `land` and `land-resume` (with `--harness codex`): the PR Lane merges once every gate and required CI check is green (enforcing the zero-exception provably-additive test-diff guard, strict required-CI-check guard, and bounded land-review self-repair up to 3 rounds), and the Local Lane publishes. Three outcomes exit 0: `landed`, `pr-ready` and `pr-queued`. `pr-ready` means no `--auto`, `--no-auto-land`, or a human checkpoint / on-box review holds the merge: report the pull request URL and STOP. A person merges it, or `run.py land-resume <dir> --auto` does. `pr-queued` means a merge queue holds it: report it and STOP. `plan` then answers `pr-ready` or `pr-queued` as well, never `land` again, so do not loop. Once the pull request is merged, run `run.py finish <dir>`. On a two-lane land it only reconciles the merged pull request and reports `landed_sha`; while the pull request is unmerged it parks `not-landed`. Review carry (`PLAN_EXECUTE_PR_REVIEW_CARRY=on|shadow|off`) and the post-CI publish slot (`PLAN_EXECUTE_PUBLISH_QUEUE=1|0`; `merge_when_green.py --publish-plan` / `--publish-ticket`; view the queue with `_merge_publish_window.py --status <owner/repo>`) apply under Codex too; test gates and PR CI never carry: `~/.claude/skills/plan-execute/references/land-and-finish.md`. |
+| `complete` | Every session terminal (a `complete` with `scope: session` answers only for the one named session while others are still open). If any session's manifest entry carries `acceptance_review: true`, the closing review reports each covered requirement id as ACHIEVED, GAP or NEVER CHECKED, and writes at least one line per covered id into the `## Results` section of SPEC.md (the section only grows, so a re-run adds lines; the newest line decides); if a line is missing, report it and do not report the plan as validated. Run the learning-capture pass (below), report, STOP. When the output has `next_plan`, end the report with what is open, the next plan and one question for the owner's go, also under `--auto`; on go, follow `~/.claude/skills/plan-execute/references/land-and-finish.md` "The next plan". |
+| `land` | Every session is terminal and the plan runs on its own branch. Run `run.py land <dir> --harness codex`. `land-awaits-review`: show the `brief` verbatim, STOP; the operator approves with bound `run.py land-ack`, and that same command pushes the approved result (`landed`), or returns `land-awaits-review` with a `moved` field when anything but runtime output moved on main, or `land-locked` (ack kept, re-run `land`), or `land-running` (nothing recorded, re-run it once the other run ends). `land-reserved` and `land-locked`: NOT a STOP. Another plan holds the lease or waits on its owner (`land-reserved` carries `reserved_by`, `reason`, `expires_at`, `retry_after_seconds`); use the long-command procedure below to wait until `expires_at` or until the reservation is gone, re-run `land`, at most 3 times, then surface the brief and STOP. Any other `land-parked`: surface the brief, STOP. `landed`: run `plan` again: it returns `finish`, which owns bringing the checkout to the landed commit. See "Landing and finishing" below. **Two-lane land (default, contract §19).** Two-lane land is the default (opt out with `PLAN_EXECUTE_TWO_LANE=0` or `--legacy-land`; `PLAN_EXECUTE_TWO_LANE=1` and `--two-lane` remain accepted). External publication (branch `git push`, `gh pr create`, PR auto-merge, and local publish) requires explicit `--auto`, plan-declared push/PR shipping, or bound `run.py land-ack` (logged via `publish_authorized_by` in `$GIT_COMMON_DIR/plan-state/<slug>/land.json` and strictly post-publish `land_published` in `run.ndjson`; `--no-auto-land` persists across `--resume` and is honored by `land`, `land-resume`, and `land.py`; `--interactive`/`--no-auto` opts out of execution autonomy). The PR Lane opens a GitHub pull request and `scripts/merge_when_green.py` merges it when a `pull_request` workflow runs for the diff; otherwise the Local Lane merges locally, gates the merged tree, then publishes. A land that started two-lane (`land.json` holds `lane`) continues two-lane on `land-resume`. When explicit `--auto` is active (without `--no-auto-land`), pass `--auto` to `land` and `land-resume` (with `--harness codex`): PR Lane merges once gates and required CI checks are green (enforcing the zero-exception test-diff guard, strict required-CI-check guard, and bounded land-review self-repair up to 3 rounds), and Local Lane publishes. Three outcomes exit 0: `landed`, `pr-ready` and `pr-queued`. `pr-ready` means no explicit `--auto`, `--no-auto-land`, or a human checkpoint / on-box review holds the merge: report the PR URL and STOP (a person merges it, or `run.py land-resume <dir> --auto` does). `pr-queued` means a merge queue holds it: report it and STOP. `plan` answers `pr-ready` or `pr-queued`, never `land` again. Once merged, run `run.py finish <dir>` (while unmerged it parks `not-landed`). Review carry (`PLAN_EXECUTE_PR_REVIEW_CARRY=on|shadow|off`) and the post-CI publish slot (`PLAN_EXECUTE_PUBLISH_QUEUE=1|0`; `merge_when_green.py --publish-plan` / `--publish-ticket`; `_merge_publish_window.py --status <owner/repo>`) apply under Codex too; test gates and PR CI never carry: `~/.claude/skills/plan-execute/references/land-and-finish.md`. |
 | `finish` | The plan is done but not yet reported. Run `run.py finish <dir> --harness codex`. See "Landing and finishing" below. |
-| `checkpoint` | A human must decide. See "Checkpoints" below. STOP after presenting. |
+| `checkpoint` | With `early_answer` (the owner answered early): resume at once with `plan --resume --answer-file <that path>`, no card. Else a human must decide: see "Checkpoints" below, STOP after presenting. |
 | `blocked` | A session is BLOCKED or has unmet deps. With `reason: repair-start-pending`, read `message`: it holds the command to run. Under `--auto`, run telemetry-checked `auto-triage` (`triage_depth <= 1`, plan cap `3`, recovery via `run.py requeue-blocked-for-triage`) when inside the 5 safety rails, and continue independent DAG branches while dependents of a blocked branch stay held. Otherwise surface it and STOP (`no ready sessions but work remains` means deps or a checkpoint are holding the graph — say which). |
 | `dispatch` | Go to step 2 with the listed `batch`. |
 
@@ -164,6 +167,8 @@ not exist here.
   session `BLOCKED`, plan halted, nothing dispatched. Surface the reasons and
   STOP. It never silently falls back to a Claude model.
 
+`begin` output to act on: `machine_warning` means the machine is overloaded. Tell the owner that line and run one member at a time; it never blocks. A member with `limit_cmd` has a hard time limit (60 min per dispatch; `PLAN_EXECUTE_SESSION_LIMIT_MIN`, `0` = off). The Codex session itself is not told the limit. Start `limit_cmd` as its own `exec_command` session next to the dispatch and poll both. When it exits first, stop the dispatch process, then run the session once more, naming what is on disk. A second limit stop of the same session means it is too big: STOP and put the split to the owner.
+
 ### 3. Run each dispatch command in the foreground
 
 **Serial by default** — one `dispatch_cmd` at a time, in the foreground, capturing
@@ -206,9 +211,14 @@ Classify from `(exit code, file)` — **never** from the model's prose:
 | timeout / killed | same as missing closeout | `apply` whatever the file holds |
 
 **Never write, repair, or synthesise a closeout.** This is the rule that keeps
-the two harnesses from disagreeing about what a session claimed. If `apply`
-prints `"applied": false`, surface the `reason`, finish applying any sibling
-closeouts in the batch so their work isn't lost, then STOP.
+the two harnesses from disagreeing about what a session claimed. Under `--auto`,
+if `apply` exits 1 with `"applied": false` and `"retryable_schema_error": true`,
+preserve the original receipt and evidence, re-prompt that worker **once** with
+the returned `diagnostics` so it returns its actual `<plan-execute-closeout>`
+block (never fabricating a closeout or `verify_skill`), write the reply to the
+output file, and re-run `apply`. On a 2nd failure — or any `"applied": false`
+without `"retryable_schema_error": true` or an explicit `recovery.next` — surface the `reason`, finish applying
+any sibling closeouts in the batch so their work isn't lost, then STOP.
 
 Never substitute inline work for a dispatch. A missing output file blocks the
 session with `missing_dispatch_receipt`. Preserve the original attempt’s evidence.
@@ -226,6 +236,7 @@ no Claude Code tool.
   `~/.claude/skills/plan-execute/references/verify-gates.md`.
   - **Quality-gate re-run (QG-01):** `session-quality-gate.sh` re-runs a failed test file once, alone. A pass alone is named `FLAKY UNDER LOAD` and passes; a failure alone fails; a collection error is never re-run.
   - **Size check (RV-02):** on a review gate's first attempt, `review_size_check.py` prints the surface's changed lines against `LIMIT_LINES`. It only prints while `ENFORCE = False`.
+  - **Automatic host-side Council failure diagnosis (`rework._gate_failed`):** runs host-side `stuck_council.run_host_diagnosis()` automatically (max 1/episode; `PLAN_EXECUTE_COUNCIL_AUTO=0` opt-out) on two consecutive matching technical failures or post-consolidation review stagnation before a stagnation halt. Calls `council.py --caller plan-execute --one-shot` with a fresh `--budget-token` and cleared, minimal facts, then records the episode (`record_council_diagnosis`). Preserves the mandated research pass, time limit, escalation, and retry accounting. Never calls from the failing worker, invokes another executor, clears a halt, or bypasses verification; excludes permission, authentication, missing-reviewer/indeterminate, policy, and `BLOCKED`-closeout failures.
   Note `verifier_mode: "on_box_human"` — a review-class gate is verified on-box
   by you or the operator; do **not** start a Claude process to verify it unless
   the operator has explicitly elected one. Deterministic gates (tests, argv) are
@@ -315,7 +326,8 @@ To change the plan's SHAPE mid-run — never by hand-editing `PLAN.html` or
 
 ```bash
 run.py add-session    <plan-dir> --id s21 --title "…" \
-  --new-item 'ext-07|extraction|Backfill' --depends-on s20 --model Opus --reasoning high
+  --new-item 'ext-07|extraction|Backfill' --depends-on s20 --model Opus --reasoning high \
+  --gates llm-review-high --blocking-rule "(1) …"   # the reviewer reads only this field
 run.py amend-session  <plan-dir> --session s21 --depends-on s19 --prompt "…"
 run.py retire-session <plan-dir> --session s21 --reason "…" [--cascade|--drop-dependency]
 ```
@@ -440,27 +452,23 @@ here you hold only the path, in your context. `run.ndjson` is the durable copy.
 
 ---
 
-## Autonomous mode (`--auto`) — 5-rail Auto-Decision Contract
+## Autonomous mode (default-ON) — 5-rail Auto-Decision Contract
 
 Identical across Claude and Codex harnesses. Canonical contract:
 `~/.claude/skills/plan-execute/references/auto-safety-contract.md` and
 `~/.claude/skills/plan-execute/references/autonomous-mode.md`.
 
-- **Flags (on `plan`, `begin`, `apply`, `verify-*`, `land`, `land-resume`):** `--auto` (persists `auto_mode: true` in `run_state.json`), `--no-auto` (forces autonomous mode off), `--no-auto-land` (disables auto-land; persists across `--resume` and honored by `land.py`), `--auto-max-rework <0..5>` (default `4`, ceiling `5`), `--auto-session-budget-min <min>` (default `45`, a notice only, never a halt), `--auto-plan-budget-min <min>` (default `600`, the plan ceiling).
+- **Default-ON execution autonomy & flags (on `plan`, `begin`, `apply`, `verify-*`, `land`, `land-resume`):** 5-rail execution autonomy is **default-ON** (`--interactive` / `--no-auto` opts out; durably logged via `auto_mode_source` in `run_state.json`). External publication (branch `git push`, `gh pr create`, PR auto-merge, and local publish) requires explicit `--auto`, plan-declared push/PR shipping, or bound `run.py land-ack` (logged via `publish_authorized_by` in `$GIT_COMMON_DIR/plan-state/<slug>/land.json` and strictly post-publish `land_published` in `run.ndjson`). Other flags: `--no-auto-land` (disables auto-land; persists across `--resume`), `--auto-max-rework <0..5>` (default `4`, ceiling `5`; after a halt applies to the stopped session only), `--auto-session-budget-min <min>` (default `45`, notice only), `--auto-plan-budget-min <min>` (default `max(600, 90 * total_sessions)`).
 - **Option-1 tactical authority inside 5 fail-closed rails:** under `--auto`, execute Option 1 autonomously for in-branch tactical decisions unless one of the 5 rails blocks: (1) `irreversible_external`, (2) `security_egress_waiver` (tamper-proof main-checkout path screening), (3) `auth_credentials`, (4) `human_only_or_scope_cut` (explicit OR: `requires_human_checkpoint` OR `guards_irreversible`/`irreversible` OR core spec scope cut), (5) `circuit_breaker`. Every autonomous decision is logged atomically to `<plan-dir>/_decisions/<sid>.auto-<n>.md` and `run.ndjson`.
-- **Balanced circuit-breaker (replaces 2-round cost cards inside budget):** `auto_max_rework=4` default (explicit `--auto-max-rework` up to `5`), round-2 whole-design consolidation when budgets and clocks remain, per-gate stagnation halt (2 consecutive non-shrinking rounds + post-ladder `A->B->A` canonical signature flapping) unless Rail 5 accept-open applies (after consolidation, only MEDIUM/LOW open findings on an LLM review gate, `breaker_accept_open` eligibility: gate status `accepted`, one follow-up keyed `<plan-slug>-<path hash>:accepted-open`), active wall clocks in `_auto_clock.json` (`45` min session = `session_clock_notice` only; `600` min plan ceiling halts), one `auto_halt` event in `run.ndjson` per `--auto` halt, `/plan-harden` auto by default (`--interactive` restores the cards), and a clean checkout after merge, and scaled shared action budget (`8`/session, `max(25, 4 * total_sessions)` plan-wide).
+- **Balanced circuit-breaker (replaces 2-round cost cards inside budget):** `auto_max_rework=2` default (explicit `--auto-max-rework` up to `5`, only for a fault that loses or exposes data, or that lets a failed test count as passed), whole-design consolidation before the last allowed repair, per-gate stagnation halt (2 rounds without verified progress + post-ladder `A->B->A` canonical signature flapping) unless Rail 5 accept-open applies (after consolidation, MEDIUM/LOW open findings on an LLM review gate, or non-security HIGH findings on a dissenting `cross-family-review-*` gate when the sibling `llm-review-*` gate passed cleanly; `breaker_accept_open` eligibility: gate status `accepted`, one follow-up keyed `<plan-slug>-<path hash>:accepted-open`), active wall clocks in `_auto_clock.json` (`45` min session = `session_clock_notice` only; `max(600, 90 * total_sessions)` min plan ceiling halts), one `auto_halt` event in `run.ndjson` per `--auto` halt, `/plan-harden` auto by default (`--interactive` restores the cards), and a clean checkout after merge, and scaled shared action budget (`8`/session, `max(25, 4 * total_sessions)` plan-wide).
 - **OR-03 default-on under `--auto`:** allowlisted non-irreversible `session_review_ack` post-session checkpoints default to `notify-and-continue` under `--auto` (explicit `checkpoint_policy: "block"`, `requires_human_checkpoint`, and `guards_irreversible`/`irreversible` stay absolute blocks).
 - **Blocker `auto-triage` & independent-branch DAG continuation:** telemetry-checked `auto-triage` (`triage_depth <= 1`, plan cap `3`) recovers eligible blocked sessions via `run.py requeue-blocked-for-triage <dir> --session sNN --mode amend-session|add-session ...`; unrelated DAG branches continue dispatching while dependents of a terminally blocked branch stay held.
 
 ---
 
-## Learning capture
+## Learning capture & focused review handoff
 
-Run ONE learning-capture pass when the loop ends — on `complete`, and on a
-terminal halt (`blocked`/`halted`, including rework exhaustion or a failed
-shipping step). It is your work, never a dispatched session's. Procedure:
-`~/.claude/skills/plan-execute/references/learning-capture.md`. Zero qualifying
-learnings ⇒ write nothing.
+On plan `complete` and any terminal halt (`blocked`/`halted`), `run.py plan --harness codex` attaches `improve_handoff` via `scripts/improve_focus.py` (once per incident, `Current conversation only` scope, zero prompts, halts stay in force, never enters durable writers; `PLAN_EXECUTE_IMPROVE_MODE=manual` bypasses auto). Run ONE separate orchestrator learning-capture pass on original plan inputs only: `~/.claude/skills/plan-execute/references/learning-capture.md`. Zero qualifying learnings ⇒ write nothing.
 
 ---
 
@@ -473,7 +481,7 @@ learnings ⇒ write nothing.
 | `DONE` | Fully complete |
 | `PARTIAL` | Some items done; needs another dispatch |
 | `AWAITS_REVIEW` | Human checkpoint — halts the loop |
-| `BLOCKED` | Halts the loop; needs investigation |
+| `BLOCKED` | Holds this branch. Follow `recovery.next`. |
 | `DEFERRED` / `WONTFIX` | Terminal, skipped by the loop |
 
 ---

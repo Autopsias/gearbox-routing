@@ -309,6 +309,37 @@ def test_model_switch_and_effort_change_after_idle_over_1h_not_avoidable(
     assert got["combined_usd"] == 0.0
 
 
+def test_a_new_model_is_estimated_in_the_total_and_an_unknown_family_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """2026-12-23: Opus 5.6 had no row, and the total left out two thirds of the spend."""
+    totals = {}
+    for model in ("claude-opus-5-5", "claude-opus-99", "gpt-9"):
+        mod = _load_module()
+        mod.BASE = {"claude-opus-5": (5.0, 25.0, 0.5, 6.25, 10.0), "claude-opus-5-5": (4.0, 20.0, 0.2, 5.0, 8.0)}
+        _write_jsonl(tmp_path / model / "p" / "s.jsonl", [_assistant("r1", "2026-12-23T10:00:00Z", model=model, inp=1_000_000, out=0)])
+        monkeypatch.setattr(mod, "ROOT", str(tmp_path / model))
+        mod.main(3650)
+        out = capsys.readouterr().out
+        totals[model] = _parse_regret(out)["total_usd"]
+        assert ("ESTIMATED" in out) == (model == "claude-opus-99")
+        assert ("NOT PRICED" in out) == (model == "gpt-9")
+    assert "claude-opus-99 at the claude-opus-5-5 price" not in out
+    assert totals["claude-opus-99"] == totals["claude-opus-5-5"] == 4.0 and totals["gpt-9"] == 0.0
+
+
+def test_a_transcript_deleted_during_the_scan_is_skipped_and_counted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    mod = _load_module()
+    kept = tmp_path / "p" / "kept.jsonl"
+    _write_jsonl(kept, [_assistant("r1", "2026-12-23T10:00:00Z", inp=1_000_000, out=0)])
+    monkeypatch.setattr(mod.glob, "glob", lambda *a, **k: [str(tmp_path / "gone.jsonl"), str(kept)])
+    mod.main(3650)
+    out = capsys.readouterr().out
+    assert "SKIPPED: 1 transcript(s)" in out and _parse_regret(out)["total_usd"] > 0
+
+
 def test_base_and_write_mult_importable_and_fleet_compatible() -> None:
     mod = _load_module()
     assert isinstance(mod.BASE, dict) and len(mod.BASE) > 0

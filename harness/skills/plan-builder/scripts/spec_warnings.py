@@ -3,20 +3,16 @@
 build_plan.py is over its size limit and the ratchet allows no growth, so the
 prompt-size warning, the blocking-rule pieces and the log_events check live here.
 """
-import posixpath
+from collections import Counter
+from pathlib import Path
 import re
 import sys
 
-_DIFF_ONLY_REVIEW_PREFIXES = ("llm-review-", "cross-family-review-")
-_TOUCH_PLACEHOLDERS = frozenset({"[]", "none", "n/a", "-", "—", "tbd"})
-_BAD_TOUCH_RE = re.compile(r"^[~/(\[]|://|[$<>]")
-_FILE_EXT_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*\.[A-Za-z][A-Za-z0-9]{0,11}$")
-_DOTFILE_RE = re.compile(r"^\.[A-Za-z0-9][A-Za-z0-9_.-]*$")
-_ROOT_CODE_FILES = frozenset({
-    "Makefile", "Dockerfile", "Containerfile", "Jenkinsfile", "Procfile",
-    "Vagrantfile", "Justfile", "Brewfile", "Gemfile", "LICENSE", "README",
-    "CHANGELOG", "CODEOWNERS", "OWNERS", "AUTHORS", "NOTICE", "COPYING",
-})
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plan-execute" / "scripts"))
+from review_scope import (  # noqa: E402
+    _DIFF_ONLY_REVIEW_PREFIXES, _is_code_touch_token, _is_review_gate, _is_tests_or_docs, _session_touch_paths,
+)
+
 _MARKDOWN_EMPHASIS_RE = re.compile(r"\*\*|__|`|(?<!\S)\*(?=\S)|(?<=\S)\*(?!\S)")
 _READONLY_SESSION_RE = re.compile(
     r"\bthis\s+(?:"
@@ -139,10 +135,32 @@ def warn_missing_blocking_rule(spec, resolve_verify):
         print(
             f"WARNING: session(s) {', '.join(bare)} have an automated review gate but no "
             "verify.blocking_rule. Without it the reviewer decides alone what blocks. Write 2-3 "
-            "numbered conditions, each a failure a test could show. See references/schemas.md -> "
-            "'verify.blocking_rule'.",
+            "numbered conditions, each a failure a test could show, plus a 1-line threat-model "
+            "scope (e.g. local single-user host vs untrusted external input). See "
+            "references/schemas.md -> 'verify.blocking_rule'.",
             file=sys.stderr,
         )
+
+
+def check_item_swaps(spec):
+    """Reject reciprocal title matches only. Session titles may otherwise differ."""
+    titles = {item["id"]: item["title"] for item in spec["items"]}
+    counts = Counter(titles.values())
+    pairs = {}
+    for session in spec["sessions"]:
+        if len(session["items"]) != 1:
+            continue
+        item = session["items"][0]
+        title, linked = session["title"], titles[item]
+        if title == linked or counts[title] != 1 or counts[linked] != 1:
+            continue
+        if (linked, title) in pairs:
+            other, other_item = pairs[linked, title]
+            raise ValueError(
+                f"Session {other} links to {other_item} and {session['id']} links to {item}. "
+                "Their titles match the opposite items. Check the item IDs before building."
+            )
+        pairs[title, linked] = session["id"], item
 
 
 def check_log_events(session):
@@ -206,6 +224,68 @@ def warn_stacked_review_tiers(spec, resolve_verify):
             file=sys.stderr,
         )
     warn_zero_edit_diff_review(spec, resolve_verify)
+    warn_blanket_security_sensitive(spec)
+    warn_review_before_deterministic(spec, resolve_verify)
+    from session_size_lint import warn_oversized_session
+    warn_oversized_session(spec)
+
+
+_DETERMINISTIC_GATES = frozenset({"quality-ratchet", "package-lockstep", "validate-vault"})
+
+
+def _is_deterministic_gate(gate):
+    return isinstance(gate, str) and (gate in _DETERMINISTIC_GATES or gate.startswith("pytest-"))
+
+
+def warn_blanket_security_sensitive(spec):
+    """Warn on blanket security_sensitive tagging (>40% of >=5 sessions, or tests/docs-only)."""
+    sessions = spec.get("sessions") or []
+    items_by_id = {it["id"]: it for it in spec.get("items") or [] if isinstance(it, dict) and "id" in it}
+    sec = [s for s in sessions if "security_sensitive" in (s.get("peer_triggers") or [])]
+    if len(sessions) >= 5 and len(sec) * 5 > len(sessions) * 2:
+        pct = round(100 * len(sec) / len(sessions))
+        sids = ", ".join(s["id"] for s in sec)
+        print(
+            f"WARNING: {len(sec)}/{len(sessions)} sessions ({pct}%) declare peer_triggers "
+            f"'security_sensitive' ({sids}). Blanket tagging forces deep_reasoning + "
+            "adversarial-review + llm-review-high across non-security sessions; restrict "
+            "security_sensitive to sessions touching auth, egress, crypto, or trust boundaries.",
+            file=sys.stderr,
+        )
+    non_sec = [
+        s["id"] for s in sec
+        if (paths := _session_touch_paths(s, items_by_id)) and all(_is_tests_or_docs(p) for p in paths)
+    ]
+    if non_sec:
+        print(
+            f"WARNING: session(s) {', '.join(non_sec)} declare peer_triggers 'security_sensitive' "
+            "while touching only tests/ and/or docs/ paths. Blanket tagging forces deep_reasoning + "
+            "adversarial-review + llm-review-high across non-security sessions.",
+            file=sys.stderr,
+        )
+
+
+def warn_review_before_deterministic(spec, resolve_verify):
+    """Warn when a session places an LLM review gate before deterministic gates on pass 1."""
+    phases = {p["id"]: p for p in spec.get("phases") or [] if isinstance(p, dict) and "id" in p}
+    hits = []
+    for s in spec.get("sessions") or []:
+        gates = (resolve_verify(s, phases) or {}).get("gates") or []
+        first_rev = next((i for i, g in enumerate(gates) if _is_review_gate(g)), None)
+        if first_rev is None:
+            continue
+        after = [g for g in gates[first_rev + 1:] if _is_deterministic_gate(g)]
+        if after:
+            hits.append(f"{s['id']} ({gates[first_rev]} before {', '.join(after)})")
+    if hits:
+        print(
+            f"WARNING: session(s) {', '.join(hits)} place an LLM review gate before deterministic "
+            "gate(s). Pass 1 runs verify.gates in declared order, so running an LLM review before "
+            "broken tests or ratchets wastes tokens (rework rounds already run reviews first). "
+            "Place deterministic gates (pytest-*, quality-ratchet, package-lockstep, "
+            "validate-vault) before LLM review gates.",
+            file=sys.stderr,
+        )
 
 
 def warn_zero_edit_diff_review(spec, resolve_verify):
@@ -237,32 +317,6 @@ def check_blocking_rule(block, where):
     rule = block.get("blocking_rule")
     if rule is not None and (not isinstance(rule, str) or not rule.strip()):
         raise ValueError(f"{where}.blocking_rule must be a non-empty string, got {rule!r}")
-
-
-def _is_code_touch_token(raw_tok):
-    """Return True iff raw_tok names a repo-relative non-evidence path (optionally annotated)."""
-    chunks = raw_tok.strip().split(None, 1)
-    if not chunks:
-        return False
-    first = chunks[0]
-    has_colon_ann = first.endswith(":") and "://" not in first
-    if len(chunks) > 1 and not has_colon_ann and not chunks[1].startswith(("(", "[", "—", "–", "-", ":")):
-        return False
-    tok = (first[:-1] if has_colon_ann else first).strip("'\"`").replace("\\", "/")
-    if not tok or tok.lower().rstrip(".") in _TOUCH_PLACEHOLDERS or _BAD_TOUCH_RE.search(tok):
-        return False
-    norm = posixpath.normpath(tok)
-    if norm in (".", "..") or norm.startswith("../"):
-        return False
-    has_path_shape = (
-        "/" in tok
-        or bool(_FILE_EXT_RE.match(norm))
-        or bool(_DOTFILE_RE.match(norm))
-        or norm in _ROOT_CODE_FILES
-    )
-    parts = norm.split("/")
-    is_evidence = parts[0] == "_evidence" or (parts[0] == "_plans" and "_evidence" in parts[2:])
-    return has_path_shape and not is_evidence
 
 
 def _has_code_touches(session, items_by_id):
@@ -347,14 +401,23 @@ def _acceptance_gate_message(session, bad_gates):
 
 
 def acceptance_gate_violations(spec, resolve_verify):
-    """Return (sid, gate, msg) for each diff-only review gate on a read-only acceptance session."""
+    """Return (sid, gate, msg) for incompatible acceptance prompts and review gates."""
     phases = {p["id"]: p for p in spec.get("phases") or [] if isinstance(p, dict) and "id" in p}
     items_by_id = {it["id"]: it for it in spec.get("items") or [] if isinstance(it, dict) and "id" in it}
     violations = []
     for s in spec.get("sessions") or []:
+        gates = (resolve_verify(s, phases) or {}).get("gates") or []
+        if "acceptance-closeout" in gates:
+            from acceptance_closeout_gate import Fail, criteria
+
+            try:
+                criteria((s.get("prompt") or "").strip())
+            except Fail as exc:
+                msg = (f"Session {s['id']} cannot pass acceptance-closeout: {exc}. "
+                       "Use an 'Acceptance criteria' heading and a numbered list starting at 1.")
+                violations.append((s["id"], "acceptance-closeout", msg))
         if s.get("acceptance_review") is not True:
             continue
-        gates = (resolve_verify(s, phases) or {}).get("gates") or []
         bad_gates = [g for g in gates if isinstance(g, str) and g.startswith(_DIFF_ONLY_REVIEW_PREFIXES)]
         if not bad_gates:
             continue
@@ -367,7 +430,7 @@ def acceptance_gate_violations(spec, resolve_verify):
 
 
 def validate_acceptance_gates(spec, resolve_verify):
-    """Refuse diff-only LLM review gates on read-only acceptance_review sessions."""
+    """Refuse acceptance gate violations before writing a plan."""
     violations = acceptance_gate_violations(spec, resolve_verify)
     if violations:
         raise ValueError(violations[0][2])

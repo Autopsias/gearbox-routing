@@ -104,7 +104,10 @@ def gen_post_session_section(post_session):
         return ""
     lines = ["", "## Post-session actions (run by /plan-execute, NOT by you)", ""]
     git = post_session.get("git", "none")
-    if git != "none":
+    if git == "owner":
+        lines.append("- **git:** `owner` — the owner commits this session's files. Do not commit or "
+                     "stage them; leave them in the working tree.")
+    elif git != "none":
         lines.append(f"- **git:** `{git}` — when you finish, leave the working tree in a "
                      "coherent, committable state (no half-edits, no debug scratch).")
     gates = post_session.get("pre_deploy_gates") or []
@@ -123,6 +126,11 @@ def gen_post_session_section(post_session):
     lines.append("Because these are plan-declared, they are pre-authorized and fire without "
                  "re-prompting. Make sure your final state is shippable.")
     return "\n".join(lines)
+
+
+def rework_instruction(limit):
+    return (f"- Manual mode permits up to {limit} rework attempt{'s' if limit != 1 else ''}. "
+            "In automatic mode the runner sets the effective limit. Follow its recovery instructions.")
 
 
 def gen_verify_section(verify):
@@ -157,9 +165,7 @@ def gen_verify_section(verify):
             a = f" — {c['assert']}" if c.get("assert") else ""
             lines.append(f"  - `{c['evidence_path']}` ({c['name']}){a}")
     if on_fail == "rework":
-        lines.append(f"- If a gate (or the evidence check) fails, you are re-dispatched with the "
-                     f"failure attached (up to {mr} rework attempt{'s' if mr != 1 else ''}), then the "
-                     f"session halts.")
+        lines.append(rework_instruction(mr))
     else:
         lines.append("- If a gate (or the evidence check) fails, the session halts immediately for "
                      "human investigation.")
@@ -235,7 +241,7 @@ REPO_VERIFY_TEXT = """
 
 ## Repo verify skill
 
-This repo has a verify skill (`@VERIFY_PATH@`). Read the file at that path. If your diff changes code, run the skill as written before closeout. Report `"verify_skill": {"result": "pass|fail|not_run", "reason": "...", "evidence": "..."}`. For `not_run` or `fail`, give an explicit reason. For changes to documentation or tests only, you can report `not_run` and name the changed files. A pass covers only the paths that the skill checks. A failure blocks `DONE`. Fix it and rerun the check, or report `BLOCKED`. A `waiver` must identify the same failure on the unchanged base commit or cite the owner's explicit waiver.
+This repo has a verify skill (`@VERIFY_PATH@`). Read the file at that path. If your diff changes code, run the skill as written before closeout. If a `journeys.json` sits beside it, run the journeys that match your change. Report `"verify_skill": {"result": "pass|fail|not_run", "reason": "...", "journey_ids": ["..."], "tested_config": "...", "coverage": "change_exercised|smoke_only", "blind_spot": "...", "evidence": "..."}`. Use `change_exercised` only when a passing run executed your changed behaviour, and give `journey_ids`, `tested_config` (one string, never an object) and `evidence`. A changed feature flag that stayed off was not exercised. Otherwise use `smoke_only` and say in `blind_spot` what went unchecked. Omit `coverage` for `not_run`. For `not_run` or `fail`, give an explicit reason. For changes to documentation or tests only, you can report `not_run` and name the changed files. A pass covers only the paths that the skill checks. A failure blocks `DONE`. Fix it and rerun the check, or report `BLOCKED`. To waive a pre-existing failure on the unchanged base commit (or an owner-approved waiver), keep `"result": "fail"` and add `"waiver": "<unchanged base commit or owner waiver>"` beside `"reason"` — never set `"result": "waiver"`.
 """
 
 
@@ -311,7 +317,9 @@ Fold anything material from this log into the closeout's `human_summary`/`notes`
 
 Pick the conservative option, keep going, and record it — don't stall waiting for a human unless you're genuinely blocked. Record each deviation as one short line under an OPTIONAL `deviations` array in your closeout JSON (alongside `notes`) — this is how plan-vs-reality drift reaches the next session instead of evaporating. Omit the field entirely if you didn't deviate.
 
-**An abort condition is not an edge case, and this paragraph does not apply to one.** If this session declares abort conditions or hard constraints, a hit on one **HALTS the run** — you close `BLOCKED` and report, **even when you are confident the constraint itself is wrong**. Say why you think it is wrong, in the `decision_brief`; that is exactly the report the operator needs. But rewriting, relaxing or replacing a hard constraint mid-run is the operator's call, never yours, and never justified by your fix being sound. A hard stop exists so that continuing does not depend on your judgement being correct — including the times it is. When you halt this way, `dispatch_next` is `false` and `human_checkpoint_reason` names the constraint, what it was guarding, and what you would do instead.
+**An abort condition is not an edge case, and this paragraph does not apply to one.** When a declared abort condition or hard constraint hits, there are two routes:
+- **Repair inside the rule**, only when ALL of these hold: the smallest repair keeps the condition exactly as written (same limit, same meaning); it does not change how the product behaves; you can undo it; and the condition does not concern secrets, security, data, an action outside this checkout, or a cut in scope. Make that repair, run the check that hit again, and continue only if the condition no longer hits. Record the hit and the repair in `deviations`.
+- **Everything else HALTS the run**, and so does any doubt about the list above, a condition marked `HARD STOP`, and a condition that still hits after one repair. Close `BLOCKED` and report, **even when you are confident the constraint itself is wrong**. Say why you think it is wrong, in the `decision_brief`; that is exactly the report the operator needs. Rewriting, relaxing or replacing a hard constraint mid-run is the operator's call, never yours, and never justified by your fix being sound. A hard stop exists so that continuing does not depend on your judgement being correct — including the times it is. When you halt this way, `dispatch_next` is `false` and `human_checkpoint_reason` names the constraint, what it was guarding, and what you would do instead.
 
 ## If you fail twice at the SAME root cause — the stuck protocol
 
@@ -344,6 +352,8 @@ Closeout contract:
 - `deviations` (optional): array of strings, one per edge case where you deviated from the plan (conservative option chosen + why, one line each). Omit entirely if you didn't deviate — routine sessions should not generate noise.
 - `review_base` (optional): ONLY if you shipped your work through PRs that are already merged into the default branch — the commit your first PR started from (the default-branch tip before your first merge). Without it the review gate sees an empty diff and the plan halts. Omit it when your work is uncommitted or on the plan branch.
 - `decision_brief`: **REQUIRED when `result` is `BLOCKED`** (recommended whenever you set `human_checkpoint_reason`). "Stuck, please advise" is not a report — a blocked closeout without this is REFUSED and reworks like any malformed closeout. Shape: `{{"attempts": ["what you tried", …], "findings": [{{"source": "…", "takeaway": "…"}}, …], "options": ["…"] (1-3), "recommendation": "…"}}`. `findings` carries what the stuck-protocol research pass turned up, with its sources — if it genuinely found nothing, say so as a finding (`{{"source": "none", "takeaway": "searched X and Y, nothing found"}}`). At most three options, and name the one you'd pick.{owner_call_text} The brief is rendered into `HALT_NOTICE.txt`, so the operator sees the options and your recommendation without opening any file.
+
+If a step repeats over many items (documents, files, rows, cases): time one item first, say items x time in your notes or to the orchestrator before the full run, and print one line per finished item. Never start a long run that shows nothing until the end.
 
 Claude Code dispatches: run a command that may exceed 600 s with `run_in_background` and read the Bash reply. If it says you will be notified when it completes, end your turn with no closeout and arm no Monitor (each Monitor line wakes you, and each wake you end sends the orchestrator a notice), then return the closeout after you wake; if it says the command is terminated when you give your final response, stay in your turn and wait with Monitor and an until-loop (`until <check>; do echo waiting; sleep 30; done`, which prints a line on each pass so the turn never goes 600 s with no output). `Monitor` is a deferred tool: load it with ToolSearch `select:Monitor` before the first call. Never `sleep N` followed by a check, Claude Code blocks that.
 

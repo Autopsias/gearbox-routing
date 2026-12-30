@@ -7,6 +7,7 @@ import copy
 import fcntl
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -106,11 +107,17 @@ def rpc(server, index, method, params):
     raise ValueError(f"Codex closed before replying to {method}")
 
 
+# Only a stop for a Codex that hangs. The same check took from 1 s to over 30 s within one hour on a
+# loaded Mac, with under 1 s of CPU, so the 30 s of before failed at random.
+REPLY_LIMIT_S = 120
+
+
 def catalog(cwd):
     # Keep stdin open until each response arrives. EOF cancels outstanding requests.
     with subprocess.Popen(["codex", "app-server", "--stdio"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, text=True) as server:
-        timer = threading.Timer(30, server.kill)
+        stopped = threading.Event()  # set before the kill: the timer thread can still be alive after it
+        timer = threading.Timer(REPLY_LIMIT_S, lambda: (stopped.set(), server.kill()))
         timer.start()
         try:
             rpc(server, 0, "initialize", {"clientInfo": {"name": "gearbox", "version": "1"},
@@ -124,6 +131,10 @@ def catalog(cwd):
                     raise ValueError(f"Codex reported {len(row['errors'])} {name} discovery errors")
                 result[name] = row[name]
             return result
+        except (OSError, ValueError) as exc:
+            if not stopped.is_set():
+                raise
+            raise ValueError(f"Codex did not answer within {REPLY_LIMIT_S} seconds") from exc
         finally:
             server.terminate()
             try:
@@ -133,7 +144,29 @@ def catalog(cwd):
             timer.cancel()
 
 
+# Recognize direct calls, interpreters and the path assignments in Gearbox launchers.
+# Never evaluate shell code or expand arbitrary environment variables.
+_LAUNCH = re.compile(
+    r'(?:^|[;&|\n])\s*(?:exec\s+)?'
+    r'(?:(?:\w+=)|(?:(?:\S*/)?(?:ba|z)?sh|(?:\S*/)?python[\d.]*|node|"?\$py"?)\s+)?'
+    r'["\']?([^\s"\';|&]+/hooks/[\w.-]+)(?=["\'\s;|&]|$)'
+)
+
+
+def missing_targets(hooks, home):
+    roots = (home / "hooks", home.parent / ".claude/hooks")
+    for hook in hooks:
+        if not hook.get("enabled"):
+            continue
+        command_text = hook.get("command") or ""
+        for raw in dict.fromkeys(_LAUNCH.findall(command_text)):
+            path = Path(re.sub(r"^(?:~|\$HOME|\$\{HOME\})(?=/)", lambda _: str(home.parent), raw))
+            if path.parent in roots and not path.is_file():
+                yield f"{hook['eventName']}: missing local hook script {path}"
+
+
 def problems(snapshot, ports, home):
+    yield from missing_targets(snapshot["hooks"], home)
     for name in DEPENDENCIES:
         if sum(s["name"] == name and s["enabled"] for s in snapshot["skills"]) != 1:
             yield f"ship-tail needs one enabled {name} skill"
@@ -176,9 +209,11 @@ def main():
     ports = sorted(p.parents[1].name for p in (ROOT / "skills").glob("*/codex/manifest.toml"))
     if not ports:
         raise ValueError("No Gearbox Codex manifests found")
-    findings = list(problems(catalog(Path.cwd()), ports, home))
+    snapshot = catalog(Path.cwd())
+    findings = list(problems(snapshot, ports, home))
     findings.extend(local_problems(home))
-    print(f"Codex discovery: {len(ports)} dedicated skills and {len(HOOKS)} hook checks, {len(findings)} problems")
+    print(f"Codex discovery: {len(ports)} dedicated skills, {len(HOOKS)} required hooks, "
+          f"{len(snapshot['hooks'])} hooks discovered, {len(findings)} problems")
     for line in findings:
         print("  " + line)
     return int(bool(findings))

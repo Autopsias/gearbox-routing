@@ -5,9 +5,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 
+import finish_record  # noqa: E402
 import land_pr  # noqa: E402
 import land_pr_repair as lpr  # noqa: E402
 import plan_record  # noqa: E402
@@ -82,3 +85,16 @@ def test_every_runtime_local_path_is_git_ignored(tmp_path):
                           *paths], cwd=tmp_path, capture_output=True, text=True)
     assert res.returncode in (0, 1), res.stderr  # 1 = nothing ignored; the compare below reports that
     assert sorted(res.stdout.split()) == sorted(paths)
+
+
+@pytest.mark.parametrize("rules", ["gearbox", "plan-builder"])
+def test_every_lock_a_run_leaves_is_git_ignored(tmp_path, rules):
+    text = ((REPO / ".gitignore").read_text() if rules == "gearbox"
+            else "\n".join(finish_record._build_plan().GITIGNORE_LINES))
+    (tmp_path / ".gitignore").write_text(text + "\n")
+    git(["init", "-q", str(tmp_path)], tmp_path, check=True)
+    locks = [f"_plans/some-plan/{n}" for n in (
+        "._plan_defaults.json.lock", "_decisions.lock", "_verify_state/s01.accepted.json.lock")]
+    kept = ["_plans/some-plan/_plan_defaults.json", "_plans/some-plan/_verify_state/s01.accepted.json"]
+    out = git(["check-ignore", "--no-index", *locks, *kept], tmp_path)[1]
+    assert sorted(out.split()) == sorted(locks)

@@ -70,6 +70,12 @@ def test_timeout_twice_is_gate_indeterminate_and_a_hung_retry_stops_at_the_raise
     assert "argv_gates" not in _state(iso) or "ci-gate" not in _state(iso)["argv_gates"]
 
 
+def test_the_queue_wait_is_read_from_both_start_messages():
+    """A gate of one process takes cores and no slot, so govrun names cores there."""
+    for said in ("govrun: acquired shared after 7s", "govrun: acquired 1 cores after 7s"):
+        assert lld._WAITED.findall(said) == ["7"]
+
+
 def test_a_real_failure_is_not_retried(tmp_path):
     iso = _setup(tmp_path, 'echo "FAILED tests/t.py::test_a - boom"; exit 1', retry_on_timeout=RETRY)
     rc, out = _land(iso)

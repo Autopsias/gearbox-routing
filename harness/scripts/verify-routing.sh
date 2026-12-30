@@ -137,6 +137,12 @@ def find_next_top_level_key(text, start):
 
 
 ssot_text = read(SSOT)
+sys.path.insert(0, os.path.dirname(RUN_PY))
+from ssot_policy import review_routes
+try:
+    review_routes(ssot_text)
+except ValueError as exc:
+    failures.append(f"review_routes: {exc}")
 
 # ---- version -------------------------------------------------------------
 m = re.search(r"^version:\s*(\d+)\s*$", ssot_text, re.M)

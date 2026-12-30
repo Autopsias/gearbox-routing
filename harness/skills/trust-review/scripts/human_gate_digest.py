@@ -49,7 +49,6 @@ digest, not the exit code).
 from __future__ import annotations
 
 import argparse
-import html as _html
 import json
 import os
 import re
@@ -58,6 +57,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from digest_theme import pack_theme, page_css  # noqa: E402
+from digest_premises import esc as _esc, premises_html, premises_md  # noqa: E402
 
 # --- canonical contract values (mirrors, asserted against source in the fixture) ----
 # §2.3 materiality tiers — highest governs. IDENTICAL to references/scripts/verification.py
@@ -206,7 +206,7 @@ def _valid_owner_ack(owner_ack) -> bool:
 
 def build_digest(review_result: dict, *, evidence_gaps=None, travel_class: str = "",
                  top_n: int = 5, owner_ack=None, trust_anchor: str = "review-result.md",
-                 run_id: str = "") -> dict:
+                 run_id: str = "", premises=None) -> dict:
     """Build the human-gate digest over the FULL finding set (review result + gaps).
 
     Ranking is materiality × travel class; near-duplicates are collapsed FOR DISPLAY
@@ -321,7 +321,7 @@ def build_digest(review_result: dict, *, evidence_gaps=None, travel_class: str =
         "displayed": displayed_ids,
         "hidden_tail_count": hidden_tail_count,
         "owner_ack": owner_ack if ack_ok else None,
-        "invariants": invariants,
+        "invariants": invariants, "premises": [dict(p) for p in (premises or [])],
         # --- digest extras (display + audit) ---
         "digest_verdict": digest_verdict,
         "displayed_set_readiness": displayed_set_readiness,
@@ -353,6 +353,7 @@ def render_digest_md(d: dict) -> str:
     L.append("> **Acted verdict: `%s`**  ·  full-set readiness `%s`  ·  travel class `%s`"
              % (d["digest_verdict"], d["full_set_readiness"], d.get("travel_class") or "—"))
     L.append("")
+    L.extend(premises_md(d))
     L.append("| metric | value |")
     L.append("|---|---|")
     L.append("| must-fix total | **%d** |" % d["must_fix_total"])
@@ -408,10 +409,6 @@ def render_digest_md(d: dict) -> str:
     return "\n".join(L)
 
 
-def _esc(s) -> str:
-    return _html.escape(str(s if s is not None else ""))
-
-
 def render_digest_html(d: dict, theme=None) -> str:
     """One-screen digest. Self-contained, no external assets. `theme` is an optional
     {css-var: value} mapping laid over the neutral default; None uses an installed pack's THEME."""
@@ -463,7 +460,7 @@ def render_digest_html(d: dict, theme=None) -> str:
 · full-set readiness <strong>%(fsr)s</strong></div></div>
 <div class="verdict" style="background:%(vcolor)s">%(verdict)s</div></header>
 
-<div class="kpis">
+%(premises)s<div class="kpis">
 <div class="kpi"><div class="v">%(mft)d</div><div class="l">must-fix total</div></div>
 <div class="kpi%(open_alarm)s"><div class="v">%(mfo)d</div><div class="l">must-fix open</div></div>
 <div class="kpi"><div class="v">%(waiv)d</div><div class="l">waivers</div></div>
@@ -504,7 +501,7 @@ Near-duplicates are collapsed for display only.</div>
                      if not d["hidden_tail_count"]
                      else "<strong>%d must-fix</strong> still blocking, not shown above "
                           "(still counted in readiness): %s" % (d["hidden_tail_count"], tail_ids)),
-        "ack_block": ack_block,
+        "ack_block": ack_block, "premises": premises_html(d),
         "inv": inv_html,
     }
 

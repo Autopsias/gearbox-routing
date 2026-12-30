@@ -459,6 +459,21 @@ def _render_evcc_card(ev):
     ]
 
 
+def format_proposal_evidence(p):
+    st = p.get("attested_stats") if isinstance(p.get("attested_stats"), dict) else {}
+    aps, cps = st.get("attempts_per_success"), st.get("cost_per_success")
+    pc, st_n, ps = st.get("priced_cohorts"), st.get("n"), st.get("priced_share")
+    cov_ok = all(isinstance(x, int) and not isinstance(x, bool) for x in (pc, st_n)) and _is_num(ps)
+    warn = ", low_cost_coverage" if st.get("low_cost_coverage") is True else ""
+    cov_s = f"{pc}/{st_n} priced (priced_share={ps}{warn})" if cov_ok else "unavailable"
+    ign = p.get("first_attempt_pass_rate_ignoring_review")
+    ign = st.get("first_attempt_pass_rate_ignoring_review") if ign is None else ign
+    return (f"N={p.get('n')}, first-attempt pass={p.get('first_attempt_pass_rate')} "
+            f"(ignoring review-only reworks: {'unavailable' if ign is None else ign}), "
+            f"escalation={p.get('escalation_rate')}, attempts/success={aps if _is_num(aps) else 'unavailable'}, "
+            f"cost/success={f'${cps}' if _is_num(cps) else 'unavailable'}, coverage={cov_s}")
+
+
 def render_markdown(cell_entries, canaries, apex, epoch, evcc_canaries=()):
     lines = ["# Routing outcome proposals", "", f"SSOT epoch v{epoch}. **Apply path: `/routing-update` only** — this script never edits model-routing.yaml.", ""]
     fired = [c for c in cell_entries if c.get("proposal")]
@@ -466,12 +481,10 @@ def render_markdown(cell_entries, canaries, apex, epoch, evcc_canaries=()):
     if not fired and not canary_calls and not apex.get("callout") and not evcc_canaries:
         lines.extend(["No proposals this run — every cell is either below its minimum sample size or within the healthy range. See `time_to_signal` for when that could next change.", ""])
     for c in fired:
-        p, f = c["proposal"], c.get("facts") or {}
-        cps = f"${f['cost_per_success']}" if isinstance(f.get("cost_per_success"), (int, float)) else "n/a"
-        cov = f" (priced_share={f.get('priced_share')}{', low_cost_coverage' if f.get('low_cost_coverage') else ''})" if "priced_share" in f else ""
+        p = c["proposal"]
         lines.extend([
             f"## {p['kind'].upper()} — {p['class']} ({p['current_cell']}) — proposal_id `{p['proposal_id']}`",
-            f"- N={p['n']}, first-attempt pass={p['first_attempt_pass_rate']} (ignoring review-only reworks: {p.get('first_attempt_pass_rate_ignoring_review')}), escalation={p['escalation_rate']}, cost/success={cps}{cov}",
+            f"- {format_proposal_evidence(p)}",
             f"- {p['recommendation']}", "",
         ])
     for cn in canary_calls:

@@ -15,7 +15,7 @@ Claude runs *without* the wrapper.
 
 - `harness/scripts/govrun` — a two-line shell wrapper that runs `govrun.py`.
 - `harness/scripts/govrun.py` — the entry point.
-- `harness/scripts/govrun_config.py`, `govrun_errors.py`, `govrun_locks.py`, `govrun_pytest_budget.py`, `govrun_pytest_ini.py`, `govrun_python_m.py`, `govrun_status.py`, `govrun_cores.py`, `govrun_queue.py`, `govrun_overflow.py` and `govrun_reaper.py` — required parts. Remote execution requires an external runner, project configuration and explicit consent.
+- `harness/scripts/govrun_config.py`, `govrun_errors.py`, `govrun_locks.py`, `govrun_pytest_budget.py`, `govrun_pytest_ini.py`, `govrun_python_m.py`, `govrun_status.py`, `govrun_cores.py`, `govrun_queue.py`, `govrun_overflow.py`, `govrun_reaper.py` and `govrun_room.py` — required parts. `govrun_room.py` measures free memory before the second slot opens. Remote execution requires an external runner, project configuration and explicit consent.
 - `harness/hooks/governor-hook.py` and `harness/hooks/governor_parse.py` — the optional enforcement hook and the command parser it needs. Copy both, or neither.
 
 ## Install
@@ -23,7 +23,7 @@ Claude runs *without* the wrapper.
 ```bash
 mkdir -p ~/.claude/scripts
 cp harness/scripts/govrun harness/scripts/govrun.py \
-   harness/scripts/govrun_{config,errors,locks,pytest_budget,pytest_ini,python_m,status,cores,queue,overflow,reaper}.py ~/.claude/scripts/
+   harness/scripts/govrun_{config,errors,locks,pytest_budget,pytest_ini,python_m,status,cores,queue,overflow,reaper,room}.py ~/.claude/scripts/
 mkdir -p ~/.claude/skills/plan-execute/scripts ~/.claude/hooks
 cp harness/skills/plan-execute/scripts/safe_json.py ~/.claude/skills/plan-execute/scripts/
 cp harness/hooks/shared_file.py ~/.claude/hooks/
@@ -78,9 +78,18 @@ rm -rf ~/.machine-governor
 - **The hook reads the whole command text.** A command that only *mentions* a
   parallel pytest run, for example inside a heredoc that writes a file, is
   refused too. Write such text with an editor tool instead.
-- One shared slot of 4 workers for the whole machine. Change it with
-  `GOVRUN_SLOTS` (JSON) or `~/.machine-governor/config.json`. It refuses more
-  than 4 in total.
+- Two slots of 4 workers for the whole machine. The second slot opens only when
+  enough memory is free. To go back to one slot, write
+  `{"slots": [{"name": "shared", "workers": 4, "classes": ["ci", "interactive"]}]}`
+  to `~/.machine-governor/config.json`, or set `GOVRUN_SLOTS` (JSON). It refuses
+  more than 8 workers in total.
+- A pytest run with one process takes one core token and no slot.
+- `{"cpu_rule": true}` in the same config file adds a CPU check before a job
+  starts. It is off by default, because it made short runs wait.
+- A repository can list folders in `"long_runs"` in its own
+  `.claude/cirun-targets.json`. With an external runner installed, a pytest run
+  of such a folder goes to that runner at once. `GOVRUN_LOCAL=1` keeps one run
+  on this machine. Without a runner and that file, nothing leaves the machine.
 - Every heavy job also takes CPU "core tokens" from one machine-wide budget
   (default 10; set `GOVRUN_CORE_BUDGET`). The tokens are accounting only: a job
   must size its own threads from `GOVRUN_CORES`.

@@ -49,7 +49,8 @@ try:
         POLICY_VERSION, read_json, read_policy, root, safe_id, claude_dir,
         take_pending, update_policy, write_pending, write_version_file,
     )
-    from context_tokens import context_tokens
+    from context_tokens import context_tokens, context_tokens_observed
+    _DEFAULT_CONTEXT_TOKENS = context_tokens
     from window_trust import (
         MIN_HEADROOM, _int_or_none, corroborated,
         live_headroom,
@@ -122,7 +123,7 @@ def classify(text):
     word = first_word(text)
     if not word:
         return PROVISIONAL_TYPE
-    if word in ORCHESTRATOR_COMMANDS:
+    if word in ORCHESTRATOR_COMMANDS or names_command(text, ORCHESTRATOR_COMMANDS):
         return "orchestrator"
     if word in PLANNING_COMMANDS or word in PLANNING_WORDS or names_command(text, PLANNING_COMMANDS):
         return "planning"
@@ -233,7 +234,7 @@ def ceiling_for(policy, effective, model_window):
     return int(min(share, model_window - MIN_HEADROOM)), window_headroom
 
 
-def verdict(trigger, policy, point, ctx, model_window, ceiling, mid_turn=False):
+def verdict(trigger, policy, point, ctx, model_window, ceiling, mid_turn=False, observed_ctx=None):
     """THE SAFE DEFAULT IS ALLOW. (decision, reason), rules (a)-(h) in order.
 
     Never lets `None >= ceiling` raise: every comparison happens only after
@@ -260,9 +261,8 @@ def verdict(trigger, policy, point, ctx, model_window, ceiling, mid_turn=False):
         return "allow", "unreadable_context"  # (e)
     if headroom < MIN_HEADROOM:
         return "allow", "no_headroom"  # (f) nowhere left to defer TO, RIGHT NOW
-    # (f2) The window is an assertion until the session corroborates it — see
-    # window_trust.py for the measurements behind the bound.
-    if not corroborated(ctx, model_window):
+    # (f2) Corroboration uses observed input usage (never estimated trailing bytes).
+    if not corroborated(ctx if observed_ctx is None else observed_ctx, model_window):
         return "allow", "window_uncorroborated"
     if not isinstance(ceiling, int) or ctx >= ceiling:
         return "allow", "at_ceiling"  # (g)
@@ -281,17 +281,19 @@ def cmd_pre_compact(payload):
     if kill_switch():
         return 0
     write_version_file()
-    ctx, model_window, ctx_source = context_tokens(payload.get("transcript_path"))
-    policy, effective = record_effective_window(session, ctx)
+    tpath = payload.get("transcript_path")
+    if context_tokens is _DEFAULT_CONTEXT_TOKENS:
+        ctx, observed_ctx, model_window, ctx_source = context_tokens_observed(tpath)
+    else:
+        ctx, model_window, ctx_source = context_tokens(tpath)
+        observed_ctx = ctx
+    policy, effective = record_effective_window(session, ctx if ctx_source == "read" else None)
     point = effective_safe_point(policy)
     mid, bounded = turn.defers(policy, point)
     ceiling, window_headroom = ceiling_for(bounded, effective, model_window)
-    decision, reason = verdict(trigger, policy, point, ctx, model_window, ceiling, mid)
+    decision, reason = verdict(trigger, policy, point, ctx, model_window, ceiling, mid, observed_ctx=observed_ctx)
     if decision == "block":
-        # No compaction is coming, so there is no "before" to remember — and
-        # any record a PRIOR (allowed) call left behind must go too, or the
-        # staleness this guards against just moves one pre-compact call back.
-        take_pending(session)
+        take_pending(session)  # drop any prior allowed call's pending ctx_before
     else:
         write_pending(session, {"ctx": ctx})  # a plan session's ctx_before
     headroom = live_headroom(ctx, model_window)
@@ -474,7 +476,7 @@ def main(argv):
         return run_stdin_hook(sub)
     if sub == "safe-point":
         try:
-            return safepoint.cmd_safe_point(rest, lambda: new_policy(PROVISIONAL_TYPE, ""))
+            return safepoint.cmd_safe_point(rest, lambda kind=PROVISIONAL_TYPE: new_policy(kind, ""))
         except SystemExit:
             raise
         except Exception as exc:  # noqa: BLE001 — best effort: try to record the error, then return success; the hold may not be saved

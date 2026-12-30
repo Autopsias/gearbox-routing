@@ -28,6 +28,7 @@ and the shipping step descriptors (``plan_ship.py``), the land protocol §4 (s08
 the lifecycle §15 (s09).
 """
 
+import shlex
 from pathlib import Path
 
 import findings_digest as fd
@@ -61,6 +62,9 @@ CLAUDE_DISPATCH_GUIDANCE = (
     "from memory.\n\n"
     "Prefer small, targeted edits to the existing code over rewriting a file; "
     "keep the surrounding code and its style intact.\n\n"
+    "Pre-closeout hygiene: use plain English strings for test fixtures (never "
+    "high-entropy `SECRET_*`/`TOKEN_*` literals that trip `gitleaks`), and do "
+    "not leave temporary `*.egg-info` directories behind.\n\n"
     "Any text a person will read — closeout notes, decision briefs, reports — "
     "follows the writing rules in ~/.claude/output-styles/<your-style>.md: the "
     "outcome in the first sentence, plain words, sentences of 25 words or "
@@ -292,23 +296,25 @@ def plan_preamble(path, branch, base_ref, plan_dir):
 def dispatch_preamble(plan_dir, session, session_id, member_path):
     """The preamble for one dispatched session, or "" when nothing is isolated.
 
-    One funnel for both isolation levels so a session can never be told about a
-    worktree it is not in: a parallel-group member gets the member preamble it
-    has always had; a plain session under an isolated plan gets the plan one.
-
-    A plan that claims a worktree which is gone REFUSES here rather than
-    returning "" — an empty preamble would dispatch the session straight at the
-    operator's shared checkout with nothing said about it.
+    One funnel for both isolation levels, so no session is told about a worktree it is not
+    in: a parallel-group member gets the member preamble, an isolated plan's the plan one.
+    A claimed worktree that is gone REFUSES: "" would dispatch at the shared checkout.
     """
     import locked_checks as lc
 
     if member_path:
         group = wt.group_of(session)
         state = wt.load_state(plan_dir, group) or {}
-        base = wt.prompt_preamble(member_path,
-                                  wt.member_branch(group, session_id,
-                                                   state.get("plan_slug")),
-                                  state.get("base_ref", "")) + "\n---\n\n"
+        outer = Path(plan_dir).resolve()
+        base = (
+            wt.prompt_preamble(member_path,
+                               wt.member_branch(group, session_id,
+                                                state.get("plan_slug")),
+                               state.get("base_ref", ""))
+            + f"\nPlan directory (OUTER, not the copy inside the worktree): `{outer}`\n"
+            + f"Evidence paths you declare as `_evidence/...` resolve in `{outer}` "
+            + "— write them there, never inside the worktree.\n\n---\n\n"
+        )
     else:
         require_live(plan_dir)
         path = plan_worktree(plan_dir)
@@ -328,35 +334,59 @@ SCOPED_TESTS_LINE = (
 )
 
 
-def has_full_suite_gate(plan_dir, session):
-    """True when one of the session's verify gates runs the whole `tests` folder.
+def _runs_whole_suite(gate):
+    """True when one command of GATE gives pytest the bare `tests` or `tests/unit` folder."""
+    words = [str(w) for w in gate]
+    commands = [words]
+    if len(words) > 2 and words[1] in ("-c", "-lc"):
+        lex = shlex.shlex(words[2], posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        try:
+            words = list(lex)
+        except ValueError:      # not a command the shell could run either
+            return False
+        commands = [[]]
+        for w in words:
+            commands.append([]) if set(w) <= set("();<>|&") else commands[-1].append(w)
+    return any({w.rstrip("/") for w in c[c.index("pytest"):]} & {"tests", "tests/unit"}
+               for c in commands if "pytest" in c)
 
-    A gate is a registry id (.claude/eval-gates.json); its argv ends in the bare
-    `tests` folder under pytest. A gate that names test files (pytest-eval-scoped)
-    is scoped, so it does not count. An id the registry cannot resolve counts only
-    when it is a `pytest-brain*` id, the family that runs the whole suite.
-    """
+
+def _gate_runs_suite(gid, entry):
+    """`whole_suite: true`, else the argv guess; with no argv, a `pytest-brain*` id counts."""
+    entry = entry if isinstance(entry, dict) else {}
+    if entry.get("whole_suite") is True:
+        return True
+    argv = entry.get("argv")
+    return _runs_whole_suite(argv) if argv else str(gid).startswith("pytest-brain")
+
+
+def has_full_suite_gate(plan_dir, session):
+    """True when one of the session's verify gates runs the full suite of its repository."""
     import shipping
 
     gates = (session.get("verify") or {}).get("gates") or []
     registry = shipping.eval_gates(plan_dir) if gates else {}
-    for gid in gates:
-        entry = registry.get(gid)
-        argv = entry.get("argv") if isinstance(entry, dict) else None
-        if argv:
-            if "pytest" in argv and argv[-1].rstrip("/") == "tests":
-                return True
-        elif str(gid).startswith("pytest-brain"):
-            return True
-    return False
+    return any(_gate_runs_suite(g, registry.get(g)) for g in gates)
+
+
+def plan_full_suite_gates(plan_dir):
+    """The full-suite gates of the plan (session, pre-deploy and `at_land` gates), sorted."""
+    import manifest_io as mio
+    import shipping
+
+    reg = shipping.eval_gates(plan_dir)
+    ids = {g for s in mio.load_manifest(plan_dir)["sessions"]
+           for part, key in (("verify", "gates"), ("post_session", "pre_deploy_gates"))
+           for g in (s.get(part) or {}).get(key) or []}
+    ids |= {g for g, e in reg.items() if isinstance(e, dict) and e.get("at_land") is True}
+    return sorted(g for g in ids if _gate_runs_suite(g, reg.get(g)))
 
 
 def dispatch_preamble_with_digest(plan_dir, session, session_id, member_path):
-    """`dispatch_preamble`, with the owner's checkpoint answer
-    (`findings_digest.digest`) prepended and the standing dispatch guidance
-    appended -- the exact prefix run.py's Claude funnel puts in front of every
-    dispatched prompt. Lives here (not in run.py) so that file, which sits on a
-    hard LOC ratchet, never needs its own `findings_digest` import."""
+    """`dispatch_preamble` between the owner's checkpoint answer and the standing dispatch
+    guidance: the exact prefix of run.py's Claude funnel. Lives here because run.py sits
+    on a hard LOC ratchet."""
     return (fd.digest(plan_dir, session_id)
             + dispatch_preamble(plan_dir, session, session_id, member_path)
             + CLAUDE_DISPATCH_GUIDANCE

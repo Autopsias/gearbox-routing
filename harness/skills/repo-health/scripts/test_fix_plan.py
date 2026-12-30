@@ -45,3 +45,23 @@ def test_plan_builder_sends_a_direct_request_to_the_fix_plan():
     skills = SKILL_MD.parents[1]
     for path in (skills / "plan-builder" / "SKILL.md",):  # the Codex port is not exported
         assert "repo-health/references/fix-plan.md" in path.read_text(), path
+
+
+def test_codex_checks_existing_work_before_any_plan_interview():
+    codex = SKILL_MD.parents[1] / "plan-builder" / "codex" / "SKILL.md"
+    first_step = codex.read_text().split("### 1. Interview", 1)[1].strip().split("\n\n", 1)[0]
+    assert "every plan" in first_step
+    assert "repo-health/references/fix-plan.md" in first_step
+    assert "Check existing work" in first_step
+
+
+def test_direct_health_plan_reconciles_work_before_handoff():
+    text = FIX_PLAN_MD.read_text()
+    before_collect = text.split("1. **Collect.", 1)[0]
+    assert "## Check existing work" in before_collect
+    for token in ("git worktree list --porcelain", "_plans_index.md", "primary checkout",
+                  "active sibling", "git rev-list --left-right --count"):
+        assert token in " ".join(before_collect.split()), token
+    after_collect = text.split("3. **Add the review findings", 1)[1].split("4. **Start plan-builder", 1)[0]
+    for outcome in ("verified fixes", "active plan", "no new plan"):
+        assert outcome in " ".join(after_collect.split()), outcome

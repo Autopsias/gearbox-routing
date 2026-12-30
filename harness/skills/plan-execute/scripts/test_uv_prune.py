@@ -171,3 +171,28 @@ def test_a_ctime_change_during_the_open_file_check_keeps_the_folder(uvroot, monk
     row = uvp.prune_unmarked(apply=True, now=LATER)["folders"][0]
     assert row["result"].startswith("kept: something inside changed during the checks"), row
     assert f.read_text() == "x = 3\n" and not (uvroot / f".{d.name}.deleting").exists()
+
+
+def test_only_a_finished_sessions_worker_folder_goes_while_the_plan_runs(tmp_path, uvroot):
+    """2026-12-22: 35 finished sessions of one unmerged plan held about 70 GB. s01 (DONE) loses
+    its worker folder and worker cache; its gate, s02 (DOING) and another plan's session stay. A busy session is left, and a second call finishes it."""
+    _private(uvroot)
+    plans = build_repo(tmp_path, ("plan-a", "plan-b"))["plans"]
+    plan, other = plans["plan-a"], plans["plan-b"]
+    done, doing, theirs = _envs(plan, "s01"), _envs(plan, "s02"), _envs(other, "s01")
+    (done / "worker" / "f").write_text("x")
+    statuses = {"s01": "DONE", "s02": "DOING"}
+    with uve.held_lock(f"{done.name}.lock", False, "busy"):
+        assert uvp.prune_finished_workers(plan, statuses) == [] and (done / "worker" / "f").exists()
+    staged = uvp.prune_finished_workers(plan, statuses)
+    assert len(staged) == 2 and not (done / "worker").exists() and not (done / "worker-cache").exists()
+    deadline = time.time() + 20
+    while any(os.path.exists(p) for p in staged) and time.time() < deadline:
+        time.sleep(0.05)
+    assert not any(os.path.exists(p) for p in staged)
+    assert (done / "gate").is_dir() and (done / "owner.json").is_file()
+    assert (doing / "worker").is_dir() and (theirs / "worker").is_dir()
+    assert (doing / "worker-cache").is_dir()
+    assert uvp.prune_finished_workers(plan, statuses) == []
+    uve.ensure_worker_uv_roots(plan, "s01")   # a redispatched session gets a new one
+    assert (done / "worker").is_dir()

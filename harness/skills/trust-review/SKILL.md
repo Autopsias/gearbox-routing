@@ -31,6 +31,8 @@ skills/trust-review/scripts/
   loop_controller.py   # TR-02 — issue lifecycle + dual-pass SAFE loop + stop/cap + round logs
                        # TR-03 — builder/reviewer model split, recorded in the manifest
                        # TR-06 — applies the human gate (resolutions) -> manifest.human_gate
+  council_reviewer.py  # S11  — optional authorized /council one-shot reviewer adapter + gates
+  council_select.py    # GC-01 — two-stage automatic authorized cross-vendor Council fallback
   language_pass.py     # TR-05 — the language pass (voice CHECK) over the converged review prose
   eval_checks.py       # self-eval — ONE E-check: per-round manifest completeness (provable independence)
 ```
@@ -140,6 +142,17 @@ The scripts own the **contract + bookkeeping + verdict**; the **session (you) ru
 
 For an **offline / deterministic** run (the worked run + fixtures), `review_contract.edits_from_verdict` is the reference reviewer (it enumerates straight from the Workbook Doctor verdict) and an injected builder stands in for the live one.
 
+### Optional & automatic authorized Council reviewer (`council_reviewer.py`, `council_select.py`)
+
+This section applies only where the `council` skill is installed. Without it, both scripts are absent: use the standard reviewer.
+
+When the user explicitly selects an authorized cross-vendor Council reviewer (e.g. `codex` when building on Claude, or `claude` when building on Codex) — or when automatic fallback activates on `Board-or-Regulatory` or high-risk/escalated `Travels` while the primary cross-vendor reviewer is unavailable — `skills/trust-review/scripts/council_reviewer.py` (`make_council_reviewer`) wraps `skills/council/scripts/callers.py` (`--caller trust-review --one-shot`) as a `loop_controller.run_loop` callback while keeping the offline reference reviewer, manual packet, named-human-SME route, and §4 waivers intact:
+
+- **Two-stage automatic fallback (`council_select.py`):** Stage 1 (`select_auto_council_reviewer`) checks static eligibility without requiring a pre-approved `PrivacyConfig` before the evidence bundle exists (no-op when primary is available; enforces canonical SSOT `council_auto_policy`, travel-class threshold, `anthropic -> codex` / `openai -> claude` mapping with `gemini` and same-vendor refused, `manifest_gate`, `allowed_providers`, effective sensitivity/redaction/waivers, recursion guard, and repo-level egress). Stage 2 (`make_auto_council_reviewer`) delegates to `council_reviewer.make_council_reviewer(..., pre_dispatch_fn=_clear_final_bundle)` so every round re-clears the constructed final prompt bundle (gitleaks, deny-terms, canonical SSOT `council_auto_policy`, `manifest_gate`, and `check_dispatch_gates`) immediately before `run_one_shot`, raising `ReviewerUnavailableError` with zero provider calls on any failure.
+- **Fail-closed pre-dispatch gates:** `check_dispatch_gates` enforces `manifest_gate`, travel class, sensitivity, redaction, `local_only` / `no_upload`, Council `PrivacyConfig`, recursion guard, and explicit provider authorization (`gemini` and unlisted providers are blocked before dispatch).
+- **Evidence-only, fresh context per round:** `build_evidence_bundle` sends only approved (and locally masked for `confidential`/`restricted`) excerpts, claim locations, and the enumerate-only directive — never a room, builder reasoning, prior conclusions, raw sensitive files, or a reusable transcript. Uncovered claims are recorded in `not_reviewed_claims`. No editing, debate, build, or recursive panel is allowed.
+- **Verified runtime evidence & strict failures:** Each round overrides static labels with actual verified provider/model, real source content hashes, and the exact submitted prompt hash. A blocked, unverified, or simulated run never counts as `cross-vendor`. Unavailability raises `ReviewerUnavailableError` (`status="blocked"`, `readiness="not-ready"`, `review-result.json` written — never treated as an empty list). Malformed findings (including `polish` findings missing required fields) are rejected before normalization, and any `verified-fixed` finding that recurs in a later round reopens (keeping history) and blocks readiness.
+
 ```bash
 # enumerate-only worked run straight from a Workbook Doctor verdict
 python skills/trust-review/scripts/loop_controller.py \
@@ -170,7 +183,7 @@ A one-screen digest is an *interface* improvement; left unguarded it becomes a w
 - **`hidden_tail_visible`** — the count of must-fix **not shown** (`hidden_tail_count`) is always surfaced and enumerable.
 - **`tail_acknowledged`** — a valid **full-set** `owner_ack` is required before the digest's verdict may be acted on; a top-set-only ack does not count.
 
-A digest that cannot satisfy all four returns the safe default `not-ready` (`digest_verdict`), never a prettied-up `ready`. `write_digest(d, out_dir)` emits a **themed one-screen** `human-gate-digest.{json,md,html}` with per-finding `.trust` deep links. Proven by `fixtures/fixture_human_gate_digest.py` (a 199-finding input ⇒ 5 ranked + deduped shown, 27 hidden tail counted, readiness still reflects all 32 must-fix, the ack gate real).
+Pass `premises=[{"claim","label","source"}]` (trust-run Step 6c) and the digest opens with them, one checkbox each, above the findings: the owner ticks each premise as a requirement before reading the rest. A digest that cannot satisfy all four returns the safe default `not-ready` (`digest_verdict`), never a prettied-up `ready`. `write_digest(d, out_dir)` emits a **themed one-screen** `human-gate-digest.{json,md,html}` with per-finding `.trust` deep links. Proven by `fixtures/fixture_human_gate_digest.py` (a 199-finding input ⇒ 5 ranked + deduped shown, 27 hidden tail counted, readiness still reflects all 32 must-fix, the ack gate real).
 
 ## AV-02 — two-phase vault WRITE-BACK (`vault_writeback.py`, conventions §7.7)
 
@@ -228,3 +241,4 @@ graduate per the contract §3.4.
 - **Reviewer model rejected by the Agent override** → fall back to the parent model and record **reduced independence** in `manifest.routing.independence_note`.
 - **Round cap reached with anything open** → survivors `still-open` → `not-ready`; never converge by giving up.
 - **Review brief excluded a source class (seen)** → six review rounds passed a deck whose brief put every claim from a source outside the packet "out of scope"; one such claim was wrong and travelled to a senior reader. A claim the reviewer did not see against its source is unreviewed, however many rounds ran. The directive now returns it as `source-not-provided`; do not waive that type in bulk.
+- **Traceable read as true; consistency rewarded (seen)** → four cross-vendor rounds passed a governance memo with a fixed end-of-January date that was a plan milestone in a source (round 1 strengthened it), and each fix added an escalation path until ordinary decisions read as if they ended at the ExCom. The directive now asks for the premises with their labels (`unverified-premise`), a proportion walk of 3 ordinary cases, and repairs that delete or narrow before they add.

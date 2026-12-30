@@ -43,3 +43,17 @@ def merge_held(state, gate, excerpt):
     parts = [*held.items(), *([(gate, excerpt)] if gate is not None else [])]
     return (gate if gate is not None else next(iter(held)),
             "\n\n".join(f"=== {n} ===\n{x}" for n, x in parts))
+
+
+def unsafe_verdict(state):
+    """The verdict of a gate that failed in this pass and does not allow automatic work, or None.
+
+    Saved from the full output of EVERY failed gate: the excerpt is cut, and after
+    ``merge_held`` one failure stands for several gates."""
+    attempt = int(state.get("rework_count", 0)) + 1
+    for runs in (state.get("gate_telemetry") or {}).values():
+        last = runs[-1] if runs else {}
+        verdict = last.get("safety_verdict") or {"allowed_auto": False, "reason": "no safety verdict was saved"}
+        if last.get("attempt") == attempt and not last.get("passed") and verdict.get("allowed_auto") is not True:
+            return verdict
+    return None

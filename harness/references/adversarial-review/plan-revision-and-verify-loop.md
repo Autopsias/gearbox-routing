@@ -115,9 +115,11 @@ If the gate fails, skip silently to 3e.
 
 **Why this exists**: a single-pass review is an echo trap -- Codex flagged issues, Claude integrated them, but Codex never confirmed the fixes actually land. This loop closes it: the SAME Codex thread re-reads the hardened plan and verifies its own prior findings.
 
-**Read-only invariant**: every call here (`task --resume-last`, or the `task --fresh` resume-blocked fallback in step 2) is run WITHOUT `--write`. The companion forces `sandbox: "read-only"` whenever `--write` is absent (verified in `codex-companion.mjs`), so verify rounds cannot mutate the repo. NEVER add `--write` to a verify-loop call.
+**Read-only invariant**: use the supervised read-only sandbox for every round.
 
 **Fresh-context validator rule**: a finding is verified resolved only by an independent reviewer (the Codex thread, or a fresh Claude agent) addressing it **per-finding** — each finding gets its own RESOLVED/UNRESOLVED verdict with a reason; a blanket "all resolved" verdict is not a verification (a batched pass pattern-matches across findings). The orchestrator may NEVER self-certify a finding resolved: it synthesized the findings and is not an independent second opinion. At the round cap (DEADLOCK) a fresh Claude agent does not count: only one more focused Codex round can lift a deadlock (`commands/plan-harden.md`, the DEADLOCK paragraph of 4.1). By default those focused rounds run with no card between them: stop at PASS, at a round that closes no finding ID from the previous round's open set, at a Codex round that fails twice, or after 4 focused rounds; `--interactive` cards before the 2nd. (Source: ce-code-review per-finding validator rule.)
+
+**Zero Council transcript leakage**: keep the per-finding `RESOLVED`/`UNRESOLVED` contract and the round-2 `DECISION PRIMER` intact, and include zero Council conflict-inquiry transcripts (no raw guest replies, inquiry prompts, or discussion logs) in any verify prompt. Pass the revised plan, a transcript-free inventory of prior findings with stable IDs (`F1`, `F2`, ... — title, scope, severity, and original evidence only, with no Council inquiry text), and, for round >= 2, the compact `DECISION PRIMER`. Require exactly one reasoned `RESOLVED`/`UNRESOLVED` verdict for every listed finding ID (regardless of which reviewer originally raised it) before accepting `VERDICT: APPROVED`.
 
 **Constants**: `MAX_VERIFY_ROUNDS = 3`, `round = 1`.
 
@@ -152,8 +154,10 @@ verify prompt now demands, and branch on it:
    ```
    Then the verify prompt body:
    ```
-   The plan below was REVISED to address the findings from your previous review.
-   For EACH finding you raised, say RESOLVED or UNRESOLVED (with why). Then raise any
+   The plan below was REVISED to address the prior findings listed below.
+   For EVERY listed finding ID in `--- PRIOR FINDINGS TO VERIFY (transcript-free) ---`
+   (regardless of which reviewer originally raised it), say RESOLVED or UNRESOLVED (with why)
+   on its own line (`- <ID>: RESOLVED — <why>` or `- <ID>: UNRESOLVED — <why>`). Then raise any
    NEW issue the revision introduced. Be adversarial; do not rubber-stamp.
    Tag EVERY still-open (UNRESOLVED) and NEW finding with a severity in brackets:
    [CRITICAL] | [HIGH] | [MEDIUM] | [LOW]. (The caller uses these tags to decide
@@ -168,6 +172,8 @@ verify prompt now demands, and branch on it:
    End with EXACTLY one line:
      VERDICT: APPROVED   -- every prior finding resolved AND no new HIGH/CRITICAL issue
      VERDICT: REVISE     -- anything still unresolved, or a new material issue
+   --- PRIOR FINDINGS TO VERIFY (transcript-free) ---
+   - F1 [<SEVERITY>] <title> (<scope>): <original evidence>
    --- REVISED PLAN ---
    <full current PLAN_FILE content>
    --- END ---
@@ -177,7 +183,7 @@ verify prompt now demands, and branch on it:
    python3 "$HOME/.claude/scripts/codex_supervised.py" \
      --prompt-file /tmp/adversarial-review-verify-{REVIEW_TIMESTAMP}.md \
      --out /tmp/adversarial-review-verify-{REVIEW_TIMESTAMP}-r{round}.md \
-     --model gpt-6.2-sol --effort medium --service-tier fast --idle-timeout 600 --max-attempts 3 --total-deadline 5400
+     --model gpt-6.3-astra --effort medium --idle-timeout 600 --max-attempts 3 --total-deadline 5400
    ```
    The verdict is the `--out` file (codex's last message, already free of `[codex]` progress lines); the
    JSONL event stream lands beside it at `<out>.jsonl`. The runner prints one JSON status object:
@@ -191,18 +197,10 @@ verify prompt now demands, and branch on it:
    `stream_idle_timeout_ms` never fires). The instinct to cut the prompt or drop to a lower effort tier
    degrades the review to dodge a transport bug AND does not work -- the smallest prompt tried (5 KB)
    hung too. The runner instead makes a stall recoverable: it kills on idle and RESUMES the same session,
-   so a stall costs the idle window, not the work. Keep `xhigh` and keep the full plan inlined.
+   so a stall costs the idle window, not the work. Keep `medium` and keep the full plan inlined.
 
-   **Prefer resuming the Phase-2 thread** so the SAME reviewer checks its own findings: the runner's
-   attempt 1 is a fresh `codex exec`, so to resume Phase 2 explicitly, pass the verify prompt through
-   the companion's `--resume-last` ONCE and fall back to the supervised runner (which inlines the full
-   revised plan, so a fresh thread still reviews correctly) the moment it stalls or is resume-blocked.
-
-   **Resume-blocked fallback (REQUIRED -- a blocked resume is NOT a verdict).** The companion refuses `--resume-last` while any earlier Codex task is stuck in `running`/`queued`, emitting a line like `Task <id> is still running. Use /codex:status before continuing it.` -- output that contains no `VERDICT:`. If the raw output matches `still running|/codex:status|No resumable task`, the resume did NOT run: there is no second opinion yet. Do **not** fall through to step 3 and score it `REVISE` -- that silently burns a round and is exactly the bug this fallback fixes. Instead re-review with a FRESH thread for this round:
-   ```bash
-   ls "$HOME"/.claude/plugins/cache/openai-codex/codex/*/scripts/codex-companion.mjs | sort -V | tail -1 > /tmp/codex-companion-{REVIEW_TIMESTAMP}.path && IFS= read -r COMPANION < /tmp/codex-companion-{REVIEW_TIMESTAMP}.path && node "$COMPANION" task --fresh --model gpt-6.2-sol --prompt-file /tmp/adversarial-review-verify-{REVIEW_TIMESTAMP}.md --effort medium > /tmp/adversarial-review-verify-{REVIEW_TIMESTAMP}-r{round}.raw.md 2>&1
-   ```
-   A fresh thread cannot verify "its own" prior findings, but a genuine adversarial re-read beats a dead resume, and the verify prompt inlines the full revised plan so a fresh thread reviews correctly. Set `VERIFY_MODE = fresh-thread` and record `verifier=fresh-thread (resume blocked)` in this round's review-log entry. For later rounds keep using `--resume-last` (it now resumes the fresh thread); if it blocks again, use `--fresh` again. Only once a genuine review response comes back (resume or fresh) do you go to step 3.
+   Start each verification round with the supervised command above. Record `verifier=fresh-thread`.
+   The supervisor resumes its own thread on a stall. A transport failure supplies no verdict.
 3. Parse the verdict (`grep -E '^VERDICT:'`) from the genuine review response produced in step 2. If that response has no parseable `VERDICT:` line -> treat as `REVISE` (fail-closed: never fabricate an approval). A resume-guard/CLI error is handled in step 2's fallback and is never itself a `REVISE` verdict.
 4. **Fix-landed check (R30) before closing the round:** for each finding Codex marked RESOLVED that you integrated in a prior round, grep `PLAN_FILE` for its `[HARDENED:...]` tag (or the edited text) and confirm the edit is actually present on disk. A claimed-applied fix that is NOT in the file is re-opened as UNRESOLVED for the next round — never logged as resolved on the reviewer's say-so alone.
 5. Append a round entry to the review log: round number, verdict, **`verifier=` mode for THIS

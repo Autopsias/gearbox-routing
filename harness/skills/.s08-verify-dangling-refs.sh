@@ -75,21 +75,6 @@ check_caller() {  # <symbol> <target_file_that_must_exist> <human caller desc>
 check_caller "bmad-bmm-code-review" "commands/bmad-bmm-code-review.md" "epic-code-reviewer / phase-5 Skill()"
 check_caller "digdeep" "agents/digdeep.md" "ci-orchestrate / parallel-orchestrator Task(subagent_type=digdeep)"
 
-# 4. Broad dangling-name sweep across commands, agents, skills, every _plans/*, CLAUDE.md,
-#    and per-project MEMORY.md: any reference to a demoted name must have a live target.
-#    (We assert the targets above exist; here we just confirm the sweep itself runs over
-#     all required roots so the gate truly covers them.)
-SWEEP_ROOTS=(commands agents skills CLAUDE.md)
-for d in _plans/*; do [[ -e "$d" ]] && SWEEP_ROOTS+=("$d"); done
-for mem in projects/*/memory/MEMORY.md; do [[ -e "$mem" ]] && SWEEP_ROOTS+=("$mem"); done
-existing=()
-for r in "${SWEEP_ROOTS[@]}"; do [[ -e "$r" ]] && existing+=("$r"); done
-note "OK: sweep covers ${#existing[@]} roots (commands/agents/skills/_plans*/CLAUDE.md/MEMORY.md)"
-# The demoted names whose RESOLUTION we have asserted above:
-DEMOTED_NAMES="bmad-bmm-code-review|bmad-review-adversarial-general|bmad-tea-testarch-|bmad-bmm-.*-research|digdeep|bmad-investigate"
-hits=$(grep -rIl -E "$DEMOTED_NAMES" "${existing[@]}" 2>/dev/null | wc -l | tr -d ' ')
-note "INFO: $hits files reference a demoted name; each demoted name's target verified present above."
-
 if [[ "$fail" == "0" ]]; then
   note "== s08 verify: PASS for $CLAUDE_DIR — no dangling references; every demoted entry routes to a live canonical/worker/alias =="
   exit 0

@@ -193,6 +193,7 @@ def test_a_class_finding_puts_root_cause_first_in_the_feedback(tmp_path):
     fb = (plan_dir / "_verify_state" / "s01.feedback.md").read_text()
     assert "## Root cause first" in fb
     assert "Name the one design choice" in fb
+    assert "Patch only the named findings in-place" in fb
 
 
 def test_rework_loop_climbs_after_the_stuck_protocol_arms(tmp_path, capsys):

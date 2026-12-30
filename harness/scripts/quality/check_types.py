@@ -41,10 +41,20 @@ EXC_FILE = ".type-exceptions"
 LINE = re.compile(r"^(?P<file>[^:\n]+):\d+:\d+: (?:error|warning)\[(?P<rule>[a-z0-9-]+)\] ")
 
 Key = tuple[str, str]
-# Rules whose count depends on the interpreter's installed packages. --staged runs on a
-# developer machine, not in the CI venv the baseline was recorded in, so it skips them.
-# shortcut: other rules can shift a little with missing packages; CI stays the full judge.
+# Rules whose count depends on the interpreter's installed packages. --staged skips them
+# when running outside .venv-ci; inside .venv-ci (used by githooks/pre-commit), CI packages
+# are present so unresolved-import is enforced at commit time.
 ENV_BOUND = {"unresolved-import"}
+
+
+def _filter_staged(
+    blocking: list[tuple[str, str, int, int]],
+    staged: set[str],
+    prefix: Path | None = None,
+) -> list[tuple[str, str, int, int]]:
+    env_prefix = Path(sys.prefix) if prefix is None else prefix
+    skip_env_bound = env_prefix.name != ".venv-ci"
+    return [x for x in blocking if x[0] in staged and (not skip_env_bound or x[1] not in ENV_BOUND)]
 
 
 def find_ty() -> str | None:
@@ -131,7 +141,7 @@ def main() -> int:
     baseline = parse_exceptions(exc.read_text()) if exc.exists() else {}
     blocking, stale = judge(counts, baseline)
     if staged is not None:
-        blocking = [x for x in blocking if x[0] in staged and x[1] not in ENV_BOUND]
+        blocking = _filter_staged(blocking, staged)
         stale = []
     for f, r, n, b in blocking:
         print(f"BLOCK {f}: {n} x {r} (baseline {b})")

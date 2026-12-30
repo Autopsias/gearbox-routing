@@ -11,8 +11,8 @@
 Read this when scope = "Historical + current conversation" (the full-sweep path).
 When scope = "Current conversation only", only the section "Question-class check — every
 scope" below applies: all of its steps 2 to 7, including the `--members` answer check and
-the evidence-ledger read, which are local reads. Otherwise only the Discovery
-Agent runs, and Phase 4b / the Prior-Improve audit / cross-session confidence rules are
+the evidence-ledger read, which are local reads. Otherwise no agent runs (the
+fallback path scan replaces the Discovery Agent), and Phase 4b / the Prior-Improve audit / cross-session confidence rules are
 skipped entirely per the main command file.
 
 ## History Scan Agent (general-purpose, background — full scope only)
@@ -69,7 +69,7 @@ Launch this as a 3rd background agent in parallel with Discovery and History Sca
 
 For each session file identified by History Scan, check if `/improve` was invoked in that session (`grep -l "/improve"` on the .jsonl). For every session where it was:
 
-1. **Extract the "Changes Applied" summary table** (the final markdown table that `/improve` prints in Phase 6). Or if no table is present, parse the AskUserQuestion responses, in this order of shapes. 'Apply all N': every `[batch]` finding in the numbered list printed in the assistant message just before the question was accepted, except numbers named as excluded; each `[own question]` finding takes the answer of its own question (never read as accepted from the batch answer). 'Apply none': none accepted. Free-text numbers ('all except 3 and 7') are resolved against that printed list. 'Review one by one': per-finding Accept/Reject/Modify. Capture: recommendation text, target file, decision.
+1. **Extract the "Changes Applied" summary table** from the run's details file (`~/.gearbox-state/improve/details/`, named in the run's own message), or for runs before 2026-12-24 from the final markdown table in the chat. If no table is present, parse the AskUserQuestion responses, in this order of shapes. 'Apply all N': every `[batch]` finding of the details file (before 2026-12-24: of the numbered list in the assistant message just before the question) was accepted, except numbers named as excluded; each `[own question]` finding takes the answer of its own question (never read as accepted from the batch answer). 'Apply none': none accepted. Free-text numbers ('all except 3 and 7') are resolved against that printed list. 'Review one by one': per-finding Accept/Reject/Modify. Capture: recommendation text, target file, decision.
 
 2. **For each Accepted recommendation**, verify the proposed change actually landed:
    - Read the target file mentioned in the recommendation.
@@ -115,7 +115,7 @@ When history scan shows the same feedback across 2+ sessions, suggest PROMOTING:
 
 ## Phase 5 presentation: Audit of Prior `/improve` Runs — full scope only
 
-Before presenting any new findings, surface the Prior-Improve Cross-Check report as an audit trail:
+Write the Prior-Improve Cross-Check report into the details file as an audit trail:
 
 ```
 ## Audit of Prior /improve Runs
@@ -126,10 +126,27 @@ Before presenting any new findings, surface the Prior-Improve Cross-Check report
 | 2026-04-09 | 5 | 3 ✅ | 1 ⚠️ | 1 (re-surfaced below) |
 ```
 
-This gives the user confidence (verified-implemented), highlights drift (needs re-application), and re-surfaces previously-skipped items as new findings to reconsider. NEVER silently drop prior findings — always show the verification.
+In the chat, give the result in one plain line before the new items ("All 27 changes from earlier reviews are still in place"). A change that is missing, and a skipped item that is worth a second look, becomes a numbered item of its own. NEVER silently drop prior findings.
 
 Presentation order in full scope adds two leading buckets before Targeted:
 1. Drifted items (prior accept didn't land — needs re-application)
 2. Re-surfaced previously-skipped items (with note: "previously skipped on [date]")
 3. Targeted (from /improve args)
 4. Critical → Promotion → Content Misplacement → Improvement → Technique → Maintenance → Reinforcement → New Skill → User Coaching
+
+## Private local observations and corroboration boundary (LEARN-02)
+
+Full-scope history scans and focused local observations (`scripts/improve_evidence.py`)
+stay strictly separate from approved durable rules:
+
+- **One episode, one sighting:** Retries, copied transcripts, resumed tasks, child
+  agents, reviewers, and generated examples never corroborate their originating
+  session.
+- **Verify before presenting:** Local observations hold only opaque references; reopen
+  and hash-verify the local source excerpt before presenting any candidate. Missing
+  or mismatched evidence holds the candidate.
+- **Verify before retiring:** A prior accepted proposal, bulk response, or silence
+  does not prove a fix worked. Retire only after a later eligible result verifies
+  the fix, and reopen a recurring cause when new independent evidence arrives.
+- **Project and environment isolation:** Test, development, and real observations stay
+  disjoint, and unrelated projects never read each other's local observations.

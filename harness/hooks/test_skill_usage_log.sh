@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Self-check for skill-usage-log.py. Mirrors test_dispatch_audit.sh: plant a real
-# invocation and check the record, plant garbage and check the always-allow
+# invocation and check the record, plant garbage and check the silent-exit-0
 # invariant, and pin the two safety properties (log outside versioned trees,
 # pure python). KNOWN-POSITIVE first: every "clean" grep below runs against a
 # line the plant case proved was written.
@@ -15,7 +15,7 @@ fails=0
 
 run() {  # run <payload> ; sets OUT (stdout) and LOG (last log line)
   export CLAUDE_SKILL_USAGE_LOG="$TMP/usage.ndjson"
-  OUT="$(printf '%s' "$1" | python3 "$HOOK" 2>/dev/null)"
+  OUT="$(printf '%s' "$1" | python3 "$HOOK" 2>/dev/null)"; RC=$?
   LOG="$(tail -n 1 "$CLAUDE_SKILL_USAGE_LOG" 2>/dev/null || true)"
 }
 
@@ -23,15 +23,16 @@ check() {  # check <name> <condition-result> <detail>
   if [ "$2" = "0" ]; then echo "PASS $1"; else echo "FAIL $1: $3"; fails=$((fails+1)); fi
 }
 
-# --- always-allow invariant, including on garbage -------------------------------
+# --- no permission decision and exit 0, including on garbage ---------------------
+# An "allow" would skip the normal permission flow (dispatch-audit.py, 10ee52a6).
 for payload in \
   '{"tool_input":{"skill":"plan-execute"}}' \
   'not json at all' \
   '{"tool_input":"a string, not an object"}' \
   '' ; do
   run "$payload"
-  echo "$OUT" | grep -qE '"permissionDecision":[[:space:]]*"allow"'
-  check "always allows (payload: ${payload:0:34})" $? "did not emit an allow decision: $OUT"
+  [ "$RC" -eq 0 ] && [ -z "$OUT" ]
+  check "silent exit 0 (payload: ${payload:0:34})" $? "rc=$RC out=$OUT"
 done
 
 # --- KNOWN POSITIVE: a real invocation writes a full record ----------------------
@@ -66,9 +67,9 @@ check "append-only (line count $before -> $after)" $? "expected exactly one new 
 
 # --- an unwritable log must not break the invocation -----------------------------
 export CLAUDE_SKILL_USAGE_LOG="/dev/null/cannot/exist/usage.ndjson"
-OUT="$(printf '%s' '{"tool_input":{"skill":"s"}}' | python3 "$HOOK" 2>/dev/null)"
-echo "$OUT" | grep -qE '"permissionDecision":[[:space:]]*"allow"'
-check "unwritable log still allows the invocation" $? "got: $OUT"
+OUT="$(printf '%s' '{"tool_input":{"skill":"s"}}' | python3 "$HOOK" 2>/dev/null)"; RC=$?
+[ "$RC" -eq 0 ] && [ -z "$OUT" ]
+check "unwritable log never blocks the invocation" $? "rc=$RC out=$OUT"
 
 # The default log path must be OUTSIDE the versioned trees: an observer that can
 # abort `gearbox deploy` as an unclassified path is exactly what this must not be.

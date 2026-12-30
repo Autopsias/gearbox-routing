@@ -27,3 +27,17 @@ def automated_fail(plan_dir: Any, session_id: str, state: dict[str, Any], gate: 
     state["human_checkpoint_reason"] = state.get("on_box_prior_checkpoint")
     state["on_box_resolved"] = "automated_rework"
     rsi.log_event(plan_dir, "verifier_retry_failed", session_ids=[session_id], gate=gate)
+
+
+def parked_text(reason, prior):
+    """What a park writes on the closeout."""
+    return f"{reason}\n\nALSO STANDING — this session's own checkpoint: {prior}" if prior else reason
+
+
+def own_checkpoint(state, on_closeout):
+    """The checkpoint the SESSION asked for, when a park is about to write over it.
+
+    On a second park the closeout can hold the first park's own text: the stash is then the
+    session's ask. Any other text comes from a new closeout, which speaks for itself."""
+    last, stash = (state.get("on_box_review") or {}).get("reason"), state.pop("on_box_prior_checkpoint", None)
+    return stash if last and on_closeout == parked_text(last, stash) else on_closeout

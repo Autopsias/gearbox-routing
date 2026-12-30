@@ -168,6 +168,16 @@ def test_a_text_null_checkpoint_reason_asks_for_nothing(text, want):
     assert got["parsed"]["human_checkpoint_reason"] == want
 
 
+@pytest.mark.parametrize("result,done,want", [("DONE", ["i-1"], "semantic_error"), ("PARTIAL", ["i-1"], "ok"), ("DONE", ["i-1", "i-2"], "ok")])
+def test_done_is_refused_while_an_item_is_blocked(result, done, want):
+    """Land reads session statuses only: a DONE session with a blocked item was published without it."""
+    left = [i for i in ("i-1", "i-2") if i not in done]
+    got = cp.run_pipeline(_block(_closeout(result=result, items_completed=done, items_blocked=left)), "s01", ["i-1", "i-2"],
+                          {"s01", "s02", "s03"}, 9)
+    assert got["status"] == want, got
+    assert want == "ok" or "items are blocked: ['i-2']" in " ".join(got["violations"])
+
+
 def test_the_one_named_exception_is_a_string_notes():
     """apply wraps a string notes under the session id; the schema does not. s01 proved the open map form."""
     status, ok = _both(_closeout(notes="one line"), 9)

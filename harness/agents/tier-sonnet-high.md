@@ -1,6 +1,6 @@
 ---
 name: tier-sonnet-high
-description: plan-execute dispatch tier — sonnet at high effort, the agentic_build escalation rung — multi-file changes, integration, non-obvious debugging. Invoked explicitly by /plan-execute from the plan manifest's per-session model+reasoning pair. Not for auto-delegation — do not select this agent yourself.
+description: Only /plan-execute dispatches this agent (sonnet, high effort). Never select it yourself.
 model: sonnet
 effort: high
 ---

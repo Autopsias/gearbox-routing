@@ -23,6 +23,7 @@ import sys
 import time
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -40,6 +41,17 @@ SHIM = Path(__file__).resolve().parent / "govrun"
 BUDGET = 4  # the shipped per-slot worker budget
 EXIT_REFUSED = 2
 EXIT_QUEUE_TIMEOUT = 75
+
+
+# --- govrun: the measures of this machine ------------------------------------
+
+@pytest.fixture(autouse=True)
+def full_machine(monkeypatch):
+    """No free memory: the second slot stays shut, so a test never depends on how busy this Mac is.
+    A test of the second slot sets GOVRUN_FREE_GB itself. And no cirun: four tests
+    that run `govrun -- pytest -n 8` in a clean copy of this repository started real runs on AWS."""
+    monkeypatch.setenv("GOVRUN_FREE_GB", "0")
+    monkeypatch.setenv("GOVRUN_CIRUN", "/no/cirun/in/tests")
 
 
 # --- agent-janitor -----------------------------------------------------------
@@ -60,6 +72,29 @@ def isolated_logs(tmp_path, monkeypatch):
     claude_root = tmp_path / "claude-root"
     claude_root.mkdir()
     monkeypatch.setattr(aj, "CLAUDE_ROOT", str(claude_root))
+
+
+@pytest.fixture(autouse=True)
+def no_real_pytest_folders(monkeypatch):
+    """No test scans or deletes the real $TMPDIR or its pytest-of-<user>."""
+    monkeypatch.setattr(aj, "PYTEST_ROOT", "/nonexistent-pytest-root")
+    monkeypatch.setattr(aj, "TEMP_ROOT", "/nonexistent-temp-root")
+
+
+@pytest.fixture
+def prune_roots(tmp_path, monkeypatch):
+    """Sandboxed claude/codex/scratchpad/tmp-cwd roots -- pytest tears down
+    tmp_path itself, no manual cleanup needed. No test reads the real list of
+    open sessions."""
+    monkeypatch.setattr(aj, "live_scratch_names", set)
+    claude = tmp_path / "claude"
+    codex = tmp_path / "codex"
+    scratch = tmp_path / "scratchpad"
+    tmpcwd = tmp_path / "tmpcwd"
+    for d in (claude, codex, scratch, tmpcwd):
+        d.mkdir()
+    return SimpleNamespace(claude=str(claude), codex=str(codex),
+                           scratch=str(scratch), tmpcwd=str(tmpcwd))
 
 
 @pytest.fixture
@@ -136,8 +171,10 @@ def session_dirs():
 # --- govrun --------------------------------------------------------------
 
 @pytest.fixture
-def state(tmp_path):
-    """A throwaway state dir. Never the real ~/.machine-governor."""
+def state(tmp_path, monkeypatch):
+    """A throwaway state dir. Never the real ~/.machine-governor.
+    A test with its own queue is not inside a job of the real queue, also when `govrun` started pytest."""
+    monkeypatch.delenv("GOVRUN_CORES", raising=False)
     d = tmp_path / "governor"
     d.mkdir()
     return d
@@ -176,7 +213,7 @@ def jobs():
         argv += ["--"] + payload
         environ = dict(os.environ, GOVRUN_STATE_DIR=str(state))
         environ.pop("GOVRUN_SLOTS", None)
-        for v in LOCAL_ENV:  # govrun reads them (they keep a run local); never inherit ours
+        for v in (*LOCAL_ENV, "GITHUB_ACTIONS", "GOVRUN_LOCAL"):  # govrun reads them (they keep a run local); never inherit ours
             environ.pop(v, None)
         environ.pop("CLAUDE_CODE_SESSION_ID", None)  # else same-argv test jobs supersede each other
         environ.update(env or {})
@@ -204,7 +241,7 @@ def govrun(state, *args, env=None, cwd=None):
     """
     environ = dict(os.environ, GOVRUN_STATE_DIR=str(state))
     environ.pop("GOVRUN_SLOTS", None)
-    for v in LOCAL_ENV:  # govrun reads them (they keep a run local); never inherit ours
+    for v in (*LOCAL_ENV, "GITHUB_ACTIONS", "GOVRUN_LOCAL"):  # govrun reads them (they keep a run local); never inherit ours
         environ.pop(v, None)
     environ.pop("CLAUDE_CODE_SESSION_ID", None)  # else same-argv test jobs supersede each other
     environ.update(env or {})

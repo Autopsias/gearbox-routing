@@ -69,7 +69,7 @@ def render(lines, frame_seconds):
     """Join caption lines into blocks of BLOCK_S seconds, with one marker per frame."""
     events = [(t, 1, text) for t, text in lines] + [(t, 0, "") for t in frame_seconds]
     out, block_end = [], -1
-    for t, is_text, text in sorted(events):
+    for t, is_text, text in sorted(events, key=lambda event: (event[0], event[1])):
         if not is_text:
             out.append(f"\n\n> FRAME [{stamp(t)}] frames/t{t:05d}.jpg | on screen: {UNREAD}")
             block_end = -1
@@ -81,11 +81,19 @@ def render(lines, frame_seconds):
     return "".join(out).strip() + "\n"
 
 
+def js_runtime_args():
+    """JS runtime flags yt-dlp needs for YouTube video challenges (2026-12-13: 403 without them)."""
+    for rt in ("deno", "node", "bun"):
+        if shutil.which(rt):
+            return ["--js-runtimes", rt, "--remote-components", "ejs:github"]
+    return []
+
+
 def download(url, dl):
     ytdlp = ["yt-dlp"] if shutil.which("yt-dlp") else ["uvx", "yt-dlp@latest"]
     # --ignore-errors: YouTube answers HTTP 429 for some caption tracks (the translated `en` of an
     # English video), and one refused track must not stop the video.
-    base = [*ytdlp, "--ignore-errors", "--write-subs", "--write-auto-subs", "--sub-format", "vtt",
+    base = [*ytdlp, *js_runtime_args(), "--ignore-errors", "--write-subs", "--write-auto-subs", "--sub-format", "vtt",
             "--no-playlist", "--no-progress", "-o", "v.%(ext)s"]
     rc = subprocess.run([*base, "-f", "bv*[height<=720]/b[height<=720]", "--sub-langs", "en.*",
                          "--write-info-json", "--", url], cwd=dl).returncode

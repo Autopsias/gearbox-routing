@@ -73,6 +73,7 @@ def test_n2_rebuild_preserve_state_keeps_status(tmp_path):
 
 # Note 3 — feedback_plan_builder_rebuild_drops_canary_20261011 (example-project)
 # Claim: --rebuild drops the routing_experiment tags and resets max_rework 4 -> 2.
+@pytest.mark.skipif(not bc._canaries(), reason="the builder reads the shipped config, and its canaries are off")
 def test_n3_rebuild_from_the_plans_own_spec_keeps_canary(tmp_path, monkeypatch):
     monkeypatch.delenv("PLAN_BUILDER_BUILD_CANARY", raising=False)
     project = tmp_path / "proj"

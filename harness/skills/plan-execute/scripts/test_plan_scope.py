@@ -151,6 +151,17 @@ def test_dispatch_preamble_names_the_worktree_branch_and_outer_plan_dir(iso):
     assert "Do NOT run `git commit`" in text
 
 
+def test_parallel_member_preamble_names_outer_plan_dir_and_evidence(iso):
+    member = iso["root"] / ".plan-worktrees" / "grp__s02"
+    text = ps.dispatch_preamble(
+        iso["plan_dir"], {"id": "s02", "dispatch": {"parallel_group": "grp"}}, "s02", str(member),
+    )
+    assert str(member) in text
+    assert str(Path(iso["plan_dir"]).resolve()) in text
+    assert "_evidence/..." in text
+    assert "never inside the worktree" in text
+
+
 def test_no_isolation_means_no_preamble_at_all(tmp_path):
     r = _repo(tmp_path)
     assert ps.dispatch_preamble(r["plan_dir"], {"id": "s01"}, "s01", None) == ""

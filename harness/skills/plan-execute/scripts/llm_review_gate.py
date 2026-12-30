@@ -1,17 +1,8 @@
 #!/usr/bin/env python3
 """LLM review gate — a headless code review bound as an argv verify gate.
 
-Runs `claude -p <prose review instruction> --output-format json` against the
-WORKING TREE diff of `cwd` PLUS its untracked-not-ignored files, and turns the
-reviewer's answer into an exit code. The second half is not a nicety: `git diff
-HEAD` contains no line of a new file, so before 2026-08-15 a whole new module
-could ship unreviewed under a clean PASS (see `untracked_files`). The reviewed
-surface is now printed on every run, and a surface the gate cannot enumerate is
-INDETERMINATE rather than a pass.
-The instruction is PROSE that reviews the diff IN THAT ONE SESSION and pins the
-JSON findings-array shape (see build_prompt) — never a bare `/code-review`
-slash command (CLI 2.1.232 queues it forever) and never the code-review skill
-(it fans agents over the repo root and ignores the diff). Both measured.
+Routes a prepared diff plus new files to the allowed reviewer for the session.
+All backends return findings to the same ledger and verdict logic.
 
 THREE outcomes, never two (this is the whole point of the file):
 
@@ -28,15 +19,6 @@ failure this gate exists to avoid. A pass requires a parseable EMPTY findings
 block. Both 1 and 2 are gate failures for verify.py (non-zero), but they are
 distinguishable in the log and mean different things to the operator.
 
-Recognised findings-block shapes (measured, CLI 2.1.229, see
-`fixtures/llm-review-gate/`):
-  * `(none)`                       -> empty block           (level low, clean)
-  * ```json [ {...}, ... ]```      -> N findings            (level medium/high)
-  * ```json []```                  -> empty block           (level medium, clean)
-  * `path.py:12 - <text>` lines    -> N findings            (level low, buggy)
-Anything else is INDETERMINATE, deliberately: an unrecognised shape must be
-loud, not optimistically green.
-
 Intent-into-review (see references/verify-gates.md): when --intent-file (or
 PLAN_EXECUTE_INTENT_FILE) names a non-empty file, its text is appended to the
 prompt wrapped in UNTRUSTED-DATA markers so the reviewer can classify a
@@ -52,6 +34,10 @@ import re
 import subprocess
 import sys
 
+import agy_review_backend
+import review_routing
+import safe_json as sj
+
 LEVELS = ("low", "medium", "high")
 
 PASS, FINDINGS, INDETERMINATE = 0, 1, 2
@@ -60,6 +46,7 @@ PASS, FINDINGS, INDETERMINATE = 0, 1, 2
 # test: the split moved WHERE these live, not what this module exposes.
 import llm_review_ledger as ledger  # noqa: E402,F401  re-export: tests patch it here
 import llm_review_args as review_args  # noqa: E402
+import llm_review_payload as payload  # noqa: E402
 import llm_review_policy as policy  # noqa: E402
 import codex_review_backend as crb  # noqa: E402
 import gate_timing as gt  # noqa: E402
@@ -68,6 +55,7 @@ import llm_review_surface as srf  # noqa: E402
 import scoped_claude_review as scr  # noqa: E402
 import untrusted_block as ub  # noqa: E402
 import review_finding_lines as rfl  # noqa: E402
+import specialist_review as specialists  # noqa: E402
 import llm_review_round as rnd  # noqa: E402
 import verifier_park as vpk  # noqa: E402
 from llm_review_surface import (  # noqa: E402
@@ -333,19 +321,18 @@ def run_once(prompt, cwd, timeout, model="sonnet", scoped=False):
         return None, f"reviewer exceeded --timeout {timeout}s (killed, with its process group)"
     except OSError as exc:
         return None, f"could not launch `claude`: {exc}"
+    data = sj.load_dict(proc.stdout)
+    if data and data.get("is_error"):
+        review_routing.check_quota(data.get("result"))
+        return None, f"reviewer reported is_error=true (subtype={data.get('subtype')!r})"
     if proc.returncode != 0:
+        review_routing.check_quota(proc.stderr)
         tail = (proc.stderr or proc.stdout or "").strip()[-400:]
         return None, f"reviewer exited {proc.returncode}: {tail}"
     if not (proc.stdout or "").strip():
         return None, "reviewer exited 0 but produced ZERO bytes of stdout"
-    try:
-        data = json.loads(proc.stdout)
-    except ValueError as exc:
-        return None, f"reviewer stdout is not valid JSON ({exc})"
-    if not isinstance(data, dict):
-        return None, "reviewer stdout JSON is not an object"
-    if data.get("is_error"):
-        return None, f"reviewer reported is_error=true (subtype={data.get('subtype')!r})"
+    if data is None:
+        return None, "reviewer stdout is not a JSON object"
     return data, ""
 
 
@@ -368,17 +355,13 @@ def main(argv=None):
     args = _parse_args(argv)
     attempt_ms, attempt_usd, t0, rc = [], [], gt.now(), INDETERMINATE
     try:
-        # LINE 1 IS ALWAYS THE REVIEWER IDENTITY, and it is prose -- consumers match
-        # the PREFIXED marker lines after it. The harness flip runs FIRST (see
-        # `vpk.reviewer_for`) or line 1 names a family that never ran; the refusal
-        # comes after it and BEFORE the surface, so a refused run writes nothing to
-        # the ledger. Both sit here, not in `_review`, only because `_review` is at
-        # its complexity bound and `main` is not -- the order is unchanged.
-        # `args.family` REVIEWS; `args.reviewer` stays the ARGV's ask (see `prepare_surface`).
-        args.scoped_claude = args.harness == "codex" and scr.approved(vpk._ssot_path(), args.cwd)
-        args.family = vpk.reviewer_for(args.harness, args.reviewer, args.scoped_claude)
-        print(crb.identity(args.family, args.level))
-        refused = vpk.refusal(args.harness, args.level, scoped=args.scoped_claude)
+        try:
+            args.family, *args.fallbacks = review_routing.resolve(args)
+        except (ValueError, OSError) as exc:
+            print(f"[llm-review-gate] reviewer: unavailable ({exc})")
+            print("VERIFIER: on_box_human\nDEGRADED_FROM: review_routing")
+            return INDETERMINATE
+        refused = _authorize(args)
         rc = refused if refused is not None else _review(args, attempt_ms, attempt_usd)
         return rc
     finally:
@@ -386,18 +369,18 @@ def main(argv=None):
                     t0, gt.outcome_name(rc), attempt_ms, attempt_usd)
 
 
-def _pick_reviewer(args, prepared, expected):
-    """THE ONLY SWAP -- the review callable, or an int the gate must return.
+def _authorize(args):
+    print(crb.identity(args.family, args.level))
+    args.scoped_claude = False
+    if args.family == "claude" and args.harness == "codex":
+        args.scoped_claude = scr.approved(vpk._ssot_path(), args.cwd)
+        return vpk.refusal(args.harness, args.level, scoped=args.scoped_claude)
+    return None
 
-    An int means the cross-family path is unavailable for this tree and there is
-    no verdict of any kind. Each family announces ITSELF, and only when it will
-    actually run: the codex backend holds its markers until codex has answered,
-    because a usage-limit refusal is a degrade, and a `cross_family` line printed
-    ahead of it would be the first prefix match a consumer finds.
-    """
+
+def _pick_reviewer(args, prepared, expected):
     if args.family == crb.FAMILY:
         return crb.backend(args, prepared)
-    print(f"VERIFIER: on_box_claude\nREVIEWED_FILES: {expected}")
     if getattr(args, "scoped_claude", False):
         return lambda prompt, cwd, timeout: scr.review(run_once, prompt, timeout, args.reviewer_model)
     if args.reviewer_model == "sonnet":
@@ -408,61 +391,55 @@ def _pick_reviewer(args, prepared, expected):
 def _prepare_reviewer(args, prepared, intent):
     led, base, changed, new_files, diff_file, expected = prepared
     inline = None
-    if getattr(args, "scoped_claude", False):
+    if args.scoped_claude or args.family == "agy":
         new_files, _ = srf.split_untracked(args.cwd, new_files)
         try:
             inline = scr.bundle(args.cwd, diff_file, changed, new_files)
         except (OSError, ValueError):
-            print("scoped Claude review could not assemble its source bundle", file=sys.stderr)
+            print("review could not assemble its source bundle", file=sys.stderr)
             return "", INDETERMINATE
     prompt = build_prompt(args.level, intent, new_files, base, diff_file, len(changed),
                           prior_section=led.section if led else "", cwd=args.cwd,
                           inline=inline, blocking_rule=args.blocking_rule) + policy.prompt_extra(args)
+    prompt += args.session_records
+    if args.family == "agy":
+        return prompt, agy_review_backend.backend(args, prepared, prompt)
     return prompt, _pick_reviewer(args, prepared, expected)
+
+
+def _fallback(args, prepared, intent):
+    if not args.fallbacks:
+        return "", crb.degrade(args, prepared[0], "cross_family_unavailable", "review quota exhausted")
+    print(f"[llm-review-gate] {args.family} quota exhausted, trying fallback")
+    args.family = args.fallbacks.pop(0)
+    if prepared[0] is not None:
+        prepared[0].review_context = None  # The fallback cannot attest for the primary reviewer.
+    if _authorize(args) is not None:
+        return "", INDETERMINATE
+    return _prepare_reviewer(args, prepared, intent)
+
+
+def _announce(family, expected):
+    if family != crb.FAMILY:  # Codex owns its markers, including quota refusal.
+        marker = "cross_family" if family == "agy" else "on_box_claude"
+        print(f"VERIFIER: {marker}\nREVIEWED_FILES: {expected}")
 
 
 def _review(args, attempt_ms, attempt_usd):
     if review_args.rule_too_long(args, INTENT_MAX):
         return INDETERMINATE
     intent = read_intent(args.intent_file)
+    args.review_intent = intent
     scope = parse_scope(args.scope)
     exclude = parse_scope(args.exclude)
 
+    args.session_records = payload.records_block(args.plan_dir, args.session, args.blocking_rule)
     prepared = prepare_surface(args, scope, exclude)
     if isinstance(prepared, int):
         return prepared
-    led, base, changed, new_files, diff_file, expected = prepared
-    notes = []
+    _, _, _, _, diff_file, _ = prepared
     try:
-        prompt, review = _prepare_reviewer(args, prepared, intent)
-        if isinstance(review, int):
-            return review
-        for attempt in (1, 2):
-            _t = gt.now()
-            data, note = review(prompt, args.cwd, args.timeout)
-            gt.record_attempt(_t, data, attempt_ms, attempt_usd)
-            if data is None:
-                notes.append(f"attempt {attempt}: {note}")
-                continue
-            verdict, count, why = classify(data.get("result"))
-            if verdict == "unparseable":
-                notes.append(f"attempt {attempt}: {why}")
-                print(f"--- attempt {attempt} raw result ---\n{data.get('result')!r}")
-                continue
-            claimed = reviewed_count(data.get("result"))
-            if diff_file and not surface_attested(claimed, expected):
-                # THE DETECTOR FOR THE WHOLE CLASS. Findings from a different
-                # surface look entirely normal; the count is the only tell.
-                notes.append(
-                    f"attempt {attempt}: reviewer attested REVIEWED_FILES="
-                    f"{claimed!r} but was handed {expected} file(s) -- it did not "
-                    f"review the surface this gate defined")
-                print(f"--- attempt {attempt} raw result ---\n{data.get('result')!r}")
-                continue
-
-            fail = rnd.judge_round(args, led, intent, data, attempt, verdict, count, why,
-                                   claimed, expected, untagged_findings)
-            return FINDINGS if fail else PASS
+        return _attempts(args, prepared, intent, attempt_ms, attempt_usd)
     finally:
         if diff_file:
             try:
@@ -470,13 +447,52 @@ def _review(args, attempt_ms, attempt_usd):
             except OSError:
                 pass
 
+
+def _attempts(args, prepared, intent, attempt_ms, attempt_usd):
+    led, _, _, _, diff_file, expected = prepared
+    notes = []
+    prompt, review = _prepare_reviewer(args, prepared, intent)
+    if isinstance(review, int):
+        return review
+    for attempt in (1, 2):
+        _t = gt.now()
+        try:
+            data, note = review(prompt, args.cwd, args.timeout)
+        except review_routing.QuotaRefusal:
+            gt.record_attempt(_t, None, attempt_ms, attempt_usd)
+            if notes:
+                notes.append("quota exhausted on retry")
+                break
+            prompt, review = _fallback(args, prepared, intent)
+            if isinstance(review, int):
+                return review
+            continue
+        gt.record_attempt(_t, data, attempt_ms, attempt_usd)
+        if not notes:
+            _announce(args.family, expected)
+        if data is None:
+            notes.append(f"attempt {attempt}: {note}")
+            continue
+        verdict, count, why = classify(data.get("result"))
+        if verdict == "unparseable":
+            notes.append(f"attempt {attempt}: {why}")
+            print(f"--- attempt {attempt} raw result ---\n{data.get('result')!r}")
+            continue
+        claimed = reviewed_count(data.get("result"))
+        if diff_file and not surface_attested(claimed, expected):
+            notes.append(
+                f"attempt {attempt}: reviewer attested REVIEWED_FILES="
+                f"{claimed!r} but was handed {expected} file(s) -- it did not "
+                f"review the surface this gate defined")
+            print(f"--- attempt {attempt} raw result ---\n{data.get('result')!r}")
+            continue
+        data = specialists.add(args, led, diff_file, data, untagged_findings)  # at land, round 1
+        verdict, count, why = classify(data["result"])
+        fail = rnd.judge_round(args, led, intent, data, attempt, verdict, count, why,
+                               claimed, expected, untagged_findings)
+        return FINDINGS if fail else PASS
     print(f"[llm-review-gate] level={args.level} verdict=INDETERMINATE attempt=2")
-    print("llm-review-%s: INDETERMINATE after 2 attempts -- the reviewer never "
-          "returned a parseable findings block. This is NOT a pass: a headless "
-          "session can exit 0 having emitted nothing. Escalate: re-run THIS "
-          "script with a larger --timeout. Do NOT run `claude -p "
-          "\"/code-review ...\"` by hand: that shape queues. Attempts:\n  %s"
-          % (args.level, "\n  ".join(notes)), file=sys.stderr)
+    print("No parseable review after two attempts. " + "; ".join(notes), file=sys.stderr)
     return INDETERMINATE
 
 

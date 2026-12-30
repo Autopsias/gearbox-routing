@@ -438,3 +438,18 @@ def test_failed_answer_parks_without_fetch(tmp_path, monkeypatch):
     assert out["recorded"]["outcome"] == "fail"
     assert out.get("review_id") == "rev-abc123"
 
+
+def test_a_failed_acceptance_closeout_stops_before_any_model_gate():
+    asked = []
+    gates = [("a11y-review", {"kind": "skill"}),
+             ("acceptance-closeout", {"kind": "argv", "argv": ["true"]}),
+             ("llm-review-high", {"kind": "argv", "argv": ["true"]})]
+
+    def run_one(gid, g, lock):
+        asked.append(gid)
+        return {"action": "land-parked"}
+
+    results, _, directive = lgp.run_gates(
+        gates, skill_handler=lambda gid, g: (asked.append(gid), None),
+        cached_lookup=lambda gid: None, run_one=run_one, bare=dict)
+    assert directive == {"action": "land-parked"} and asked == ["acceptance-closeout"], asked

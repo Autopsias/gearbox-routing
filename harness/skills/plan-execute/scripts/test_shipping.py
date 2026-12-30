@@ -311,6 +311,24 @@ def test_redact_strips_credentials():
     assert "REDACTED" in red
 
 
+def test_redact_strips_provider_keys_and_private_keys():
+    # Until 2026-12-26 only commit_preflight knew these, and a review ledger kept them.
+    body = "DEMOKEYBODYLINEONE1234567890"
+    pem = "-----BEGIN " + f"RSA PRIVATE KEY-----\n{body}\n-----END " + "RSA PRIVATE KEY-----"
+    fakes = ["sk-" + "demoDemoDemoDemo1234", "glpat-" + "demoDemoDemo12", "xoxb-" + "1234567890-demo",
+             "AIza" + "demoDemoDemoDemoDemo1234", "npm_" + "demoTokenValue12345678"]
+    red = adapter.redact("\n".join(["before", *fakes, pem, "after"]))
+    assert not [f for f in [*fakes, body] if f in red]
+    assert red.startswith("before") and red.endswith("after") and red.count("\n") == len(fakes) + 4
+
+
+def test_redact_keeps_the_separator():
+    # Prose must not become "password=...", which a repo's secret scanner reads as a leak.
+    assert "=" not in adapter.redact("the old password no longer works")
+    assert adapter.redact("password x") == "password ***REDACTED***"
+    assert adapter.redact("token=x") == "token=***REDACTED***"
+
+
 def test_failed_argv_step_redacts_stderr_in_state(tmp_path):
     leaky = {"leaky": {"kind": "argv", "argv": ["true"],
                        "fixture_fake": {"returncode": 1,
@@ -666,3 +684,117 @@ def test_the_two_gate_registries_agree_on_every_llm_review_env_allowlist():
             f"bundled default declares. The project entry REPLACES the bundled one, so every "
             f"variable the gate reads must be listed in BOTH registries or it is unset at "
             f"runtime and whatever it gates does nothing.")
+
+
+# --------------------------------------------------------------------------
+# REL-01 — explicit pre-truncation check_id + redacted excerpt in shipping.py
+# --------------------------------------------------------------------------
+def test_failed_commit_without_result_file_halts_with_missing_evidence(tmp_path):
+    """Absent or empty --result-file must halt with [missing_evidence], never a bare step name."""
+    import run_state_io as rsi
+
+    sessions = [{"id": "s01", "title": "S1", "model": "Sonnet", "items": ["w-01"], "prompt": "do",
+                 "post_session": {"git": "commit"}}]
+    plan_dir = make_plan(tmp_path, sessions)
+    write_closeout(plan_dir, "s01")
+    out = shp.ship_begin(plan_dir, "s01")
+    assert out["action"] == "invoke-skill" and out["step"] == "commit"
+
+    fail_out = shp.ship_record(plan_dir, "s01", "commit", "failed")
+    assert fail_out["action"] == "failed"
+    assert fail_out["check_id"] == "missing_evidence"
+    assert fail_out["repairable"] is False
+    assert "[missing_evidence]" in fail_out["stderr_excerpt"]
+
+    halt_reason = rsi.load_state(plan_dir)["halt"]["reason"]
+    assert "[missing_evidence]" in halt_reason
+    assert "[missing_evidence]" in (plan_dir / "HALT_NOTICE.txt").read_text()
+    events = [json.loads(ln) for ln in (plan_dir / "run.ndjson").read_text().splitlines()]
+    failed_ev = next(e for e in events if e["event"] == "post_session_failed")
+    assert failed_ev["check_id"] == "missing_evidence"
+    assert "[missing_evidence]" in failed_ev["stderr_excerpt"]
+
+
+def test_failed_argv_commit_classifies_full_streams_before_truncation(tmp_path):
+    """Raw argv failure classifies >40 KB combined stdout+stderr before truncation and redacts secrets."""
+    import run_state_io as rsi
+
+    fake_tok = "ghp_" + "B" * 36
+    filler = "verbose hook line\n" * 2500  # >42 KB
+    mixed_gate = {
+        "commit_sim": {
+            "kind": "argv",
+            "argv": ["true"],
+            "fixture_fake": {
+                "returncode": 1,
+                "stdout": f"COMMIT BLOCKED: gitleaks found secret {fake_tok}\n{filler}",
+                "stderr": f"{filler}\nCOMMIT BLOCKED: ruff found errors\n",
+            },
+        }
+    }
+    sessions = [{"id": "s01", "title": "S1", "model": "Sonnet", "items": ["w-01"], "prompt": "do",
+                 "post_session": {"git": "none", "pre_deploy_gates": ["commit_sim"]}}]
+    plan_dir = make_plan(tmp_path, sessions, gates=mixed_gate)
+    write_closeout(plan_dir, "s01")
+    assert shp.ship_begin(plan_dir, "s01")["step"] == "gate:commit_sim"
+    fail_out = shp.ship_run_argv(plan_dir, "s01", "gate:commit_sim")
+    assert fail_out["action"] == "failed"
+    assert fail_out["check_id"] == "gitleaks"
+    assert fail_out["repairable"] is False
+    assert "[gitleaks]" in fail_out["stderr_excerpt"]
+    assert fake_tok not in fail_out["stderr_excerpt"]
+    halt_reason = rsi.load_state(plan_dir)["halt"]["reason"]
+    assert "[gitleaks]" in halt_reason and fake_tok not in halt_reason
+
+
+def test_plan_ship_commit_preserves_mixed_stdout_and_stderr(tmp_path, monkeypatch):
+    """plan_ship.commit() must retain BOTH stdout and stderr on failure so gitleaks wins over ruff."""
+    import auto_hygiene as ah
+    import commit_preflight as cpf
+    import plan_ship as pship
+    import worktree as wt
+
+    repo = tmp_path / "wt"
+    repo.mkdir()
+    for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-qm", "i"]):
+        subprocess.run(["git", *args], cwd=repo, check=True)
+    base_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+    (repo / "hello.py").write_text("x = 1\n", encoding="utf-8")
+    plan_dir = tmp_path / "_plans" / "demo"
+    plan_dir.mkdir(parents=True)
+
+    monkeypatch.setattr(pship.ps, "pinned_base", lambda _p: base_sha)
+    monkeypatch.setattr(pship, "_default_branch", lambda _p: "main")
+    monkeypatch.setattr(
+        ah, "safe_commit_with_autofix_retry",
+        lambda *_a, **_kw: (1, "gitleaks blocked", "ruff failed"),
+    )
+
+    with pytest.raises(wt.WorktreeError) as excinfo:
+        pship.commit(repo, "feat(demo): s01", plan_dir, session_id="s01")
+    msg = str(excinfo.value)
+    assert "gitleaks blocked" in msg and "ruff failed" in msg
+    cls = cpf.classify_commit_failure("", msg)
+    assert cls["check_id"] == "gitleaks"
+    assert cls["repairable"] is False
+
+
+def test_failed_argv_non_repairable_exit_code_fails_closed(tmp_path):
+    """Non-repairable returncode (e.g. 2 or -9) must classify as missing_checker_or_tool_crash."""
+    crash_gate = {
+        "commit_crash": {
+            "kind": "argv",
+            "argv": ["true"],
+            "fixture_fake": {"returncode": 2, "stdout": "COMMIT BLOCKED: ruff found errors\n", "stderr": ""},
+        }
+    }
+    sessions = [{"id": "s01", "title": "S1", "model": "Sonnet", "items": ["w-01"], "prompt": "do",
+                 "post_session": {"git": "none", "pre_deploy_gates": ["commit_crash"]}}]
+    plan_dir = make_plan(tmp_path, sessions, gates=crash_gate)
+    write_closeout(plan_dir, "s01")
+    assert shp.ship_begin(plan_dir, "s01")["step"] == "gate:commit_crash"
+    fail_out = shp.ship_run_argv(plan_dir, "s01", "gate:commit_crash")
+    assert fail_out["action"] == "failed"
+    assert fail_out["check_id"] == "missing_checker_or_tool_crash"
+    assert fail_out["repairable"] is False
+    assert "[missing_checker_or_tool_crash]" in fail_out["stderr_excerpt"]

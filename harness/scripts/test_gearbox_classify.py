@@ -238,7 +238,7 @@ def test_restore_orca_hook_timeout():
             }
         }
         open(agy_hooks, "w", encoding="utf-8").write(json.dumps(agy_payload, indent=2) + "\n")
-        assert gc.restore_antigravity_orca_hook_timeout(home_cd) == 2
+        assert gc.restore_antigravity_orca_hook_timeout(home_cd) == 3    # and the govrun guard
         agy_after = json.loads(open(agy_hooks, encoding="utf-8").read())
         assert agy_after["orca-status"]["PreInvocation"][0]["timeout"] == 30
         assert agy_after["orca-status"]["PreToolUse"][0]["hooks"][0]["timeout"] == 30
@@ -246,8 +246,26 @@ def test_restore_orca_hook_timeout():
         assert gc.restore_antigravity_orca_hook_timeout(home_cd) == 0
 
 
+def test_deploy_puts_the_govrun_guard_into_antigravity():
+    """It adds or repairs the entry, keeps the other hooks, and leaves one that the owner turned off."""
+    with tempfile.TemporaryDirectory() as d:
+        home_cd, path = os.path.join(d, ".claude"), os.path.join(d, ".gemini", "config", "hooks.json")
+        os.makedirs(home_cd)
+        assert gc.restore_antigravity_orca_hook_timeout(home_cd) == 0 and not os.path.exists(path)   # no Antigravity
+        os.makedirs(os.path.dirname(path))
+        other, guard, off = {"command-rules": {"PreToolUse": []}}, gc.GOVERNOR_IN_ANTIGRAVITY, {"enabled": False}
+        for before, changed, after in (({}, 1, guard), ({"machine-governor": {"PreToolUse": []}}, 1, guard),
+                                       ({"machine-governor": guard}, 0, guard), ({"machine-governor": off}, 0, off)):
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({**other, **before}, fh)
+            assert gc.restore_antigravity_orca_hook_timeout(home_cd) == changed
+            with open(path, encoding="utf-8") as fh:
+                assert json.load(fh) == {**other, "machine-governor": after}
+
+
 def main():
     test_snap_paths_terminates_last_record()
+    test_deploy_puts_the_govrun_guard_into_antigravity()
     test_restore_orca_hook_timeout()
 
     # --- [live-state] globs: * stays in a segment, ** crosses them -------------
@@ -255,13 +273,21 @@ def main():
     assert is_live("projects/-Users-x-example-project/memory/sub/deep.md")
     assert is_live("_plans/some-plan-2026-07-25/PLAN.html")
     assert is_live("evals/routing/MISROUTES.md")
-    assert is_live("evals/routing/results/2026-07-25/run.json")
+    assert is_live("evals/routing/results/2026-12-06/ROUTING-v49-FINAL-CHANGESET.md")
+    assert is_live("evals/routing/results/2026-12-06/ROUTING-WORKFLOW24-CANDIDATE-DIFF.md")
+    assert is_live("evals/routing/results/2026-12-06/RETIRED-RULES.md")
+    assert is_live("evals/routing/results/2026-12-06/DECAY-2026-12-06-FINAL-CHANGESET.md")
+    assert is_live("evals/routing/results/2026-11-09/routing-retro-report.html")
     assert is_live("evals/skill-evals/history.ndjson")  # the weekly skill eval history is harvested like outcomes.ndjson
-    # …and harness source is NOT live-state (the fail-closed default)
+    # …and harness source + retired benchmark outputs are NOT live-state (the fail-closed default)
     assert not is_live("projects/-Users-x-example-project/transcript.jsonl")  # `*` cannot cross /
     assert not is_live("skills/plan-execute/SKILL.md")
     assert not is_live("scripts/gearbox")
     assert not is_live("evals/routing/AUDIT.md")
+    assert not is_live("evals/routing/results/2026-07-25/run.json")
+    assert not is_live("evals/routing/results/2026-12-06/scorecard-combined60.json")
+    assert not is_live("evals/shadow/results/2026-07-25/run.json")
+    assert not is_live("evals/routing/modeval-bundle/scorecard-combined60.json")
     assert not is_live("CLAUDE.md")
 
     # --- settings.json: the split that must NOT abort a deploy ----------------

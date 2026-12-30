@@ -49,12 +49,12 @@ def check_depth(text, limit=MAX_JSON_DEPTH):
             depth -= 1
 
 
-def loads(text):
+def loads(text, **options):
     """json.loads for UNTRUSTED text: depth is checked first, so a deep file is a
     ValueError (TooDeep) on every Python version and never reaches the C parser."""
     check_depth(text)
     try:
-        return json.loads(text)
+        return json.loads(text, **options)
     except RecursionError:              # belt only: the scan above is what guarantees it
         raise TooDeep("nested too deeply") from None
 
@@ -358,6 +358,16 @@ def pending_if_unread(c, unread, what, finding_stands=False):
     return out
 
 
+def quality_config(repo):
+    """The repo's [tool.claude-quality] table, or {} when it has none that can be used."""
+    try:
+        import tomllib
+        cfg = tomllib.loads(read(repo, "pyproject.toml"))
+    except (ImportError, ValueError, RecursionError):  # TOMLDecodeError is a ValueError; read() swallows OSError
+        return {}
+    return typed(typed(cfg.get("tool"), dict, {}).get("claude-quality"), dict, {})
+
+
 def quality_excludes(repo):
     """The repo's own "not our source" list — or () when it does not have one.
 
@@ -365,13 +375,7 @@ def quality_excludes(repo):
     TOML and `tuple("web")` silently became `('w', 'e', 'b')`, which excludes
     nothing and reports the whole repo as in scope. Same family as parse_json.
     """
-    try:
-        import tomllib
-        cfg = tomllib.loads(read(repo, "pyproject.toml"))
-    except (ImportError, ValueError, RecursionError):  # TOMLDecodeError is a ValueError; read() swallows OSError
-        return ()
-    q = typed(typed(cfg.get("tool"), dict, {}).get("claude-quality"), dict, {})
-    return tuple(typed_items(q.get("exclude"), str))
+    return tuple(typed_items(quality_config(repo).get("exclude"), str))
 
 
 def excluded(path, excl):

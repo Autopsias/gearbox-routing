@@ -32,6 +32,16 @@ GATE_DEFERRED = "deferred"
 # A review gate --auto accepted with its small open findings booked as a follow-up (rn-02,
 # auto_accept_open). The pass moves on to the next gate; finalize honours it only with its record.
 GATE_ACCEPTED = "accepted"
+# A gate `land_covered_by` another gate of the session (verify_cover): not run, and never "passed".
+GATE_COVERED = "covered"
+
+
+def cover_holds(state, name):
+    """True only while the gate that covers `name` is passed, on the code the cover was granted for."""
+    rec = (state.get("covered") or {}).get(name) or {}
+    by, ran_on = rec.get("by"), rec.get("revision")
+    return (state["gate_status"].get(name) == GATE_COVERED and state["gate_status"].get(by) == GATE_PASSED
+            and bool(ran_on) and (state.get("gate_revision") or {}).get(by) == ran_on)
 
 
 def next_to_run(state):
@@ -40,7 +50,7 @@ def next_to_run(state):
     `accepted` review gate. Never use it to decide that a pass is green: a deferred gate
     is a failure on hold."""
     for name in state["gates"]:
-        if state["gate_status"].get(name) not in (GATE_PASSED, GATE_DEFERRED, GATE_ACCEPTED):
+        if state["gate_status"].get(name) not in (GATE_PASSED, GATE_DEFERRED, GATE_ACCEPTED) and not cover_holds(state, name):
             return name
     return None
 
@@ -63,9 +73,10 @@ def accept_is_recorded(plan_dir, state, name):
 
 
 def first_unsettled(plan_dir, state):
-    """`first_pending`, except an `accepted` gate with its decision record counts as done."""
+    """`first_pending`, except an `accepted` gate with its decision record, or a gate whose cover holds."""
     for name in state["gates"]:
-        if state["gate_status"].get(name) != GATE_PASSED and not accept_is_recorded(plan_dir, state, name):
+        if (state["gate_status"].get(name) != GATE_PASSED and not accept_is_recorded(plan_dir, state, name)
+                and not cover_holds(state, name)):
             return name
     return None
 

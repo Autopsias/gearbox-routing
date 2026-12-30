@@ -18,19 +18,26 @@ Imports common only; health.py imports this, never the other way round.
 import ast
 from pathlib import Path
 
-from common import JUNK_DIRS, check, excluded, quality_excludes, unmeasured
+from common import (JUNK_DIRS, check, excluded, parse_json, quality_config,
+                    quality_excludes, read_or_none, typed, typed_items, unmeasured)
 
 SRC_EXT = {".py", ".ts", ".tsx", ".js", ".jsx"}
 
-# The house ratchet's defaults (scripts/quality/check_file_sizes.py,
-# check_function_lengths.py). Deliberately NOT read from the target repo's
-# pyproject: these two are the generic reading, and `cq.ratchet` is the check
-# that runs the repo's OWN checkers with its OWN committed baselines. A repo that
-# has recorded a baseline gets both numbers — the raw one here and the ratcheted
-# one there — which is the point of having two checks rather than one.
+# The house ratchet's default limits (scripts/quality/check_file_sizes.py,
+# check_function_lengths.py). A repo that sets its own limits in
+# [tool.claude-quality] is judged by them, as its commit gate judges it, and the
+# title names the limit in force. Its committed exception lists are read too: a
+# size the repo accepted on purpose does not warn, a new or grown one does. The
+# JSON is read here, not imported, because most repos have no scripts/quality/.
 FILE_LIMIT = 500
 TEST_FILE_LIMIT = 800
 FUNC_LIMIT = 100
+
+
+def _limit(repo, table, default):
+    """The repo's own `limit` in [tool.claude-quality.<table>], else the house default."""
+    own = typed(quality_config(repo).get(table), dict, {}).get("limit")
+    return own if type(own) is int and own > 0 else default
 
 
 def is_test_file(rel):
@@ -38,6 +45,31 @@ def is_test_file(rel):
     parts, name = Path(rel).parts, Path(rel).name
     return (any(p in ("tests", "test") for p in parts)
             or name.startswith("test_") or name.endswith("_test.py"))
+
+
+def complexity_command(repo, ratchet_dir):
+    """The cq.complexity instruction: the repo's own checker knows its accepted list."""
+    if not (repo / ratchet_dir / "check_complexity.py").exists():
+        return "run: ruff check --select C901 ."
+    return (f"run: python3 {ratchet_dir}/check_complexity.py — exit 0 = pass; "
+            "exit 1 = fail, name the BLOCKING functions; any other exit = not "
+            "measured, leave the row pending")
+
+
+def _exceptions(repo, name, want):
+    """(the list's entries, note) — a list that cannot be used accepts nothing."""
+    text = read_or_none(repo, name)
+    if text is None:
+        return want(), f"; {name} is missing or unreadable"
+    found = typed((parse_json(text) or {}).get("exceptions"), want, None)
+    if found is None:
+        return want(), f"; {name} is not a usable exception list"
+    return typed_items(list(found.values()) if want is dict else found), ""
+
+
+def _summary(accepted, stale, note):
+    above = f", {stale} listed above present size" if stale else ""
+    return f" — {accepted} accepted{above}{note}"
 
 
 def cq_file_size(repo, files):
@@ -52,26 +84,37 @@ def cq_file_size(repo, files):
     measure, so it is counted and named rather than `continue`d past.
     """
     excl = JUNK_DIRS + quality_excludes(repo)
+    limit = _limit(repo, "file-size", FILE_LIMIT)
+    test_limit = _limit(repo, "test-file-size", TEST_FILE_LIMIT)
     ours = [f for f in files if Path(f).suffix in SRC_EXT and not excluded(f, excl)]
-    big, unread = [], []
+    entries, note = _exceptions(repo, ".file-size-exceptions", list)
+    listed = {e["file"]: e["loc"] for e in entries
+              if isinstance(e.get("file"), str) and isinstance(e.get("loc"), int)}
+    big, unread, accepted = [], [], 0
+    stale = sum(f not in files for f in listed)
     for f in ours:
         try:
             n = len((repo / f).read_text(errors="replace").splitlines())
         except OSError:
             unread.append(f)
             continue
-        if is_test_file(f):
-            if n > TEST_FILE_LIMIT:
-                big.append(f"{f} ({n}, test limit {TEST_FILE_LIMIT})")
-        elif n > FILE_LIMIT:
-            big.append(f"{f} ({n})")
+        stale += listed.get(f, 0) > n
+        test = is_test_file(f)
+        if n <= (test_limit if test else limit):
+            continue
+        if n <= listed.get(f, 0):
+            accepted += 1
+        else:
+            big.append(f"{f} ({n}, test limit {test_limit})" if test
+                       else f"{f} ({n})")
     return unmeasured(
         check("cq.file-size", "code_quality", "advisory",
-              f"Source files under {FILE_LIMIT} lines (tests {TEST_FILE_LIMIT})",
+              f"Source files under {limit} lines (tests {test_limit})",
               "warn" if big else "pass",
-              (f"over {FILE_LIMIT} lines: " + ", ".join(big[:8])
+              ((f"over {limit} lines: " + ", ".join(big[:8])
                + ("…" if len(big) > 8 else "")) if big
-              else "no oversized source files",
+              else "no oversized source files")
+              + _summary(accepted, stale, note),
               "split with /code-quality --fix (safe-refactor agents)" if big else "",
               measured=ours,
               nothing="no first-party source file was in scope to measure — "
@@ -80,6 +123,40 @@ def cq_file_size(repo, files):
         len(ours) - len(unread), unread,
         f" ({len(unread)} file(s) could not be read and were NOT measured: "
         + ", ".join(sorted(unread)[:3]) + ")")
+
+
+def _function_sizes(tree):
+    """{name: line counts, largest first} for every function in one file."""
+    found = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            found.setdefault(node.name, []).append(
+                node.end_lineno - node.lineno + 1)
+    for sizes in found.values():
+        sizes.sort(reverse=True)
+    return found
+
+
+def _judge_functions(f, found, listed, limit):
+    """(too long, accepted count, stale entry count) for one file's functions."""
+    long, accepted, stale = [], 0, 0
+    for (path, name), allowed in listed.items():
+        if path == f:
+            real = found.get(name, [])
+            stale += sum(i >= len(real) or want > real[i]
+                         for i, want in enumerate(allowed))
+    # One entry accepts one function: each is used up, largest first.
+    for name, sizes in found.items():
+        left = list(listed.get((f, name), []))
+        for n in sizes:
+            if n <= limit:
+                continue
+            if left and n <= left[0]:
+                left.pop(0)
+                accepted += 1
+            else:
+                long.append(f"{f}:{name}() ({n})")
+    return long, accepted, stale
 
 
 def cq_function_length(repo, shape):
@@ -103,7 +180,17 @@ def cq_function_length(repo, shape):
     up front, and `measured=ours` is what common.check() refuses a verdict over.
     """
     ours = [f for f in shape["py"] if not excluded(f, JUNK_DIRS)]
-    long, unread = [], []
+    limit = _limit(repo, "function-length", FUNC_LIMIT)
+    entries, note = _exceptions(repo, ".function-length-exceptions", dict)
+    listed = {}
+    for e in entries:
+        if (isinstance(e.get("file"), str) and isinstance(e.get("name"), str)
+                and isinstance(e.get("lines"), int)):
+            listed.setdefault((e["file"], e["name"]), []).append(e["lines"])
+    for sizes in listed.values():
+        sizes.sort(reverse=True)
+    long, unread, accepted = [], [], 0
+    stale = sum(len(v) for (f, _), v in listed.items() if f not in shape["py"])
     for f in ours:
         try:
             tree = ast.parse((repo / f).read_text(errors="replace"), filename=f)
@@ -116,11 +203,10 @@ def cq_function_length(repo, shape):
             # invalid Python: the scorecard read a confident `pass`.
             unread.append(f)
             continue
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                n = node.end_lineno - node.lineno + 1
-                if n > FUNC_LIMIT:
-                    long.append(f"{f}:{node.name}() ({n})")
+        over, kept, old = _judge_functions(f, _function_sizes(tree), listed, limit)
+        long += over
+        accepted += kept
+        stale += old
     # Both shared guards, in order: `measured=` refuses a verdict over an empty
     # scope, then unmeasured() appends the unparsed files to WHICHEVER detail was
     # produced and stops a clean reading standing as `pass`. The note used to be
@@ -128,11 +214,12 @@ def cq_function_length(repo, shape):
     # fact that another file had never been read.
     return unmeasured(
         check("cq.function-length", "code_quality", "advisory",
-              f"Functions under {FUNC_LIMIT} lines",
+              f"Functions under {limit} lines",
               "warn" if long else "pass",
-              (f"over {FUNC_LIMIT} lines: " + ", ".join(sorted(long)[:8])
+              ((f"over {limit} lines: " + ", ".join(sorted(long)[:8])
                + ("…" if len(long) > 8 else "")) if long
-              else f"no function over {FUNC_LIMIT} lines",
+              else f"no function over {limit} lines")
+              + _summary(accepted, stale, note),
               "extract helpers with /code-quality --fix --focus=function-length "
               "(safe-refactor agents)" if long else "",
               measured=ours,

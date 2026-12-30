@@ -8,6 +8,8 @@ ordinary work gets disabled, and then it protects nothing.
 Run: scripts/pytest-m hooks/test_git_tree_guard.py -q
 """
 
+import importlib.util
+import io
 import json
 import os
 import shutil
@@ -165,6 +167,27 @@ def test_a_cd_into_a_clean_repo_is_still_allowed(repo, tmp_path):
     clean.mkdir()
     subprocess.run(["git", "init", "-q", str(clean)], check=True)
     assert run(f"cd {clean} && git reset --hard", clean).returncode == 0
+
+
+@pytest.mark.parametrize("command", [
+    "R={0}; cd $R && git reset --hard", 'export R="{0}"\ncd "${{R}}"\ngit restore .', "A={1} R=$A/x; git -C $R reset --hard",
+    "(cd {0} && git reset --hard); ls"])
+def test_judges_a_folder_from_a_name_or_in_brackets(repo, tmp_path_factory, monkeypatch, command):
+    """2026-12-29: 7 of 42 real commands named a plan worktree or a plugin folder so, and the guard did not look there."""
+    spec = importlib.util.spec_from_file_location("git_tree_guard", HOOK)
+    assert spec is not None and spec.loader is not None
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    monkeypatch.setattr(guard, "THROWAWAY", ("/nowhere/",))  # the test folders are temporary ones
+    top = tmp_path_factory.mktemp("top")
+    (top / "x").symlink_to(repo)
+    target = str(top / "x")
+    assert target in guard.candidate_dirs(command.format(target, top), "/")
+
+
+def test_a_temporary_folder_from_a_name_stays_free(repo):
+    command = f"R={dirty(repo)}; cd $R && git reset --hard"
+    assert run(command.replace(str(repo), "/private" + str(repo) if str(repo).startswith("/var/") else str(repo)), "/").returncode == 0
 
 
 def test_heredoc_opener_may_carry_trailing_shell(repo):
@@ -337,3 +360,30 @@ def test_a_tool_input_that_is_not_an_object_is_refused_and_named(tool_input):
 ])
 def test_the_other_payload_shapes_keep_their_result(text, rc):
     assert _stdin(text).returncode == rc
+
+
+@pytest.mark.parametrize("command", ['["git", "reset", "--hard"]', '{"git": "reset --hard"}', "7", "[]", "false"])
+def test_a_command_that_is_not_text_is_refused_and_named(command):
+    r = _stdin('{"tool_name": "Bash", "tool_input": {"command": %s}}' % command)
+    assert r.returncode == 2 and "command" in r.stderr and "not text" in r.stderr, r.stderr
+
+
+def test_no_answer_from_git_status_is_refused_with_a_way_out(repo, monkeypatch, capsys):
+    """A busy Mac: `git status` runs out of time. The guard then knows nothing about the tree."""
+    spec = importlib.util.spec_from_file_location("git_tree_guard_mod", HOOK)
+    assert spec and spec.loader
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+
+    def slow(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, kw["timeout"])
+    monkeypatch.setattr(guard.subprocess, "run", slow)
+    monkeypatch.delenv("GEARBOX_ALLOW_DIRTY_RESET", raising=False)
+
+    def call(command):
+        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"tool_input": {"command": command}, "cwd": str(repo)})))
+        return guard.main()
+    assert call("git reset --hard") == 2
+    err = capsys.readouterr().err
+    assert "did not answer in 10 s" in err and "GEARBOX_ALLOW_DIRTY_RESET=1" in err
+    assert call("GEARBOX_ALLOW_DIRTY_RESET=1 git reset --hard") == 0 and call("git status") == 0

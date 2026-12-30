@@ -213,9 +213,9 @@ def test_custom_profile_yaml_renders_custom_models_in_preflight_and_install(tmp_
 
     custom_yaml = tmp_path / "custom-routing.yaml"
     custom_text = (ROOT / "claude" / "model-routing.yaml").read_text(encoding="utf-8")
-    assert "claude-sonnet-5-5" in custom_text
+    assert "claude-sonnet-5-6" in custom_text
     custom_yaml.write_text(
-        custom_text.replace("claude-sonnet-5-5", "claude-sonnet-9-9-custom"),
+        custom_text.replace("claude-sonnet-5-6", "claude-sonnet-9-9-custom"),
         encoding="utf-8",
     )
 

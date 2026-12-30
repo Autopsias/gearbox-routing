@@ -25,6 +25,7 @@ import land_round as lrd
 import land_state as lst
 import review_surface_guard as rsg
 import run_state_io as rsi
+import untrusted_block as ub
 from land_state import park, save
 
 
@@ -118,6 +119,20 @@ def skill_directive(plan_dir, ctx, st, gid, g, key, files_examined, *, surface=N
     return rec, None
 
 
+#: Runs first and alone: a failed one stops the land before any model is asked to review.
+FIRST_GATE = "acceptance-closeout"
+
+
+def closeout_brief(plan_dir, rec):
+    """The park brief for a failed `FIRST_GATE`, both lanes."""
+    import start_merge as sm  # noqa: PLC0415 -- only a stopped merge needs it
+    return (f"the {FIRST_GATE} gate FAILED, so no model review was requested. Nothing was merged.\n"
+            "Fix: get new command output that changes the verdict; or, when the owner accepts a gap (under --auto, a "
+            "result that is only better than its goal needs no card: autonomous-mode.md, 'Do not ask'), "
+            f"record their words with `run.py land-waive {plan_dir} --criterion <N> --words-file <F>`. "
+            f"Then run `run.py land {plan_dir}` again.{sm.criteria_said(plan_dir)}\n\n{ub.gate_block(rec.get('excerpt', ''))}")
+
+
 def lane_for(gid, g):
     """Classify one ``argv`` gate into ``remote``, ``review``, or ``local``."""
     if g.get("remote"):
@@ -127,6 +142,11 @@ def lane_for(gid, g):
             or any("llm_review_gate.py" in a for a in argv)):
         return "review"
     return "local"
+
+
+def is_review(gid, g):
+    """A review command or a review skill (`review`, `adversarial-review`), not a test or deploy skill."""
+    return lane_for(gid, g) == "review" or str(g.get("skill") or "").endswith("review")
 
 
 def _run_local_lane(items, run_one, lock):
@@ -184,6 +204,7 @@ def run_gates(gates, *, skill_handler, cached_lookup, run_one, bare):
     ``invoke-skill`` or park dict when execution must stop early, else ``None``.
     """
     results, ran, i = [], 0, 0
+    gates = sorted(gates, key=lambda kv: kv[0] != FIRST_GATE)
     while i < len(gates):
         gid, g = gates[i]
         if g["kind"] == "skill":
@@ -198,6 +219,8 @@ def run_gates(gates, *, skill_handler, cached_lookup, run_one, bare):
         while i < len(gates) and gates[i][1]["kind"] != "skill":
             batch.append(gates[i])
             i += 1
+            if batch[-1][0] == FIRST_GATE:
+                break
 
         cached, pending = {}, []
         for bgid, bg in batch:

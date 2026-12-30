@@ -141,3 +141,26 @@ def test_byte_identity_on_existing_plans_without_new_fields(tmp_path):
             assert with_spec == without_spec, f"byte-identity broken for {spec_path} {session['id']}"
         checked += 1
     assert checked >= 1, "expected at least one existing _plans/ spec without owner_request/narrative/out_of_scope"
+
+
+def test_session_instructions_precede_item_instructions():
+    item = dict(ITEM, agent_instructions="Exercise the existing target.")
+    session = dict(SESSION, items=[item["id"]], agent_instructions=["Use the active checkout.", "Keep make check."])
+    out = bp.gen_session_context_md(session, {item["id"]: item})
+    assert "- Use the active checkout.\n- Keep make check." in out
+    assert out.index("Keep make check.") < out.index("Exercise the existing target.")
+
+
+def test_session_instructions_without_items():
+    session = dict(SESSION, agent_instructions="Read only the candidate.")
+    assert "Read only the candidate." in bp.gen_session_context_md(session, {})
+
+
+def test_stop_rule_repairs_small_hits_and_halts_on_the_rest():
+    out = sb.gen_session_prompt_md(SESSION, "p", {})
+    rule = out[out.index("**An abort condition is not"):out.index("## If you fail twice")]
+    repair, halt = rule.split("- **Everything else HALTS the run**")
+    for needed in ("keeps the condition exactly as written", "you can undo it", "secrets, security, data", "deviations"):
+        assert needed in repair
+    for needed in ("any doubt", "`HARD STOP`", "still hits after one repair", "the operator's call, never yours"):
+        assert needed in halt

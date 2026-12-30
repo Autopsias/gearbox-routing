@@ -29,6 +29,7 @@ Exit code, deliberately three-valued, because "we did not look" is not "clean":
      reads (an offline runner) (GAP), or `--tools` was not passed at all and all
      eight external probes sat out. Green must not mean unlooked-at.
 """
+import atexit
 import re
 import shutil
 import socket
@@ -50,6 +51,13 @@ from probe_cases import BASE, CASES, TOOL_PROBES, git, make_repo  # noqa: E402
 # ---------- running one fixture ----------
 
 _CACHE = {}
+
+
+def temp_dir(prefix):
+    """A temporary folder that goes when this process ends."""
+    path = tempfile.mkdtemp(prefix=prefix)
+    atexit.register(shutil.rmtree, path, ignore_errors=True)
+    return Path(path)
 
 
 def collect_statuses(root, slug, overrides, setup=None):
@@ -121,7 +129,7 @@ def judge(case, clean, plant):
 
 def run_case(case, idx, collector=None, root=None):
     collector = collector or collect_statuses
-    root = Path(root or tempfile.mkdtemp(prefix="repo-health-probe-"))
+    root = Path(root or temp_dir("repo-health-probe-"))
     slug = f"{idx:02d}-" + re.sub(r"[^a-z0-9]+", "-", case["id"])
     rec = {"id": case["id"], "case": case["case"], "clean": "", "planted": "",
            "kind": case["kind"]}
@@ -200,7 +208,7 @@ def run_tool_probe(p):
         return rec
     outs = {}
     for phase in ("clean", "plant"):
-        d = Path(tempfile.mkdtemp(prefix=f"probe-{p['tool']}-"))
+        d = temp_dir(f"probe-{p['tool']}-")
         for rel, body in p[phase].items():
             (d / rel).write_text(body)
         if p.get("git"):
@@ -266,7 +274,7 @@ def probe_vendor_pins():
     collector and invoke health.py as a subprocess — which is also the most
     honest provenance the transcript can carry for this one.
     """
-    root = Path(tempfile.mkdtemp(prefix="probe-vendor-"))
+    root = temp_dir("probe-vendor-")
     repo = make_repo(root, "fixture", dict(BASE))
     rec = dict(VENDOR_REC)
     seen = {}
@@ -312,7 +320,7 @@ def run_all(tools=False):
     deterministic case either runs on every push or it is deleted.
     """
     _CACHE.clear()
-    root = Path(tempfile.mkdtemp(prefix="repo-health-probe-"))
+    root = temp_dir("repo-health-probe-")
     recs = [guarded(case_rec(c), run_case, c, i, None, root) for i, c in enumerate(CASES)]
     recs.append(guarded(VENDOR_REC, probe_vendor_pins))
     if tools:

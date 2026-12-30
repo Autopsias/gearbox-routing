@@ -752,3 +752,41 @@ def test_canary_drops_cohorts_authored_off_the_declared_cell(tmp_path, ssot_path
     assert by["pidAllOff"]["excluded"] == {"cell_not_canary": 1}
     assert by["pidUnlisted"]["stats"]["n"] == 1
     assert "cell_not_canary" not in by["pidUnlisted"]["excluded"]
+
+
+def test_markdown_and_html_show_same_eligible_evidence(tmp_path, ssot_path):
+    """Excluded $100 pinned_override shifts historical facts ($2 -> $16) but
+    proposal attested_stats, Markdown, and HTML stay fixed on the 12 eligible sessions."""
+    import re
+    import render_report as rr
+
+    base_recs = (
+        [r for i in range(6) for r in _cohort(f"p{i}", result="passed", usage={"cost_usd": 1.0})]
+        + [r for i in range(6) for r in _cohort(f"f{i}", result="exhausted", verified=False, usage={"cost_usd": 1.0})]
+    )
+    extra = _cohort("pin0", result="passed", routing_provenance="pinned_override", usage={"cost_usd": 100.0})
+    (tmp_path / "base").mkdir()
+    (tmp_path / "plus").mkdir()
+    out_base = json.loads(json.dumps(_run(tmp_path / "base", ssot_path, base_recs)))
+    out_plus = json.loads(json.dumps(_run(tmp_path / "plus", ssot_path, base_recs + extra)))
+
+    assert out_base["cells"][0]["facts"]["cost_per_success"] == pytest.approx(2.0)
+    assert out_plus["cells"][0]["facts"]["cost_per_success"] == pytest.approx(16.0)
+    assert out_plus["cells"][0]["facts"]["n"] == 13
+
+    pid = out_base["proposals"][0]["proposal_id"]
+    for out in (out_base, out_plus):
+        c_prop = next(c["proposal"] for c in out["cells"] if c["proposal"] and c["proposal"]["proposal_id"] == pid)
+        p_prop = next(p for p in out["proposals"] if p["proposal_id"] == pid)
+        assert c_prop["attested_stats"] == p_prop["attested_stats"]
+        st = p_prop["attested_stats"]
+        assert st["cost_per_success"] == pytest.approx(2.0)
+        assert st["attempts_per_success"] == pytest.approx(2.0)
+        md_sec = out["markdown"].split(f"proposal_id `{pid}`", 1)[1].split("\n## ", 1)[0]
+        html_card = rr.render(out).split("<h2>Cells</h2>", 1)[0].split('<div class="card"', 1)[1]
+        for rendered in (md_sec, html_card):
+            assert re.search(r"attempts/success=2(?:\.0+)?\b", rendered)
+            assert re.search(r"cost/success=\$2(?:\.0+)?\b", rendered)
+            assert "12/12 priced" in rendered
+            assert "low_cost_coverage" not in rendered
+            assert "$16" not in rendered

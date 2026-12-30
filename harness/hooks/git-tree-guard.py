@@ -41,9 +41,9 @@ python3, a hook timeout) refuses with one line saying the GUARD failed and that
 the same command can be tried again.
 Paths that still ALLOW: a missing guard file (as on every other hook entry), a
 payload that does not parse, a directory that is not a repository, and a
-`git status` that fails inside the guard.
-Timeouts: the hook timeout and this file's inner `git status` timeout are both
-10 s, so the hook timeout fires first and refuses.
+`git status` that ends with an error inside the guard.
+Timeouts: each `git status` in here gets 10 s and the hook 60 s. A `git status`
+that does not answer in time refuses: nobody knows what the command would discard.
 A missing python3 refuses every command with `git` in its text until python3 is
 back or the entry is removed by hand.
 RECOVERY if the guard refuses every git command: hooks act only on agent-session
@@ -134,6 +134,21 @@ _CD = re.compile(_POS + r"cd\s+(?:--\s+)?([^\s;&|]+)")
 _GIT_C = re.compile(r"git\s+(?:-\S+\s+)*-C\s+([^\s;&|]+)")
 
 
+_CD_IN = re.compile(r"(?:^|[\n;&|(])\s*cd\s+(?:--\s+)?([^\s;&|)]+)")   # also `(cd /a && git reset --hard)`
+THROWAWAY = ("/private/tmp/", "/tmp/", "/private/var/folders/", "/var/folders/")
+
+
+def filled(command):
+    """The command with `$NAME` replaced by the value that the command itself gave it before."""
+    names, out = {}, []
+    for word in re.split(r"([\s;&|()]+)", command):
+        word = re.sub(r"\$(\w+|\{\w+\})", lambda m: names.get(m[1].strip("{}"), m[0]), word)
+        if m := re.match(r"([A-Za-z_]\w*)=(.*)", word, re.S):
+            names[m[1]] = m[2].strip("'\"")
+        out.append(word)
+    return "".join(out)
+
+
 def candidate_dirs(command, cwd):
     """Every directory the command could be discarding in.
 
@@ -142,9 +157,16 @@ def candidate_dirs(command, cwd):
     clean session tree and allowed, proven by an end-to-end run.
     So the `cd` and `git -C` targets in the command are checked as well, and ANY
     dirty candidate refuses. Over-inclusive on purpose — the escape hatch is the
-    release valve, a silent allow is not."""
-    out, seen = [], set()
-    for raw in [cwd] + _CD.findall(command) + _GIT_C.findall(command):
+    release valve, a silent allow is not.
+
+    `R=/repo; cd $R && git restore .` and `(cd /repo && ...)` count too: 18 of 42 such commands in three weeks
+    named their folder so, and only the clean session tree was judged. 11 of them reset a scratch
+    copy on purpose, so a folder found only this way is not judged when it is a temporary one."""
+    out, seen, text = [], set(), filled(command)
+    plain = [cwd] + _CD.findall(command) + _GIT_C.findall(command)
+    named = [raw for raw in _CD_IN.findall(text) + _GIT_C.findall(text)
+             if raw not in plain and not raw.strip("'\"").startswith(THROWAWAY)]
+    for raw in plain + named:
         if not raw:
             continue
         path = os.path.expanduser(raw.strip("'\""))
@@ -158,12 +180,16 @@ def candidate_dirs(command, cwd):
 
 def dirty_tracked(cwd):
     """Tracked paths with unstaged or staged modifications. Untracked excluded —
-    `reset --hard` leaves those alone, so they are not what is at risk."""
+    `reset --hard` leaves those alone, so they are not what is at risk.
+    None: not a repository, or git cannot run. Raises TimeoutExpired: nobody knows."""
     try:
         out = subprocess.run(
-            ["git", "status", "--porcelain", "--untracked-files=no"],
+            ["git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=no"],  # a status killed at its time limit leaves an empty .git/index.lock
             cwd=cwd or None, capture_output=True, text=True, timeout=10,
+            env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
         )
+    except subprocess.TimeoutExpired:
+        raise
     except Exception:  # noqa: BLE001 — a guard that crashes must not block work
         return None
     if out.returncode != 0:
@@ -182,9 +208,12 @@ def main():
     if "tool_input" in payload and not isinstance(payload["tool_input"], dict):
         sys.stderr.write("BLOCKED: git-tree-guard: tool_input in the hook payload is not a JSON object.\n")
         return 2   # false, 0, "", [] and null were read as {} and allowed
-    command = (payload.get("tool_input") or {}).get("command") or ""
-    if not isinstance(command, str) or not command:
+    command = payload.get("tool_input", {}).get("command")
+    if command is None or command == "":
         return 0
+    if not isinstance(command, str):
+        sys.stderr.write("BLOCKED: git-tree-guard: the command in the hook payload is not text.\n")
+        return 2
     name = matched(command)
     if not name:
         return 0
@@ -192,7 +221,14 @@ def main():
         return 0
     cwd = payload.get("cwd") or os.getcwd()
     for target in candidate_dirs(command, cwd):
-        dirty = dirty_tracked(target)
+        try:
+            dirty = dirty_tracked(target)
+        except subprocess.TimeoutExpired as exc:
+            sys.stderr.write(
+                f"BLOCKED: git-tree-guard could not check `{name}`: `git status` in {target} did not answer in "
+                f"{exc.timeout:.0f} s,\nso uncommitted work may be there. Try again. If you "
+                "intend the discard,\nstart the command with GEARBOX_ALLOW_DIRTY_RESET=1.\n")
+            return 2
         if dirty:
             break
     else:                                # every candidate clean, or none a repo

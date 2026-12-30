@@ -3,14 +3,24 @@
 Each test runs real govrun processes against a throwaway state dir and a small
 GOVRUN_CORE_BUDGET, so "the pool is full" is reached with a few tokens.
 """
+import json
 import os
 import subprocess
 import sys
 import time
 
+import pytest
 from conftest import GOVRUN, govrun
 
+ONE_SLOT = {"GOVRUN_SLOTS": json.dumps([{"name": "shared", "workers": 4, "classes": ["ci", "interactive"]}])}
 HOLD = ["sh", "-c", "echo started; sleep 30"]
+
+
+@pytest.fixture(autouse=True)
+def free_machine(monkeypatch, full_machine):
+    """These tests count tokens; what memory and CPU allow is in test_govrun_room.py."""
+    monkeypatch.setenv("GOVRUN_FREE_GB", "100")
+    monkeypatch.setenv("GOVRUN_CPU_BUSY", "0")
 
 
 def _env(budget):
@@ -92,6 +102,33 @@ def test_slot_holder_counts_against_cores_jobs(state):
         assert time.monotonic() - start < 10
         ok = govrun(state, "--cores", "2", "--max-wait", "1", "--", "true", env=_env(6))
         assert ok.returncode == 0, ok.stderr
+    finally:
+        _stop(slot)
+
+
+SHOW = 'echo "$GOVRUN_CORES $PYTEST_XDIST_AUTO_NUM_WORKERS"'
+
+
+@pytest.mark.parametrize("args,sees", [([], "1 1"), (["-n", "0"], "1 1"), (["-n", "2"], "2 2"), (["-n", "auto"], "4 4"), (["-n", "4"], "4 4")])
+def test_a_pytest_run_takes_one_core_per_worker(state, tmp_path, monkeypatch, args, sees):
+    """It took 4 for one process: 153 of 1,078 jobs in 3 days of December 2026."""
+    (tmp_path / "pytest").write_text(f"#!/bin/sh\n{SHOW}\n")
+    (tmp_path / "pytest").chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    r = govrun(state, "--", str(tmp_path / "pytest"), *args, env=_env(10))
+    assert (r.returncode, r.stdout.strip()) == (0, sees), r.stderr
+
+
+def test_a_pytest_run_of_one_process_needs_no_slot(state, tmp_path, monkeypatch):
+    (tmp_path / "pytest").write_text("#!/bin/sh\necho RAN\n")
+    (tmp_path / "pytest").chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    slot = _start(state, ["--", *HOLD], budget=5)
+    try:
+        one = govrun(state, "--max-wait", "2", "--", str(tmp_path / "pytest"), "-q", env={**_env(5), **ONE_SLOT})
+        assert one.returncode == 0 and "RAN" in one.stdout, one.stderr
+        two = govrun(state, "--max-wait", "1", "--", str(tmp_path / "pytest"), "-n", "2", env={**_env(5), **ONE_SLOT})
+        assert two.returncode == 75, two.stderr
     finally:
         _stop(slot)
 

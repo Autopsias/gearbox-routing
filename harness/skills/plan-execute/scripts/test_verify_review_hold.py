@@ -36,6 +36,7 @@ def test_first_pass_holds_a_review_failure_until_every_review_ran(tmp_path, rev_
     held = vfy.verify_run_argv(plan_dir, "s01", "gate:med")
     assert held["action"] != "rework", held                 # not charged yet: rev runs next
     assert "rev" in json.dumps(held), held
+    assert held["failed_gate"] == "gate:med" and next(iter(held)) == "failed_gate"   # the failure is said first
     result = tmp_path / "rev.txt"
     result.write_text("finding B from rev")
     out = vfy.verify_record(plan_dir, "s01", "gate:rev", rev_status, str(result))

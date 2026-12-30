@@ -31,17 +31,16 @@ DECIDED-HERE (plan-harden grill).
 
 - Everything in this contract applies from `plan_schema_version` 8, named
   `ROUTE_AT_DISPATCH_MIN_SCHEMA = 8` in `plan_version_gate.py` (next to
-  `ISOLATION_MIN_SCHEMA = 7`). `SUPPORTED_MAX_SCHEMA = 8` in the same file.
+  `ISOLATION_MIN_SCHEMA = 7`). The minimum stays at 8 when support for newer versions is added.
 - A plan below 8 dispatches byte-identically to today.
 - **The manifest's `plan_schema_version` governs execution.** The spec's value
   governs only what the builder stamps.
-- **Fresh stamp:** the builder stamps 8 only on a spec that declares
-  `plan_schema_version` 8. Every other spec of 8 or below keeps today's stamp
-  of 7. So a spec below 8 still builds a byte-identical manifest.
-- **Future schemas are refused, never downgraded.** The builder refuses a spec
-  that declares a `plan_schema_version` above `SUPPORTED_MAX_SCHEMA` (8). The
-  error names both numbers. The builder never stamps a lower version than the
-  spec declared. DECIDED-HERE (s03, operator redispatch).
+- **Fresh builds** keep the declared `plan_schema_version` from v8 onward.
+  Earlier specs and specs without a version get v7.
+- **Version limit.** The builder rejects a spec above `SUPPORTED_MAX_SCHEMA`
+  in `route_at_dispatch_build.py` and reports both numbers. The executor checks
+  the manifest against the corresponding limit in `plan_version_gate.py`.
+  DECIDED-HERE (s03, operator redispatch).
 - **`--preserve-state` rebuild:** keeps the prior manifest's published stamp
   exactly as today, with one refusal. A rebuild across the v8 boundary is
   refused in either direction:
@@ -102,6 +101,21 @@ inactive) the session gets its class default, and the ledger records it untagged
 default, with `canary: <proposal_id>` on the freeze. plan-builder never writes a
 model for a canary, because a written model is an override and §3.1 would never
 run for it.
+
+**Live split (2026-12-23, owner decision).** A second exception, also decided here:
+while a split in `references/live-splits.json` runs, a session that would get the
+split's control cell as its class default gets one of the two arms from a fixed
+hash of split, project, plan and session (`live_split.assign`). It stays out when it
+has no verify gates, any `peer_triggers`, `escalation: false` or a canary tag. The
+arm is frozen with the cell and the ledger records `live_split: {id, arm}` on every
+row, so reworks and climbs count for the arm the session started with. Each row also
+holds `duration_s`, the time from the dispatch to the answer, and the report shows the
+typical time of the first answer for each arm (owner decision AB1). The split
+ends on its `ends` date, when `active` is false, or by itself when one arm ends
+blocked clearly more often. Read the result with
+`python3 scripts/live_split.py report`. Sessions of one plan can influence each
+other, so the report clusters its interval by plan. The first-time pass rate alone
+does not decide: before the verdict, also count confirmed defects within seven days.
 
 ### 3.2 After resolution nothing changes
 
@@ -267,10 +281,12 @@ DECIDED-HERE (plan-harden grill).
     - config files: `pytest.toml`, `.pytest.toml`, `pytest.ini`,
       `.pytest.ini`, `pyproject.toml`, `tox.ini`, `setup.cfg`;
     - `conftest.py` at any depth;
-    - plugin entry points: `entry_points.txt` inside any `*.dist-info/` or
-      `*.egg-info/` folder. pytest loads every `pytest11` entry point that
-      `importlib.metadata` finds on `sys.path`, and the rootdir is often on
-      `sys.path`, so a metadata folder in the tree registers a plugin.
+    - plugin entry points: `entry_points.txt` inside any `*.dist-info/` folder
+      (`*.egg-info/**` is excluded as a transient editable-install build
+      artifact written by setuptools/uv during test runs). pytest loads every
+      `pytest11` entry point that `importlib.metadata` finds on `sys.path`, and
+      the rootdir is often on `sys.path`, so a metadata folder in the tree
+      registers a plugin.
   - *Python startup* — docs for the `site` module
     (docs.python.org/3/library/site.html) and CPython 3.14 `Lib/site.py`;
     module forms from `importlib.machinery` (`SOURCE_SUFFIXES`,
@@ -366,6 +382,12 @@ DECIDED-HERE (plan-harden grill).
     refusal is `indeterminate` (`error: lock-refused`), never charged as rework.
     The plan hash comes from the folder the file system stores, so every
     spelling of one plan folder (case, firmlink, symlink) names one lock.
+  - Cleanup while the plan runs: `run.py plan` removes the
+    `worker` and `worker-cache` folders of every DONE, WONTFIX or DEFERRED
+    session (`uv_prune.prune_finished_workers`). The gate folder stays, because
+    land runs the gates again. Workers never share a cache: a sandboxed worker
+    could plant a package that a later, unsandboxed worker installs. `begin` refuses below 30 GB free
+    (`PLAN_EXECUTE_MIN_FREE_GB` overrides it).
   - Cleanup at teardown. Land cleanup and `retire-plan` (also for a plan that
     was never isolated) write the tombstone first, then take the plan lock
     exclusive without waiting. They remove each `<key>` folder whose
@@ -388,6 +410,15 @@ DECIDED-HERE (plan-harden grill).
     (a `retired` entry must hold the keys `retire_plan` writes: `reason`, `at`
     and `worktree`, which is `"none"` in `run_state.json`; a land record that
     names a plan folder must name this one).
+  - Plans merged without a land record (parked, then merged by hand or by
+    `merge_when_green.py`): `plan_teardown.py --prune-merged-uv` lists every plan
+    that owns folders. With `--apply` it removes a plan's folders only when GitHub
+    reports its pull request as MERGED (with none recorded: exactly one merged pull
+    request from the branch `plan/<plan folder>`), nothing inside changed for 2 days, no
+    process names them and `lsof +D` lists no open file. It holds the plan lock
+    exclusive and writes no tombstone, because the plan has no recorded end. The
+    daily `agent_janitor.py prune --apply` runs it. A plan that is not merged loses
+    only the worker folders of its finished sessions, as with `run.py plan`.
   - Folders made before `owner.json` existed: `plan_teardown.py
     --prune-unmarked-uv` lists every key folder with no marker, its size and
     its last change (a dry run). With `--apply` it removes one only when,

@@ -39,9 +39,11 @@ import finish_record as fr
 import finish_repair as frp
 import land_route as lrt
 import land_state as lst
+import next_plan
 import plan_scope as ps
 import plan_teardown as pt
 import plan_worktree as pwt
+import registry_plans as rp
 import run_state_io as rsi
 import ship_locks as sl
 import ship_state_io as ssio
@@ -172,9 +174,11 @@ def finish_action(plan_dir, action):
         return {**action, "finish": f"skipped — {e}"}
     if ctx is None:
         return {**action, "finish": f"skipped — {plan_dir} is not in a git checkout"}
+    if rp.is_retired(plan_dir):
+        return {**action, "finish": "skipped — the plan is closed (retire-plan)"}
     st = ssio.read_json_with_bak(state_path(ctx["root"], ctx["slug"])) or {}
     if st.get("finished_at"):
-        return action
+        return next_plan.attach(ctx, action)
     mode = "apply" if st.get("armed_at") else "report-only"
     return {**action, "action": "finish", "finish_mode": mode,
             "hint": f"the plan is done but not finished — run `run.py finish {plan_dir}` "
@@ -214,7 +218,8 @@ def _preflight(plan_dir, ctx):
         if not pre["ci_sha"]:
             return park("not-ancestor", "FINISH PARKED — this isolated plan has no "
                         "`landed_sha` in land.json, so there is no landed commit to "
-                        f"finish. Run `run.py land {plan_dir}` first.")
+                        f"finish. Run `run.py land {plan_dir}` first. If its work was merged by hand, "
+                        f"close it with `run.py retire-plan {plan_dir} --reason \"merged as <PR or commit>\"`.")
     else:
         pre["ci_sha"] = rev(root, f"refs/heads/{default}")
     if remote is None:

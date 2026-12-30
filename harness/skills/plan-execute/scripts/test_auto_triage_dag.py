@@ -429,7 +429,7 @@ def test_every_plan_wide_stop_halts_all_branches_even_with_ready_sibling(tmp_pat
 
     # 4. Plan active wall-clock expiry
     p4 = _make_full_plan(root, "p-stop-clock", manifest["sessions"], manifest["items"])
-    (p4 / "_auto_clock.json").write_text(json.dumps({"paused": True, "sessions": {"s01": {"intervals": [[1000.0, 1000.0 + 650 * 60.0]]}}}), encoding="utf-8")
+    (p4 / "_auto_clock.json").write_text(json.dumps({"paused": True, "sessions": {"s01": {"intervals": [[1000.0, 1000.0 + 1250 * 60.0]]}}}), encoding="utf-8")
     a4 = dsp.next_action(mio.load_manifest(p4), {"s01": "BLOCKED", "s02": "TODO"}, auto_mode=True, plan_dir=str(p4))
     assert a4["action"] == "halted" and a4["plan_wide_stop"]["kind"] == "wall_clock_expired"
 

@@ -128,12 +128,6 @@ def atomic_write(dest, data, deadline=None, now_fn=time.time):
         tmp.unlink(missing_ok=True)
 
 
-def holds_rows(copy):
-    """True when a saved copy of the index holds plan rows. It is never put back by line union: a
-    rebuild may have replaced a row, and a union would keep both versions."""
-    return ROW.search(copy.read_bytes()) is not None
-
-
 def write_index(dest, blob, mine, rc=0, deadline=None, now_fn=time.time):
     """Our index rows back over what is there now (the merged file, or the old one after a failed
     merge), under the lock the plan builder takes to write it. Read again under the lock: a plan

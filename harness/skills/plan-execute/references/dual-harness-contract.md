@@ -703,7 +703,10 @@ of two rules, unless `model-routing.yaml` clears it:
 | 1 | **Filename** — a `.env*` entry anywhere, or a symlink resolving into one. | the **full** tree, git-ignored files included, directory symlinks traversed | whole-repo `egress_opt_ins` only |
 | 2 | **Content** — `gitleaks dir` (the scanner `githooks/pre-commit` already runs), `--redact`ed. | the **reviewed surface**: git-tracked + untracked-not-ignored, minus `__pycache__`/`*.pyc` | per-file `content_scan_allowlist`, or `egress_opt_ins` |
 
-The scanned tree's own `.gitleaksignore` is honoured — `run.py` matches its
+`.gitleaksignore` and `.gitleaks.toml` are honoured **as the default branch has them**, never as
+the scanned tree has them, because a session could switch the scan off for the next dispatch
+(2026-12-26, `egress_rules.py`; a repository without a known default branch gets
+the built-in rules, and a pin with an absolute path is refused). `run.py` matches the pin file's
 `<repo-relative path>:<rule>:<line>` fingerprints itself. gitleaks' `-i` cannot do it
 here: it compares fingerprints built from the path it was *handed*, and `run.py` hands
 it absolute paths, while `gitleaks protect --staged` (the commit hook that writes those
@@ -843,6 +846,14 @@ plan worktree with `status: gated_at_begin`. `begin` creates the worktrees first
 scans each exact resolved dispatch root, and only then constructs a command or
 mutates session state. Its lazy cache is keyed by resolved root so member worktrees
 and verifier dispositions cannot reuse a verdict from a different tree.
+
+**One `begin` scans identical content once.** The content scan is
+skipped for a tree only when an earlier tree of the same `begin` came back clean
+and git proves the same content (`scripts/egress_reuse.py`): same HEAD tree,
+clean status with untracked files, no hidden index bits or checkout filters,
+same link targets outside the tree, same scanner binary, rule files and
+allowlist. A finding, an error or any doubt is never reused. The `.env*` walk
+runs for every tree. Nothing is cached on disk.
 
 ### D4e — verification family: settled 2026-08-25, both directions
 

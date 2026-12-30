@@ -8,8 +8,9 @@ Reference for build script behaviour, schema version stamping, `--rebuild --pres
 - [Schema version stamping](#schema-version-stamping)
 - [Rebuilding an executed plan (`--preserve-state`)](#rebuilding-an-executed-plan---preserve-state)
 - [Dashboard JS guard (ESLint `no-undef`)](#dashboard-js-guard-eslint-no-undef)
-- [Hardening hand-off (`--harden`)](#hardening-hand-off---harden)
+- [Hardening hand-off (default-ON via `spec_defaults.py`)](#hardening-hand-off-default-on-via-spec_defaultspy)
 - [Registration layers and Orca tab](#registration-layers-and-orca-tab)
+- [Open the plan in Orca](#open-the-plan-in-orca)
 - [What the dashboard gives the user](#what-the-dashboard-gives-the-user)
 - [Operating principles](#operating-principles)
 
@@ -65,32 +66,51 @@ The dashboard's status nav (session strip, status card, counters, progress pill)
 
 `node --check` cannot catch it (runtime error, not syntax), so `build_plan.py` runs ESLint `no-undef` over the assembled inline script (`scripts/dashboard-eslint.config.mjs`) before writing `PLAN.html` and aborts on any undefined identifier. It degrades gracefully (warn + skip) if Node/ESLint are not installed. If it fails with a legitimate new browser or injected-data global, add it to the config's allowlist; otherwise it is a real bug in `assets/base-template.html` or `assets/infographics/*.js`.
 
-## Hardening hand-off (`--harden`)
+## Hardening hand-off (default-ON via `spec_defaults.py`)
 
-If the user passed `--harden` (or asked to "harden", "stress-test", or "pressure-test" the plan), the build hands straight off to `/plan-harden <plan-dir>` automatically, with no user prompt. Because `/plan-harden` is a slash command and this skill stays a pure builder that does not invoke other skills itself, the chain runs at the orchestrator level: finish the build, then immediately invoke `/plan-harden <plan-dir>`.
+Hardening is **default-ON** for multi-session plans, governed deterministically by `scripts/spec_defaults.py` (`should_auto_harden(spec, no_harden=no_harden)`):
+
+1. `--no-harden` (`no_harden=True`) → `'skip'` (no hardening hand-off).
+2. Any non-empty `peer_triggers` OR any non-doc code/config/script touch → `'full'`.
+3. `len(sessions) <= 2` (docs-only, empty `peer_triggers`) → `'quick'`.
+4. `len(sessions) >= 3` → `'full'`.
+
+**Handoff-safe provenance (`_plan_defaults.json`):** BEFORE chaining `/plan-harden <plan-dir>`, `plan-builder` calls `spec_defaults.record_plan_defaults(plan_dir, harden_source=..., harden_mode=..., preserve_existing_source=False)` (`'explicit_flag'` when `--harden` was explicitly passed, `'default'` when auto-chained, `'explicit_opt_out'` when `--no-harden` was passed). `/plan-harden` calls `record_plan_defaults(..., preserve_existing_source=True)` so an originating `'explicit_flag'` (or `'default'`) from `plan-builder` is preserved untouched across the hand-off, while standalone `/plan-harden` records `'explicit_flag'`.
+
+Because `/plan-harden` is a slash command and this skill stays a pure builder that does not invoke other skills itself, the chain runs at the orchestrator level: finish the build, record `_plan_defaults.json`, then immediately invoke `/plan-harden <plan-dir>` (passing `--quick` when `mode == 'quick'` or `--harden --quick` was passed) without asking for confirmation.
 
 `/plan-harden` runs its adversarial pre-flight (parallel enrichment → `/grill-with-docs` + `/adversarial-review` → Klein premortem → severity-tagged synthesis), applies surviving hardenings into session prompts, **backports them into `spec.json`**, and rebuilds so a later `--rebuild` cannot wipe them.
 
-- **Opt-in by design:** hardening is heavy (the Codex verify loop dominates, ~50–200k tokens). Only chain when `--harden` is present.
-- **`--harden --quick`** forwards `--quick` to `/plan-harden` (skips enrichment + premortem, keeps the adversarial verify loop).
+- **`--no-harden`** skips the hand-off and records `harden_source: "explicit_opt_out"`, `harden_mode: "skip"`.
+- **`--harden --quick`** forwards `--quick` to `/plan-harden` (skips enrichment + premortem, keeps the adversarial verify loop) and records `harden_source: "explicit_flag"`.
 - **Automatic, never asked:** run straight through without stopping to confirm the hand-off (genuine human checkpoints inside `/plan-harden` still stop).
 - After `/plan-harden` returns, report the plan as **hardened** (revision type + any plan-killers addressed).
+- **Read-only adoption & safety auditing:** `python3 scripts/spec_defaults.py --measure-adoption <plans_root> --since <YYYY-MM-DD> --until <YYYY-MM-DD>` and `--audit-safety <plans_root> --repo-root <repo> --since <YYYY-MM-DD> --until <YYYY-MM-DD>` (strictly read-only, 0 provider calls; resolves `room.default_state_root()` and `land_state.state_path(repo_root, slug)` fail-closed).
 
 ## Registration layers and Orca tab
 
 - **Layer 1 — Default location:** `_plans/<slug>-<YYYY-MM-DD>/` under the project root.
 - **Layer 2 — Project index + `.gitignore`:** `--register-in <project-root>` updates `<project-root>/_plans_index.md` with a `/plan-execute` run command and amends `.gitignore` so runtime state (`.lock`, `_closeouts/`, `run.ndjson`, `run_state.json`, `HALT_NOTICE.txt`, `LAND_NOTICE.txt`, `_worktrees/`) stays local while `PLAN.html`, `manifest.json`, and `sessions/*` are committed.
 - **Layer 3 — Pointer in `CLAUDE.md`:** `--register-in` prints a one-line snippet to paste into the project's `CLAUDE.md`.
-- **Orca tab:** when `orca status --json` reports `result.app.running: true`, check open tabs first so re-runs do not open duplicate `PLAN.html` tabs, and create one only when the plan URL is absent (also check `--worktree path:<repo root>` when it differs from cwd):
-  ```bash
-  orca tab list --worktree path:<cwd> --json
-  # if the URL is already listed, reuse it:
-  orca tab switch --page <id> --worktree path:<cwd> --json
-  # only if absent:
-  orca tab create --url file://<abs PLAN.html> --worktree path:<cwd> --json
-  orca tab list --worktree path:<cwd> --json
-  ```
-  Tell the user the tab is open only when the list shows the plan URL as loaded; an `ok: true` answer from `tab create` is not proof.
+
+## Open the plan in Orca
+
+On 2026-12-12 the shell and the calling terminal belonged to different workspaces. Both listed a loaded copy of the same plan.
+
+When Orca is running, use the shared command with the absolute path to the dashboard.
+
+    python3 ~/.claude/skills/plan-builder/scripts/open_plan_orca.py "<absolute path to PLAN.html>"
+
+- Add `--focus` when the user asks to see the plan. Pass `--worktree <selector>` only for an explicitly named workspace.
+- For “here”, ALWAYS use the calling terminal. The helper resolves `ORCA_TERMINAL_HANDLE` and uses the current directory only without a handle.
+- The helper reuses a matching tab in that workspace or creates one. It verifies the page ID, workspace ID, loaded URL and load status.
+- On success, report the tab title and workspace. On failure, give the plan path and error. Do not retry in another workspace.
+- In chat, copy the absolute path from `Plan directory` into `/plan-harden` and `/plan-execute` commands. Preserve its quotes. Keep links in `_plans_index.md` relative.
+  On 2026-12-19, the dashboard opened from the primary checkout, but the relative command failed in the caller’s workspace.
+- If the user cannot see it, check the visible tab bar alongside the conversation before claiming visibility.
+- When a plan runs in its own tab (you started it with `orca agent launch`, or the owner asks where it is), ALWAYS run
+  `python3 ~/.claude/skills/plan-builder/scripts/plan_place.py <plan-dir or terminal handle>` and put its line in the report,
+  because the tab name alone does not lead there: the workspace often shows an old branch name (owner, 2026-12-22 and 2026-12-27).
 
 ## What the dashboard gives the user
 

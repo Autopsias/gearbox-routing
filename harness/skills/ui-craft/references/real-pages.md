@@ -53,6 +53,10 @@ Read `$V/references/craft.md` in full first. Then apply it with these readings:
 
 - `verify.md` § "Gate": replaced by `shoot.mjs` at 1366 and 390 (and any width the brief
   names) and `layout.mjs` at both widths. Exit 2 from either means "not checked", never clean.
+- Keep annotation coordinates in image pixels. For layout sizes in CSS pixels, divide image
+  distances by the capture scale. Original `scripts/shoot.mjs` frames use 2× below 600 CSS
+  pixels of viewport width and 1× otherwise. At 390, an 88-pixel target measures 44 CSS pixels.
+  If the scale is unknown, omit exact sizes. Ask the builder to verify font sizes in the browser.
 - `verify.md` § "Framing": does the first screen show what the page is for and its next
   action? Is anything cut, wrapped badly or under a fixed bar? Any empty band or corner for no
   reason? On the phone: no horizontal scroll (`shoot.mjs` prints it).

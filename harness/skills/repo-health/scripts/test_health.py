@@ -173,7 +173,7 @@ def test_pending_scan_still_writes_history_and_keeps_the_old_marker(tmp_path, mo
     hf = repo / ".claude" / "health"
     hf.mkdir(parents=True)
     (hf / "history.jsonl").write_text(json.dumps(
-        {"ts": "2026-01-01", "commit": "old", "secrets_scanned": head}) + "\n")
+        {"ts": "2026-01-01", "commit": "old", "history_scan_commit": head}) + "\n")
     _scan_and_render(repo, monkeypatch, _scanner(tmp_path, "sleep 30\n"), cap="1")
     assert statuses(repo)["sec.secrets-history"] == "pending"
     card = json.loads((hf / "scorecard.json").read_text())
@@ -181,7 +181,7 @@ def test_pending_scan_still_writes_history_and_keeps_the_old_marker(tmp_path, mo
         c for c in card["checks"] if c["id"] == "sec.secrets-history")["detail"]
     hist = _hist(repo)
     assert len(hist) == 2 and hist[-1]["commit"] != "old"
-    assert hist[-1]["secrets_scanned"] == head          # marker unchanged, still carried
+    assert hist[-1]["history_scan_commit"] == head          # marker unchanged, still carried
 
 
 def test_recorded_marker_gives_a_ranged_scan_and_a_completed_scan_moves_it(tmp_path, monkeypatch):
@@ -192,19 +192,19 @@ def test_recorded_marker_gives_a_ranged_scan_and_a_completed_scan_moves_it(tmp_p
     hf = repo / ".claude" / "health"
     hf.mkdir(parents=True)
     (hf / "history.jsonl").write_text(json.dumps(
-        {"ts": "2026-01-01", "commit": "old", "secrets_scanned": first}) + "\n")
+        {"ts": "2026-01-01", "commit": "old", "history_scan_commit": first}) + "\n")
     scanner = _scanner(tmp_path, "exit 0\n")
     _scan_and_render(repo, monkeypatch, scanner)
     assert f"--log-opts {first}..{_head(repo)}" in (tmp_path / "scanner.sh.argv").read_text()
     assert statuses(repo)["sec.secrets-history"] == "pass"
-    assert _hist(repo)[-1]["secrets_scanned"] == _head(repo) != first
+    assert _hist(repo)[-1]["history_scan_commit"] == _head(repo) != first
     # the clone's own record, not a committed history line, sets where the next scan starts
     two = _head(repo)
     assert secrets_scan.local_marker_file(repo).read_text().strip() == two
     subprocess.run(["git", "-C", str(repo), "-c", "user.email=t@t", "-c", "user.name=t",
                     "commit", "-qm", "three", "--allow-empty"], check=True)
     with (hf / "history.jsonl").open("a") as f:      # a forged line that names the newest commit
-        f.write(json.dumps({"ts": "2026-02-01", "commit": "x", "secrets_scanned": _head(repo)}) + "\n")
+        f.write(json.dumps({"ts": "2026-02-01", "commit": "x", "history_scan_commit": _head(repo)}) + "\n")
     _scan_and_render(repo, monkeypatch, scanner)
     assert f"--log-opts {two}..{_head(repo)}" in (tmp_path / "scanner.sh.argv").read_text()
 
@@ -214,15 +214,15 @@ def test_marker_that_is_not_an_ancestor_means_a_full_scan(tmp_path, monkeypatch)
     hf = repo / ".claude" / "health"
     hf.mkdir(parents=True)
     (hf / "history.jsonl").write_text(json.dumps(
-        {"ts": "2026-01-01", "commit": "old", "secrets_scanned": "0" * 40}) + "\n")
+        {"ts": "2026-01-01", "commit": "old", "history_scan_commit": "0" * 40}) + "\n")
     assert secrets_scan.last_marker(repo) == "0" * 40
     with (hf / "history.jsonl").open("a") as f:      # a ref is not a marker: "HEAD..HEAD" scans nothing
-        f.write(json.dumps({"ts": "2026-01-02", "commit": "x", "secrets_scanned": "HEAD"}) + "\n")
+        f.write(json.dumps({"ts": "2026-01-02", "commit": "x", "history_scan_commit": "HEAD"}) + "\n")
     assert secrets_scan.last_marker(repo) == "0" * 40
     _scan_and_render(repo, monkeypatch, _scanner(tmp_path, "exit 1\n"))
     assert "--log-opts" not in (tmp_path / "scanner.sh.argv").read_text()
     assert statuses(repo)["sec.secrets-history"] == "fail"      # exit 1 = leaks
-    assert _hist(repo)[-1]["secrets_scanned"] == "0" * 40       # a leak never moves the marker
+    assert _hist(repo)[-1]["history_scan_commit"] == "0" * 40       # a leak never moves the marker
 
 
 def test_scan_secrets_prints_one_json_line_and_a_non_git_target_is_pending(tmp_path, monkeypatch, capsys):
@@ -266,3 +266,45 @@ def test_verify_command_is_a_pending_collect_probe_never_a_pass(tmp_path):
     assert row["status"] == "warn" and "no collect form" in row["detail"]
     health.set_result(repo, "ai.verify-command", "fail", "No module named pytest")
     assert statuses(repo)["ai.verify-command"] == "fail"
+
+
+def test_unmerged_work_reports_total_count_when_truncated(tmp_path):
+    repo = make_repo(tmp_path, dirty=False)
+    base = subprocess.check_output(
+        ["git", "symbolic-ref", "--short", "HEAD"], cwd=repo, text=True
+    ).strip()
+    for idx in range(7):
+        subprocess.run(["git", "checkout", "-b", f"feat-{idx}"], cwd=repo, check=True, capture_output=True)
+        (repo / f"f{idx}.txt").write_text(f"{idx}\n")
+        subprocess.run(["git", "add", f"f{idx}.txt"], cwd=repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", f"feat {idx}"], cwd=repo, check=True, capture_output=True)
+        subprocess.run(["git", "checkout", base], cwd=repo, check=True, capture_output=True)
+    row = health.hyg_unmerged_work(repo)
+    assert row["status"] == "warn"
+    assert "(+2 more, 7 total); stashes: 0" in row["detail"]
+    for idx in range(1, 7):
+        subprocess.run(["git", "branch", "-D", f"feat-{idx}"], cwd=repo, check=True, capture_output=True)
+    row_one = health.hyg_unmerged_work(repo)
+    assert row_one["detail"] == "unmerged branches: feat-0; stashes: 0"
+
+
+def test_marker_written_under_the_old_name_is_still_read(tmp_path):
+    (tmp_path / ".claude/health").mkdir(parents=True)
+    (tmp_path / ".claude/health/history.jsonl").write_text('{"secrets_scanned": "%s"}\n' % ("a" * 40))
+    assert secrets_scan.last_marker(tmp_path) == "a" * 40
+
+
+def test_a_commit_check_counts_only_when_git_runs_it(tmp_path):
+    """2026-12-29: a repository got 157 commits past a githooks/pre-commit that no clone had switched on."""
+    repo = make_repo(tmp_path, dirty=False)
+    hook = repo / "githooks" / "pre-commit"
+    hook.parent.mkdir()
+    hook.write_text("#!/bin/sh\nexit 0\n")
+    hook.chmod(0o755)
+    shape = {"hooks": True}
+    off = health.ci_local_gate(repo, shape)
+    assert off["status"] == "warn" and "not switched on" in off["detail"]
+    subprocess.run(["git", "-C", str(repo), "config", "core.hooksPath", "githooks"], check=True)
+    assert health.ci_local_gate(repo, shape)["status"] == "pass"
+    hook.chmod(0o644)  # git skips a hook that is not executable
+    assert health.ci_local_gate(repo, shape)["status"] == "warn"

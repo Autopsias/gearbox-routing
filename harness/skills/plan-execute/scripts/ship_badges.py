@@ -55,7 +55,7 @@ def shipping_summary(plan_dir, manifest, *, tail=8):
     the default output, not only in retrospective run.ndjson archaeology."""
     sessions = {}
     for s in manifest.get("sessions", []):
-        if not s.get("post_session"):
+        if s.get("post_session") in (None, {}, {"git": "owner"}):    # nothing ships
             continue
         sid = s["id"]
         try:

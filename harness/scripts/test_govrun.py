@@ -2,7 +2,7 @@
 
 Nothing here calls an internal function and calls that a proof. Every claim
 govrun makes — the queue forms, the lock survives exec, a `kill -9` frees the
-slot, the budget reaches the child, a second job waits for the one slot —
+slot, the budget reaches the child, a second job waits for a slot —
 is only true of a real `execvp`'d process holding a real lock, so each test
 spawns one and observes it from outside. The one exception names itself:
 `test_validation_does_not_drop_a_lock_this_process_holds` is about an ordering
@@ -17,10 +17,10 @@ concurrently. That pair proves the timing measurement can tell serialised from
 concurrent; a queueing test alone would pass just as happily if the second job
 were slow for some unrelated reason.
 
-**The shipped table is ONE slot of 4, shared by both classes.** See
-`govrun_config.DEFAULT_SLOTS` for the memory measurements that sized it. So
-contention here is produced the way production now produces it: ANY two jobs,
-same class or not, compete for that one `shared` slot, and the loser reaches its
+**These tests run on a machine with no free memory** (`full_machine` in
+conftest.py), so the second slot stays shut and ONE slot of 4 is open to both
+classes. Contention here is what production gives on a full machine: ANY two jobs,
+same class or not, compete for the `shared` slot, and the loser reaches its
 `--max-wait` and exits 75. There is no per-class reservation left to test; what
 `validate_slots` still refuses about classes is a table that STRANDS one — a
 class that no slot admits, so nothing at that class could ever run.
@@ -68,7 +68,7 @@ from conftest import (
 
 # A VALID override splitting the same 4-worker machine budget across TWO slots,
 # each open to both classes. It is what the known negatives below are built on:
-# with the shipped 1-slot table nothing can run concurrently, so "concurrent"
+# with no free memory nothing can run concurrently, so "concurrent"
 # has to be demonstrated somewhere, or "serialised" is unfalsifiable.
 # `test_the_two_slot_override_is_accepted` pins that the validator really takes
 # it — an override it refused would exit 2, and every test resting on it would
@@ -76,7 +76,7 @@ from conftest import (
 TWO_SLOTS = {"GOVRUN_SLOTS": json.dumps([
     {"name": "a", "workers": 2, "classes": ["ci", "interactive"]},
     {"name": "b", "workers": 2, "classes": ["ci", "interactive"]},
-])}
+]), "GOVRUN_FREE_GB": "100", "GOVRUN_CPU_BUSY": "0"}
 
 
 def test_help_lists_this_builds_features_without_touching_the_slot(state):
@@ -99,7 +99,7 @@ def test_the_two_slot_override_is_accepted(state):
 
 
 def test_a_second_job_queues_behind_the_first(state, jobs):
-    """KNOWN POSITIVE, shipped default table: the machine has ONE slot, so the
+    """KNOWN POSITIVE, shipped table, no free memory: ONE slot is open, so the
     second job waits for the first however it is classed."""
     first = jobs(state, ["sleep", "2"])
     wait_for_exec(state, "shared", "sleep")
@@ -118,6 +118,18 @@ def test_a_second_job_queues_behind_the_first(state, jobs):
             "Slot 'shared' held by pid") in err
     assert ": sleep." in err and "sleep 2" not in err
     assert first.poll() == 0
+
+
+def test_too_many_workers_is_refused_before_the_wait(state, jobs):
+    """On 2026-12-29 `-n 6` waited 604 s for a slot of 4 workers, and only then was refused."""
+    first = jobs(state, ["sleep", "6"])
+    wait_for_exec(state, "shared", "sleep")
+
+    result = govrun(state, "--max-wait", "30", "--", "pytest", "-n", "6", "x.py")
+
+    assert result.returncode == EXIT_REFUSED
+    assert "payload asks for 6 workers" in result.stderr
+    assert "queued" not in result.stderr and first.poll() is None
 
 
 def test_two_jobs_do_not_queue_when_the_table_has_two_slots(state, jobs):
@@ -425,6 +437,7 @@ def test_the_payload_sees_the_slot_worker_budget(state, jobs):
     assert out.strip() == str(BUDGET)
 
 
+@pytest.mark.planted("scripts/govrun.py", "os.nice(NICE_BY_CLASS[klass])", "os.nice(0)")
 def test_interactive_is_niced_and_ci_is_not(state, jobs):
     """CPU priority only — this does NOT address the memory failure. Read from
     the real exec'd process, not from govrun's own claim about itself.
@@ -447,14 +460,14 @@ def test_interactive_is_niced_and_ci_is_not(state, jobs):
                                   capture_output=True, text=True).stdout.strip())
 
     assert nice(ci) == base, "a ci payload must not be de-prioritised"
-    assert nice(inter) == base + 10, "an interactive payload must run at nice +10"
+    assert nice(inter) == min(base + 10, 19), "an interactive payload must run at nice +10 (19 is the limit of the system)"
 
 
-# --- one shared slot: the classes contend, and the refusal says so ----------
+# --- one open slot: the classes contend, and the refusal says so ----------
 
 def test_an_interactive_job_contends_with_a_ci_one_for_the_single_slot(
         state, jobs):
-    """The ACCEPTED CONSEQUENCE of the 1-slot table, pinned so it can never
+    """The ACCEPTED CONSEQUENCE of a full machine, pinned so it can never
     become an accident: there is no reservation left, so an interactive job
     launched while a ci shard holds the slot serialises behind it and, on a
     bounded wait, exits 75 saying exactly that. A legible refusal is the trade
@@ -545,9 +558,8 @@ def test_an_override_that_strands_a_class_is_refused(state):
 
 
 def test_an_override_over_the_machine_budget_is_refused(state):
-    """4 is the whole machine now, so the OLD 2x4 default table — the exact
-    shape one project measured as fatal — is itself over budget and refused."""
-    fat = json.dumps([{"name": "ci", "workers": 4, "classes": ["ci"]},
+    """8 is the most that this machine starts, and only with measured free memory."""
+    fat = json.dumps([{"name": "ci", "workers": 5, "classes": ["ci"]},
                       {"name": "interactive", "workers": 4,
                        "classes": ["interactive"]}])
     result = govrun(state, "--", "true", env={"GOVRUN_SLOTS": fat})
@@ -688,7 +700,7 @@ def test_a_dead_holders_metadata_is_reported_stale_and_then_overwritten(state):
 
 @pytest.mark.parametrize("body", ["{not json", '"a string, not an object"'])
 def test_unreadable_holder_metadata_does_not_break_status(state, body):
-    """Both bad shapes, one slot at a time — the shipped table has only one."""
+    """Both bad shapes, in the first slot."""
     (state / "shared.holder.json").write_text(body)
     result = govrun(state, "--status")
     assert result.returncode == 0, result.stderr

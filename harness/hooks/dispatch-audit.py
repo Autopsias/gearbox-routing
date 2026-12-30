@@ -43,8 +43,8 @@ import sys
 #       log itself ABORTED the next deploy as a triage_untracked path. An observer that
 #       can block a deploy is exactly what this hook must not be.
 #   (2) Records carry `cwd` and the dispatch `description` — task-derived text. Under the
-#       transcript-containment rule (evals/dyno/RUNTIME-ROOT.md) that must never land in a
-#       versioned path; only redacted metadata may be committed.
+#       transcript-containment rule (docs/modeval-interface.md §4; <your-org>/<your-eval-repo>
+#       runtime root) that must never land in a versioned path; only redacted metadata may be committed.
 # Reuses the ONE established runtime root rather than inventing a second one.
 DEFAULT_LOG = os.path.join(os.path.expanduser("~"), ".gearbox-state", "routing", "dispatch-audit.ndjson")
 

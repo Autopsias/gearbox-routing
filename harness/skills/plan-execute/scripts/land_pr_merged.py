@@ -27,7 +27,7 @@ import plan_teardown as pt
 import plan_worktree as pwt
 import safe_json as sj
 from land_ff_lines import (LINE_LISTS, _blobs, _both_lines, _keep_copies, _only_added,  # noqa: F401 — re-exported
-                           _remaining, _stuck_action, _write_copy, checkout_lock, in_repo, write_lock)
+                           _remaining, _stuck_action, _tmp_dir, _write_copy, checkout_lock, in_repo, write_lock)
 from worktree import git
 
 GH_TIMEOUT_S = 600
@@ -144,8 +144,8 @@ def _plan_copy(owner, target, path, *, deadline=None, now_fn=None):
     mine = p.read_bytes()
     if mine == blob.stdout:
         return "same", mine
-    # The event log only grows: the merged copy is its start. It is put back after the merge.
-    if path.endswith("/run.ndjson") and mine.startswith(blob.stdout):
+    # The event log and a findings list only grow: the merged copy is their start. They are put back after the merge.
+    if path.endswith(("/run.ndjson", ".findings.ndjson")) and mine.startswith(blob.stdout):
         return "grown", mine
     return "blocks", None
 
@@ -170,6 +170,8 @@ def _removable(owner, target, head):
             verdict, mine = _line_list(owner, target, head, path)
         elif entry[:2] in ("??", " M") and path.startswith("_plans/"):
             verdict, mine = _plan_copy(owner, target, path)
+        elif entry[:2] in ("M ", "A ") and path.startswith("_plans/") and _plan_copy(owner, target, path)[0] == "same":
+            continue                              # staged as the target has it: git keeps it through the fast-forward
         else:
             verdict, mine = "blocks", None
         if verdict == "blocks":
@@ -193,16 +195,17 @@ def _restore_saved(ctx, deadline=None, now_fn=time.time):
     """Put back what a killed fast-forward moved aside, under the shared checkout lock, so no other
     plan's fast-forward resets a file between this read and this write. A file that is missing, or
     is still the start of its copy, gets the copy. The event log only grows, so it gets the copy
-    plus the lines written since, and so do the two line lists (`LINE_LISTS`). Any other file that
-    moved on is left, and so is its copy. Each file is written whole or not at all. With
-    `deadline`, no wait outlasts it: what is not put back by then stays in `ff-saved`."""
+    plus the lines written since, and so does the outcomes log. The plans index is never put back:
+    its rows need a person (`saved_note` says so). Any other file that moved on is left, and so is
+    its copy. Each file is written whole or not at all. With `deadline`, no wait and no write
+    outlasts it: what is not put back by then stays in `ff-saved`."""
     saved = _saved_dir(ctx)
     if not saved.is_dir():
         return
-    owner = lb.owner_of_default(git, ctx["root"], ctx["default"])
-    if owner is None:
-        return
     try:
+        owner = lb.owner_of_default(git, ctx["root"], ctx["default"])
+        if owner is None:
+            return
         with checkout_lock(_checkout_lock_path(ctx), deadline, now_fn):
             rc, out, _ = git(["status", "--porcelain", "-z", "-uall", "--no-renames"], owner, strip=False,
                              timeout=_remaining(deadline, 300, now_fn))
@@ -223,7 +226,9 @@ def _restore_one(owner, saved, copy, others, deadline, now_fn):
     dest = sj.resolve_inside(owner, rel)
     if dest.is_symlink():
         return
-    if rel == INDEX and lim.holds_rows(copy):   # a saved index with plan rows is never line-unioned: it stays
+    if rel == INDEX:       # never by line: that brings back a row we deleted, or keeps two versions of one
+        if dest.is_file() and dest.read_bytes() == copy.read_bytes():
+            copy.unlink()                         # the checkout never lost it: nothing to merge
         return
     with write_lock(dest, deadline, now_fn):      # a writer may append between the read and the write
         data, now = copy.read_bytes(), (dest.read_bytes() if dest.is_file() else b"")
@@ -235,8 +240,7 @@ def _restore_one(owner, saved, copy, others, deadline, now_fn):
         elif dest.exists() and not (now and data.startswith(now)) and \
                 _plan_copy(owner, "HEAD", rel, deadline=deadline, now_fn=now_fn)[0] != "same":
             return                                # neither ours half-written nor HEAD's copy: not ours
-        _remaining(deadline, 1, now_fn)           # the read and merge took time: no write after the window
-        _write_copy(dest, data, saved.with_name(f"{saved.name}-tmp"))   # an interrupt leaves the old file
+        _write_copy(dest, data, _tmp_dir(saved), deadline, now_fn)   # an interrupt leaves the old file
     copy.unlink()                                 # only once the combined file is in place
 
 
@@ -244,7 +248,9 @@ def saved_note(ctx):
     """Where the copies are that `_restore_saved` did not put back, or ""."""
     saved = _saved_dir(ctx)
     left = sorted(p.relative_to(saved).as_posix() for p in saved.rglob("*") if p.is_file())
-    return f"\nNot put back into the checkout: {left}. Copies are in {saved}." if left else ""
+    rows = (f" {INDEX} is never merged for you: compare the copy with the checkout's file, make each plan's "
+            "row right by hand, then move the copy away.") if INDEX in left else ""
+    return f"\nNot put back into the checkout: {left}. Copies are in {saved}.{rows}" if left else ""
 
 
 def safe_fast_forward(ctx, fetch_error=None, publish=None, *, deadline=None, now_fn=time.time):
@@ -334,24 +340,27 @@ def _merge_around(ctx, owner, target, take, pin, *, run_git=git, deadline=None, 
             rc, out, err = git(["merge", "--ff-only", "--no-overwrite-ignore", target], owner, timeout=merge_timeout)
     except Exception as exc:  # noqa: BLE001 — re-raised after restore; BaseException keeps ff-saved
         raised = exc
-    kept = _put_back(owner, take, rc, deadline, now_fn, pin)
+    kept = _put_back(owner, take, rc, deadline, now_fn, pin, _tmp_dir(saved))
     for path, _, _, _ in take:                    # put back: no copy is needed
         if path not in kept:
             (saved / path).unlink(missing_ok=True)
-    if raised is None and kept:
-        raised = TimeoutError(f"could not put back {kept} in the publish window; copies stay in {saved}")
+    late = [path for path, exc in kept.items() if isinstance(exc, TimeoutError)]
+    if raised is None and late:
+        raised = TimeoutError(f"could not put back {late} in the publish window; copies stay in {saved}")
     if raised is not None:
         raise raised
-    return rc, (err or out).strip()[:1000]
+    # An index row conflict is no timeout: git's answer stands, and `saved_note` tells what to do.
+    return rc, (err or out).strip()[:1000] + (saved_note(ctx) if kept else "")
 
 
-def _put_back(owner, take, rc, deadline, now_fn, pin):
+def _put_back(owner, take, rc, deadline, now_fn, pin, tmp_dir):
     """Write back what the fast-forward moved aside: every file after a failed or stopped merge, the
     grown ones after a good one. A grown file is merged by line with what is there now, under its
-    writer's lock: another session may have appended while git ran. Returns the paths it could not
-    write (lock busy past the window, or a path that leaves the checkout): their copy stays in
-    `ff-saved`, and `_restore_saved` merges it back on the next run, so no line is lost."""
-    kept = []
+    writer's lock: another session may have appended while git ran. Returns `{path: why}` for what it
+    could not write (TimeoutError: the window ran out; ValueError: index rows that cannot merge, or a
+    path that leaves the checkout). Their copy stays in `ff-saved`: `_restore_saved` puts it back on
+    the next run, except the plans index, whose rows a person merges."""
+    kept = {}
     for path, verdict, mine, _ in take:
         if rc == 0 and verdict not in ("grown", "reconciled"):
             continue
@@ -366,10 +375,9 @@ def _put_back(owner, take, rc, deadline, now_fn, pin):
                 if verdict == "grown" and dest.is_file():
                     now = dest.read_bytes()   # after a failed merge, keep the local order
                     data = _both_lines(now, mine) if rc == 0 else _both_lines(mine, now)
-                _remaining(deadline, 1, now_fn)   # the read and merge took time: no write after the window
-                dest.write_bytes(data)  # path-contained: resolve_inside; _plan_copy and _line_list refuse any link
-        except (TimeoutError, ValueError):
-            kept.append(path)
+                _write_copy(dest, data, tmp_dir, deadline, now_fn)
+        except (TimeoutError, ValueError) as exc:
+            kept[path] = exc
     return kept
 
 
@@ -423,11 +431,12 @@ def reconcile_merged_pr(plan_dir, land_state=None, ctx=None):
                      f"{pr.get('baseRefName')!r} with merge commit {sha!r}, not into {ctx['default']}.")
     # The head is the branch's last commit under a squash merge and a merge queue too.
     pushed = st.get("pr_head") or st.get("reviewed_sha")   # the Local Lane rewrites `reviewed_sha`
-    if pr.get("headRefOid") != pushed:
+    accepted = pr.get("headRefOid") == (st.get("hand_merge") or {}).get("head")   # land_hand_merge
+    if not accepted and pr.get("headRefOid") != pushed:
         return park(plan_dir, ctx, st, "pr-merged-unexpected", f"{url} is merged with head "
                     f"{pr.get('headRefOid')!r}, not the reviewed commit {pushed!r}. Commits no local gate "
                     f"read are on {ctx['default']}: check them yourself.")
-    if missing := _ungated(st, pushed):
+    if not accepted and (missing := _ungated(st, pushed)):
         return park(plan_dir, ctx, st, "pr-merged-unexpected", f"{url} is merged with head {pushed}, but "
                     f"{missing}. Check what is on {ctx['default']} yourself.")
     st.pop("park", None)

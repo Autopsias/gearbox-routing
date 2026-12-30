@@ -150,12 +150,19 @@ class _Refused(Exception):
     pass
 
 
+def _retired(cell):
+    return cell.get("provider") == "google" and cell.get("model") == "gemini-4-carbon"
+
+
 def _resolve(plan_dir, session, provider, resolver, ssot_path, version):
     """The cell this session dispatches at — its standing freeze, or a fresh
     resolve — WITHOUT a generation: `commit` stamps that under the plan lock."""
     sid = session["id"]
     tc = str(session.get("task_class") or "").strip().lower()
     cur = frozen_cell(plan_dir, sid)
+    if cur and _retired(cur):
+        print(f"route-at-dispatch: {sid} retired Carbon assignment, resolving {tc} again.", file=sys.stderr)
+        cur = None
     if cur and cur.get("provider") == provider:
         if cur.get("routing_version") != version:
             print(f"route-at-dispatch: {sid} keeps its frozen cell {cur['model']}@"
@@ -177,8 +184,23 @@ def _resolve(plan_dir, session, provider, resolver, ssot_path, version):
     if not isinstance(got, dict) or not got.get("model_id"):
         raise _Refused(f"{sid}: task_class {tc!r} resolves to no cell on provider {provider!r} "
                        f"(got {got!r})")
-    return {"model": got["model_id"], "reasoning": got.get("native_effort") or "",
+    cell = {"model": got["model_id"], "reasoning": got.get("native_effort") or "",
             "routing_version": version, "provider": provider, "task_class": tc}
+    return {**cell, **(_live_split(plan_dir, session, cell) or {})}
+
+
+def _live_split(plan_dir, session, cell):
+    """live_split.py's arm for a session that would run the split's control cell, else None."""
+    import live_split  # noqa: PLC0415 — outcomes imports this module
+    import outcomes  # noqa: PLC0415
+
+    return live_split.assign(session, cell, cell["provider"], outcomes._project_name(plan_dir),
+                             outcomes._plan_slug(plan_dir), outcomes.ledger_path())
+
+
+def split_arm(plan_dir, session_id):
+    """``{id, arm}`` of the live split this session's frozen cell belongs to, or None."""
+    return (frozen_cell(plan_dir, session_id) or {}).get("live_split")
 
 
 def _canary(session, provider):
@@ -348,7 +370,7 @@ def commit(plan_dir):
         # the first freeze stands. A new generation, or a lane change `_resolve`
         # re-resolved on purpose, still replaces it.
         if isinstance(old, dict) and old.get("generation") == rec["generation"] \
-                and old.get("provider") == rec.get("provider"):
+                and old.get("provider") == rec.get("provider") and not _retired(old):
             kept[sid] = old
             continue
         fresh[sid] = rec
@@ -378,7 +400,9 @@ def receipt(plan_dir, manifest, by_id, batch):
             why = f"override: {s.get('why_model') or '(no why_model)'}"
         else:
             rec = frozen_cell(plan_dir, m["id"]) or {}
-            why = (f"routing canary {rec['canary']}" if rec.get("canary") else "class default") \
+            why = (f"routing canary {rec['canary']}" if rec.get("canary")
+                   else f"live split {rec['live_split']['id']}, arm {rec['live_split']['arm']}"
+                   if rec.get("live_split") else "class default") \
                 + f", routing v{rec.get('routing_version')}"
         esc = m.get("escalated_from")
         if esc:

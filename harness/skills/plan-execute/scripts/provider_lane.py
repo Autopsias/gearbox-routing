@@ -34,6 +34,7 @@ GLM is EFFORT-STEEP (the luna/terra pattern): every serious zai rung is max;
 
 import os
 import re
+import subprocess
 from pathlib import Path
 
 SSOT_ENV = "PLAN_EXECUTE_ROUTING_SSOT"  # test override; default = <tree>/model-routing.yaml
@@ -131,10 +132,86 @@ def lane_profile(lane, provider):
     2026-08-14 bug test_escalation_integration 5b pins."""
     if lane == "codex":
         return "openai"
-    return "zai" if provider == "zai" else "anthropic"
+    if lane == "agy":
+        return "google"
+    return provider if provider in ("zai", "google") else "anthropic"
 
 
 def escalation_provider(lane):
     """lane_profile with the provider loaded here (run.py keeps a wrapper so its
     tests can monkeypatch run._escalation_provider by module attribute)."""
     return lane_profile(lane, load_routing()[0])
+
+
+def agy_spec(session, cell, cwd, egress):
+    """Refuse unsupported dispatch contracts before the runner marks work started."""
+    dispatch = session.get("dispatch") or {}
+    if not cell or cell.get("provider") != "google" or dispatch.get("subagent_type") or dispatch.get("fork"):
+        raise SystemExit("Antigravity needs an unpinned schema v8 session without a Claude agent or fork")
+    verdict = egress(cwd)
+    if verdict["restricted_hit"] and not verdict.get("google_opted_in"):
+        raise SystemExit("Antigravity refuses a restricted dispatch tree. Codex opt-ins do not cover Google.")
+    return {"backend": "agy", "cwd": str(cwd)}
+
+
+def _agy_add_dirs(cwd, plan_dir=None):
+    """Workspace dirs `agy --sandbox` needs in a linked git worktree: worktree first
+    (so default pwd stays in the worktree), git common dir, and outer plan_dir."""
+    dirs = []
+
+    def _add(p):
+        s = str(p) if p else ""
+        if s and s not in dirs:
+            dirs.append(s)
+
+    _add(cwd)
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(cwd), "rev-parse", "--git-common-dir"],
+            capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        res = None
+    if res is not None and res.returncode == 0 and res.stdout.strip():
+        common = Path(res.stdout.strip())
+        if not common.is_absolute():
+            common = (Path(cwd) / common).resolve()
+        _add(common)
+    if plan_dir:
+        _add(Path(plan_dir).resolve())
+    out = []
+    for d in dirs:
+        out.extend(["--add-dir", d])
+    return out
+
+
+def _append_rework_feedback(prompt, session_id, plan_dir):
+    if not plan_dir or not session_id:
+        return prompt
+    fb_path = Path(plan_dir) / "_verify_state" / f"{session_id}.feedback.md"
+    if not fb_path.is_file():
+        return prompt
+    try:
+        fb_text = fb_path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return prompt
+    if not fb_text or fb_text in prompt:
+        return prompt
+    return f"{prompt}\n\n---\n\n{fb_text}"
+
+
+def agy_member(session, spec, prompt, model, effort, *, plan_dir=None):
+    """Keep the prompt separate from argv so shell syntax in source stays data."""
+    prompt = _append_rework_feedback(prompt, session.get("id"), plan_dir)
+    return {
+        "id": session["id"], "title": session.get("title"), "items": session.get("items", []),
+        "backend": "agy", "model_arg": model, "reasoning": effort,
+        "worktree": spec["cwd"], "prompt_text": prompt,
+        "argv": [
+            "agy", "--dangerously-skip-permissions", "--output-format", "json",
+            "--model", f"{model}-{effort}", "--effort", effort,
+            *_agy_add_dirs(spec["cwd"], plan_dir), "-p",
+        ],
+        "effort_mechanism": "agy_cli", "effort_enforced": True,
+        "executor_family": "google", "verifier_family": "openai", "verifier_mode": "cross_family",
+    }

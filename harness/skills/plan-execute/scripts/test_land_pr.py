@@ -171,9 +171,9 @@ def test_review_gate_sees_the_base_and_exclusions_after_the_push(tmp_path, monke
 
 
 @pytest.mark.parametrize("extra", [
-    {"ci_covered_by_workflow": "verify.yml"}, {}, {"land_covered_by": "full-suite-gate"}])
+    {"ci_covered_by_workflow": "verify.yml"}, {}])
 def test_the_pr_lane_never_skips_a_local_gate(tmp_path, monkeypatch, extra):
-    """Neither a workflow's name nor the Local Lane's `land_covered_by` cover skips a gate here."""
+    """A workflow's name skips no gate. (`land_covered_by` does, in both lanes: test_land_pr_closeout.py.)"""
     gates = {"ci-check": gate("exit 1", **extra), "full-suite-gate": gate("true", at_land=True)}
     fx, iso, edge = make(tmp_path, monkeypatch, plan_gates=("ci-check",), gates=gates)
     out = land_pr.land_pr(iso["plan_dir"], auto=True)

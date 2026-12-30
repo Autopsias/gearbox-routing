@@ -16,6 +16,7 @@ come from one list of claims, so a number can never differ between two outputs.
 - `harness/skills/tldr/SKILL.md` — the process: read, build the claim list, write the brief, render the outputs, check them.
 - `harness/skills/tldr/scripts/ledger_check.py` — fails when an output has a number that is not in the claim list, or does not state the ask word for word.
 - `harness/skills/tldr/scripts/render.sh` — renders the brief to PDF, PNG or DOCX with tools already on the machine.
+- `harness/skills/tldr/assets/` — the styles of the brief, the explainer page and the layered page.
 - `harness/skills/tldr/references/` — the brief template, the claim-list format and the reasons behind the rules.
 
 ## Install

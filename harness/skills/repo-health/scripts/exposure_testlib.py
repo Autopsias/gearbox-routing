@@ -113,7 +113,9 @@ def record_run(out, repo):
     return res
 
 
-TODAY = datetime.now().strftime("%Y-%m-%d")
+def today():
+    """Read at the assertion: a date fixed at import is wrong when a suite runs over midnight."""
+    return datetime.now().strftime("%Y-%m-%d")
 
 
 def plant(repo, findings=(), ledger=None, out=None, **meta):

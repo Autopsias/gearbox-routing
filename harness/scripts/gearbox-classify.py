@@ -362,8 +362,20 @@ def _iter_antigravity_hook_dicts(orca):
                         yield h
 
 
+# Antigravity runs the command when a hook fails: a broken guard must print a refusal, for heavy words only.
+GOVERNOR_IN_ANTIGRAVITY = {"PreToolUse": [{"matcher": "run_command", "hooks": [{
+    "type": "command", "timeout": 60,
+    "command": 'p="$HOME/.claude/hooks/governor-hook.py"; [ -f "$p" ] || exit 0; in=$(cat); '
+               "g=0; printf '%s' \"$in\" | { LC_ALL=C tr -d '\\042\\047\\134' || echo pytest; } | "  # as settings.json
+               "LC_ALL=C grep -qiF -e pytest -e py.test -e docker || g=$?; [ $g -eq 1 ] && exit 0; "
+               "printf '%s' \"$in\" | python3 \"$p\" || printf '%s\\n' '{\"decision\": \"deny\", \"reason\": "
+               "\"governor-hook.py failed, so this heavy command is refused. Repair ~/.claude/hooks/governor-hook.py.\"}'",
+}]}]}
+
+
 def restore_antigravity_orca_hook_timeout(claude_dir):
-    """Raise Orca's antigravity-hook.sh entries (<30s -> 30s) in sibling .gemini/config/hooks.json."""
+    """Correct the sibling .gemini/config/hooks.json: Orca's antigravity-hook.sh entries (<30s -> 30s), and the
+    govrun guard (an entry with `"enabled": false` stays off). Returns the number of corrected entries."""
     abs_cd = os.path.abspath(claude_dir)
     hooks_path = os.path.join(os.path.dirname(abs_cd), ".gemini", "config", "hooks.json")
     if os.path.basename(abs_cd) != ".claude" or not os.path.isfile(hooks_path):
@@ -373,11 +385,13 @@ def restore_antigravity_orca_hook_timeout(claude_dir):
             data = json.load(fh)
     except Exception:  # noqa: BLE001 — fail closed on unparseable JSON
         return 0
-    orca = data.get("orca-status") if isinstance(data, dict) else None
-    if not isinstance(orca, dict):
+    if not isinstance(data, dict):
         return 0
-    count = 0
-    for h in _iter_antigravity_hook_dicts(orca):
+    count, guard, orca = 0, data.get("machine-governor"), data.get("orca-status")
+    if guard != GOVERNOR_IN_ANTIGRAVITY and not (isinstance(guard, dict) and guard.get("enabled") is False):
+        data["machine-governor"] = GOVERNOR_IN_ANTIGRAVITY
+        count += 1
+    for h in _iter_antigravity_hook_dicts(orca if isinstance(orca, dict) else {}):
         t, cmd = h.get("timeout"), h.get("command")
         if isinstance(cmd, str) and "antigravity-hook.sh" in cmd and type(t) is int and t < 30:
             h["timeout"] = 30
@@ -414,7 +428,7 @@ def main(argv=None):
             print(f"[gearbox] restored Orca PreToolUse timeout {restored[0]} -> {restored[1]} (reinstall regression)")
         agy_n = restore_antigravity_orca_hook_timeout(args.claude_dir)
         if agy_n:
-            print(f"[gearbox] restored {agy_n} Antigravity Orca hook timeout(s) -> 30s (reinstall regression)")
+            print(f"[gearbox] corrected {agy_n} entries in Antigravity's hooks.json (Orca timeouts of 30 s, govrun guard)")
         return 0
 
     spec = load_pathspec(args.pathspec)

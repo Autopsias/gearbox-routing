@@ -10,6 +10,7 @@ Fixtures live in conftest.py; row builders in janitor_helpers.py.
 Run: pytest scripts/test_agent_janitor_prune.py -q
 """
 import argparse
+import io
 import os
 import subprocess
 import time
@@ -22,7 +23,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import agent_janitor as aj  # noqa: E402
-from janitor_helpers import HOUR, logged  # noqa: E402
+from janitor_helpers import HOUR, age_tree, logged, run_prune_sandboxed  # noqa: E402
 
 
 # ==========================================================================
@@ -35,47 +36,6 @@ from janitor_helpers import HOUR, logged  # noqa: E402
 # thing under test, so no test spawns a real ps_snapshot() by accident.
 # ==========================================================================
 
-from types import SimpleNamespace  # noqa: E402
-
-
-def age_tree(path, age_days):
-    """Backdate every file/dir under `path` (and `path` itself), deepest
-    first -- restamping a child after its parent would bump the parent back
-    to now. Mirrors the `session_dirs` fixture's own re-stamp order above.
-
-    `follow_symlinks=False` is load-bearing: a bare os.utime() on a symlink
-    restamps its TARGET, not the link -- which would both leave the link's
-    own (fresh) mtime out of newest_mtime()'s reach and corrupt whatever the
-    link points at (a protected file, in the nested-veto tests).
-    """
-    stamp = time.time() - age_days * HOUR * 24
-    for root, dirs, files in os.walk(path, topdown=False, followlinks=False):
-        for name in dirs + files:
-            os.utime(os.path.join(root, name), (stamp, stamp), follow_symlinks=False)
-    os.utime(path, (stamp, stamp), follow_symlinks=False)
-
-
-@pytest.fixture
-def prune_roots(tmp_path):
-    """Sandboxed claude/codex/scratchpad/tmp-cwd roots -- pytest tears down
-    tmp_path itself, no manual cleanup needed."""
-    claude = tmp_path / "claude"
-    codex = tmp_path / "codex"
-    scratch = tmp_path / "scratchpad"
-    tmpcwd = tmp_path / "tmpcwd"
-    for d in (claude, codex, scratch, tmpcwd):
-        d.mkdir()
-    return SimpleNamespace(claude=str(claude), codex=str(codex),
-                           scratch=str(scratch), tmpcwd=str(tmpcwd))
-
-
-def run_prune_sandboxed(roots, apply, now=None, registry=None, **overrides):
-    """run_prune with every root pinned to the sandbox, one line per call site."""
-    kwargs = dict(claude_root=roots.claude, codex_root=roots.codex,
-                  scratchpad_base=roots.scratch, tmp_cwd_dir=roots.tmpcwd,
-                  registry=[] if registry is None else registry, now=now)
-    kwargs.update(overrides)
-    return aj.run_prune(apply, **kwargs)
 
 
 # --------------------------------------------------------------------------
@@ -702,6 +662,18 @@ def test_render_plist_substitutes_home():
     assert f"{aj.HOME}/.claude/scripts/agent_janitor.py" in rendered
 
 
+def test_install_leaves_out_the_worktree_job_when_its_template_is_absent(tmp_path, monkeypatch):
+    """The public export carries no worktree clean-up: install stopped with an error there and left an empty job file."""
+    monkeypatch.setattr(aj, "LAUNCHD_SRC_DIR", str(tmp_path / "templates"))
+    monkeypatch.setattr(aj, "LAUNCHD_DIR", str(tmp_path / "agents"))
+    out = io.StringIO()
+    assert aj._install_one("worktrees", out) is True
+    assert "skipped" in out.getvalue()
+    with pytest.raises(FileNotFoundError):  # a job that every copy needs still stops the install
+        aj._install_one("reap", out)
+    assert os.listdir(tmp_path / "agents") == []
+
+
 def test_bootout_then_bootstrap_pair_against_a_throwaway_label(tmp_path):
     """[HARDENED:codex] install/uninstall are printed/exercised as a PAIR --
     this proves the underlying launchctl sequence agent_janitor.py runs
@@ -733,3 +705,16 @@ def test_bootout_then_bootstrap_pair_against_a_throwaway_label(tmp_path):
         assert "state = " in r3.stdout
     finally:
         subprocess.run(["launchctl", "bootout", target], capture_output=True)
+
+
+@pytest.mark.parametrize("body,expect", [
+    ("import json, sys; assert sys.argv[1:] == ['--prune-merged-uv', '--apply']; "
+     "print(json.dumps({'plans': [{'plan_dir': '/p/a', 'size': '1.0 GB', 'result': 'removed'}, "
+     "{'plan_dir': '/p/b', 'result': 'kept: OPEN'}]}))", "removed uv environments of merged plan /p/a (1.0 GB)\n"),
+    ("raise SystemExit('no gh')", "uv sweep of merged plans failed: no gh\n"),
+])
+def test_sweep_merged_uv_reports_what_it_removed_and_a_failure(tmp_path, body, expect):
+    (tmp_path / "plan_teardown.py").write_text(body + "\n")
+    out = io.StringIO()
+    aj.sweep_merged_uv(out, scripts=str(tmp_path))
+    assert out.getvalue() == expect

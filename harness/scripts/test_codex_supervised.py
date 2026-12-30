@@ -70,3 +70,54 @@ def test_flags_omit_stream_idle_timeout_key():
     a = Namespace(sandbox="read-only", idle_timeout=600, model="gpt-6.2-sol", effort="medium",
                   service_tier="fast")
     assert not any("stream_idle_timeout_ms" in f for f in cs.build_flags(a, "out.md"))
+
+
+def test_review_does_not_inherit_fast_on_start_or_resume():
+    from argparse import Namespace
+
+    args = Namespace(sandbox="read-only", model="gpt-6.3-astra", effort="medium", service_tier="fast")
+    for n, tid in ((1, None), (2, TID)):
+        argv, _ = cs.attempt_argv(n, cs.build_flags(args, "out.md"), tid)
+        assert "--ignore-user-config" in argv and "--ignore-rules" in argv
+        assert "model_reasoning_effort=medium" in argv and args.model in argv
+        assert not any("service_tier" in arg for arg in argv)
+
+
+def test_review_commands_follow_the_routing_policy():
+    import re
+
+    root = Path(__file__).resolve().parents[1]
+    policy = (root / "model-routing.yaml").read_text().split("codex_peer:", 1)[1]
+    settings = dict(re.findall(r"^    review_(\w+): (\S+)", policy, re.M))
+    assert settings == {"model": "gpt-6.3-astra", "effort": "medium", "fast": "false"}
+    instructions = (root / "CLAUDE.md").read_text().splitlines()
+    instruction, = (line for line in instructions if "/adversarial-review" in line)
+    assert "codex_peer.lane" in instruction
+    assert f"/adversarial-review` ({settings['effort']})" in instruction
+    assert "Fast off" in instruction
+    for name in ("commands/adversarial-review.md", "references/adversarial-review/plan-revision-and-verify-loop.md",
+                 "skills/memo-loop/references/critique.md", "skills/memo-loop/codex/references/codex-transport.md",
+                 "skills/plan-harden/codex/SKILL.md", "skills/ui-craft/scripts/codex_review.sh"):
+        body = (root / name).read_text()
+        assert settings["model"] in body and "service-tier fast" not in body and "service_tier=" not in body, name
+        assert "--effort medium" in body or "model_reasoning_effort=medium" in body, name
+
+
+def test_a_relative_out_path_is_read_from_the_callers_folder(tmp_path, monkeypatch, capsys):
+    """2026-12-22: codex wrote a relative --out inside --cwd, so a PASS was retried 3 times and reported failed."""
+    caller, repo, fake_bin = (tmp_path / n for n in ("caller", "repo", "bin"))
+    for folder in (caller, repo, fake_bin):
+        folder.mkdir()
+    (caller / "in.md").write_text("review", encoding="utf-8")
+    codex = fake_bin / "codex"
+    codex.write_text('#!/bin/sh\ncat >/dev/null\nwhile [ "$1" != "-o" ]; do shift; done\nprintf PASS > "$2"\n', encoding="utf-8")
+    codex.chmod(0o755)
+    monkeypatch.setenv("PATH", str(fake_bin), prepend=":")
+    monkeypatch.chdir(caller)
+    monkeypatch.setattr(cs, "POLL_S", 0.05)
+    monkeypatch.setattr(sys, "argv", ["cs", "--prompt-file", "in.md", "--out", "out.md", "--cwd", str(repo)])
+
+    assert cs.main() == 0
+    assert '"attempt": 2' not in capsys.readouterr().out
+    assert (caller / "out.md").read_text(encoding="utf-8") == "PASS"
+    assert list(repo.iterdir()) == []

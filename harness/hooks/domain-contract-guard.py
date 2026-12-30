@@ -399,7 +399,11 @@ def main() -> int:
             sys.stderr.write(f"Gearbox could not approve this patch: {exc}\n")
             return 2
     else:
-        rc, out, err = evaluate_hook_payload(payload)
+        try:
+            rc, out, err = evaluate_hook_payload(payload)
+        except UnicodeDecodeError as exc:  # an edit of a guarded file: its result cannot be checked
+            rc, out = 2, None
+            err = f"domain-contract-guard: refusing this call: the file on disk is not UTF-8 text (byte {exc.start}). Repair the file first.\n"
     if err:
         sys.stderr.write(err)
     if out is not None:

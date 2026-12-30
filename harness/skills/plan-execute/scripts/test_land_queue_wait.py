@@ -49,6 +49,8 @@ def install_govrun(tmp_path, monkeypatch, src=None):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("GOVRUN_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.delenv("GOVRUN_SLOTS", raising=False)
+    (tmp_path / "state").mkdir()  # one slot, so one holder makes the next job wait, however much memory is free
+    (tmp_path / "state" / "config.json").write_text('{"slots": [{"name": "shared", "workers": 4, "classes": ["ci", "interactive"]}]}')
     return scripts / "govrun"
 
 

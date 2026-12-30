@@ -95,6 +95,7 @@ For unattended runs use `/loop` or `/epic-dev --auto`.
 
 **STEP 1: Parse Arguments**
 Extract CI issue description, `--check-actions`, `--fix-all`, `--quality-gates`, `--performance` flags.
+`--performance`, or a pipeline that is slow but green: stop, and tell the user to run `/ci-speed`.
 Also parse `--intent=<block>` = the change's INTENT (what it was meant to do, incl. deliberate
 choices), passed by the ship-tail CI-loop on red. Forward it VERBATIM into every CI-specialist
 agent prompt's `## Change intent` heading so fixers classify deliberate-choice (`intent_touched:

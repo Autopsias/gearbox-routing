@@ -64,10 +64,12 @@ LINE_SUFFIX = re.compile(r":\d+(?:[-:]\d+)*$")
 PATH_EXTENSIONS = {".py", ".sh", ".md", ".json", ".yaml", ".yml", ".txt",
                    ".html", ".js", ".ts", ".tsx", ".jsx", ".toml", ".cfg",
                    ".ini", ".ndjson", ".jsonl"}
-TEST_FILE = re.compile(r"(^test_.*\.py$|_test\.py$|\.(test|spec)\.[jt]sx?$)")
+TEST_FILE = re.compile(
+    r"(^test_.*\.py$|_test\.py$|^(?:run_)?uat(?:_runner)?\.py$|\.(test|spec)\.[jt]sx?$)"
+)
 CUSTOM_CHECK = re.compile(r"^(check|lint|verify)[_-].+\.(py|sh|js|ts)$"
                           r"|[_-](check|lint|gate)\.(py|sh|js|ts)$")
-E2E_PARTS = {"e2e", "integration", "integration_tests", "integration-tests"}
+E2E_PARTS = {"e2e", "integration", "integration_tests", "integration-tests", "uat"}
 SEE_ALSO = {
     "hyg.todo-density": "TODO/FIXME markers in source — read that health row",
     "ai.verify-command": "one command that runs lint + tests — read that health row",
@@ -80,7 +82,15 @@ def memory_slug(repo):
 
 
 def default_memory_dir(repo):
-    return Path.home() / ".claude" / "projects" / memory_slug(repo) / "memory"
+    base = Path.home() / ".claude" / "projects"
+    direct = base / memory_slug(repo) / "memory"
+    if not direct.is_dir():
+        rc, common = run(["git", "rev-parse", "--git-common-dir"], repo)
+        cp = (Path(repo) / common).resolve() if rc == 0 and common else None
+        alt = base / memory_slug(cp.parent) / "memory" if cp and cp.name == ".git" else None
+        if alt and alt.is_dir():
+            return alt
+    return direct
 
 
 def _files_bytes(paths):
@@ -188,7 +198,7 @@ def mechanical_inventory(repo, files):
                                 and (f.startswith("scripts/quality/")
                                      or CUSTOM_CHECK.search(Path(f).name))),
     }
-    tests = sum(1 for f in files if TEST_FILE.search(Path(f).name))
+    tests = sum(1 for f in files if not _plan_record(f) and TEST_FILE.search(Path(f).name))
     return {"configs": found, "test_files": tests}
 
 
@@ -244,24 +254,48 @@ def graduation_candidates(repo, sources, fix_text=""):
 
 
 def _list_length(text):
-    """Entries in an exceptions list: non-blank lines that are not comments."""
+    """Entry count in an exceptions file: JSON list/dict or plain lines; None on invalid JSON."""
+    stripped = text.lstrip()
+    if stripped.startswith(("{", "[")):
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            return None
+        if isinstance(data, list):
+            return len(data)
+        if isinstance(data, dict):
+            entries = data.get("exceptions")
+            if isinstance(entries, (list, dict)):
+                return len(entries)
+        return None
     return sum(1 for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#"))
+
+
+def _read_exception_count(text):
+    count = _list_length(text)
+    return count, ("invalid_json" if count is None else None)
 
 
 def exception_trend(repo, days=30):
     """{file: {"now": n|None, "then": n|None}} plus the commit used for 'then'.
 
-    None means no such file (printed 'none', never 0). `then` is read at the
-    newest commit at least `days` old; None there too when the repo has none.
+    None means no such file (printed 'none', never 0) or invalid JSON (flagged via
+    now_error/then_error). `then` is read at the newest commit at least `days` old.
     """
     rc, out = run(["git", "rev-list", "-1", f"--before={days}.days.ago", "HEAD"], repo)
     base = out.strip() if rc == 0 else ""
     res = {}
     for name in EXCEPTION_LISTS:
         f = repo / name
-        now = _list_length(f.read_text(errors="ignore")) if f.is_file() else None
+        now, now_err = _read_exception_count(f.read_text(errors="ignore")) if f.is_file() else (None, None)
         rc, old = run(["git", "show", f"{base}:{name}"], repo) if base else (1, "")
-        res[name] = {"now": now, "then": _list_length(old) if rc == 0 else None}
+        then, then_err = _read_exception_count(old) if rc == 0 else (None, None)
+        entry = {"now": now, "then": then}
+        if now_err:
+            entry["now_error"] = now_err
+        if then_err:
+            entry["then_error"] = then_err
+        res[name] = entry
     return {"base": base[:12] or None, "lists": res}
 
 
@@ -347,7 +381,7 @@ def verification_base(repo, files):
     text = makefile.read_text(errors="ignore") if makefile.is_file() else ""
     excl = quality_excludes(repo)
     e2e = sorted({"/".join(Path(f).parts[:i + 1]) for f in files
-                  if not vendored(f) and not excluded(f, excl)
+                  if not vendored(f) and not excluded(f, excl) and not _plan_record(f)
                   for i, part in enumerate(Path(f).parts[:-1]) if part in E2E_PARTS})
     return {
         "launch_json": (repo / ".claude" / "launch.json").is_file(),
@@ -417,8 +451,8 @@ def format_report(r):
     lines += ["", "## Clean-up trend: exception list lengths, now vs "
               + (f"30 days ago (commit {t['base']})" if t["base"] else "30 days ago (no commit that old)")]
     for name, v in t["lists"].items():
-        now = "none" if v["now"] is None else v["now"]
-        then = "none" if v["then"] is None else v["then"]
+        now = v.get("now_error") or ("none" if v["now"] is None else v["now"])
+        then = v.get("then_error") or ("none" if v["then"] is None else v["then"])
         change = (f"{v['now'] - v['then']:+d}" if None not in (v["now"], v["then"]) else "n/a")
         lines.append(f"  {name}: now {now}, then {then}, change {change}")
     lines.append("  verdict: " + ("a list shrank" if any(

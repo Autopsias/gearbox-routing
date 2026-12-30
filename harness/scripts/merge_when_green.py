@@ -2,12 +2,11 @@
 """merge_when_green.py <pr number or URL> [--repo owner/name] [--expect-head sha] [--expect-base branch] [--expect-base-sha sha] [--dry-run] — merge a pull request only when every check is green.
 
 THE RULE: MERGE only when the PR's exact head commit has >=1 check, every expected workflow has a completed pull_request run on that commit, and every check concluded success (`skipped`/`neutral` count only when >=1 other check succeeded). Everything else is NO MERGE (zero checks, unfinished/red workflow, failure/cancel/timeout/action_required, draft, conflict, CHANGES_REQUESTED, DIRTY/BLOCKED/UNSTABLE/UNKNOWN, head moved, head==default).
---expect-head/--expect-base/--expect-base-sha refuse if head, base, or base tip (read from branch, not baseRefOid) moved, including after a land-hold wait.
+--expect-head/--expect-base/--expect-base-sha refuse if head, base, or base tip (read from branch, not baseRefOid) moved, including after a land-hold wait. Without --expect-head, a folder with commits on top of the head refuses.
 Never uses `gh pr merge --auto` (AST-tested). "Base branch was modified" retries up to 3 rounds (unless --expect-base-sha -> exit 3).
 Exit codes: 0 merged (or --dry-run) | 1 NO MERGE | 2 timeout | 3 gh/usage error | 4 merge requested, not MERGED yet (merge queue; exit 1 with --expect-base-sha).
 LAND HOLD: waits inside --timeout while a live .reservation.json or land .lock exists in any lock folder listed by ~/.gearbox-state/land-holds/<owner>__<repo>.json (LAND_HOLD_DIR overrides), then re-reads and re-checks. Unreadable hold fails open; --no-land-wait/--dry-run skip wait.
-Logs one JSON line per run to ~/.gearbox-state/merge-when-green.jsonl (MERGE_WHEN_GREEN_LOG overrides).
-Owner decisions: 2026-11-12 always merge when green; 2026-11-22 merged gearbox deploys at once, app deploys/releases stay explicit.
+Logs one JSON line per run to ~/.gearbox-state/merge-when-green.jsonl (MERGE_WHEN_GREEN_LOG overrides). Owner decisions: 2026-11-12 always merge when green; 2026-11-22 merged gearbox deploys at once, app deploys/releases stay explicit.
 """
 import argparse
 import json
@@ -34,7 +33,6 @@ class Refused(GhError):  # a precondition read before a gh attempt failed: never
 
 # 6 retries over ~5.5 min for multi-minute TLS handshake blips (2026-11-29: PR #290, #299); no extra wait when green
 RETRY_DELAYS = (10, 20, 40, 60, 90, 120)
-# network failures, HTTP 499 (client closed) and HTTP 5xx (2026-11-17 PR 91, 2026-11-29 EOF, 2026-12-01 PR 321); other 4xx/auth fail at once
 TRANSIENT = re.compile(r"HTTP (?:5\d\d|499)|timeout|error connecting|connection (reset|refused)|network is unreachable|unexpected EOF", re.I)
 
 
@@ -54,7 +52,8 @@ def gh(*args, quiet404=False, before=None):
             return r.stdout
         if quiet404 and "404" in r.stderr:
             return ""
-        if delay is None or not TRANSIENT.search(r.stderr):
+        retry_read = r.stderr.startswith('Get "') and "can't assign requested address" in r.stderr
+        if delay is None or not (retry_read or TRANSIENT.search(r.stderr)):
             raise GhError(f"gh {' '.join(args[:3])} failed: {r.stderr.strip()[:200]}")
         _sleep(delay)
 
@@ -66,7 +65,9 @@ def lines(text):
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
-from _merge_attempts import report_retries  # noqa: E402
+from _merge_attempts import report_retries, switch_hint  # noqa: E402
+from _merge_overlap import local_ahead, overlap_refusals  # noqa: E402
+from _merge_plan import lock_dirs, plan_refusals  # noqa: E402
 from _workflow_yaml import _glob_match, _on_block, _path_filters, _paths_match, _strip_comments, is_expected  # noqa: E402, F401
 
 
@@ -84,7 +85,7 @@ def expected_workflows(repo, sha, pr=None):
 
 def workflow_runs(repo, sha):
     return lines(gh("api", "--paginate", f"repos/{repo}/actions/runs?head_sha={sha}&per_page=100", "--jq",
-                    ".workflow_runs[]|{id,path,event,status,conclusion,run_attempt}"))
+                    ".workflow_runs[]|{id,path,event,status,conclusion,run_attempt,created_at}"))
 
 
 def run_outcome(r):
@@ -122,8 +123,8 @@ def snapshot(repo, pr, expected, reported=None):
     latest = {r["path"]: r for r in sorted(runs, key=lambda r: r.get("id") or 0) if r["event"] == "pull_request"}
     report_retries(repo, latest.values(), reported)
     done = {w: latest[w] for w in expected if w in latest and latest[w]["status"] == "completed"}
-    return {"pr": p, "checks": checks, "blockers": blocking_reviewers(repo, pr), "runs": runs,
-            "missing": [w for w in expected if w not in done],
+    return {"pr": p, "checks": checks, "blockers": blocking_reviewers(repo, pr), "runs": runs, "overlap": overlap_refusals(gh, repo, pr, p["baseRefName"], runs),
+            "plan": plan_refusals(repo, pr, p), "missing": [w for w in expected if w not in done],
             "bad_runs": [f"{w}={r.get('conclusion')}" for w, r in done.items() if r.get("conclusion") not in OK]}
 
 
@@ -189,7 +190,8 @@ def pr_refusals(p, default_branch, blockers):
 def refusals(s, default_branch, method, sha, base=None, required_contexts=None, strict_required_checks=False):
     out = [f"missing completed workflow run: {n}" for n in s["missing"]]
     out += [f"workflow run not green (a start-up failure has no checks): {b}" for b in s["bad_runs"]]
-    out += check_refusals(s["checks"], required_contexts, strict_required_checks) + pr_refusals(s["pr"], default_branch, s["blockers"])
+    out += check_refusals(s["checks"], required_contexts, strict_required_checks) + pr_refusals(s["pr"], default_branch, s["blockers"]) + s.get("overlap", [])
+    out += s.get("plan", [])
     if s["pr"]["headRefOid"] != sha:
         out.append("head commit moved")
     if base and s["pr"].get("baseRefName") != base:
@@ -212,26 +214,26 @@ def fingerprint(s):
                        sorted((r["path"], r["event"], r["status"], str(r.get("conclusion"))) for r in s["runs"])], sort_keys=True)
 
 
-def terminal_unmergeable(pr):
-    """States where GitHub Actions will not run pull_request workflows, so polling only burns the timeout."""
-    return (pr.get("state") != "OPEN" or bool(pr.get("isDraft"))
+def terminal_unmergeable(pr, sha):
+    return (pr["headRefOid"] != sha or pr.get("state") != "OPEN" or bool(pr.get("isDraft"))
             or pr.get("mergeable") == "CONFLICTING" or pr.get("mergeStateStatus") == "DIRTY")
 
 
-def wait_for_settled(repo, pr, expected, a):
-    """Poll until nothing is pending/missing, then re-read after the settle pause; changed set = wait again."""
+def wait_for_settled(repo, pr, sha, a):
+    """Recheck after the settle pause. Retry changed checks, but never wait on a replacement commit."""
+    expected = expected_workflows(repo, sha, pr)
     deadline = min(_now() + a.timeout, a.deadline_epoch) if getattr(a, "deadline_epoch", None) is not None else _now() + a.timeout
     reported = set()
     while True:
         s = snapshot(repo, pr, expected, reported)
-        if terminal_unmergeable(s["pr"]):
+        if terminal_unmergeable(s["pr"], sha):
             return s, False
         if settled(s):
             if _now() + a.settle > deadline:  # the settle pause must end inside the bound, else NO MERGE
                 return s, True
             _sleep(a.settle)
             again = snapshot(repo, pr, expected, reported)
-            if terminal_unmergeable(again["pr"]):
+            if terminal_unmergeable(again["pr"], sha):
                 return again, False
             if settled(again) and fingerprint(again) == fingerprint(s):
                 return again, False
@@ -267,15 +269,7 @@ def _hold_in(locks, now):
 def land_hold(repo):
     """The live land hold on repo as {plan, reason, expires_at}, or None. Fails open: any read error is no hold."""
     try:
-        d = os.environ.get("LAND_HOLD_DIR") or os.path.expanduser("~/.gearbox-state/land-holds")
-        name = "__".join(re.sub(r"[^A-Za-z0-9._-]", "_", s) for s in repo.split("/", 1))
-        with open(os.path.join(d, f"{name}.json")) as fh:
-            ptr = json.load(fh)
-        raw = ptr.get("locks_dirs")
-        dirs = [x for x in dict.fromkeys([*(raw if isinstance(raw, list) else ()), ptr.get("locks_dir")]) if isinstance(x, str) and x]
-        if not dirs:
-            raise KeyError("locks_dir")
-        for locks in dirs:
+        for locks in lock_dirs(repo):
             if hold := _hold_in(locks, _now()):
                 setattr(land_hold, "error", None)
                 return hold
@@ -310,7 +304,7 @@ def land_gate(repo, pr, sha, method, default, a, deadline):
     # re-read and settle after the hold (2026-11-24 PRs 181/223/224); an API error exits 3, never 1 (2026-11-29 PR 289)
     try:
         rest = argparse.Namespace(**{**vars(a), "timeout": max(1, int(deadline - _now()))})
-        s, timed_out = wait_for_settled(repo, pr, expected_workflows(repo, sha, pr), rest)
+        s, timed_out = wait_for_settled(repo, pr, sha, rest)
     except (GhError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
         raise GhError(f"error re-reading after the land hold: {e}") from e
     strict = bool(getattr(a, "strict_required_checks", False))
@@ -336,7 +330,8 @@ def after_merge(repo, default_branch):
     """Print the fast-forward command for the checkout this script was called in (rules/git-safety.md)."""
     def git(*a):
         try:
-            r = subprocess.run(["git", *a], capture_output=True, text=True, timeout=15)
+            # without the flag, a status killed at the limit leaves an empty .git/index.lock (twice)
+            r = subprocess.run(["git", "--no-optional-locks", *a], capture_output=True, text=True, timeout=15)
         except subprocess.TimeoutExpired as e:
             print(f"merge-when-green: git {' '.join(a)} timed out after {e.timeout}s (non-fatal)", file=sys.stderr)
             return ""
@@ -351,6 +346,11 @@ def after_merge(repo, default_branch):
         gap = gh("api", f"repos/{repo}/compare/{local}...{default_branch}", "--jq", ".ahead_by").strip() if local else "?"
     except GhError:
         gap = "?"
+    cur = git("-C", wt, "branch", "--show-current") if wt else ""
+    if wt and cur and cur != default_branch:
+        print(f"merge-when-green: local {default_branch} in {wt} is {gap} commits behind origin/{default_branch} "
+              f"(checked out on {cur}; run: git -C {wt} fetch -q origin {default_branch}:{default_branch}{switch_hint(repo, wt, cur, default_branch)}{extra})")
+        return
     if wt and git("-C", wt, "status", "--porcelain"):
         print(f"merge-when-green: local {default_branch} in {wt} is {gap} commits behind origin/{default_branch} "
               f"(dirty working tree; run: git -C {wt} fetch -q origin && git -C {wt} merge --ff-only origin/{default_branch}; git refuses if an uncommitted file overlaps{extra})")
@@ -370,10 +370,10 @@ def decide(repo, a):
         return repo, first, {"pr": head, "checks": []}, method, ["head commit moved"], False, info["defaultBranchRef"]["name"]
     title = json.dumps(re.sub(r"[\x00-\x1f\x7f\u2028\u2029]", " ", str(head.get("title", "")))[:120])  # PR text: no forged lines
     print(f"merge-when-green: checking {repo}#{a.pr}: title {title}", flush=True)
-    if head["state"] != "OPEN":  # a merged PR stays mergeStateStatus UNKNOWN: polling it only burns the timeout
-        return repo, first, {"pr": head, "checks": []}, method, [f"pull request is {head['state']}"], False, \
-            info["defaultBranchRef"]["name"]
-    s, timed_out = wait_for_settled(repo, a.pr, expected_workflows(repo, first, a.pr), a)
+    stop = [f"pull request is {head['state']}"] if head["state"] != "OPEN" else [] if a.expect_head else local_ahead(first)
+    if stop:  # a merged PR stays mergeStateStatus UNKNOWN: polling it only burns the timeout
+        return repo, first, {"pr": head, "checks": []}, method, stop, False, info["defaultBranchRef"]["name"]
+    s, timed_out = wait_for_settled(repo, a.pr, first, a)
     default_branch = info["defaultBranchRef"]["name"]
     strict = bool(getattr(a, "strict_required_checks", False))
     req_ctx = required_status_checks(repo, a.expect_base or s["pr"].get("baseRefName") or default_branch) if strict else []
@@ -490,8 +490,8 @@ def main(argv=None, races=0):
     except ImportError as exc:
         aid = os.urandom(6).hex()
         log(repo, a.pr, sha, "PUBLISH_ATTEMPT_START", "entering publish queue", event="publish_attempt_start", attempt_id=aid, publish_plan=a.publish_plan)
-        ex = {"attempt_id": aid, "publish_plan": a.publish_plan, "publish_wait_seconds": 0, "publish_outcome": "renew_failed" if a.publish_ticket else "unavailable"}
-        if a.publish_ticket:
+        ex = {"attempt_id": aid, "publish_plan": a.publish_plan, "publish_wait_seconds": 0, "publish_outcome": "renew_failed" if a.publish_ticket is not None else "unavailable"}
+        if a.publish_ticket is not None:
             return _merge_stop(a, repo, url, sha, f"publish ticket unusable: {exc}", 2, waited, ex)
         print(f"merge-when-green: publish queue unavailable: {exc}; merging without it", file=sys.stderr)
         return _merge(a, repo, url, sha, s, method, default, waited, extra=ex)

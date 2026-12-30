@@ -379,7 +379,9 @@ abbreviated:
 a plan-declared gate entry. When that id is an `at_land` gate of the same land,
 land does not run the plan-declared gate: the `at_land` gate (the full suite)
 already runs the same tests on the same merged tree, so the land would run them
-twice. The covered gate still runs in every session's verify step. Only an
+twice. A session's verify step reads the field the same way when its own gate
+list holds both gates ([verify-gates.md](verify-gates.md), "Covered gates");
+when the covering gate is not in the list, the covered gate runs there. Only an
 `at_land` gate can cover, and an `at_land` gate is never dropped, so a cover
 cannot remove the check that does the covering. An id that is not an `at_land`
 gate of this land covers nothing. The candidate tree is the plan's own code,
@@ -530,6 +532,10 @@ that session is already in the plan, the directive adds
   candidate `at_land` entry replaces a plan-declared copy of the same gate.
   `expect` is honoured at land. The land brief names each `at_land` gate the
   plan added, changed or removed.
+- **2026-12-26 (clarification; shape unchanged).** Under `--auto` nobody reads that
+  brief, so a plan that changes, removes or replaces a gate that was there before it
+  parks `auto-land-gate-change` (`land_at_land.rewritten_gates`). A gate id that
+  neither origin nor the plan's own registry had only adds a check, and lands.
 - **2026-10-02 (operator option B).** The record commit must be one commit on the
   pinned parent whose tree equals the tree finish staged and checked, blob by blob.
   Any change by a commit hook parks. A failed hook parks `push-failed` and is never

@@ -83,7 +83,11 @@ Check 5 directions for misplaced content:
 
 ## Skill Budget Monitoring
 
-Calculate total character count across ALL skill `description` fields (from frontmatter of all skill/command files at both project and global levels).
+From the project root, run
+`~/.claude/.venv/bin/python ~/.claude/scripts/skill_description_counts.py`.
+The counter reads full YAML descriptions, including multiline text, and ranks entries by character count.
+Report each directory separately. The total counts installed copies across clients.
+If the command fails, report the errors and label any totals as partial.
 
 Community research suggests a ~16K character budget for skill metadata — skills beyond this may be silently invisible (cannot be discovered or invoked). **Note: this figure is community-discovered, not officially documented by Anthropic, and may change.**
 

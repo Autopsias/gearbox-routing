@@ -117,6 +117,18 @@ def test_the_exported_runner_can_climb_the_mirrored_policy(tmp_path):
     assert nxt != rr.EXHAUSTED and nxt["model_id"] in ("sonnet", "opus"), nxt
 
 
+def test_the_exported_runner_finds_a_google_profile_that_agy_accepts(tmp_path):
+    """plan-execute asks for provider `google`; `agy` has no Flash-Lite and no `minimal` effort."""
+    repo = Path(__file__).resolve().parents[1]
+    sync.mirror_public_files(repo, tmp_path)
+    spec = importlib.util.spec_from_file_location("rr", repo / "harness" / "scripts" / "resolve_route.py")
+    rr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rr)
+    for task_class in ("mechanical", "standard_build", "agentic_build", "deep_reasoning", "linchpin"):
+        cell = rr.resolve(task_class, "google", ssot_path=str(tmp_path / "model-routing.yaml"))
+        assert "flash-lite" not in cell["model_id"] and cell["native_effort"] in ("low", "medium", "high"), cell
+
+
 def test_task_token_rewrite_fails_closed_on_an_unknown_id():
     import pytest
 

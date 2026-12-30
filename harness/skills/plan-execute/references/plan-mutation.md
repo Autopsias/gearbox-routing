@@ -12,6 +12,10 @@ stderr warning naming the consequence: this session's outcomes are excluded from
 proposals until amended, because `task_class` is how a routing retro groups sessions by kind
 of work.
 
+`--blocking-rule` (add and amend) sets `verify.blocking_rule`. ALWAYS pass it for a session with
+a review gate: the reviewer reads only this field, so a "what blocks" list in `--prompt` never
+reaches it and the reviewer alone decides what blocks. A session with no gate refuses it.
+
 **One renderer.** These commands own no HTML assembler. They mutate `spec.json` and re-run
 *plan-builder's own* renderer, carrying recorded state forward with
 `article_block.carry_over_state` — so article containment, the nav strip, header counts,
@@ -38,6 +42,8 @@ while any live (non-terminal) dependent exists, direct **or** transitive, and na
 sets. Two escapes, both recorded: `--cascade` retires the whole live sub-tree, and
 `--drop-dependency` keeps the dependents, removing the retired session from their
 `depends_on` **and** appending a warning to their prompts in the same transaction.
+`--cascade` refuses to take the acceptance review with it, because `land` needs that report:
+cut scope with `--drop-dependency`, then `land-waive` the criteria the owner gave up.
 
 **One containment gate.** "Correct by construction" is a claim about the renderer, and a
 claim is not a check — so every mutation runs `structural_gate.containment_report` over the
@@ -58,7 +64,8 @@ binds to the manifest digest, so mutating now would make that run refuse as `sta
 and halt the plan); **recorded state mid-flight** — an unsettled `_verify_state/<sid>.json`
 (no outcome yet, or `rework` awaiting the re-dispatch) or a persisted-but-unreplayed
 `_closeouts/<sid>.json`, for the same digest reason; and **`builder_drift`** — if re-rendering with today's plan-builder
-would change the page even with *no* mutation applied, the command prints the diff and
+would change the page even with *no* mutation applied (the line that holds the plan's own
+folder does not count, so you can test a mutation on a copy of the plan), the command prints the diff and
 requires `--allow-builder-drift`, so a builder-version upgrade can never ride in
 unannounced. A plan with no `spec.json` is refused outright: there is no second renderer.
 

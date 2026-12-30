@@ -3,6 +3,7 @@ the ``finish-running`` park and the three ``finish-superseded`` cases. Split out
 bound); ``../references/finish-contract.md`` is the authority for the wording's
 conditions."""
 
+from pathlib import Path
 import re
 import shlex
 
@@ -105,3 +106,20 @@ def brief(out, notes):
         if ci.get("verdict") in REPOLL:
             lines.append(f"  Re-run later: run.py finish {out['plan_dir']} --no-wait")
     return "\n".join(lines + [n for n in notes if n])
+
+
+def index_superseded(plan_dir):
+    """Return the matching `_plans_index.md` line when this plan is marked Superseded."""
+    p = Path(plan_dir).resolve()
+    idx = p.parent.parent / "_plans_index.md"
+    if not idx.is_file():
+        return None
+    marker = f"_plans/{p.name}/PLAN.html"
+    try:
+        lines = idx.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        if marker in line and re.search(r"\bsuperseded\b", line, re.I):
+            return line.strip()
+    return None

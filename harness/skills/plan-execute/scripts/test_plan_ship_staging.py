@@ -158,7 +158,7 @@ def test_the_hook_retry_also_survives_a_gitignored_plans_dir(iso_plans_ignored):
     hooks = root / ".git" / "hooks"
     (hooks / "pre-commit").write_text(
         "#!/bin/sh\n"
-        "if [ ! -f .rewrote ]; then : > .rewrote; echo 'formatted' >> src/b.py; exit 1; fi\n"
+        "if [ ! -f .rewrote ]; then : > .rewrote; echo 'formatted' >> src/b.py; echo 'ruff format: reformatted src/b.py' >&2; exit 1; fi\n"
         "exit 0\n")
     (hooks / "pre-commit").chmod(0o755)
     _touch(tree, f"_plans/{SLUG}/run.ndjson", '{"event": "gate"}\n')

@@ -35,11 +35,18 @@ Moved from SKILL.md "Plan-level git isolation — the whole-plan lifecycle". The
    unconditionally (a retired plan leaves the `active` list in `plans-status`
    and stops blocking `begin`; plans that never used isolation are supported —
    the mark goes in `run_state.json` and no worktree is touched), removes the worktree ONLY when clean (a dirty one is
-   preserved and its path reported, never forced), and ALWAYS keeps the
-   branch, local and remote — an unlanded branch is the only copy of work
+   preserved and its path reported, never forced), and ALWAYS keeps an
+   unmerged branch, local and remote — it is the only copy of work
    nobody merged, and deleting it is a decision only an operator makes,
    naming the branch, never a lifecycle transition this command makes on its
    own.
+
+   **Also run it after a merge by hand** of a plan with no pull request on record.
+   With one, `retire-plan` refuses: close it with `land-verify`
+   ([land-and-finish.md](land-and-finish.md)). Otherwise `retire-plan` closes the plan
+   completely: it copies the git-ignored files to `~/.gearbox-state/worktree-archive/`
+   (`saved` in the result), then removes the worktree and the local branch.
+   Until it runs, the plan counts as open and the weekly clean-up keeps its folder.
 
 **Registry commands** (repo-wide, no `<plan-dir>` — they scan `_plans/` under
 cwd):

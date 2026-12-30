@@ -259,6 +259,8 @@ def _resolve_path(token: str, repo_root: Path, claude_dir: Path, tracked: set[st
     token = _strip_doc_anchor(token)
     if token.startswith("~/.claude"):
         rel = token[len("~/.claude"):].lstrip("/")
+        if rel in tracked:  # the next deploy puts this copy there; the deployed one can lack a new flag
+            return repo_root / rel
         candidate = claude_dir if not rel else claude_dir / rel
         return candidate if candidate.exists() else None
     if token.startswith("~") or token.startswith("/"):
@@ -420,9 +422,7 @@ def format_report(result: dict) -> str:
             lines.append(f"  {f['document']}:{f['line']}  {f['kind']} `{f['token']}`  — {f['reason']}")
     if result["skips"]:
         lines.append("")
-        lines.append("SKIPPED:")
-        for s in result["skips"]:
-            lines.append(f"  {s['document']}:{s['line']}  {s['kind']} `{s['token']}`  — {s['reason']}")
+        lines.append(f"{len(result['skips'])} claims skipped as ambiguous (list: --json)")
     return "\n".join(lines)
 
 

@@ -65,8 +65,8 @@ def plan(tmp_path):
 
 
 def _begin_finalize(plan_dir):
-    verify.verify_begin(plan_dir, "s01")
-    return verify.verify_finalize(plan_dir, "s01")
+    out = verify.verify_begin(plan_dir, "s01")
+    return out if out["action"] == "rework" else verify.verify_finalize(plan_dir, "s01")
 
 
 def test_require_evidence_resolves_into_manifest(plan):
@@ -103,6 +103,21 @@ def test_missing_evidence_path_is_refused(plan, tmp_path):
     cp.persist(plan, "s01", {**_DONE, "evidence": [str(tmp_path / "nope.txt")]})
     out = _begin_finalize(plan)
     assert out["action"] in ("rework", "halted")
+
+
+def test_bad_evidence_is_refused_before_any_gate_runs(plan):
+    # 2026-12-24: an 18-minute suite ran twice because the list was read only after it.
+    cp.persist(plan, "s01", _DONE)
+    assert verify.verify_begin(plan, "s01")["gate"] == "evidence"
+
+
+def test_evidence_deleted_during_the_gates_is_still_refused(plan, tmp_path):
+    ev = tmp_path / "proof.txt"
+    ev.write_text("proof\n")
+    cp.persist(plan, "s01", {**_DONE, "evidence": [str(ev)]})
+    assert verify.verify_begin(plan, "s01")["action"] != "rework"
+    ev.unlink()
+    assert verify.verify_finalize(plan, "s01")["gate"] == "evidence"
 
 
 def test_simulate_skips_evidence(plan):

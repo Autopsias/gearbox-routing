@@ -21,6 +21,7 @@ Run: pytest plan-execute/scripts/test_structural_gate.py -q
 """
 
 import json
+import os
 import sys
 from types import SimpleNamespace
 from pathlib import Path
@@ -394,5 +395,38 @@ def test_eslint_is_spawned_offline(monkeypatch, tmp_path):
     monkeypatch.delenv("PLAN_EXECUTE_SKIP_BROWSER_CHECKS", raising=False)
     monkeypatch.setattr(sg, "_js_check_preconditions", lambda _p: (["1;"], None))
     monkeypatch.setattr(sg.subprocess, "run", fake_run)
+    monkeypatch.setattr("eslint_find.shutil.which", lambda _n: None)
+    monkeypatch.setenv("HOME", str(tmp_path))  # no npx-cached copy either
     assert sg.check_js_parses(tmp_path)["status"] == "skipped"
     assert "--offline" in seen["argv"]
+
+    # an npx-cached copy is run directly: npx --offline misses it (ENOTCACHED)
+    cached = tmp_path / ".npm/_npx/abc/node_modules/.bin/eslint"
+    cached.parent.mkdir(parents=True)
+    cached.touch(mode=0o755)
+    sg.check_js_parses(tmp_path)
+    assert seen["argv"][0] == str(cached)
+
+
+def test_eslint_skips_unusable_cached_copy(monkeypatch, tmp_path):
+    """A dangling link raised in the mtime sort and a non-executable copy raised at
+    spawn, both before the gate's own handler (Codex land review of PR 624)."""
+    monkeypatch.setattr("eslint_find.shutil.which", lambda _n: None)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    dangling, plain, good = (tmp_path / f".npm/_npx/{d}/node_modules/.bin/eslint" for d in ("a", "b", "c"))
+    for p in (dangling, plain, good):
+        p.parent.mkdir(parents=True)
+    dangling.symlink_to(tmp_path / "gone")
+    plain.touch(mode=0o644)
+    assert sg.find_eslint() is None
+    good.touch(mode=0o755)
+    os.utime(good, (1, 1))   # the oldest copy, yet the only one that can run
+    assert sg.find_eslint() == str(good)
+
+
+def test_an_eslint_that_cannot_start_is_a_skip_not_a_crash(monkeypatch, tmp_path):
+    empty = tmp_path / "eslint"
+    empty.touch(mode=0o755)
+    monkeypatch.setattr(sg, "find_eslint", lambda: str(empty))
+    monkeypatch.setattr(sg, "_js_check_preconditions", lambda _p: (["1;"], None))
+    assert sg.check_js_parses(tmp_path)["status"] == "skipped"

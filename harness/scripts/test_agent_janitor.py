@@ -14,6 +14,7 @@ Fixtures live in conftest.py; row builders in janitor_helpers.py.
 import argparse
 import os
 import shutil
+import signal
 import subprocess
 import time
 import uuid
@@ -161,6 +162,35 @@ def test_codex_broker_is_killable_only_when_its_cwd_is_gone(tmp_path, name, made
     assert aj.match_pattern(proc) == "codex-broker"
     cand = aj.classify(proc, "codex-broker", time.time())
     assert (cand.cls, cand.reason) == (cls, reason)
+
+
+@pytest.mark.parametrize("pidfile, made, want", [
+    ("my vm/ha.pid", False, ("dead-session", "lima-machine-gone")),
+    ("my vm/ha.pid", True, None),  # Colima's healthy host agent: never a candidate
+    (None, False, ("unknown", "lima-pidfile-unnamed")),
+    ("no home/vm/ha.pid", False, ("unknown", "lima-home-missing")),  # unmounted volume
+])
+def test_lima_hostagent_is_killable_only_when_its_machine_is_gone(tmp_path, pidfile, made, want):
+    if made:
+        (tmp_path / "my vm").mkdir()
+    arg = f"--pidfile {tmp_path}/{pidfile} " if pidfile else ""
+    proc = fake(f"/usr/local/bin/limactl hostagent {arg}--socket /t/ha.sock vm", age=10 * HOUR)
+    assert aj.match_pattern(proc) == "lima-hostagent"
+    cand = aj.classify(proc, "lima-hostagent", time.time())
+    assert (cand and (cand.cls, cand.reason)) == want
+
+
+def test_lima_machine_that_cannot_be_read_is_not_dead(tmp_path, monkeypatch):
+    def denied(_path):
+        raise PermissionError(13, "denied")
+    monkeypatch.setattr(aj.classify_hostagent.__globals__["os"], "lstat", denied)
+    got = aj.classify_hostagent(f"limactl hostagent --pidfile {tmp_path}/vm/ha.pid vm")
+    monkeypatch.undo()
+    assert got == ("unknown", "lima-machine-unreadable")
+
+
+def test_lima_usernet_helper_is_not_matched():
+    assert aj.match_pattern(fake("/usr/local/bin/limactl usernet --listen /t/s", age=10 * HOUR)) is None
 
 
 def test_missing_session_dir_is_unknown_not_dead():
@@ -388,6 +418,18 @@ def test_apply_skips_when_gearbox_deploy_holds_its_lock(spawner, session_dirs):
     assert logged("gearbox-deploy-lock-busy")
 
 
+def test_a_dead_deploys_lock_is_reclaimed_and_a_live_one_is_not(tmp_path):
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    for pid, acquired in ((dead.pid, True), (os.getpid(), False), ("", False)):
+        root = tmp_path / f"root-{pid}"
+        (root / aj.GEARBOX_LOCK_NAME).mkdir(parents=True)
+        (root / aj.GEARBOX_LOCK_NAME / "pid").write_text(str(pid))
+        with aj.GearboxLock(str(root)) as lock:
+            assert lock.acquired is acquired, pid
+        assert (root / aj.GEARBOX_LOCK_NAME).exists() is not acquired
+
+
 def test_two_sibling_sessions_a_ends_b_is_neither_listed_nor_killed(spawner, session_dirs):
     """[HARDENED:codex-HIGH] required test: siblings A and B share the same
     scratchpad ROOT. Ending A's session must scope the reap to EXACTLY A's own
@@ -471,6 +513,38 @@ def test_orphan_codex_broker_tree_is_killed_and_counts_once(spawner, tmp_path, m
     assert not _alive(root.pid)
     for kid in kids:
         assert not _alive(kid), f"broker child {kid} survived"
+
+
+def test_dead_lima_hostagent_is_stopped_by_apply(tmp_path):
+    """2026-12-20: 4 of these held about 4 cores, ignored SIGTERM, and matched no janitor rule."""
+    (tmp_path / "hostagent").write_text("trap '' TERM\nwhile :; do sleep 1; done\n")
+    start = '(exec -a limactl bash hostagent --pidfile "$1" vm) >/dev/null 2>&1 & echo $!'
+    pid = int(subprocess.run(["bash", "-c", start, "_", str(tmp_path / "gone" / "ha.pid")],
+                             cwd=tmp_path, capture_output=True, text=True, check=True).stdout)
+    try:
+        deadline = time.time() + 10
+        while not (procs := [p for p in only(aj.ps_snapshot(), {pid}, HOUR) if p.base == "limactl"]):
+            assert time.time() < deadline, "the stand-in host agent did not start"
+            time.sleep(0.1)
+        assert aj.cmd_reap(reap_args(apply=True), out=open(os.devnull, "w"), procs=procs) == 0
+        assert not _alive(pid)
+    finally:
+        if _alive(pid):
+            os.kill(pid, signal.SIGKILL)
+
+
+def test_registry_finds_the_folder_of_a_background_session(tmp_path, monkeypatch):
+    """Its daemon runs in ~, so a root built from the cwd named a folder that never existed."""
+    sid = str(uuid.uuid4())
+    real = tmp_path / "-Users-x-repo" / sid
+    real.mkdir(parents=True)
+    monkeypatch.setattr(aj, "SCRATCHPAD_BASE", str(tmp_path))
+    monkeypatch.setattr(aj, "_cwds", lambda pids: {p: "/Users/x" for p in pids})
+    daemon = fake("/x/bin/claude daemon run", pid=11)
+    child = fake(f"/bin/sh -c CODEX_COMPANION_SESSION_ID={sid} node x.mjs", pid=12, ppid=11)
+    (entry,) = aj.build_live_session_registry([daemon, child])
+    assert (entry["session_id"], entry["scratchpad_root"]) == (sid, str(real))
+    assert entry["session_roots"] == {str(real)}
 
 
 def test_apply_aborts_when_the_registry_is_incomplete(monkeypatch):

@@ -29,8 +29,11 @@ Pick the mode from the user's request (default: `status`):
 
 NEVER hardcode `$REPO/domain-contract.json` without checking `$REPO/.claude/domain-contract.json` first, and NEVER follow symlinks escaping `$REPO`.
 
+First run `git rev-parse --path-format=absolute --show-toplevel` as its own call, and paste the result below: the
+command guard refuses every command with a `$` + `(` substitution.
+
 ```bash
-REPO="$(git rev-parse --path-format=absolute --show-toplevel)"
+REPO="<repo root>"
 if [ -f "$REPO/domain-contract.json" ] && [ ! -L "$REPO/domain-contract.json" ]; then
   CONTRACT="$REPO/domain-contract.json"
 elif [ -f "$REPO/.claude/domain-contract.json" ] && [ ! -L "$REPO/.claude/domain-contract.json" ]; then
@@ -95,7 +98,7 @@ Use when onboarding a repository onto an active, certified, tracked `domain-cont
 ALWAYS pair `--merge` with `--output` for in-place updates (`--merge` alone prints a read-only preview to stdout).
 
 ```bash
-REPORT="$(mktemp -t ontology-report-XXXXXX.json)"
+REPORT="<scratch folder>/ontology-report.json"
 python3 "$HOME/.claude/scripts/ontology_discover.py" --repo "$REPO" --merge "$CONTRACT" --output "$CONTRACT" --report "$REPORT"
 python3 "$HOME/.claude/scripts/ontology_cli.py" validate --contract "$CONTRACT"
 ```

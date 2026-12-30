@@ -22,7 +22,7 @@ both: they have the same names.
 | | `claude/skills/` (installed by `install.sh`) | `harness/skills/` |
 |---|---|---|
 | Reads the policy at | `~/.claude/claude/model-routing.yaml` after `install.sh`; `claude/model-routing.yaml` in a clone of this repo | `~/.claude/model-routing.yaml` |
-| `routing-retro` | One scanner script. Works from any project. Writes only to the misroute ledger, after you confirm. | 16 scripts. Also reads the outcome logs that the [plan pipeline](plan-pipeline.md) and the [compaction policy](compaction.md) write. Also records a proposal you reject (see below). |
+| `routing-retro` | One scanner script. Works from any project. Writes only to the misroute ledger, after you confirm. | 23 scripts. Also reads the outcome logs that the [plan pipeline](plan-pipeline.md) and the [compaction policy](compaction.md) write. Also records a proposal you reject (see below). |
 | `routing-update` | Run it in your clone of this repo; then run `install.sh` again. | Needs the plan pipeline. Some steps assume the original author's deploy tool. |
 
 ## Rejected proposals (`harness/` copy)
@@ -88,6 +88,9 @@ Run `./install-module --remove routing-skills` first to take the hook out of `se
 
 ## Cautions
 
+- The `harness/` copy can also read a signed file with benchmark results. That
+  file is not in this repo, so leave out `--bundle-pin`: the report then uses your
+  own outcome log only.
 - `/routing-update` edits several routing files after one approval. It bumps
   the policy version and writes a changelog entry.
 - The shipped model ids and prices are dated examples. See

@@ -33,6 +33,7 @@ import re
 
 import llm_review_gate as lrg
 import run_state_io as rsi
+import stuck_council as sc
 import untrusted_block as ub
 
 # Consecutive same-signature failures that arm the protocol.
@@ -66,6 +67,9 @@ _SUMMARYISH = re.compile(r"^=+.*=+$|^\s*\d+\s+(failed|passed|error)", re.I)
 # the unattributable branch and could never arm — see `signature`'s docstring.
 _INDETERMINATE = re.compile(
     r"^\[llm-review-gate\]\s+level=(\S+)\s+verdict=indeterminate", re.I | re.M)
+_UNCHANGED_REVIEW = re.compile(r"no file in the reviewed surface changed", re.I)
+_UNCHANGED_BULLET = re.compile(
+    r"^\s*-\s+[0-9a-f]{6,}\s+(\S+?):(\d+)\s+\[([a-z]+)\]\s+(.+)$", re.I | re.M)
 
 
 def _normalise(line):
@@ -117,6 +121,29 @@ def _review_signature(text):
     if not findings:
         return None
     normalised = sorted(_WS.sub(" ", _NUM.sub("<n>", f)).strip().lower() for f in findings)
+    locus = " ; ".join(normalised)
+    blob = f"review-findings|{locus}"
+    return {
+        "class": "review-findings",
+        "locus": locus[:_LOCUS_MAX],
+        "sig": hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12],
+        "armable": True,
+        "keys": _carry_keys(normalised),
+    }
+
+
+def _unchanged_review_signature(text):
+    """Zero-edit rework failure (`no file in the reviewed surface changed`) lists
+    still-open findings as bullets instead of a JSON array; sign them with the
+    same `review-findings` keys so stuck_protocol arms and climbs on the next run."""
+    if not _UNCHANGED_REVIEW.search(text):
+        return None
+    normalised = sorted(
+        _WS.sub(" ", _NUM.sub("<n>", f"{m.group(1)}|{m.group(2)}|{m.group(3)}|{m.group(4)}")).strip().lower()
+        for m in _UNCHANGED_BULLET.finditer(text)
+    )
+    if not normalised:
+        return None
     locus = " ; ".join(normalised)
     blob = f"review-findings|{locus}"
     return {
@@ -200,7 +227,7 @@ def signature(excerpt):
     """
     text = excerpt or ""
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    for branch in (_review_signature, _indeterminate_signature):
+    for branch in (_review_signature, _unchanged_review_signature, _indeterminate_signature):
         sig = branch(text)
         if sig:
             return sig
@@ -243,7 +270,7 @@ def armed(rec):
     return bool(rec) and rec.get("armable", True) and int(rec.get("consecutive") or 0) >= TRIGGER_AT
 
 
-def record_failure(plan_dir, session_id, excerpt):
+def record_failure(plan_dir, session_id, excerpt, *, closeout_result=None):
     """Record one failed attempt for ``session_id`` and return the running record.
 
     Returns ``{class, locus, sig, consecutive, attempts, triggered}``. ``triggered``
@@ -261,11 +288,24 @@ def record_failure(plan_dir, session_id, excerpt):
     # multi-attempt cohorts, 1 rung change, 0 of 182 records with `escalated_from`).
     carried = sorted(set(prev.get("keys") or []) & set(sig["keys"]))
     same = prev.get("sig") == sig["sig"] or bool(carried)
+    eff_closeout, halted = sc.session_gate_state(plan_dir, session_id, state, closeout_result)
+    halt_clears = int((state.get("halt_clears") or {}).get(session_id) or 0)
+    excl = sc.exclusion_reason(sig, excerpt, closeout_result=eff_closeout, halted=halted) or (
+        None if sig["armable"] else "excluded_non_technical"
+    )
+    tech_ok = sig["armable"] and excl is None
+    same_tech = (tech_ok and prev.get("sig") == sig["sig"]
+                 and not prev.get("council_exclusion")
+                 and int(prev.get("technical_consecutive") or 0) > 0
+                 and int(prev.get("halt_clears") or 0) == halt_clears)
     rec = {
         "sig": sig["sig"],
         "class": sig["class"],
         "locus": sig["locus"],
         "consecutive": (prev.get("consecutive", 0) + 1) if same else 1,
+        "technical_consecutive": (int(prev.get("technical_consecutive") or 0) + 1) if same_tech else (1 if tech_ok else 0),
+        "council_exclusion": excl,
+        "halt_clears": halt_clears,
         "attempts": prev.get("attempts", 0) + 1,
         "previous_sig": prev.get("sig"),
         # Persisted, because `escalation` reads this record straight out of
@@ -291,9 +331,15 @@ def clear(plan_dir, session_id):
     its verify state is reset). Missing history is a no-op."""
     state = rsi.load_state(plan_dir)
     stuck = state.get("stuck") or {}
-    if stuck.pop(session_id, None) is not None:
+    changed = stuck.pop(session_id, None) is not None
+    if changed:
         state["stuck"] = stuck
-        rsi.save_state(plan_dir, state)
+    diag = state.get("council_diagnosis") or {}
+    if diag.pop(session_id, None) is not None:
+        state["council_diagnosis"] = diag
+        changed = True
+    if changed:
+        rsi.save_state(plan_dir, state)  # single-writer: host orchestrator owns run_state.json
 
 
 def research_prompt(rec):
@@ -376,3 +422,39 @@ you touch the code again:
 This pass is the rung between "retry" and "raise the model" on the standing escalation
 ladder -- do not skip past it to a model escalation.
 """
+
+
+# SSOT-governed Council diagnosis eligibility, atomic reservation, and host dispatch, separate from `armed()`.
+_council_exclusion_reason = sc.exclusion_reason
+council_diagnosis_episode_id = sc.episode_id
+council_diagnosis_reason = sc.diagnosis_reason
+council_diagnosis_used = sc.diagnosis_used
+can_request_council_diagnosis = sc.can_request
+record_council_diagnosis = sc.record_diagnosis
+run_host_council_diagnosis = sc.run_host_diagnosis
+
+
+def council_diagnosis_eligible(
+    rec, excerpt="", *, opt_in=None, closeout_result=None, episode_used=False, halted=False, stagnation_or_dissent=False,
+):
+    """Pure boolean wrapper around :func:`council_diagnosis_reason`."""
+    return council_diagnosis_reason(
+        rec, excerpt, opt_in=opt_in, closeout_result=closeout_result,
+        episode_used=episode_used, halted=halted, stagnation_or_dissent=stagnation_or_dissent,
+    ) is None
+
+
+def council_diagnosis_brief(rec, *, session_id="", stagnation_or_dissent=False):
+    """Build a minimal, neutral source-only fact brief for technical or review-stagnation diagnosis."""
+    prefix = f"Session {session_id}: " if session_id else ""
+    cls = rec.get("class", "unknown")
+    is_review = cls == "review-findings" or bool(stagnation_or_dissent)
+    matches = rec.get("consecutive", 0) if is_review else rec.get("technical_consecutive", rec.get("consecutive", 0))
+    kind_label = "review-findings stagnation" if is_review else "technical failure"
+    locus_block = ub.gate_block(str(rec.get("locus") or ""), max_chars=_LOCUS_MAX)
+    return (
+        f"{prefix}Repeated {kind_label} ({matches} consecutive matches, class={cls}, sig={rec.get('sig', '')}).\n"
+        f"Normalised locus:\n{locus_block}\n"
+        "Task: provide ONE falsifiable root-cause diagnosis and ONE concrete discriminating test that confirms or disconfirms it. "
+        "Diagnosis only: do not edit files, do not vote to waive any finding, invoke another executor, clear a halt, or bypass verification."
+    )

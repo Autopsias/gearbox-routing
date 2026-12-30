@@ -311,11 +311,11 @@ def publish_pr(mwg: Any, a: Any, repo: str, url: str, sha: str, s: dict[str, Any
         ext = float(mwg._now()) + 120.0
         deadline = min(ext, a.deadline_epoch) if getattr(a, "deadline_epoch", None) is not None else ext
     if not mpq.publish_queue_enabled():
-        if own:
-            return _stop(mwg, a, repo, url, sha, f"publish ticket {own} given but the publish queue is disabled (PLAN_EXECUTE_PUBLISH_QUEUE=0)", 2, waited, meta("renew_failed"))
+        if own is not None:
+            return _stop(mwg, a, repo, url, sha, f"publish ticket {own or '<empty>'} given but the publish queue is disabled (PLAN_EXECUTE_PUBLISH_QUEUE=0)", 2, waited, meta("renew_failed"))
         return _fallback_merge(mwg, a, state, deadline, meta("disabled"))
     try:
         _, qdir = mpw._setup_queue(repo)
-    except (ImportError, OSError, ValueError) as exc:
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
         return _queue_unavailable(mwg, a, state, own, deadline, meta, exc)
     return _publish_loop(mwg, a, state, plan, own, qdir, mpw.resolve_mutex_repo(repo), deadline, meta)

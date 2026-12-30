@@ -15,6 +15,7 @@ import glob
 import json
 import os
 import re
+import sys
 import time
 
 STOP_KINDS = (
@@ -109,8 +110,12 @@ def tool_names(lines, ids):
     for line in lines:
         if '"tool_use"' in line and any(i in line for i in ids if i):
             try:
-                blocks = (json.loads(line).get("message") or {}).get("content") or []
+                row = json.loads(line)
+                if not isinstance(row, dict):
+                    raise ValueError("row is not an object")
+                blocks = (row.get("message") or {}).get("content") or []
             except ValueError:
+                print("mod_signals names: skipped an unreadable row", file=sys.stderr)
                 continue
             names.update({b.get("id"): b.get("name") for b in blocks
                           if isinstance(b, dict) and b.get("type") == "tool_use"})
@@ -126,7 +131,10 @@ def scan_file(path, t):
             continue
         try:
             d = json.loads(line)
+            if not isinstance(d, dict):
+                raise ValueError("row is not an object")
         except ValueError:
+            print("mod_signals scan: skipped an unreadable row", file=sys.stderr)
             continue
         if d.get("isSidechain"):
             continue

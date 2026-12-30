@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 # how the suite and the probes would start disagreeing about what a repo is.
 # HASH_PINNED / VCS_REQS / PROSE are the artifacts of real defects.
 from probe_tool_cases import TOOL_PROBES  # noqa: E402,F401  (re-exported)
-from probe_setup import (add_remote, age_commit, dangling_symlink,  # noqa: E402
+from probe_setup import (add_remote, age_commit, commit_gate_off, dangling_symlink,  # noqa: E402
                          hide_from_worktree, leave_stash, unmerged_branch)
 from test_health_shape import (HASH_PINNED, PROSE, VCS_REQS,  # noqa: E402
                                git, make_repo)  # noqa: F401  (make_repo re-exported)
@@ -144,6 +144,8 @@ def C(cid, case, plant, plant_expect, clean=None, clean_expect=("pass", None),
 
 
 WFP = ".github/workflows/ci.yml"
+MANUAL_WF = ("name: m\non: [workflow_dispatch]\njobs:\n  h:\n"
+             "    runs-on: ubuntu-latest\n    steps:\n      - run: echo hello\n")
 SELF_HOSTED = sub(sub(WF, CACHE), "runs-on: ubuntu-latest",
                   "runs-on: [self-hosted, macOS, ARM64]")
 NO_MANIFEST = r"no dependency manifest tracked — looked for requirements"
@@ -185,6 +187,14 @@ CASES = [
       {WFP: sub(WF, CACHE)}, ("warn", r"lockfile tracked but no dependency caching")),
     C("ci.caching", "control: no lockfile means nothing to cache, so still pass",
       {WFP: sub(WF, CACHE), "uv.lock": None}, ("pass", r"nothing to cache"), kind="control"),
+    C("ci.caching", "control: the cache step sits in a local composite action the workflow calls",
+      {WFP: sub(WF, CACHE, "      - uses: ./.github/actions/setup\n"),
+       ".github/actions/setup/action.yml": "runs:\n  steps:\n    - with:\n        enable-cache: true\n"},
+      ("pass", r"cache in use"), kind="control"),
+    C("ci.caching", "a local composite action with its cache off still warns",
+      {WFP: sub(WF, CACHE, "      - uses: ./.github/actions/setup\n"),
+       ".github/actions/setup/action.yml": "runs:\n  steps:\n    - with:\n        enable-cache: false\n"},
+      ("warn", r"no dependency caching")),
     # A self-hosted runner keeps its own disk: whether dependencies are cached is
     # a fact about the machine, which no workflow line states either way.
     C("ci.caching", "every job on a self-hosted runner: the cache is on its disk, not in the YAML",
@@ -223,13 +233,19 @@ CASES = [
       ("na", NO_MANIFEST)),
     C("ci.pre-commit", "no local hook gate",
       {".pre-commit-config.yaml": None}, ("warn", r"no local hook gate")),
-    C("ci.server-side-gate", "remote exists but nothing re-runs the checks",
-      {WFP: None}, ("warn", r"pushes to the remote are unverified"),
-      clean_expect=("pass", r"workflow\(s\) re-run the checks"),
+    C("ci.pre-commit", "a tracked check that this clone never switched on",
+      {}, ("warn", r"not switched on"), plant_setup=commit_gate_off),
+    C("ci.server-side-gate", "remote with no workflow warns; manual hello workflow passes presence only",
+      {WFP: None}, ("warn", r"no tracked workflow files"),
+      clean={WFP: MANUAL_WF}, clean_expect=("pass", r"workflow file\(s\) tracked:.*file presence only"),
       clean_setup=add_remote, plant_setup=add_remote),
+    C("ci.server-side-gate", "control: real workflow passes presence only",
+      {WFP: WF}, ("pass", r"workflow file\(s\) tracked:.*file presence only"),
+      clean={WFP: MANUAL_WF}, clean_expect=("pass", r"workflow file\(s\) tracked:.*file presence only"),
+      clean_setup=add_remote, plant_setup=add_remote, kind="control"),
     C("ci.server-side-gate", "no git remote at all: na, not a bogus warn",
       {WFP: None}, ("na", r"no git remote"),
-      clean_expect=("pass", r"re-run the checks"), clean_setup=add_remote),
+      clean_expect=("pass", r"workflow file\(s\) tracked:.*file presence only"), clean_setup=add_remote),
 
     # ---- code quality / hygiene ----
     C("cq.function-length", "boundary: a 100-line function passes, 101 refuses",

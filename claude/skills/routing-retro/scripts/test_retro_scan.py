@@ -53,11 +53,11 @@ def test_long_prompt_row_prices_the_whole_request(tmp_path):
 
 
 def test_unknown_served_id_stays_unpriced_despite_a_tier_rate(tmp_path):
-    served = "claude-sonnet-5-5-20990101"
+    served = "claude-sonnet-5-6-20990101"
     _, tier_prices, model_to_tier = retro_scan.parse_ssot(SSOT, "anthropic")
     assert retro_scan.resolve_tier(served, model_to_tier) == "workhorse" and "workhorse" in tier_prices
     s = _scan(tmp_path, [_reply(served, {"input_tokens": M}),
-                         _reply("claude-sonnet-5-5", {"input_tokens": M})])
+                         _reply("claude-sonnet-5-6", {"input_tokens": M})])
     assert s["cost_usd"] == 2.00
     assert s["unpriced_models"] == {served: 1}
 

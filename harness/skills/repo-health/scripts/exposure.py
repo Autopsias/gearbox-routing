@@ -38,7 +38,7 @@ SKILL = Path(__file__).resolve().parent.parent
 VENDOR = SKILL / "vendor" / "cloudflare-security-audit"
 # The vendored tree check_run was written against. A re-pin must re-read the
 # run contract (run-metadata.json, ledger states, findings branches) first.
-CONTRACT_TREE = "ccbc33ed119b28c3ef7b44a7e2081ab191ad63af"
+CONTRACT_TREE = "bf3bd9717224b862e74f370be9d34b163c6e3d67"
 EXPOSURE = Path(".claude") / "exposure.json"
 # the only files repo-health itself writes in a repo (card.save_card, health_render.render)
 GENERATED = tuple(f".claude/health/{n}" for n in ("scorecard.json", "HEALTH.html", "history.jsonl"))

@@ -151,3 +151,17 @@ def test_exit_2_on_http_error(stage, env, plant, tmp_path):
         assert run(stage, env, base + "ok.html").returncode == 0
     finally:
         srv.shutdown()
+
+
+def test_shoot_names_a_word_that_breaks_in_the_middle(plant, stage, env, tmp_path):
+    # plant is only here for its skip when no browser can start
+    page = tmp_path / "words.html"
+    page.write_text("<!doctype html><h1>Words</h1>"
+                    "<p style='width:6ch;font:16px monospace;overflow-wrap:anywhere'>Corrections</p>"
+                    "<p style='width:12ch;font:16px monospace;overflow-wrap:anywhere'>skills/repo/scripts/replay.py</p>"
+                    "<p style='width:12ch;font:16px monospace'>Several words that wrap</p>")
+    r = subprocess.run(["node", str(SCRIPTS / "shoot.mjs"), "--stage", stage, str(page), "--out", str(tmp_path / "out"), "--widths", "1366"],
+                       env=env, capture_output=True, text=True, timeout=180)
+    assert r.returncode == 0, r.stderr
+    assert "SPLIT WORDS Corrections" in r.stdout
+    assert json.loads((tmp_path / "out" / "shots.json").read_text())[0]["split"] == ["Corrections"]

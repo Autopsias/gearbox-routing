@@ -39,7 +39,7 @@ fi
 _ratchet_root="$(git rev-parse --show-toplevel 2>/dev/null)"
 _ratchet_failed=0  # every ratchet runs and prints its failures, so one commit attempt shows them all
 if [[ -n "$_ratchet_root" && -f "$_ratchet_root/scripts/quality/check_file_sizes.py" ]]; then
-  for _check in check_file_sizes check_function_lengths check_complexity check_subprocess_results check_shared_append check_lock_lifecycle check_path_containment check_bare_noqa check_decode_guard check_shell_path_quoting; do
+  for _check in check_file_sizes check_function_lengths check_complexity check_subprocess_results check_shared_append check_lock_lifecycle check_path_containment check_bare_noqa check_decode_guard check_shell_path_quoting check_subprocess_timeouts check_subprocess_git_env check_toctou_reopen_and_symbolic_head check_vacuous_test_patterns; do
     # A worktree cut before a checker existed has no such file: skip it. A checker that git tracks
     # (in HEAD or the index) but that is missing from disk is a broken tree: block, never skip.
     if [[ ! -f "$_ratchet_root/scripts/quality/$_check.py" ]]; then
@@ -85,6 +85,34 @@ if [[ -n "$_ratchet_root" && -f "$_ratchet_root/scripts/quality/check_file_sizes
       _ratchet_failed=1
     elif [[ $_rc -ne 0 ]]; then
       echo "WARNING: test_safe_json_adoption did NOT run (pytest exit $_rc). The push check runs it too." >&2
+    fi
+  fi
+  # Codex port-coverage check, about 0.9 s: catches dropped required phrases in skills/*/codex/ before CI.
+  _pc_script="skills/plan-execute/codex/check_port_coverage.sh"
+  if [[ -f "$_ratchet_root/$_pc_script" ]] && \
+     git diff --cached --name-only --diff-filter=ACMR | grep -qE '^skills/[^/]+/codex/'; then
+    if ! (cd "$_ratchet_root" && env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE \
+          bash "$_pc_script" >&2); then
+      echo "COMMIT BLOCKED: check_port_coverage — a required Codex port phrase is missing under skills/*/codex/ (see above)." >&2
+      _ratchet_failed=1
+    fi
+  fi
+  # Two repo-wide scans a plan session otherwise meets at push or land (about 3 s): a new decision point
+  # needs a fail-closed registry row, and a prompt builder fences outside text. The filter is what the two
+  # tests read; --no-renames lists a delete or a rename, which can leave a registry row pointing nowhere.
+  _fc_test="scripts/test_fail_closed_guards.py"
+  _ub_test="skills/plan-execute/scripts/test_untrusted_block.py"
+  _scanned='^(settings\.json|scripts/fail_closed_guards\.json|lib/ontology/policy\.py|(hooks|scripts)/[^/]+\.(py|sh)|skills/[^/]+/scripts/[^/]+\.py)$'
+  if [[ -x "$_ratchet_root/scripts/pytest-m" && -f "$_ratchet_root/$_fc_test" && -f "$_ratchet_root/$_ub_test" ]] && \
+     git diff --cached --name-only --no-renames | grep -qE "$_scanned"; then
+    (cd "$_ratchet_root" && env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE \
+      scripts/pytest-m -q -p no:cacheprovider "$_fc_test::test_registry_covers_decision_entry_points" \
+      "$_ub_test::test_no_prompt_builder_interpolates_raw_outside_text") >&2; _rc=$?
+    if [[ $_rc -eq 1 ]]; then
+      echo "COMMIT BLOCKED: a source scan fails (see above): add the fail_closed_guards.json row, or fence the prompt text with untrusted_block()." >&2
+      _ratchet_failed=1
+    elif [[ $_rc -ne 0 ]]; then
+      echo "WARNING: the fail-closed and untrusted-block scans did NOT run (pytest exit $_rc). CI runs them too." >&2
     fi
   fi
   # Type-error ratchet for the staged files (1.5 s whole-tree, measured). CI runs it
@@ -155,6 +183,43 @@ if command -v ruff >/dev/null 2>&1; then
   fi
 else
   echo "WARNING: ruff not installed — committing without a lint check." >&2
+fi
+
+# ============================================================================
+# Plugin checks, only when a staged path is below mods/. Everything runs from an
+# export of the INDEX (tests, checker, hooks), so the working copy cannot carry a
+# broken commit. A missing claude warns; the land gate on a Mac refuses it.
+if [[ -n "$_ratchet_root" ]] \
+   && ! git diff --cached --quiet -- ':(top)mods' ':(top)scripts/check_mods.py'; then
+  # A subshell keeps this EXIT trap apart from the routing lock's trap below.
+  if ! (
+    _mods_tmp=$(mktemp -d) || exit 1
+    trap 'rm -rf "$_mods_tmp"' EXIT
+    set -o pipefail   # a failed ls-files would otherwise test a partial export
+    cd "$_ratchet_root" || exit 1
+    git ls-files -z mods hooks scripts skills/plan-execute/scripts ':(glob)*' \
+      | git checkout-index -z --stdin --prefix="$_mods_tmp/" || exit 1
+    if [[ ! -f "$_mods_tmp/scripts/check_mods.py" ]]; then
+      # A repo with no plugins that never tracked the checker has no suites to run.
+      git cat-file -e HEAD:scripts/check_mods.py 2>/dev/null \
+        || compgen -G "$_mods_tmp/mods/*/.claude-plugin/plugin.json" >/dev/null || exit 0
+      echo "check_mods: the staged files have no scripts/check_mods.py."
+      exit 1
+    fi
+    unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE PYTEST_ADDOPTS   # options can deselect tests
+    cd "$_mods_tmp" || exit 1
+    # claude plugin test does not run a plugin's Python tests, and they need no claude.
+    NUDGE_HOOKS="$_mods_tmp/hooks" scripts/pytest-m -q -p no:cacheprovider mods; _rc=$?
+    [[ $_rc -eq 0 || $_rc -eq 5 ]] || exit 1   # 5: no Python tests under mods/
+    if command -v claude >/dev/null 2>&1; then
+      python3 scripts/check_mods.py --root "$_mods_tmp"
+    else
+      echo "WARNING: claude not installed — the plugin suites did NOT run. The land gate on a Mac runs them."
+    fi
+  ) >&2; then
+    echo "COMMIT BLOCKED: check_mods — a plugin check fails on the staged files (see above)." >&2
+    exit 1
+  fi
 fi
 
 # ============================================================================

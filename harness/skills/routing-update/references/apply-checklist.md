@@ -56,14 +56,10 @@ The scanner catches values that changed. It cannot catch prose that is *wrong in
 changeset did not touch* — a retired premise, a self-contradiction, a claim the SSOT has
 since flagged as stale. Read these, per skill.
 
-**The three plan skills are DUAL-HARNESS — both provider halves are live.** Run from
-Claude Code they route to Anthropic models; run from Codex CLI (via each skill's `codex/`
-port, which `gearbox deploy` renders into `~/.codex/skills`) they route to OpenAI models.
-So an OpenAI-side change is NOT "documentation on an inert profile": the Codex rubric rows
-are the live authoring guidance for every plan built or executed under Codex. Check both
-halves of every rubric on every pass, and remember the deployed `~/.codex` copies stay
-stale until the next `gearbox deploy` — a source-only fix isn't live for Codex until then
-(and a hand edit in `~/.codex` is a hotfix that blocks deploy; fix source, then deploy).
+Check each plan phase on Claude, Codex, Claude GLM and Antigravity.
+Read `references/plan-clients.md` in the repository and the Codex ports.
+Compare every row of `python3 scripts/resolve_route.py` with the client catalogs.
+Check review flags separately from execution. Run the client sync tests after changing support files.
 
 - **`/plan-builder`** — `references/schemas.md` (the rubric table, authority),
   `references/model-effort-guidance.md` (archetype playbook; **carries TWO stamps**, lines

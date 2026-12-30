@@ -6,6 +6,82 @@ All notable changes to the Gearbox routing policy and framework. Format follows
 
 ## [Unreleased]
 
+### Changed (routing policy v2.10.0, 2026-12-30)
+- **`claude/model-routing.yaml` → v2.10.0 (MINOR: model ids).** Each value was
+  checked against the vendor's own pages on 2026-12-30. Anthropic:
+  `claude-sonnet-5-6` / `claude-opus-5-6` replace `claude-sonnet-5-5` /
+  `claude-opus-5-5` at the same prices. The default effort of Sonnet is now
+  `medium` (it was `high`), so set the effort yourself. The 5.5 price rows stay, so
+  old transcripts are still priced. OpenAI: `gpt-6.3-astra` replaces
+  `gpt-6.2-astra` at the same price. Gemini and Z.ai: no change.
+  No `task_classes` row or `effort.map` value moved. The new block
+  `executor_policy.verification` says which vendor reviews a plan session.
+
+### Changed (harness sync of 2026-12-30)
+This sync carries the private harness changes from 2026-12-12 to 2026-12-30.
+
+**Look at these before you update**
+- **`agent-janitor` deletes session scratch folders after 2 days** (it was 14).
+  Folders with git work that is saved nowhere else keep the 14 days. It now also
+  deletes old pytest folders, old test homes, unused Docker build cache and
+  bytecode of folders that no longer exist.
+- **`govrun` has two slots of 4 workers** (it had one). The second slot opens only
+  when enough memory is free. Its card says how to go back to one slot.
+- **Two built-in trials of the plan tools are now off.** They gave some build
+  sessions a lower effort level to collect evidence. One of them was on in earlier
+  versions. Set `"active": true` in
+  `harness/skills/plan-builder/references/build-canaries.json` or
+  `harness/skills/plan-execute/references/live-splits.json` to use one.
+- **Another vendor's model now reviews each plan session.** The `llm-review-*` gates
+  of `/plan-execute` send work that Claude wrote to the Codex CLI. Before, Claude
+  reviewed its own work. The updater keeps your own policy file, so copy the block
+  `executor_policy` from `claude/model-routing.yaml` into it. Without that block, or
+  without the Codex CLI, each of these reviews stops and waits for you.
+- **No client is approved for a second vendor by default.** To let another vendor's
+  model read a client's content, name the client and the vendor in
+  `codex_peer.data_sensitivity_guard.client_model_approvals`.
+
+**Plans**
+- `/plan-builder` asks first which doubts need a small prototype
+  (`harness/references/prototyping.md`), and warns when a session is too large or
+  when another open plan changes the same files.
+- `/plan-execute` checks a commit before it makes it, reviews before it runs the
+  tests, stops a review after two repair rounds by default, and names every failed
+  test. It can close a plan that a person merged by hand, saves files before it
+  cleans a worktree, and prints where the time of a plan went.
+- `/plan-execute --auto` lists before the first session each yes that the merge will
+  need, so you can answer once. It also reports a worker that stopped working.
+- `/plan-execute` warns before each session when the main branch changed the same
+  files. It needs `harness/scripts/plan_board/` (two git helpers).
+- A failed check that comes back twice no longer stops a plan when an optional part
+  is absent.
+- `/plan-execute` can run plan sessions on Google Antigravity (`agy`). It reads the
+  provider `google` in `harness/model-routing.yaml`: the public Gemini profile, with
+  the workhorse model as the cheap tier, because `agy` offers no Flash-Lite. If you
+  keep your own `~/.claude/model-routing.yaml`, copy that profile into it.
+- `harness/scripts/session_senders.py` names the services that can see a session's
+  text. The runner reads it before a session opens private data.
+
+**Reviews and reports**
+- `/repo-health` measures which past faults a check would have caught, uses the size
+  limits that a repo sets for itself, and reads the proof that a repo's own `verify`
+  skill leaves.
+- `/worth-adopting` can read an X post (`x_source.py`).
+- `/tldr` and `/routing-update` now have their style files and scripts, which were
+  missing in earlier versions.
+- `/tldr` checks its fact sheet, `/trust-review` checks the premises of its digest,
+  and `/cost-audit` shows what each skill run costs.
+- `/improve` reads the whole session with `session_scan.py`, also after a
+  compaction. Its hook now only writes signal files, and prints one line at session
+  start when the last full run is more than 30 days old.
+- `merge_when_green.py` refuses a merge when the base branch changed a file of the
+  pull request after its CI run started, or when a plan's own checks failed.
+
+**Not in this repo**
+- The `council` skill, the weekly keep job of `/repo-health`, the video tools and
+  the worktree clean-up job. Text that names one of them says what happens without
+  it. The `/repo-review` skill here is an older version than the author's.
+
 ### Changed (harness sync of 2026-12-12)
 - Update installed routing profiles with `python3 scripts/update.py --apply --i-understand-this-mutates-live-home`.
   The updater keeps each profile's provider and routing policy.

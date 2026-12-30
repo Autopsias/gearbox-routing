@@ -6,8 +6,7 @@ a hand-written argv. This one resolves `cross-family-review-medium` THROUGH THE
 REGISTRY the way `verify.py` does (`shipping.resolve_gate` → `run_deploy_argv`)
 and never touches the backend function, so what it proves is the argv the
 registry actually ships — the `-c sandbox_mode="read-only"` and the
-`--output-schema` included. A registry entry that stopped passing `--reviewer
-codex` would leave every backend unit test green and this one red.
+`--output-schema` included.
 
 THE TWO DIRECTIONS ARE ONE FILE ON PURPOSE. Case 2's whole claim is a NEGATIVE
 — "the codex shim was never invoked" — and an absent record file is equally
@@ -58,7 +57,7 @@ GATE = f"gate:{GATE_ID}"
 SID = "s01"
 #: `prepare_surface` keys the ledger on (session, level, reviewer) — the level and
 #: the reviewer come from the registry argv, so this name is itself an assertion
-#: that the entry still says `--level medium --reviewer codex`.
+#: that the alias keeps its historical ledger key.
 LEDGER_SESSION = f"{SID}.medium.codex"
 
 #: The recorded `codex`, with its record path and its answer BAKED IN. The shim
@@ -149,7 +148,9 @@ def _fixture_tree(tmp_path, *, restricted, gate=GATE_ID, gate2=None, **sess_extr
     root = plan_dir.parent.parent
     (root / ".gitignore").write_text("_plans/\n.claude/\n.env\n")
     (root / "a.py").write_text("def bump(n):\n    return n + 1\n")
-    (root / "b.py").write_text("VERSION = 1\n")
+    (root / "b.py").write_text(
+        'T = "ghp' + '_' + __import__("secrets").token_hex(18) + '"\n' if restricted else "VERSION = 1\n"
+    )
     _git(root, "init", "-q")
     _git(root, "config", "user.email", "t@t")
     _git(root, "config", "user.name", "t")
@@ -158,7 +159,6 @@ def _fixture_tree(tmp_path, *, restricted, gate=GATE_ID, gate2=None, **sess_extr
     (root / "a.py").write_text("def bump(n):\n    return n + 2\n")
     if restricted:
         (root / ".env").write_text("KEY=1\n")
-        (root / "b.py").write_text('T = "ghp' + '_' + __import__("secrets").token_hex(18) + '"\n')
     _begin_doing(plan_dir, SID)
     write_closeout(plan_dir, SID)
     return plan_dir
@@ -299,6 +299,9 @@ if "--tools" in argv:
     prompt = sys.stdin.read()
     assert "return n + 2" in prompt and "## Patch" in prompt
     assert "VERSION = 1" not in prompt
+if MODE == "quota":
+    print(json.dumps({{"is_error": True, "result": "You've hit your limit"}}))
+    raise SystemExit(1)
 if MODE == "transport":
     sys.stderr.write("shim: reviewer could not start (transport)\\n")
     raise SystemExit(3)
@@ -456,37 +459,23 @@ def test_the_opt_in_lets_the_claude_reviewer_run_under_the_codex_harness(
 
 
 # --------------------------------------------------------------------------
-# (c) Claude harness → completely unchanged. No marker anywhere.
-# --------------------------------------------------------------------------
-def test_the_claude_harness_is_untouched(tmp_path, claude_shim, deployed_home):
-    argv_file = claude_shim("clean")
-    plan_dir = _fixture_tree(tmp_path, restricted=False, gate=LLM_GATE_ID)
-    # No dispatch record at all → `harness` reads "claude", the pre-s05 default.
-    # KNOWN POSITIVE FIRST: a reader that answers False because it could not
-    # read the file at all is indistinguishable from one that read `false`.
-    yes = tmp_path / "yes.yaml"
-    yes.write_text("    claude_verifier_under_codex_harness: true\n")
-    assert vpk.claude_verifier_opted_in(yes) is True, "the opt-in reader can say YES"
-    assert vpk.claude_verifier_opted_in() is False, (
-        "and against the REPO's own SSOT it says NO: the opt-in ships OFF")
-    out = _run_the_registry_gate(plan_dir, LLM_GATE)
-
-    assert len(_claude_runs(argv_file)) == 1, _claude_runs(argv_file)
-    assert out["action"] == "passed", out
-    assert not _feedback_path(plan_dir, SID).exists() or (
-        vpk.MARKER not in _feedback_path(plan_dir, SID).read_text())
-    print(f"\n(c) claude harness, opt-in off → reviewer ran: "
-          f"{len(_claude_runs(argv_file))}, action={out['action']}, no marker")
+# (c) An older plan with no family event still has its declared harness.
+def test_legacy_claude_harness_uses_codex(tmp_path, shim, claude_shim, deployed_home):
+    calls = claude_shim()
+    plan = _fixture_tree(tmp_path, restricted=False, gate=LLM_GATE_ID)
+    assert _run_the_registry_gate(plan, LLM_GATE)["action"] == "passed"
+    assert len(_reviews(shim)) == 1 and not _claude_runs(calls)
 
 
-# --------------------------------------------------------------------------
 # (d) exit 2 with NO marker is a TRANSPORT failure: no charge, bounded retry.
 #     exit 1 is a blocking finding: charged, exactly as before.
 # --------------------------------------------------------------------------
 def test_a_transport_indeterminate_is_never_charged_and_is_bounded(
-        tmp_path, claude_shim, deployed_home):
+        tmp_path, claude_shim, deployed_home, monkeypatch):
     claude_shim("transport")
     plan_dir = _fixture_tree(tmp_path, restricted=False, gate=LLM_GATE_ID)
+    _codex_harness(plan_dir)
+    _opt_in(monkeypatch, tmp_path, "true")
     seen = []
     for _ in range(vpk.MAX_TRANSPORT + 1):
         seen.append(_run_the_registry_gate(plan_dir, LLM_GATE))
@@ -509,9 +498,11 @@ def test_a_transport_indeterminate_is_never_charged_and_is_bounded(
     print(f"(d) blocker reason: {seen[-1]['reason'][:160]}")
 
 
-def test_a_blocking_finding_still_charges_rework(tmp_path, claude_shim, deployed_home):
+def test_a_blocking_finding_still_charges_rework(tmp_path, claude_shim, deployed_home, monkeypatch):
     claude_shim("findings")
     plan_dir = _fixture_tree(tmp_path, restricted=False, gate=LLM_GATE_ID)
+    _codex_harness(plan_dir)
+    _opt_in(monkeypatch, tmp_path, "true")
     out = _run_the_registry_gate(plan_dir, LLM_GATE)
     assert out["action"] == "rework", out
     assert out["attempt"] == 1, out
@@ -537,7 +528,7 @@ def test_a_cross_family_gate_under_the_codex_harness_parks(
     assert out["action"] == "awaits-review", out
     assert out["cause"] == vpk.CAUSE_NO_OPT_IN, out
     lines = _excerpt_lines(plan_dir)
-    assert lines[0].startswith("[llm-review-gate] reviewer: family=codex"), lines[:3]
+    assert lines[0].startswith("[llm-review-gate] reviewer: family=claude"), lines[:3]
     hit = [i for i, ln in enumerate(lines) if ln.startswith(vpk.MARKER)]
     assert hit and hit[0] > 0, lines[:12]
     assert _status(plan_dir, SID) == "AWAITS_REVIEW"
@@ -580,7 +571,7 @@ def test_the_opt_in_makes_a_cross_family_gate_reviewed_by_claude_not_codex(
     # after would leave line 1 saying family=codex while Claude ran, which is the
     # ordering trap this case exists to pin. In-process for stdout the registry
     # subprocess does not hand back.
-    rc = g.main(["--level", "medium", "--reviewer", "codex", "--harness", "codex",
+    rc = g.main(["--level", "medium", "--cross-family-alias", "--harness", "codex",
                  "--cwd", str(plan_dir.parent.parent)])
     line1 = capsys.readouterr().out.splitlines()[0]
     assert line1.startswith("[llm-review-gate] reviewer: family=claude"), line1
@@ -794,3 +785,13 @@ def test_blocked_records_the_disposition_and_ships_nothing(
 
 if __name__ == "__main__":       # pragma: no cover
     sys.exit(pytest.main([__file__, "-q", "--no-header"]))
+
+
+@pytest.mark.parametrize("executor", ["google", "anthropic", "zai"])
+def test_portable_review_uses_dispatch_family(tmp_path, shim, claude_shim, deployed_home, executor):
+    claude = claude_shim()
+    plan = _fixture_tree(tmp_path, restricted=False, gate=LLM_GATE_ID)
+    rsi.log_event(plan, "dispatch_families", session_ids=[SID], families={SID: executor})
+    out = _run_the_registry_gate(plan, LLM_GATE)
+    assert not _claude_runs(claude), out
+    assert len(_reviews(shim)) == 1 and out["action"] == "passed", out

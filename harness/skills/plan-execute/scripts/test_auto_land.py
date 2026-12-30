@@ -94,7 +94,7 @@ def test_standalone_land_cli_parses_no_auto_land_dest(tmp_path, monkeypatch):
     land._cli(["land", str(tmp_path), "--auto", "--no-auto-land"])
     land._cli(["land-resume", str(tmp_path), "--no-auto-land"])
     assert seen["land"].no_auto_land is True and seen["land"].auto is True
-    assert seen["resume"].no_auto_land is True and seen["resume"].auto is False
+    assert seen["resume"].no_auto_land is True and seen["resume"].auto is None
 
 
 # --- 2. Pre-publish checks BEFORE _publish ---
@@ -170,7 +170,7 @@ def test_clock_expiry_during_passing_land_review_prevents_pr_merge(tmp_path, mon
         res = orig_gates(*a, **kw)
         # Clock expires while the passing review ran -> pre-merge check must block merge
         monkeypatch.setattr(ap, "clock_elapsed", lambda p, sid=None, now=None: {
-            "session_active_elapsed_s": 40000.0, "plan_active_elapsed_s": 40000.0, "paused": False})
+            "session_active_elapsed_s": 80000.0, "plan_active_elapsed_s": 80000.0, "paused": False})
         return res
 
     monkeypatch.setattr(lp, "_gates", _expire_during_gates)
@@ -190,7 +190,7 @@ def test_clock_expiry_during_passing_land_review_prevents_local_merge(tmp_path, 
     def _expire_during_gates(*a, **kw):
         res = orig_gates(*a, **kw)
         monkeypatch.setattr(ap, "clock_elapsed", lambda p, sid=None, now=None: {
-            "session_active_elapsed_s": 40000.0, "plan_active_elapsed_s": 40000.0, "paused": False})
+            "session_active_elapsed_s": 80000.0, "plan_active_elapsed_s": 80000.0, "paused": False})
         return res
 
     monkeypatch.setattr(lp, "_gates", _expire_during_gates)
@@ -513,9 +513,9 @@ def test_run_py_parsers_accept_no_auto_land_on_land_and_land_resume(tmp_path):
     a3 = parser.parse_args(["land", str(tmp_path), "--no-auto"])
     a4 = parser.parse_args(["land-resume", str(tmp_path), "--no-auto"])
     assert a1.no_auto_land is True and a1.auto is True and a1.no_auto is False
-    assert a2.no_auto_land is True and a2.auto is False and a2.no_auto is False
-    assert a3.no_auto is True and a3.auto is False and a3.no_auto_land is False
-    assert a4.no_auto is True and a4.auto is False and a4.no_auto_land is False
+    assert a2.no_auto_land is True and a2.auto is None and a2.no_auto is False
+    assert a3.no_auto is True and a3.auto is None and a3.no_auto_land is False
+    assert a4.no_auto is True and a4.auto is None and a4.no_auto_land is False
 
 
 def test_cli_flag_parity_standalone_land_and_land_route_honor_no_auto(tmp_path, monkeypatch):
@@ -525,7 +525,7 @@ def test_cli_flag_parity_standalone_land_and_land_route_honor_no_auto(tmp_path, 
     land._cli(["land", str(tmp_path), "--auto", "--no-auto"])
     land._cli(["land-resume", str(tmp_path), "--no-auto", "--no-auto-land"])
     assert seen["land"].auto is True and seen["land"].no_auto is True and seen["land"].no_auto_land is False
-    assert seen["resume"].auto is False and seen["resume"].no_auto is True and seen["resume"].no_auto_land is True
+    assert seen["resume"].auto is None and seen["resume"].no_auto is True and seen["resume"].no_auto_land is True
     assert al.is_auto_active(tmp_path, {"auto": True}, seen["land"]) is False
     assert al.should_use_two_lane(tmp_path, seen["land"], {}) is True
     assert al.should_use_two_lane(tmp_path, SimpleNamespace(legacy_land=True), {}) is False
@@ -618,8 +618,10 @@ def test_no_auto_land_persists_opt_out_over_run_state_auto_mode(tmp_path, monkey
     scratch.write_text("keep me\n")
     out = land.CLI["land"](plan_dir, _args(no_auto_land=True))
     assert out["action"] == "land-parked" and scratch.exists(), (out, scratch.exists())
-    assert ap.get_auto_mode(plan_dir) is False
-    # Subsequent resume without --no-auto-land stays non-auto (two-lane default still stops at pr-ready)
+    # --no-auto-land opts out of auto-merge while preserving auto_mode for bounded land-repair.
+    assert ap.get_auto_mode(plan_dir) is True
+    assert al.is_auto_repair_authorized(plan_dir) is True
+    # Subsequent resume without --no-auto-land stays non-auto-land (two-lane default still stops at pr-ready)
     assert al.is_auto_active(plan_dir, lst.load(plan_dir, lst.context(plan_dir))) is False
     assert al.should_use_two_lane(plan_dir, _args(), lst.load(plan_dir, lst.context(plan_dir))) is True
 

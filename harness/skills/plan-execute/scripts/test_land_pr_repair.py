@@ -481,3 +481,12 @@ def test_a_checkout_that_switches_branch_is_never_caught_up(tmp_path, monkeypatc
         switch()
         assert subprocess.run(command, shell=True, check=False).returncode != 0, command
     assert git(["rev-parse", "HEAD"], root)[1] == head and (when != "before-the-merge" or (iso["plan_dir"] / "kept.md").is_file())
+
+
+def test_land_repair_prompts_ignore_not_blocking_findings():
+    import land_repair as lr_local
+    failing = [{"gate": "llm-review-high", "tests": [], "excerpt": "not blocking: x.py:1", "log": "/tmp/x.log"}]
+    pr_prompt = lpr._prompt(1, "abc123", failing)
+    loc_prompt = lr_local._prompt(1, {"expected": "abc123", "head": "def456"}, failing)
+    for prompt in (pr_prompt, loc_prompt):
+        assert "not blocking" in prompt and "blocking findings only" in prompt, prompt

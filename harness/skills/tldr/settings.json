@@ -1,0 +1,4 @@
+{
+  "pack_default": false,
+  "_pack_default": "true: /tldr builds the layered pack (one HTML, every output stacked by depth) whenever no output is named; false: it is offered in the one question call, ticked only when asked. The owner decides this value."
+}

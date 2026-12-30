@@ -58,10 +58,10 @@ CODEX, CLAUDE = "codex", "claude"
 LAND = "land"
 
 
-def head_sha(cwd):
-    """The current commit, or None in a repo with no commits / no git."""
+def head_sha(cwd, ref="HEAD"):
+    """Resolve a revision to a commit, or None in a repo with no commits / no git."""
     try:
-        proc = subprocess.run(["git", "rev-parse", "HEAD"], cwd=cwd,
+        proc = subprocess.run(["git", "rev-parse", "--verify", "--end-of-options", ref + "^{commit}"], cwd=cwd,
                               capture_output=True, text=True, check=False, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -92,39 +92,17 @@ def first_dispatch_at(plan_dir, session_id):
 
 
 def harness(plan_dir, session_id):
-    """`"codex"` or `"claude"` — which family BUILT the code this gate reviews.
+    """Keep the original two-harness interface for older registry consumers."""
+    return CODEX if executor_family(plan_dir, session_id) == "openai" else CLAUDE
 
-    Read from the session's own durable dispatch record in run.ndjson, the
-    derivation source the SSOT already names (`verification.verifier_selection`).
-    NOT from a runner argument: `verify.declared_env` calls `gate_env` without a
-    harness and neither has ever had such a parameter, so that path does not
-    exist to read from.
 
-    TWO events, because they answer at two different scopes and either alone is
-    wrong:
-      * `dispatch_started.harness == "codex"` — the WHOLE RUN is on the Codex
-        harness, so every session it dispatches was built by Codex.
-      * `dispatch_families.families[<sid>] == "openai"` — this ONE session
-        resolved to a Codex executor under the Claude harness (the
-        `executor_policy` dial). `begin` writes it immediately after
-        `dispatch_started`, so the more specific record wins within a batch.
-    Either one means codex. A session with no dispatch record at all reads
-    `claude`, which is also what every plan built before this got.
-
-    THE LAST pair, never ANY: run.ndjson is append-only, and a rework
-    re-dispatch (or a harness change mid-plan) appends a fresh pair. Keying off
-    the mere PRESENCE of a codex record pinned the lane to codex forever once a
-    session had run there even once — measured, and fixed the same way, in
-    run.py `_dispatch_lane`.
-
-    PER SESSION, and only that: the land re-gate's scope is the whole plan and is
-    rolled up by `land_harness` instead.
-    """
+def executor_family(plan_dir, session_id):
+    """The last dispatch wins. A new start invalidates the previous family."""
     try:
         lines = (pathlib.Path(plan_dir) / "run.ndjson").read_text().split("\n")
     except OSError:
-        return CLAUDE
-    seen = CLAUDE
+        return None
+    seen = None
     for ln in lines:
         rec = sj.load_dict(ln)
         if rec is None:
@@ -132,11 +110,9 @@ def harness(plan_dir, session_id):
         if session_id not in sj.get_list(rec, "session_ids", []):
             continue
         if rec.get("event") == "dispatch_started":
-            seen = CODEX if rec.get("harness") == CODEX else CLAUDE
+            seen = "openai" if rec.get("harness") == CODEX else None
         elif rec.get("event") == "dispatch_families":
-            fam = (rec.get("families") or {}).get(session_id)
-            if fam:
-                seen = CODEX if fam == "openai" else CLAUDE
+            seen = sj.get_str(rec.get("families"), session_id) or "unknown"
     return seen
 
 
@@ -216,6 +192,26 @@ def record_base(plan_dir, session_id, base_ref):
     rsi.log_event(plan_dir, "session_base_recorded", session_ids=[session_id],
                   base_ref=base_ref)
     return base_ref
+
+
+def record_integration_base(plan_dir, manifest, session_id, head, root):
+    """Widen the last review to the first batch. Keep the merge rollback point local."""
+    import review_scope  # noqa: PLC0415
+    import worktree  # noqa: PLC0415
+
+    sessions = manifest.get("sessions") or []
+    session = next((s for s in sessions if s["id"] == session_id), {})
+    if "review_from" not in session:
+        return record_base(plan_dir, session_id, head)
+    try:
+        review_scope.review_members(sessions, session)
+    except ValueError as exc:
+        raise worktree.WorktreeError(str(exc)) from exc
+    base = recorded_base(plan_dir, session["review_from"])
+    prior = recorded_base(plan_dir, session_id)
+    if not usable_base(base, root) or (prior and base != prior):
+        raise worktree.WorktreeError(f"{session_id}.review_from has no matching recorded ancestor")
+    return record_base(plan_dir, session_id, base)
 
 
 def recorded_base(plan_dir, session_id):
@@ -354,7 +350,11 @@ def net_of_default_merges(base, cwd, branch):
     ``llm-review-low`` for 3 files of its own, and both reviewer attempts timed out.
     The returned value is the TREE of ``merge(base, merge-base(HEAD, origin/<branch>))``,
     so ``git diff <tree>`` is the session's own work and nothing main brought.
-    Unchanged when main merged nothing new, on a merge conflict, or on any git
+    On a merge conflict git still writes that tree, with conflict markers in the
+    files that conflict: the diff then shows how the session resolved each one, and
+    any main change it dropped (example-project-remove-unused-code s34, 2026-12-25: 6
+    conflicts put 114 files of main in front of the reviewer, which failed the
+    session for main's code). Unchanged when main merged nothing new or on any git
     failure -- the wider surface is the safe fallback, never a narrower guess.
     """
     if not base:
@@ -379,7 +379,7 @@ def net_of_default_merges(base, cwd, branch):
     if not tip or git("merge-base", "--is-ancestor", mb, tip)[0] != 0:
         return base
     rc, out = git("merge-tree", "--write-tree", base, mb)
-    return out.splitlines()[0] if rc == 0 and out else base
+    return out.splitlines()[0] if rc in (0, 1) and out else base  # 1 = conflicts, tree written
 
 
 def get_scope(session):

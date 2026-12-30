@@ -54,12 +54,6 @@ def test_html_escapes_untrusted_field_values():
     assert "&lt;script&gt;" in out
 
 
-if __name__ == "__main__":
-    import sys
-    import pytest
-    sys.exit(pytest.main([__file__, "-q"]))
-
-
 def _canary(pid, n=12):
     """An adoption-ready canary as aggregate_canaries actually emits it: `kind`
     is the EXPERIMENT's kind ("canary"), and the readiness lives in `stage`."""
@@ -329,3 +323,141 @@ def test_compaction_page_renders_subagent_counts():
         assert "<h3>Subagent compactions</h3>" in page
         for val in ("11", "17", "4", "3", "2", "5", "1"):
             assert f"<td>{val}</td>" in page
+
+
+# ---------------------------------------------------------------------------
+# COST-01: eligible proposal evidence in Markdown and HTML
+# ---------------------------------------------------------------------------
+def _extract_proposal_views(out, pid):
+    md_sec = out["markdown"].split(f"proposal_id `{pid}`", 1)[1].split("\n## ", 1)[0]
+    card_zone = rr.render(out).split("<h2>Cells</h2>", 1)[0]
+    card = next(c for c in card_zone.split('<div class="card"')[1:] if pid in c)
+    return md_sec, card
+
+
+def test_proposal_coverage_warning_boundary(tmp_path):
+    """5/12 priced warns; 6/12 does not; retry gives 13/6=2.167 attempts and $2.1667/success."""
+    import retro_test_helpers as rth
+
+    ssot = tmp_path / "model-routing.yaml"
+    ssot.write_text(rth.SSOT_FIXTURE, encoding="utf-8")
+
+    def build(priced_n, retry_first=False):
+        recs = []
+        for i in range(6):
+            u = {"cost_usd": 1.0} if i < priced_n else {"cost_usd": None}
+            recs += rth._cohort(f"p{i}", result="passed", attempts=(2 if retry_first and i == 0 else 1), usage=u)
+        for i in range(6):
+            u = {"cost_usd": 1.0} if (6 + i) < priced_n else {"cost_usd": None}
+            recs += rth._cohort(f"f{i}", result="exhausted", verified=False, usage=u)
+        return recs
+
+    for tag, priced_n, expect_warn in (("five", 5, True), ("six", 6, False)):
+        d = tmp_path / tag
+        d.mkdir()
+        out = rth._run(d, ssot, build(priced_n))
+        pid = out["proposals"][0]["proposal_id"]
+        md_sec, card = _extract_proposal_views(out, pid)
+        for view in (md_sec, card):
+            assert f"{priced_n}/12 priced" in view
+            assert ("low_cost_coverage" in view) is expect_warn
+
+    d_retry = tmp_path / "retry"
+    d_retry.mkdir()
+    out_r = rth._run(d_retry, ssot, build(12, retry_first=True))
+    prop_r = out_r["proposals"][0]
+    assert prop_r["first_attempt_pass_rate"] == 0.4167
+    assert prop_r["attested_stats"]["attempts_per_success"] == 2.167
+    assert prop_r["attested_stats"]["cost_per_success"] == 2.1667
+    md_r, card_r = _extract_proposal_views(out_r, prop_r["proposal_id"])
+    for view in (md_r, card_r):
+        assert "attempts/success=2.167" in view
+        assert "cost/success=$2.1667" in view
+        assert "12/12 priced" in view
+        assert "low_cost_coverage" not in view
+
+
+def test_proposal_evidence_edge_cases_and_legacy_fallback(tmp_path):
+    """Partial session pricing, missing/zero prices, no successes, downgrade, canary, legacy."""
+    import retro_signals as rs
+    import retro_test_helpers as rth
+
+    ssot = tmp_path / "model-routing.yaml"
+    ssot.write_text(rth.SSOT_FIXTURE, encoding="utf-8")
+
+    # 1. Partial pricing within one session: 2-attempt session with one None attempt is unpriced.
+    d_part = tmp_path / "part"
+    d_part.mkdir()
+    part_recs = (
+        [rth._rec(session="p0", attempt=1, result="rework", verified=False, usage={"cost_usd": 1.0}),
+         rth._rec(session="p0", attempt=2, result="passed", verified=True, usage={"cost_usd": None})]
+        + [r for i in range(1, 3) for r in rth._cohort(f"p{i}", result="passed", usage={"cost_usd": 1.0})]
+        + [r for i in range(3) for r in rth._cohort(f"f{i}", result="exhausted", verified=False, usage={"cost_usd": 1.0})]
+    )
+    out_part = rth._run(d_part, ssot, part_recs)
+    pid_part = out_part["proposals"][0]["proposal_id"]
+    for view in _extract_proposal_views(out_part, pid_part):
+        assert "5/6 priced" in view
+        assert "cost/success=$2.5" in view
+
+    # 2. Missing prices -> unavailable + low_cost_coverage; real zero price -> $0.0, no warning.
+    for tag, cost_val, exp_cost, exp_cov, exp_warn in (
+        ("missing", None, "cost/success=unavailable", "0/6 priced", True),
+        ("zero", 0.0, "cost/success=$0.0", "6/6 priced", False),
+    ):
+        d = tmp_path / tag
+        d.mkdir()
+        recs = (
+            [r for i in range(3) for r in rth._cohort(f"p{i}", result="passed", usage={"cost_usd": cost_val})]
+            + [r for i in range(3) for r in rth._cohort(f"f{i}", result="exhausted", verified=False, usage={"cost_usd": cost_val})]
+        )
+        out = rth._run(d, ssot, recs)
+        for view in _extract_proposal_views(out, out["proposals"][0]["proposal_id"]):
+            assert exp_cost in view
+            assert exp_cov in view
+            assert ("low_cost_coverage" in view) is exp_warn
+
+    # 3. No successes -> attempts/success and cost/success unavailable, coverage still shown.
+    d_none = tmp_path / "nosucc"
+    d_none.mkdir()
+    recs_none = [r for i in range(6) for r in rth._cohort(f"f{i}", result="exhausted", verified=False, usage={"cost_usd": 1.0})]
+    out_none = rth._run(d_none, ssot, recs_none)
+    for view in _extract_proposal_views(out_none, out_none["proposals"][0]["proposal_id"]):
+        assert "attempts/success=unavailable" in view
+        assert "cost/success=unavailable" in view
+        assert "6/6 priced" in view
+
+    # 4. Downgrade proposal + adoption-ready canary keep independent statistics.
+    d_down = tmp_path / "down"
+    d_down.mkdir()
+    recs_down = (
+        [r for i in range(6) for r in rth._cohort(f"ok{i}", result="passed", usage={"cost_usd": 1.0})]
+        + [r for i in range(10) for r in rth._canary(f"cn{i}", result="passed", proposal_id="pidCanary")]
+    )
+    out_down = rth._run(d_down, ssot, recs_down)
+    down_p = next(p for p in out_down["proposals"] if p.get("kind") == "downgrade")
+    for view in _extract_proposal_views(out_down, down_p["proposal_id"]):
+        assert "attempts/success=1.0" in view
+        assert "cost/success=$1.0" in view
+        assert "6/6 priced" in view
+    html_down = rr.render(out_down)
+    assert "ADOPT CANARY" in html_down and "pidCanary" in html_down
+    assert "N=10, pass=1.0, attempts/success=1.0" in html_down
+
+    # 5. Legacy proposal without attested_stats never falls back to historical facts.
+    legacy_prop = _proposal("pidLegacy", kind="upgrade", n=6)
+    legacy_cell = {"task_class": "agentic_build", "model_authored": "opus", "reasoning_authored": "high",
+                   "facts": {"n": 20, "cost_per_success": 99.0, "priced_cohorts": 20,
+                             "priced_share": 1.0, "low_cost_coverage": False},
+                   "status": "upgrade", "proposal": legacy_prop}
+    md_leg = rs.render_markdown([legacy_cell], [], {}, 99)
+    html_leg = rr.render({"ssot_version": 99, "generated_at": "t", "cells": [legacy_cell],
+                          "did_it_help": [], "apex_revisit": {}, "proposals": [legacy_prop]})
+    card_leg = html_leg.split("<h2>Cells</h2>", 1)[0].split('<div class="card"', 1)[1]
+    for view in (md_leg, card_leg):
+        assert "attempts/success=unavailable" in view
+        assert "cost/success=unavailable" in view
+        assert "coverage=unavailable" in view
+        assert "low_cost_coverage" not in view
+        assert "$99" not in view
+    assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in html_leg

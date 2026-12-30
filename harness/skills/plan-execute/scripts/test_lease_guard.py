@@ -320,7 +320,8 @@ def test_unknown_holder_kind_or_malformed_pid_is_never_taken_over():
         assert lg.may_take_over({**live, "holder_kind": lg.LAND, "pid": pid})[0] is False, pid
     assert lg.may_take_over({})[0] is True                    # no pid at all: a dead holder
     assert lg.may_take_over({"pid": None})[:2] == (False, None)  # a stored JSON null is not "no pid"
-    assert lg.may_take_over({**live, "holder_kind": lg.LAND})[0] is False
+    for start in (live["pid_start"], "yesterday UTC", " UTC"):  # a garbled start time is no proof of a reused pid
+        assert lg.may_take_over({**live, "holder_kind": lg.LAND, "pid_start": start})[0] is False, start
     no_pid = {"lease_version": 1, "holder_kind": lg.LAND}
     assert lg.may_take_over(no_pid) == (False, None, "malformed-pid")
     assert not lg.dead_land_holder({**no_pid, **rsi.host_fields()})
@@ -380,3 +381,15 @@ def test_pid_range_limit_applies_to_land_leases_only():
     assert lg.may_take_over({"pid": 2**64}) == (True, "expired", None)
     land = {"lease_version": 2, "holder_kind": "land", "pid": 2**64}
     assert lg.may_take_over(land) == (False, None, "malformed-pid")
+
+
+def test_log_event_renames_token_keys_for_gitleaks(tmp_path):
+    """run.ndjson is committed on land; logging a 32-hex UUID under 'token' trips gitleaks generic-api-key."""
+    import uuid
+    (tmp_path / "run_state.json").write_text("{}")
+    val1, val2 = uuid.uuid4().hex, uuid.uuid4().hex
+    rsi.log_event(tmp_path, "shipping_lock_acquired", token=val1, holder_token=val2)
+    row = json.loads((tmp_path / "run.ndjson").read_text().strip())
+    assert "token" not in row and "holder_token" not in row
+    assert row["lease_id"] == val1
+    assert row["holder_lease_id"] == val2

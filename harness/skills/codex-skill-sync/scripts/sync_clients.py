@@ -1,7 +1,8 @@
-"""Check personal workflows and update installed Antigravity and Claude/GLM profiles.
+"""Check personal workflows and update installed Antigravity and Claude/GLM profiles, and list
+what works in one client only (gaps).
 
 The deployed Claude tree owns content. Client settings, plugin state and credentials
-are never inputs. Only previously recorded, unchanged files can be retired.
+are never inputs; gaps reads the names of the hook scripts, never a value. Only previously recorded, unchanged files can be retired.
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 import yaml
 
@@ -26,9 +28,15 @@ CLAUDE, HOME = sync.CLAUDE, sync.HOME
 GLM = HOME / ".claude-glm"
 AGY = HOME / ".gemini/config"
 INDEX = ".gearbox-files.json"
+PROFILE_WAIT_S = 90  # one full profile check took 40 s, so 5 s failed any overlapping deploy
 GLM_LOCAL = {"deploy-ha.md", "translate.md", "statusline.md", "sync-claude.md"}
-ROUTING = {"model-routing.yaml", "scripts/resolve_route.py", "scripts/test_resolve_route.py"}
+ROUTING = {"model-routing.yaml", "scripts/resolve_route.py", "scripts/resolve_route_demo.py", "scripts/test_resolve_route.py"}
 Payload = Path | bytes
+# Functions of Claude Code with no plain equivalent elsewhere. A question box, a subagent or an
+# artifact page has one (ask in text, the client's own subagent, an HTML file), so it is no gap.
+NO_EQUIVALENT = re.compile(r"`(Workflow|ScheduleWakeup|CronCreate|Monitor)\b")
+ONLY_IN = re.compile(r"\*\*Only in ([^*]+)\.\*\* (.+)")
+OWN_GUIDE = "references/plan-clients.md"  # a skill that names it sends each client to its own steps
 
 
 def glm_files(personal: dict[str, Path]) -> dict[str, Payload]:
@@ -202,12 +210,27 @@ def reconcile(root: Path, files: dict[str, Payload], apply: bool) -> bool:
     return True
 
 
+def lock_profile(fd: int, apply: bool) -> None:
+    """Readers can overlap. Give an active sync up to PROFILE_WAIT_S to finish."""
+    mode = fcntl.LOCK_EX if apply else fcntl.LOCK_SH
+    deadline = time.monotonic() + PROFILE_WAIT_S
+    while True:
+        try:
+            fcntl.flock(fd, mode | fcntl.LOCK_NB)
+            return
+        except BlockingIOError as exc:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"profile busy after {PROFILE_WAIT_S} seconds") from exc
+            time.sleep(min(0.1, remaining))
+
+
 def check_profile(root: Path, personal: dict[str, Path], apply: bool) -> bool:
     if root.resolve() != root.absolute():
         raise ValueError(f"refusing redirected client root: {root}")
     fd = os.open(root, os.O_RDONLY)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        lock_profile(fd, apply)
         if root == GLM:
             if "@~/.claude/CLAUDE.md" not in (root / "CLAUDE.md").read_text().splitlines():
                 raise ValueError("CLAUDE.md does not import Gearbox")
@@ -251,6 +274,31 @@ def check_codex(personal: dict[str, Path]) -> bool:
     return not missing
 
 
+def hook_scripts(path: Path) -> set[str]:
+    """Names of the Gearbox hook scripts that a client registers."""
+    data = read_record(path)
+    names = re.findall(r"[\w-]+\.(?:py|sh)\b", json.dumps(data.get("hooks", data)))
+    return {n for n in names if (CLAUDE / "hooks" / n).is_file()}
+
+
+def gaps(personal: dict[str, Path]) -> None:
+    """List what does not work in every client (vision). Report only: a gap may merge
+    when the skill says so and names the client to use, in one line: **Only in X.** In Y, do Z."""
+    print("Gaps between the clients:")
+    ours = hook_scripts(CLAUDE / "settings.json")
+    for name, path in (("Codex", HOME / ".codex/hooks.json"), ("Antigravity", AGY / "hooks.json")):
+        if path.is_file():
+            missing = sorted(ours - hook_scripts(path))
+            print(f"  {name}: {len(missing)} of {len(ours)} hooks do not run: {', '.join(missing)}")
+    print("  Claude/GLM: hooks not compared, its settings file can hold keys")
+    for name, source in sorted(personal.items()):
+        text = source.read_text()
+        if said := ONLY_IN.search(text):
+            print(f"  {name}: only in {said[1]}. {said[2]}")
+        elif (used := sorted(set(NO_EQUIVALENT.findall(text)))) and OWN_GUIDE not in text:
+            print(f"  {name}: NOT DECLARED, it uses {', '.join(used)} of Claude Code")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="apply updates with backups, otherwise report only")
@@ -282,6 +330,12 @@ def main() -> int:
             ok = False
     else:
         print("Codex: CLI unavailable, discovery skipped")
+    if not args.apply:
+        try:
+            gaps(personal)
+        except (OSError, ValueError, TypeError) as exc:
+            print(f"Gaps not listed: {exc}", file=sys.stderr)
+            ok = False
     return int(not ok)
 
 

@@ -81,11 +81,28 @@ def _append(plan_dir, rec):
         os.close(fd_)  # closing drops the flock
 
 
+def previous_answer(plan_dir, sid):
+    """The owner's newest words for this session's checkpoint, or None. Information
+    for the orchestrator only: the gate still refuses a resume with no answer.
+    A later "no answer" hides older words. A redispatch keeps them (that is the re-run
+    case); a changed or replaced session does not."""
+    last = None
+    for rec in fd._ndjson_objects(Path(plan_dir) / fd.ANSWERS_FILE):
+        if rec.get("session") == sid and rec.get("answers_checkpoint"):
+            last = rec
+    if not last or not last.get("answer") or fd._retired(plan_dir, sid, last.get("at"), fd.RETIRING_OPS - {"redispatch"}):
+        return None
+    return {"at": last.get("at"), "answer": last["answer"]}
+
+
 def handle(plan_dir, manifest, statuses, action, resume, answer, kind_of):
     """Called once from cmd_plan after the action is computed. `answer` is
     `(answer_file, no_answer)` or None. Returns extra keys for the JSON output;
     raises SystemExit (nothing written) to refuse."""
     answer_file, no_answer = answer or (None, False)
+    if action.get("action") == "checkpoint" and answer_file is None and not no_answer:
+        prior = previous_answer(plan_dir, action.get("checkpoint_session"))
+        return {"previous_answer": prior} if prior else {}
     sid = qualifying_session(plan_dir, manifest, statuses, action, kind_of) if resume else None
     if sid is None:
         return {"checkpoint_answer_note": IGNORED} if (answer_file is not None or no_answer) else {}
@@ -94,6 +111,9 @@ def handle(plan_dir, manifest, statuses, action, resume, answer, kind_of):
             return {}
         raise SystemExit(REFUSE_BARE.format(sid=sid, path=Path(plan_dir) / "_decisions" / f"{sid}.md"))
     text = _read_answer(answer_file) if answer_file is not None else None
+    if text is not None:
+        import start_check  # late: it imports this module
+        start_check.require_unchanged(plan_dir, sid, answer_file, text.encode("utf-8"))
     stamp = fd.current_checkpoint(plan_dir, sid)["ts"]
     _append(plan_dir, {"at": rsi._now(), "session": sid, "answers_checkpoint": stamp,
                        "given": text is not None, "answer": text})

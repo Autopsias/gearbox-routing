@@ -41,6 +41,10 @@ describes the change instead. Pull requests to the module cards in
   `pytest scripts/test_docs.py -q`. It fails on a broken relative
   link, on a card that names a `harness/` path that does not exist, and on a
   skill, command or agent that no card names.
+- The tests beside the tools in `harness/` come from the private source. A few of them
+  read private files (for example `.claude/eval-gates.json` or
+  `scripts/fleet/`) and fail here with a missing file. `scripts/check.sh` and CI run
+  only the ones that work in this repository.
 - If you're adding or editing a provider profile, follow the scrub rules in
   `GENERICIZATION.md` — no personal identifiers, no real corpus/vault paths,
   no concrete production policy data.

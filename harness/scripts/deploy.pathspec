@@ -39,15 +39,20 @@
 projects/*/memory/**
 _plans/**
 evals/routing/MISROUTES.md
-evals/routing/results/**
+evals/routing/results/*/ROUTING-*-CHANGESET.md
+evals/routing/results/*/ROUTING-*-DIFF.md
+evals/routing/results/*/ROUTING-*-DIFF-TABLE.md
+evals/routing/results/*/RETIRED-RULES.md
+evals/routing/results/*/DECAY-*-CHANGESET.md
+evals/routing/results/*/routing-retro-report.html
 evals/routing/outcomes.ndjson
 evals/skill-evals/history.ndjson
 evals/routing/.last-aggregated
 evals/routing/adoptions.ndjson
 evals/routing/rejections.ndjson
-evals/shadow/results/**
 improve-ledger.json
 improve-learnings.md
+.claude/session-gate-durations.json
 
 # --- MACHINE-CHURN: settings.json keys the binary rewrites on a UI action ------
 # Dotted JSON key paths, one per line; each is a key some UI action rewrites

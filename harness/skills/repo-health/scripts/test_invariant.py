@@ -195,14 +195,14 @@ def test_local_check_owners_raise_the_agent_floor(exposure_repo):
     u = unit("api")
     u["local_checks"] += [dict(u["local_checks"][0], agent_id=f"checker-{i}") for i in (1, 2, 3)]
     out = plant(exposure_repo, [rejected("lead-a")], ledger=[u])
-    assert cf_check.agent_floor([u], [rejected("lead-a")]) == 10    # 4 + 1 + 4 owners + 1
-    p = cli("check-run", out, exposure_repo, "--record", "--agents", "9")
-    assert p.stdout.startswith("pending\nagent count below the ledger floor: 9 reported, "
-                               "the ledger shows at least 10"), p.stdout + p.stderr
+    assert cf_check.agent_floor([u], [rejected("lead-a")]) == 9     # 4 + 1 + max(4 owners, 1 + 1)
+    p = cli("check-run", out, exposure_repo, "--record", "--agents", "8")
+    assert p.stdout.startswith("pending\nagent count below the ledger floor: 8 reported, "
+                               "the ledger shows at least 9"), p.stdout + p.stderr
     assert _card_sast(exposure_repo)["status"] == "pending"
     assert ("lead", "lead-a") in exposure.open_set(exposure_repo)[0]
-    # the known positive: the real validators accept this ledger, and 10 calls clear lead-a
-    assert cf_check.check_run(out, exposure_repo, agents=10)["status"] == "pass"
+    # the known positive: the real validators accept this ledger, and 9 calls clear lead-a
+    assert cf_check.check_run(out, exposure_repo, agents=9)["status"] == "pass"
 
 
 # S8R3-M2: the run must carry the vendored execution policy, exactly

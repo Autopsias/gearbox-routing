@@ -1,6 +1,6 @@
 ---
 name: session-effort-worker
-description: plan-execute dispatch agent for a session whose declared model and effort pair has no tier agent (every max, sonnet xhigh). It carries no effort of its own, so it runs at the orchestrator's session effort. Invoked explicitly by /plan-execute. Not for auto-delegation — do not select this agent yourself.
+description: Only /plan-execute dispatches this agent, for a model and effort pair with no tier agent. Never select it yourself.
 model: inherit
 ---
 

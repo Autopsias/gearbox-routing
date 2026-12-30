@@ -10,11 +10,16 @@ its own `simulate=True` on `verify_begin`.
 `verify` imports this module, so `verify` is imported lazily inside the functions.
 """
 
+from pathlib import Path
+
 import closeout_pipeline as cp
+import commit_rework as crw
 import locked_checks as lc
 import manifest_io as mio
 import plan_scope as pscope
-from verify_pass import GATE_PASSED, gate_by_name, next_to_run, requires_resume, fix_round_order, stale_closeout
+import review_context as rvc
+import verify_cover as vc
+from verify_pass import GATE_PASSED, gate_by_name, requires_resume, fix_round_order, stale_closeout
 
 
 def prologue(plan_dir, session_id):
@@ -50,6 +55,49 @@ def directive(plan_dir, session_id, g):
     wt_cwd = pscope.gate_cwd(plan_dir, session_id, g)
     if wt_cwd and wt_cwd != g.get("cwd"):
         out["cwd"] = wt_cwd
+    spec = rvc.session_spec(plan_dir, session_id)
+    if "review_from" in spec:
+        base = rvc.recorded_base(plan_dir, spec["review_from"])
+        if not base or base != rvc.recorded_base(plan_dir, session_id):
+            return {"action": "error", "message": f"{session_id}: combined review base is missing or changed"}
+        out["review_base"] = base
+    return out
+
+
+def correction_revision(plan_dir, sid):
+    root = Path(pscope.plan_cwd(plan_dir, sid) or pscope.project_root(plan_dir))
+    digest = crw._working_tree_digest(root)
+    return [rvc.head_sha(root), digest] if digest else None
+
+
+def correction_refusal(plan_dir, sid, gate, state, status="failed"):
+    """A format correction is only valid for the original failed closeout."""
+    co = cp.load_closeout(plan_dir, sid) or {}
+    if (status != "failed" or co.get("_closeout_digest") != state.get("closeout_digest")
+            or co.get("_persisted_at") != state.get("closeout_persisted_at")
+            or mio.manifest_digest(plan_dir) != state.get("manifest_digest")
+            or not state.get("review_format_revision", {}).get(gate)
+            or correction_revision(plan_dir, sid) != state["review_format_revision"][gate]):
+        return {"action": "error", "message": f"{sid} {gate}: correction requires the same failed review and closeout"}
+    return None
+
+
+def next_directive(plan_dir, sid, spec, state):
+    """Retain the pending format correction on both preview and resume."""
+    corrections = state.get("review_format_pending", {})
+    pending = corrections.get(spec["name"])
+    if spec["name"] in corrections and pending is None:
+        return {"action": "halted", "session": sid, "gate": spec["name"],
+                "reason": "No further format correction is available. Resolve the recorded verification blocker."}
+    out = directive(plan_dir, sid, spec)
+    if pending:
+        if refusal := correction_refusal(plan_dir, sid, spec["name"], state):
+            return refusal
+        out.update(format_retry=True, source_sha256=pending, message=(
+            "Reformat the same failed review once. Preserve all findings, severities, evidence and owner calls. "
+            "Return JSON with findings (fid, file, line, severity, summary) and the original rule. "
+            "Use verify-record --status failed. Do not edit code or repeat the review."
+        ))
     return out
 
 
@@ -69,6 +117,8 @@ def begin_query(plan_dir, session_id, resume):
                              "manifest changed since verify state was written", True)
         if state.get("outcome") == GATE_PASSED:
             return {"action": "already-verified", "session": session_id}
+        if refusal := crw.halted_commit_refusal(session_id, state):
+            return refusal
         if state.get("outcome") == "rework":
             stale = stale_closeout(session_id, state, co)
             if stale:
@@ -81,9 +131,9 @@ def begin_query(plan_dir, session_id, resume):
     if lc.locked_paths(manifest, session_id) and (edited := lc.check(plan_dir, session_id)):
         return {"action": "refused", "session": session_id, "refusal": lc.LOCKED_CHECK_EDITED,
                 "edited": [list(e) for e in edited]}   # the refusal verify_begin would charge, uncharged
-    name = next_to_run(state)
+    name = vc.next_gate(plan_dir, session_id, gates, state, write=False)
     if name is None and state.get("deferred"):
         return {"action": "rework", "session": session_id, "held": sorted(state["deferred"])}
     if name is None:
         return {"action": "passed", "session": session_id}
-    return directive(plan_dir, session_id, gate_by_name(gates, name))
+    return next_directive(plan_dir, session_id, gate_by_name(gates, name), state)

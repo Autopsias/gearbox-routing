@@ -141,6 +141,28 @@ def test_default_memory_dir_follows_the_slug_and_absent_is_null(tmp_path):
     assert r["prose"]["memory"]["files"] == 1
 
 
+def test_default_memory_dir_falls_back_to_main_checkout_in_linked_worktree(tmp_path):
+    repo, home, _ = _fixture(tmp_path)
+    main_mem = home / ".claude" / "projects" / trust_ladder.memory_slug(repo) / "memory"
+    main_mem.mkdir(parents=True)
+    (main_mem / "n.md").write_text(MEMORY_NOTE)
+    wt = tmp_path / "linked-wt"
+    subprocess.run(["git", "worktree", "add", "-b", "wt-branch", str(wt)],
+                   cwd=repo, check=True, capture_output=True)
+    r, err = _run(wt, home)
+    assert r["memory_dir_found"] is True
+    assert r["memory_dir"] == str(main_mem)
+    assert r["prose"]["memory"]["files"] == 1
+    assert "memory dir not found:" not in err
+    wt_mem = home / ".claude" / "projects" / trust_ladder.memory_slug(wt) / "memory"
+    wt_mem.mkdir(parents=True)
+    (wt_mem / "a.md").write_text(MEMORY_NOTE)
+    (wt_mem / "b.md").write_text(MEMORY_NOTE)
+    r2, _ = _run(wt, home)
+    assert r2["memory_dir"] == str(wt_mem)
+    assert r2["prose"]["memory"]["files"] == 2
+
+
 def test_slug_turns_every_non_alphanumeric_into_a_dash():
     assert trust_ladder.memory_slug("/Users/x/.claude") == "-Users-x--claude"
     assert trust_ladder.memory_slug("/Users/x/my_proj") == "-Users-x-my-proj"
@@ -250,3 +272,66 @@ def test_candidates_are_capped_ranked_and_the_trend_reads_the_old_commit(tmp_pat
     assert r["candidates"][0]["tokens"] == ["scripts/f5.py"]  # the fix commit names it
     assert r["cleanup_trend"]["lists"][".file-size-exceptions"] == {"now": 1, "then": 3}
     assert r["cleanup_trend"]["lists"][".complexity-exceptions"] == {"now": None, "then": None}
+
+
+def test_json_exception_lists_count_entries_not_lines_and_flag_malformed(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    repo = _init(tmp_path / "json_exc", home)
+    (repo / ".complexity-exceptions").write_text(
+        json.dumps({"exceptions": [{"file": "a.py", "complexity": 20}, {"file": "b.py", "complexity": 15}]}, indent=2)
+    )
+    (repo / ".file-size-exceptions").write_text('{"exceptions": []}\n')
+    (repo / ".function-length-exceptions").write_text(
+        json.dumps({"exceptions": {"a.py:f": {"lines": 120}, "b.py:g": {"lines": 130}}}, indent=2)
+    )
+    _git(repo, home, "add", "-A")
+    _commit(repo, home, "old json exceptions", age_days=40)
+
+    # Shrink complexity from 2 -> 1 (pretty-printed), keep empty file-size as multi-line,
+    # reformat function-length onto one compact line (count must stay 2), and test malformed JSON separately.
+    (repo / ".complexity-exceptions").write_text(
+        json.dumps({"exceptions": [{"file": "a.py", "complexity": 20}]}, indent=4) + "\n"
+    )
+    (repo / ".file-size-exceptions").write_text('{\n  "exceptions": []\n}\n')
+    (repo / ".function-length-exceptions").write_text(
+        json.dumps({"exceptions": {"a.py:f": {"lines": 120}, "b.py:g": {"lines": 130}}})
+    )
+    _git(repo, home, "add", "-A")
+    _commit(repo, home, "shrink complexity", age_days=1)
+
+    r, _ = _run(repo, home, "--memory-dir", str(tmp_path / "none"))
+    lists = r["cleanup_trend"]["lists"]
+    assert lists[".complexity-exceptions"] == {"now": 1, "then": 2}
+    assert lists[".file-size-exceptions"] == {"now": 0, "then": 0}
+    assert lists[".function-length-exceptions"] == {"now": 2, "then": 2}
+
+    # Malformed JSON must fail closed as invalid_json, never count raw lines
+    (repo / ".file-size-exceptions").write_text('{\n  "exceptions": [\n')
+    (repo / ".complexity-exceptions").write_text('{"wrong_key": [1, 2]}\n')
+    r_bad, _ = _run(repo, home, "--memory-dir", str(tmp_path / "none"))
+    assert r_bad["cleanup_trend"]["lists"][".file-size-exceptions"]["now"] is None
+    assert r_bad["cleanup_trend"]["lists"][".file-size-exceptions"]["now_error"] == "invalid_json"
+    assert r_bad["cleanup_trend"]["lists"][".complexity-exceptions"]["now"] is None
+    assert r_bad["cleanup_trend"]["lists"][".complexity-exceptions"]["now_error"] == "invalid_json"
+    txt = trust_ladder.format_report(r_bad)
+    assert ".file-size-exceptions: now invalid_json, then 0, change n/a" in txt
+
+
+def test_uat_directory_and_runner_detected_while_plan_records_ignored(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    repo = _init(tmp_path / "uat_repo", home)
+    for rel in (
+        "scripts/run_uat.py",
+        "uat/uat-script.md",
+        "_plans/demo/_evidence/test_probe.py",
+        "_plans/demo/uat/dummy.txt",
+    ):
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text("x\n")
+    _git(repo, home, "add", "-A")
+    _commit(repo, home, "init uat", age_days=1)
+    r, _ = _run(repo, home, "--memory-dir", str(tmp_path / "none"))
+    assert r["mechanical"]["test_files"] == 1
+    assert r["verification"]["e2e_or_integration_dirs"] == ["uat"]

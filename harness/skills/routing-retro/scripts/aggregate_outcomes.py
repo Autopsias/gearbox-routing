@@ -79,6 +79,9 @@ in the test file); a malformed-run failure leaves the prior stamp untouched
 
 Usage:
   aggregate_outcomes.py [LEDGER_PATH] [--since YYYY-MM-DD] [--last N] [--ssot PATH]
+                        [--scorecard PATH] [--bundle PATH] [--bundle-pin PATH]
+                        [--as-of ISO8601] [--max-age-days N] [--dry-run]
+                        [--reject PROPOSAL_ID --reason TEXT]
 """
 
 import argparse
@@ -97,6 +100,7 @@ except ImportError:  # pragma: no cover - stdlib fallback if PyYAML absent
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from modeval_bundle import BundleValidationError, default_pin_path, parse_as_of, reject_pin, resolve_scorecard_input
 from retro_cohorts import (
     aggregate_cell, build_cohorts, cell_key, cell_proposal, cost_cells, dedup_records,
     filter_cohorts_since_last, is_experimental, parse_lines, read_prefix,
@@ -120,15 +124,7 @@ def ssot_version(ssot_text):
 
 
 def ssot_value_epoch(ssot_text):
-    """The SSOT version at which routing-affecting VALUES last changed.
-
-    A record-only version bump (v17, 2026-08-18: binary-bump documentation, no
-    pin moves) used to zero the proposal pool, because the pool required
-    ssot_version_ran == version exactly. `value_epoch:` in the SSOT (maintained
-    by /routing-update's apply step) names the floor of the value-identical
-    version range; records from value_epoch..version ran the SAME routing
-    values and stay admissible. Absent key -> the current version (old
-    behavior, exact match)."""
+    """SSOT version at which routing-affecting values last changed (absent -> exact match)."""
     m = re.search(r"^value_epoch:\s*(\d+)", ssot_text, re.M)
     return int(m.group(1)) if m else None
 
@@ -136,7 +132,6 @@ def ssot_value_epoch(ssot_text):
 def active_provider(ssot_text):
     m = re.search(r"^active_provider:\s*([\w-]+)", ssot_text, re.M)
     return m.group(1) if m else "anthropic"
-
 
 
 _BACKEND_PROVIDER = {"claude": "anthropic", "codex": "openai"}
@@ -249,33 +244,26 @@ def prices_from_ssot(ssot_path):
 
 
 # --------------------------------------------------------------------------
-def _fail(reason, malformed, total_lines, boundary, conflict=None):
+def _fail(reason, malformed, total_lines, boundary, conflict=None, bundle_error=None):
     out = {
         "ok": False, "error": reason,
         "ledger": {"snapshot_bytes": boundary, "total_lines": total_lines, "malformed": malformed,
                    "malformed_ratio": round(malformed / total_lines, 4) if total_lines else 0.0},
-        "proposals": [], "cells": [], "canaries": [],
+        "proposals": [], "cells": [], "canaries": [], "evcc_canary_candidates": [],
     }
     if conflict:
         out["conflict"] = conflict
+    if bundle_error:
+        out["bundle_error"] = bundle_error
     return out
 
 
 def _read_snapshot(ledger_path):
-    """(records, boundary, total_lines, malformed, ratio) for the snapshot prefix,
-    or a refusal dict when the ledger is too damaged to aggregate.
-
-    Both refusals are ledger-integrity calls, kept together and ahead of every
-    read of the SSOT so a corrupt ledger never half-produces a report.
-    """
+    """(records, boundary, total_lines, malformed, ratio) or a refusal dict on damaged ledger."""
     boundary = snapshot_boundary(ledger_path)
     text = read_prefix(ledger_path, boundary)
     records, malformed, total_lines, sole_trailing = parse_lines(text)
     ratio = (malformed / total_lines) if total_lines else 0.0
-    # [HARDENED finding 5] a lone torn line at the very END of the file (the
-    # shape left by a crash mid-append) is tolerated regardless of ratio —
-    # see MALFORMED-LINE BOUND in the module docstring. Anything else (a
-    # malformed line elsewhere, or >=2 of them) is still subject to the bound.
     if not sole_trailing and (malformed >= MALFORMED_MAX_LINES or ratio > MALFORMED_MAX_RATIO):
         return _fail(f"malformed lines {malformed}/{total_lines} ({ratio:.1%}) exceeds the "
                      f"tolerance ({MALFORMED_MAX_LINES} lines / {MALFORMED_MAX_RATIO:.0%})",
@@ -292,15 +280,11 @@ def _read_snapshot(ledger_path):
 def _report(*, now, epoch, value_floor, provider, boundary, total_lines, malformed,
             ratio, records_in_scope, complete, incomplete, open_cohorts, experimental,
             cell_entries, canaries, evcc_canaries, apex, tts, dih, markdown, ledger_path,
-            is_filtered, costs):
-    """The report dict and a commit callable for the stamp advance that only a FULL
-    run earns (None otherwise).
-
-    Every input is computed BEFORE this call, and the caller invokes the commit
-    only AFTER the report is delivered: a failure in aggregation or in printing
-    leaves the prior stamp untouched."""
+            is_filtered, costs, dry_run=False, modeval_bundle=None):
+    """The report dict and a commit callable for the stamp advance (None when filtered/dry_run)."""
     out = {
         "ok": True,
+        "dry_run": dry_run,
         "generated_at": now.isoformat(),
         "ssot_version": epoch,
         "value_epoch": value_floor if value_floor is not None else epoch,
@@ -328,11 +312,9 @@ def _report(*, now, epoch, value_floor, provider, boundary, total_lines, malform
         "cost_per_success_caveat": COST_PER_SUCCESS_CAVEAT,
         "cost_cells": costs,
     }
-    # [HARDENED finding 7] only a FULL (unfiltered) run gets to advance the
-    # incremental stamp. A --since/--last run analyzed a SUBSET of the ledger
-    # by cohort, not the whole snapshot prefix — stamping the full boundary
-    # would claim everything up to it was incorporated, which isn't true.
-    commit = None if is_filtered else (
+    if modeval_bundle is not None:
+        out["modeval_bundle"] = modeval_bundle
+    commit = None if (is_filtered or dry_run) else (
         lambda: write_stamp(ledger_path, boundary, total_lines, now))
     return out, commit
 
@@ -346,15 +328,10 @@ def run(*args, **kwargs):
     return out
 
 
-def _load_scorecard(scorecard_path):
-    if not scorecard_path:
-        return None
-    return json.loads(Path(scorecard_path).read_text(encoding="utf-8"))
-
-
 def run_deferred(
     ledger_path, ssot_path, since=None, last=None, now=None,
-    adoptions_path=None, scorecard_path=None,
+    adoptions_path=None, scorecard_path=None, *,
+    bundle_path=None, pin_path=None, max_age_days=None, dry_run=False,
 ):
     """(report dict, stamp-commit callable or None)."""
     now = now or datetime.now(UTC)
@@ -363,6 +340,16 @@ def run_deferred(
     if isinstance(snap, dict):        # a refusal, not a snapshot
         return snap, None
     records, boundary, total_lines, malformed, ratio = snap
+    try:
+        scorecard, bundle_meta = resolve_scorecard_input(
+            scorecard_path, bundle_path=bundle_path, pin_path=pin_path,
+            now=now, max_age_days=max_age_days,
+        )
+    except BundleValidationError as exc:
+        return _fail(
+            f"modeval bundle rejected [{exc.code}]: {exc}", malformed, total_lines,
+            boundary, bundle_error={"code": exc.code, "message": str(exc)},
+        ), None
 
     ssot_text = Path(ssot_path).read_text(encoding="utf-8")
     epoch = ssot_version(ssot_text)
@@ -413,12 +400,12 @@ def run_deferred(
             "task_class": task_class, "model_authored": model, "reasoning_authored": reasoning,
             "backend": backend, "facts": agg["facts"], "excluded": agg["excluded"],
             "proposal_pool_n": agg["proposal_pool_n"], "attested_pool_n": agg["attested_pool_n"],
-            "attested_share": agg["attested_share"], "status": status, "proposal": proposal,
+            "attested_share": agg["attested_share"], "status": status, "proposal": ({**proposal, "attested_stats": dict(agg["attested_stats"])} if proposal else None),
             "price_per_mtok": ({"in": prices[model][0], "out": prices[model][1]}
                                 if model in prices else None),
         })
 
-    evcc_canaries = evcc_canary_candidates(_load_scorecard(scorecard_path))
+    evcc_canaries = evcc_canary_candidates(scorecard)
     apex = apex_revisit(complete)
     tts = time_to_signal(class_defaults, provider, cell_aggs, now)
     dih = did_it_help(non_experimental, adoptions)
@@ -430,15 +417,24 @@ def run_deferred(
         records_in_scope=records_in_scope, complete=complete, incomplete=incomplete,
         open_cohorts=open_cohorts, experimental=experimental, cell_entries=cell_entries,
         canaries=canaries, evcc_canaries=evcc_canaries, apex=apex, tts=tts, dih=dih,
-        markdown=markdown, ledger_path=ledger_path, is_filtered=is_filtered, costs=costs)
+        markdown=markdown, ledger_path=ledger_path, is_filtered=is_filtered, costs=costs,
+        dry_run=dry_run, modeval_bundle=bundle_meta)
 
 
-def reject(ledger_path, ssot_path, pid, reason, now=None):
+def reject(
+    ledger_path, ssot_path, pid, reason, now=None, *,
+    scorecard_path=None, bundle_path=None, pin_path=None, max_age_days=None,
+):
     """Append an operator rejection of a CURRENT cell proposal to
     rejections.ndjson beside the ledger. Returns the record; raises
-    ValueError when pid is not a proposal the aggregator offers today."""
+    ValueError when aggregation/bundle validation fails or pid is not current."""
     now = now or datetime.now(UTC)
-    out, _ = run_deferred(ledger_path, ssot_path, now=now)
+    out, _ = run_deferred(
+        ledger_path, ssot_path, now=now, scorecard_path=scorecard_path, bundle_path=bundle_path,
+        pin_path=pin_path or reject_pin(default_pin_path(), scorecard_path or bundle_path), max_age_days=max_age_days,
+    )
+    if not out.get("ok", True):
+        raise ValueError(out.get("error") or "aggregation failed")
     prop = next((c["proposal"] for c in out.get("cells", [])
                  if c["proposal"] and c["proposal"]["proposal_id"] == pid), None)
     if prop is None:
@@ -457,7 +453,12 @@ def main():
     ap.add_argument("--since", default=None, help="only records with ts on/after YYYY-MM-DD")
     ap.add_argument("--last", type=int, default=None, help="keep only the last N cohorts (sessions) by ts")
     ap.add_argument("--ssot", default=None, help="path to model-routing.yaml (default: the live repo file)")
-    ap.add_argument("--scorecard", default=None, help="path to EVCC scorecard JSON for [CANARY-CANDIDATE] screening")
+    ap.add_argument("--scorecard", default=None, help="path to EVCC scorecard JSON or pinned modeval bundle")
+    ap.add_argument("--bundle", default=None, help="path to pinned modeval bundle directory or bundle-manifest.json")
+    ap.add_argument("--bundle-pin", default=None, help="path to independent modeval bundle SHA-256 pin JSON")
+    ap.add_argument("--as-of", default=None, help="ISO-8601 UTC clock for dry-run bundle freshness verification (requires --dry-run)")
+    ap.add_argument("--max-age-days", type=int, default=None, help="tighten maximum bundle age in days (cannot exceed pinned limit)")
+    ap.add_argument("--dry-run", action="store_true", help="evaluate without writing .last-aggregated or any ledger")
     ap.add_argument("--reject", metavar="PROPOSAL_ID", default=None,
                     help="record an operator rejection of this proposal in rejections.ndjson, then exit")
     ap.add_argument("--reason", default="", help="why the operator rejected it (with --reject)")
@@ -465,15 +466,26 @@ def main():
 
     ledger_path = Path(args.ledger) if args.ledger else default_ledger_path()
     ssot_path = Path(args.ssot) if args.ssot else default_ssot_path()
+    if args.as_of and not args.dry_run:
+        sys.exit("refused: --as-of requires --dry-run")
+    try:
+        as_of = parse_as_of(args.as_of)
+    except ValueError as e:
+        sys.exit(f"refused: invalid --as-of timestamp: {e}")
     if args.reject:
+        if args.dry_run:
+            sys.exit("refused: --reject cannot be combined with --dry-run")
         try:
-            print(json.dumps(reject(ledger_path, ssot_path, args.reject, args.reason)))
+            rec = reject(ledger_path, ssot_path, args.reject, args.reason, scorecard_path=args.scorecard,
+                         bundle_path=args.bundle, pin_path=args.bundle_pin, max_age_days=args.max_age_days)
+            print(json.dumps(rec))
         except ValueError as e:
             sys.exit(f"refused: {e}")
         return
-
     out, commit = run_deferred(
-        ledger_path, ssot_path, since=args.since, last=args.last, scorecard_path=args.scorecard,
+        ledger_path, ssot_path, since=args.since, last=args.last, now=as_of,
+        scorecard_path=args.scorecard, bundle_path=args.bundle,
+        pin_path=args.bundle_pin, max_age_days=args.max_age_days, dry_run=args.dry_run,
     )
     json.dump(out, sys.stdout, indent=1)
     print()

@@ -86,7 +86,7 @@ V7 = [
      "prompt": "work"},
 ]
 GOLDEN_V7 = {
-    "claude": "22f5d4bc21874bc074f36baa26231e6a3ea78fce2e972593041736c2f876479a",  # re-captured 2026-12-03: prompt adds the review-findings stuck note, slow-evidence rule, JSON null wording
+    "claude": "c3a4aca92d3c1e77788dc48c5bfa97798adbf85614484a297b45890b13c91eb3",  # re-captured 2026-12-29: the time-one-item-first paragraph of the session prompt; with the paragraph removed, the old hash matches
     "codex": "d75cd37669ebff5e0e9e749c3f072fab7c4a0064a1cad0f952539015c45d3783",  # re-captured 2026-11-19: apex model gpt-5.6-sol -> gpt-6.2-sol, no other byte moved
 }
 
@@ -558,6 +558,31 @@ def test_an_unpinned_v8_session_frozen_for_zai_climbs_the_zai_ladder(tmp_path, c
     assert desc["rung"] == 1
     assert (desc["ran"]["model"], desc["ran"]["reasoning"]) == (nxt["model_id"],
                                                                 nxt["native_effort"])
+
+
+def test_an_unpinned_v8_session_frozen_for_google_climbs_without_ladder_noise(
+        tmp_path, capsys, routing, monkeypatch):
+    """Regression: an unpinned v8/v9 session frozen on google (gemini-4-neon@medium)
+    must climb the google ladder in rework._escalation_descriptor instead of passing its model
+    through Claude _normalize_model (None -> 'inherit@medium is not a ladder cell')."""
+    plan_dir = _v8_plan(tmp_path, [_unpinned(task_class="agentic_build")])
+    monkeypatch.setenv("PLAN_EXECUTE_ROUTING_PROVIDER", "google")
+    _begin(plan_dir, ["s01"], capsys)
+    run.cmd_release(plan_dir)
+    monkeypatch.delenv("PLAN_EXECUTE_ROUTING_PROVIDER")
+    capsys.readouterr()
+    base = _cell("agentic_build", "google", routing)
+    assert rad.frozen_cell(plan_dir, "s01")["provider"] == "google"
+    nxt = RR.escalate("agentic_build", "google",
+                      current={"model_id": base[0], "native_effort": base[1] or None},
+                      ssot_path=str(routing))
+    _arm(plan_dir, "s01", consecutive=2, reworks=2)
+    desc = rework._escalation_descriptor(plan_dir, "s01")
+    err = capsys.readouterr().err
+    assert "is not a ladder cell" not in err, err
+    assert desc is not None and desc["rung"] == 1
+    assert desc["authored"] == {"model": base[0], "reasoning": base[1]}
+    assert (desc["ran"]["model"], desc["ran"]["reasoning"]) == (nxt["model_id"], nxt["native_effort"])
 
 
 def _route_writes(plan_dir):

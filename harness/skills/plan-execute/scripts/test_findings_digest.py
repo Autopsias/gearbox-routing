@@ -131,6 +131,8 @@ def test_claude_funnel_says_scoped_tests_only_for_a_full_suite_gate(tmp_path):
     (tmp_path / ".claude").mkdir()
     (tmp_path / ".claude" / "eval-gates.json").write_text(json.dumps({
         "full": {"kind": "argv", "argv": ["python", "-m", "pytest", "-q", "tests"]},
+        "unit": {"kind": "argv", "argv": ["bash", "-c", "exec govrun -- uv run pytest tests/unit tests/a/test_b.py -n 4"]},
+        "scoped-bash": {"kind": "argv", "argv": ["bash", "-c", "uv run pytest tests/unit/test_a.py -q"]},
         "scoped": {"kind": "argv", "argv": ["python", "-m", "pytest", "-q", "tests/test_a.py"]},
     }))
 
@@ -139,9 +141,54 @@ def test_claude_funnel_says_scoped_tests_only_for_a_full_suite_gate(tmp_path):
             plan_dir, {"id": "s01", "verify": {"gates": list(gates)}}, "s01", None)
 
     assert ps.SCOPED_TESTS_LINE in funnel("quality-ratchet", "full")
+    assert ps.SCOPED_TESTS_LINE in funnel("unit")  # example-project's pytest-fast: inside bash -c
+    assert ps.SCOPED_TESTS_LINE not in funnel("scoped-bash")
+    for text, full in (('pytest "tests" -q', True), ("pytest tests; echo done", True),
+                       ("cd tests && pytest test_a.py", False), ("pytest 'tests", False)):
+        assert ps._runs_whole_suite(["bash", "-c", text]) is full, text
     assert ps.SCOPED_TESTS_LINE in funnel("pytest-brain-main")  # id not in registry
     assert ps.SCOPED_TESTS_LINE not in funnel("scoped", "quality-ratchet")
     assert ps.SCOPED_TESTS_LINE not in funnel()
+
+
+def _registry(tmp_path, gates, sessions=()):
+    plan_dir = tmp_path / "plan"
+    plan_dir.mkdir()
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "eval-gates.json").write_text(json.dumps(gates))
+    (plan_dir / "manifest.json").write_text(json.dumps(
+        {"plan_schema_version": 2, "sessions": [{"id": f"s{i}", "verify": {"gates": g}} for i, g in enumerate(sessions)]}))
+    return plan_dir
+
+
+def test_whole_suite_field_marks_a_gate_the_command_does_not_show(tmp_path):
+    plan_dir = _registry(tmp_path, {
+        "make": {"kind": "argv", "argv": ["make", "check"], "whole_suite": True},
+        "script": {"kind": "argv", "argv": ["bash", "scripts/gate.sh"], "whole_suite": True},
+        "plain": {"kind": "argv", "argv": ["make", "check"]},
+    })
+    for gid, full in (("make", True), ("script", True), ("plain", False)):
+        assert ps.has_full_suite_gate(plan_dir, {"verify": {"gates": [gid]}}) is full, gid
+
+
+def test_plan_full_suite_gate_from_a_session_gate(tmp_path):
+    plan_dir = _registry(tmp_path, {"full": {"kind": "argv", "argv": ["pytest", "tests"]}},
+                         sessions=([], ["full"]))
+    assert ps.plan_full_suite_gates(plan_dir) == ["full"]
+
+
+def test_plan_full_suite_gate_from_a_merge_gate(tmp_path):
+    plan_dir = _registry(tmp_path, {
+        "ci": {"kind": "argv", "argv": ["make", "check"], "whole_suite": True, "at_land": True}})
+    assert ps.plan_full_suite_gates(plan_dir) == ["ci"]
+
+
+def test_plan_full_suite_gate_none(tmp_path):
+    plan_dir = _registry(tmp_path, {
+        "scoped": {"kind": "argv", "argv": ["pytest", "tests/test_a.py"], "at_land": True},
+        "unused": {"kind": "argv", "argv": ["make", "check"], "whole_suite": True},
+    }, sessions=(["scoped"],))
+    assert ps.plan_full_suite_gates(plan_dir) == []
 
 
 def test_claude_funnel_carries_the_checkpoint_answer(tmp_path):

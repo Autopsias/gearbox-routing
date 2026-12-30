@@ -183,3 +183,25 @@ def test_the_reviewer_is_told_that_no_source_is_out_of_scope():
         "suggested_repair": "add the source excerpt to the bundle", "human_review": True,
         "status": "open"}])
     assert ok, errs
+
+
+def test_the_reviewer_checks_premises_proportion_and_added_paths():
+    # 2026-12-13: a plan milestone read as a deadline and added escalation paths survived 4 rounds
+    import review_contract as rc
+    prompt = rc.build_reviewer_prompt("C1 -> S1", "memo.docx")
+    for rule in ("PREMISES FIRST", "plan milestone", "unverified-premise", "PROPORTION",
+                 "3 ordinary cases", "COMPLEXITY BUDGET", "deletes or narrows"):
+        assert rule in prompt, rule
+
+
+def test_the_digest_opens_with_the_premises_to_tick():
+    prem = [{"claim": "Go-live October 2027", "label": "requirement", "source": "S1 p.2"},
+            {"claim": "Entities operating by a fixed date", "label": "plan milestone", "source": "S4"}]
+    d = H.build_digest({"run_id": "r", "findings": []}, travel_class="board", premises=prem)
+    assert d["premises"] == prem
+    md = H.render_digest_md(d)
+    assert md.index("## Premises") < md.index("| metric | value |")
+    assert "- [ ] Entities operating by a fixed date — **plan milestone** (S4)" in md
+    html = H.render_digest_html(d, theme={})
+    assert html.index("Premises") < html.index('class="kpis"') and html.count('type="checkbox">') == 2
+    assert "Premises" not in H.render_digest_md(H.build_digest({"run_id": "r", "findings": []}))

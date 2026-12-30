@@ -13,6 +13,7 @@ import auto_hygiene_git as ahg
 import auto_policy as ap
 import auto_policy_state as aps
 import auto_rework as arw
+from auto_test_noise import drop_test_noise
 from auto_triage_requeue import requeue_blocked_for_triage_impl  # noqa: F401
 import closeout_pipeline as cp
 import land_state as lst
@@ -86,10 +87,34 @@ def _manifest_flags(manifest: dict[str, Any] | None, session_id: str) -> dict[st
     return flags
 
 
+def manifest_rail_context(plan_dir: str | Path, session_id: str) -> tuple[str | None, dict[str, Any]]:
+    """Load session + dispatch safety flags from `manifest.json` when present; fail closed if unreadable."""
+    if not (Path(plan_dir) / "manifest.json").exists():
+        return None, {}
+    try:
+        manifest = mio.load_manifest(plan_dir)
+    except Exception as exc:  # noqa: BLE001 — fail closed on unreadable manifest
+        return f"cannot read manifest.json for safety check: {exc}", {}
+    if not isinstance(manifest, dict):
+        return "malformed manifest.json for safety check", {}
+    import closeout_normalize as cn  # noqa: PLC0415
+
+    sess = mio.session_by_id(manifest).get(session_id, {})
+    ctx: dict[str, Any] = {k: v for k, v in _manifest_flags(manifest, session_id).items() if v}
+    if "dispatch" in sess and sess["dispatch"] is not None:
+        ctx["dispatch"] = sess["dispatch"]
+    cn._copy_safety_fields(sess, ctx, ap)
+    if isinstance(sess.get("dispatch"), dict):
+        cn._copy_safety_fields(sess["dispatch"], ctx, ap)
+    return None, ctx
+
+
 def _active_land_on_box_hold(plan_dir: str | Path) -> list[str]:
     try:
         ctx = lst.context(str(plan_dir))
         st = (lst.load(str(plan_dir), ctx) or {}) if ctx else {}
+        if st.get("state") == "landed":
+            return []
         return [str(g) for g in (st.get("on_box_hold") or [])]
     except Exception:  # noqa: BLE001 — land state optional
         return []
@@ -108,7 +133,8 @@ def write_pre_triage_telemetry(
     rec = {
         "schema_version": 1, "session_id": session_id, "closeout_digest": cp.closeout_digest(parsed),
         "gate_ran": False, "paths": paths, "collection_error": collection_error,
-        "restricted_or_secret_hit": bool(paths and ap.is_restricted_or_secret_path(paths, plan_dir)),
+        "restricted_or_secret_hit": bool(
+            paths and ap.is_restricted_or_secret_path(paths, plan_dir, tree=_session_tree(plan_dir, session_id))),
         "manifest_flags": _manifest_flags(manifest, session_id),
         "on_box_hold": _active_land_on_box_hold(plan_dir), "on_box_review": None,
         "recorded_at": datetime.now(UTC).isoformat(),
@@ -179,8 +205,9 @@ def _extract_prose_signals(parsed: dict[str, Any] | None) -> tuple[dict[str, Any
     owner = parsed.get("owner_call") or (brief.get("owner_call") if isinstance(brief, dict) else None)
     if owner:
         ctx["owner_call"] = str(owner)
+    scan = drop_test_noise(blob)
     for flag, pat in _PROSE_RAIL_PATTERNS:
-        if pat.search(blob):
+        if pat.search(scan):
             ctx[flag] = True
     return ctx, blob
 
@@ -193,7 +220,7 @@ def classify_blocked_closeout(
     if tel is None:
         return ap.SafetyDecision(False, ap.RAIL_UNKNOWN_FAIL_CLOSED, err or "missing telemetry"), None
     ctx, _ = _extract_prose_signals(parsed)
-    ctx["plan_dir"] = str(plan_dir)
+    ctx["plan_dir"], ctx["tree"] = str(plan_dir), _session_tree(plan_dir, session_id)
     if manifest is not None:
         ctx.update({k: v for k, v in _manifest_flags(manifest, session_id).items() if v})
     if tel["source"] == "verify_state":
@@ -230,10 +257,10 @@ def _bump_triage_count(plan_dir: str | Path, session_id: str) -> tuple[int, int]
         return int(sess["count"]), int(tb["plan_count"])
 
 
-def _record_local_block(plan_dir: str | Path, session_id: str, reason: str, rail: str | None) -> None:
+def _record_local_block(plan_dir: str | Path, session_id: str, reason: str, rail: str | None, *, kind: str | None = None) -> None:
     with aps.state_lock(plan_dir, "run_state.json"):
         st = aps._load_run_state_strict(plan_dir)
-        st.setdefault("local_blocks", {})[session_id] = {"reason": reason, "rail": rail, "at": datetime.now(UTC).isoformat()}
+        st.setdefault("local_blocks", {})[session_id] = {"reason": reason, "rail": rail, "at": datetime.now(UTC).isoformat(), **({"kind": kind} if kind else {})}
         rsi.save_state(plan_dir, st)
 
 
@@ -257,7 +284,7 @@ def _check_triage_eligibility(
     arw.note_session_clock(plan_dir, session_id, elapsed, cfg)
     verdict = ap.evaluate_breaker({**counts, "session_active_elapsed_s": elapsed["session_active_elapsed_s"], "plan_active_elapsed_s": elapsed["plan_active_elapsed_s"]}, cfg)
     if verdict["action"] == "halt":
-        pw = counts["plan_auto_actions"] >= cfg.max_plan_auto_actions or elapsed["plan_active_elapsed_s"] >= cfg.plan_wall_min * 60.0
+        pw = counts["plan_auto_actions"] >= cfg.max_plan_auto_actions or elapsed["plan_active_elapsed_s"] >= cfg.plan_stop_s
         return _halt_verdict(session_id, str(verdict["reason"]), ap.RAIL_CIRCUIT_BREAKER, plan_wide_stop=pw)
     return None
 

@@ -5,6 +5,9 @@ of their own. A file is a session's when an item of that session declares it in
 `touches`; anything else stays uncommitted and is named in the output. Nothing under
 `_plans/` is staged (contract §8.b).
 
+A session with `post_session.git: owner` is the owner's to commit: its declared files are never
+committed here, by any session's sweep, and are named as `left_for_owner`.
+
 Waits while any session is DOING: parallel sessions share the plan worktree, and a
 pre-commit hook may stash or rewrite their unfinished files. So every finalize sweeps
 all DONE sessions, and the last one commits what earlier ones left.
@@ -56,7 +59,7 @@ def _sweep(plan_dir, session_id):
 
 
 def _own_commit(session):
-    return (session.get("post_session") or {}).get("git", "none") != "none"
+    return (session.get("post_session") or {}).get("git", "none") not in ("none", "owner")
 
 
 def _dirty(tree):
@@ -76,7 +79,9 @@ def _commit_done(plan_dir, tree, manifest, statuses, dirty):
     unfinished = [p for s in manifest["sessions"]
                   if statuses.get(s["id"]) != "DONE" and tg.dispatched_at(plan_dir, s["id"])
                   for p in wt.member_touches(manifest, s["id"])]
-    left, commits, undeclared = dict(dirty), [], []
+    owned = pship.owner_files(manifest)
+    theirs = sorted(p for p in dirty if _under(p, owned))
+    left, commits, undeclared = {p: c for p, c in dirty.items() if p not in theirs}, [], []
     for s in manifest["sessions"]:
         sid = s["id"]
         if statuses.get(sid) != "DONE" or _own_commit(s):
@@ -98,6 +103,8 @@ def _commit_done(plan_dir, tree, manifest, statuses, dirty):
         for p in mine:
             del left[p]
     report = {"status": "committed" if commits else "skipped", "commits": commits}
+    if theirs:
+        report["left_for_owner"] = theirs
     if left:
         report["left_uncommitted"] = sorted(left)
         report["reason"] = (
@@ -114,8 +121,13 @@ def _commit(tree, paths, columns, message):
     for _attempt in (1, 2):
         # A path with a clean worktree column is already staged (`git add` refuses a
         # staged deletion). The second pass re-adds what a formatting hook rewrote.
-        add = [f":(literal){p}" for p in paths if columns[p] != " " or _attempt == 2]
-        rc, out, err = wt.git(["add", "-A", "--", *add], tree) if add else (0, "", "")
+        # `-u` for a tracked file: `-A` refuses one whose folder an ignore rule covers.
+        new = [p for p in paths if columns[p] == "?"] if _attempt == 1 else []
+        old = [p for p in paths if p not in new and (columns[p] != " " or _attempt == 2)]
+        rc, out, err = 0, "", ""
+        for flag, group in (("-A", new), ("-u", old)):
+            if rc == 0 and group:
+                rc, out, err = wt.git(["add", flag, "--", *(f":(literal){p}" for p in group)], tree)
         if rc == 0:
             rc, out, err = wt.git(["commit", "-m", message, "--", *specs], tree,
                                   timeout=pship.GIT_TIMEOUT)

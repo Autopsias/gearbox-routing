@@ -8,9 +8,9 @@ import llm_review_ledger as L  # noqa: E402
 from test_llm_review_ledger import _ctx  # noqa: E402
 
 
-def _rule_tagged_prior(tmp_path, rule):
+def _rule_tagged_prior(tmp_path, rule, severity="medium"):
     ctx = _ctx(tmp_path)
-    rec = {"kind": "finding", "fid": "f1", "attempt": 1, "severity": "medium", "status": "open",
+    rec = {"kind": "finding", "fid": "f1", "attempt": 1, "severity": severity, "status": "open",
            "file": "a.py", "line": 1, "summary": "m", "rule": "1"}
     with open(L.ledger_path(ctx.plan_dir, "s01"), "a", encoding="utf-8") as fh:
         fh.write(json.dumps({"kind": "surface", "attempt": 1, "hashes": ctx.hashes}) + "\n")
@@ -23,4 +23,5 @@ def test_a_rule_tagged_prior_stops_blocking_when_the_rule_is_removed(tmp_path):
 
 
 def test_a_rule_tagged_prior_still_blocks_while_the_rule_is_live(tmp_path):
-    assert [p["fid"] for p in _rule_tagged_prior(tmp_path, "1. a failure a test could show").priors] == ["f1"]
+    # no readable rating: only the live rule can block it (a medium one is a follow-up)
+    assert [p["fid"] for p in _rule_tagged_prior(tmp_path, "1. a failure a test could show", "").priors] == ["f1"]

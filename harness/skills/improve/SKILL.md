@@ -1,14 +1,14 @@
 ---
 name: improve
-description: Review the current conversation and recent session history to suggest improvements to the project's configuration — AGENTS.md, CLAUDE.md, skills, frameworks, memory, agents (NOT source code architecture; for that use improve-codebase-architecture). Use when the user runs /improve or asks for a retrospective, harness improvement sweep, or relevance audit of existing rules, memories, or skills. Does a full sweep by default; arguments add extra weight to specific areas. Works on any repo structure.
+description: Review the current conversation and recent session history to suggest improvements to the project's configuration — AGENTS.md, CLAUDE.md, skills, frameworks, memory, agents (NOT source code architecture; for that use improve-codebase-architecture). Use when the user runs /improve or asks for a retrospective, harness improvement sweep, or relevance audit of existing rules, memories, or skills. Covers the selected scope with extra weight on requested areas. Works on any repo structure.
 ---
 
 # Retrospective
 
-Review conversation + recent history, cross-reference against config files, present improvement suggestions as one numbered list with one question for the set.
+Review the selected scope, cross-reference against config files, and present suggestions as one short numbered list in plain words, with one question for the set. The technical detail goes to a details file.
 
 **Checklist (8 top-level phases):**
-0. [ ] Mode check — audit mode or default sweep (see Modes)
+0. [ ] Mode check — automatic focused closeout, audit mode, or default sweep (see Modes)
 1. [ ] Load Learnings
 2. [ ] Scope Selection
 3. [ ] Phase 1 & 2 — Discovery + History Scan (background, parallel)
@@ -20,11 +20,16 @@ Review conversation + recent history, cross-reference against config files, pres
 
 **Announce:** "Starting retrospective..."
 
-**Arguments = targeted feedback.** Always full sweep. Args get highest priority but don't limit scope. Works mid-conversation or end-of-session.
+**Arguments = targeted feedback.** Give feedback priority within the selected scope. Works mid-conversation or end-of-session.
 
 ## Modes — check before anything else
 
-**Default:** the retrospective below. It hunts for what is MISSING.
+**Automatic focused closeout (current-task scope) — check BEFORE Load Learnings, Scope Selection, or any historical check (including `~/.gearbox-state/improve/standing-default-classes.json`):** triggered automatically when substantive work ends or a correction changes course (from `CLAUDE.md` / `codex/global-instructions.md`, with or without a hook). Every caller-invoked or automated `/improve` entry point MUST pass explicit current-task scope (`Current conversation only`) so automated paths produce zero `improve-scope` prompts, while explicit manual `/improve` follows the scope that the user names, else the current conversation.
+`Read ~/.claude/references/improve/targeted.md` and follow it INSTEAD of Load Learnings, Scope Selection, Phases 1–6, and Save Learnings.
+Automatic mode reuses the evaluator JSON passed by the caller if `improve_focus.py` already ran for this `(task_id, revision)` (do not re-run `improve_focus.py`), or runs `python3 ~/.claude/scripts/improve_focus.py` once when no result exists yet, honors the `observation_only` default stage until operator-authorized activation (`scripts/improve_evidence.py activate`), respects kill switches (`IMPROVE_NUDGE=off` / `~/.gearbox-state/improve/DISABLED`), ignores legacy closeout notices for that task, reads only the current result, trusted policy, and matching private local observations, bypasses full-scan, vault aliases, personal memory, approval, history, shared ledger, learnings writers, and `~/.gearbox-state/improve/last-full-scope`, starts no child agent or additional model, prefers an in-scope correction to current work, and stays quiet on clean close.
+
+**Default (explicit manual `/improve`):** the retrospective below. It hunts for what is MISSING. `/improve full` is the full scan; without it the run covers the current conversation. At explicit Claude `/improve` entry (unless `IMPROVE_NUDGE=off` or `~/.gearbox-state/improve/DISABLED` is set; skip when invoked via Codex `$improve-harness`, which records `codex` itself), record the manual start separately without invoking `improve_focus.py`, starting a focused review, or changing scope selection:
+`python3 -c "import os, sys; from pathlib import Path; sys.path.insert(0, str(Path.home()/'.claude/scripts')); import improve_evidence as ie; ie.record_rollout_event(ie.PrivateEvidenceStore(Path(os.environ.get('IMPROVE_EVIDENCE_STORE') or ie.DEFAULT_STORE_ROOT)), 'claude', event_kind='manual_start')"`
 
 **`/improve audit` — relevance audit.** Scores what ALREADY exists (every memory,
 every CLAUDE.md rule, every skill description) against recent transcripts, and is the
@@ -56,23 +61,24 @@ lifecycle rules and the failure handling — that file is the contract.
 
 ## Scope Selection
 
-Before launching any agents, ask the user:
+Use the scope set by the user or calling skill. If both specify a scope, follow the user.
+If neither sets the scope, NEVER ask: use **Current conversation only** and print this line. Why: all 43 saved reports of 2026-12-24 to 2026-12-28 had this scope, so the question only cost the owner an answer (owner).
 
-**Question:** "What scope should this retrospective cover?"
+`Scope: this conversation. Last full scan: <date>. For a full scan, type /improve full.` The date is `date -r ~/.gearbox-state/improve/last-full-scope +%F`, or "never" when that file is missing.
 
-**Options (AskUserQuestion):**
-- **Historical + current conversation** — Full scan: history from recent sessions, prior /improve audit, plus current conversation analysis
-- **Current conversation only** — Analyze only this session's patterns and feedback (the one exception: the 'Standing default' check below reads the local question counter, which counts past questions; it adds no history analysis)
+**The two scopes:**
+- **Historical + current conversation** (`/improve full`) — Full scan: history from recent sessions, prior /improve audit, plus current conversation analysis
+- **Current conversation only** (default) — Analyze only this session's patterns and feedback (the one exception: the 'Standing default' check below reads the local question counter, which counts past questions; it adds no history analysis)
 
-Store the answer as the `scope` for the rest of the skill.
+Store the selected `scope` for the rest of the skill.
 
 ## Phase 1 & 2: Discovery + History Scan (Background, Parallel)
 
 **If scope = "Historical + current conversation":** Launch ALL agents in background simultaneously, then immediately proceed to Phase 3.
 
-**If scope = "Current conversation only":** Launch only the Discovery Agent in background, skip History Scan and Prior-Improve Cross-Check agents entirely, then immediately proceed to Phase 3. Announce: "Launching discovery agent (current conversation scope)."
+**If scope = "Current conversation only":** Launch no agent. Run the fallback path scan (see "Agent Failure Handling") yourself, in one command, then proceed to Phase 3. Why: the agent cost 77,121 tokens and the run used nothing from its map.
 
-### Discovery Agent (Explore, background — always runs)
+### Discovery Agent (Explore, background — full scope only)
 
 Prompt the agent to search for and catalog ALL config-like files at BOTH project and global levels:
 - AGENTS.md / CLAUDE.md (project root, project .claude/, global ~/.claude/CLAUDE.md, and global ~/.gemini/config/AGENTS.md / ~/.codex/AGENTS.md)
@@ -95,7 +101,7 @@ History Scan Agent prompt (background, cross-session feedback extraction) and th
 Prior-Improve Cross-Check Agent prompt (audits whether prior `/improve` runs' accepted
 changes actually landed). Launch both per that file, in parallel with Discovery.
 
-The 'Question-class check' in that file runs in every scope, not only full: read `~/.gearbox-state/improve/standing-default-classes.json` (written weekly by `scripts/weekly_numbers.py`) and present each class in it as a 'Standing default' finding, following steps 2 to 7 of that check. If the file is missing or older than 14 days, say so in one line and skip it. Only a full-scope run re-runs the counter itself.
+The 'Question-class check' in that file runs in every scope, not only full: read `~/.gearbox-state/improve/standing-default-classes.json` (written weekly by `scripts/weekly_numbers.py`) and present each class in it as a 'Standing default' finding, following steps 2 to 7 of that check. If the file is missing or older than 14 days, note it in the details file and skip it. Only a full-scope run re-runs the counter itself.
 
 ## Phase 3: Current Conversation Analysis (Foreground)
 
@@ -118,6 +124,11 @@ Analyze the conversation already in context for:
 **Capture the quote as you go.** Record every signal with the word-for-word text that
 produced it — never a paraphrase. A finding with no quote cannot be presented (Phase 5,
 gate 1), so a quote not captured here is a finding lost later.
+
+**Read the whole session, not only what you still see.** Run `python3 ~/.claude/scripts/session_scan.py`
+(it takes 1 to 2 seconds): it lists the failed, slowest and largest tool calls of this session and its subagents. Why: after
+a compaction you see only the tail, and an automatic run missed two findings for that reason. Do not
+write your own reader for this.
 
 **Then score the agent's own conduct.** The table above reads the user's signals; the
 conversation also shows the agent's. Read
@@ -214,8 +225,6 @@ Confidence doesn't change priority order (Critical still beats Improvement regar
 
 ## Phase 5: Present Findings
 
-**Announce:** "Found N findings across M categories. Listing them most impactful first, then one question for the set."
-
 ### Evidence Gates — run on EVERY finding before it is presented
 
 Three gates, in order. A finding that fails any one is **not shown to the user**.
@@ -271,8 +280,8 @@ CLAUDE.md is at or over its 5,000-token budget, a finding that adds text to it i
 presented only with its offset named, per 4c's zero-sum rule. Findings targeting any
 other file are unaffected.
 
-Count what each gate removed — and what the budget check held — and report it with the
-finding count, so a quiet run is visibly a filtered run rather than an empty one.
+Count what each gate removed — and what the budget check held — and write it in the details
+file, so a quiet run is visibly a filtered run rather than an empty one.
 
 ### Rule-Writing Quality Standards
 
@@ -285,15 +294,17 @@ All proposed rule changes (the text written *into* config files) MUST:
 
 ### Proposal-Writing Standards (plain language for decisions)
 
-Write every finding for a busy human deciding yes or no in one read:
-- **Plain-English headline first:** state the effect for the user ("Stop `pytest` failing on macOS"), never an internal gap slug (`default-python-lacks-pytest`), layer name, or raw file path.
-- **Simple words, short sentences, active voice:** ≤25 words per sentence; explain any technical term in plain words the first time it appears; no dense single-line dumps.
-- **Four scannable lines per finding:**
-  - **Problem:** what went wrong and what it costs you in practice (1–2 short sentences).
-  - **If you say yes:** what changes, in which file (`File:`), and the exact `Proposed:` edit.
-  - **If you say no:** what stays broken or unchanged (1 short sentence).
-  - **Evidence:** verbatim quote or `path:line` citation, plus `[Tier | Confidence | Source]`.
-- **The test:** if someone who has not read the raw logs cannot tell in 5 seconds what they are approving and why, rewrite the finding before presenting it.
+The owner decides from the chat, and the agent builds from a details file. Write both.
+
+**1. Details file first.** Write `~/.gearbox-state/improve/details/<YYYY-MM-DD>-<first 8 characters of the session id>.md` (add `-2` for a second run in the session). One section per finding, with the same number as in the chat:
+- the headline and its tag, `[batch]` or `[own question]`, then `[Tier | Confidence | Source]`;
+- `File:` and the exact `Proposed:` edit;
+- the evidence: verbatim quote or `path:line` citation;
+- the replay. **ALWAYS replay a proposed code fix or check on the case that caused it before you present it**, because a fix can miss its own case. Read the real order of events in the log or transcript, and state what the replay showed. Example: the approved rule read the active halt, but the halt was cleared 4 seconds before the limit was raised. **For a new hook or check, ALSO replay it over the last 7 days of records and state how often it fires, and how often the case is real,** because a replay on one case shows that it catches, not that it stays quiet. Example: a timer check approved on one case would have blocked 1,139 turn ends in 7 days; the narrower trigger blocks 118.
+
+End the file with a `## Run record`: gate counts, held and dropped gaps, config-health figures, the audit of prior runs, skipped steps. Where this skill or a file in `references/improve/` says "in the finding", "in the run summary" or "report", it means this file.
+
+**2. Then the chat.** `Read ~/.claude/references/shared/plain-decisions.md` now, and write the reply in its shape: the conclusion, then per finding a plain headline with **Today:**, **If you say yes:** and **If you say no:**. From the details file, the chat takes only its link, the one-line result of the prior-run audit (full scope), and one line for a failed or partial scan that weakens the conclusion.
 
 ### Presentation
 
@@ -306,13 +317,13 @@ buckets — Drifted, Re-surfaced — before Targeted).
 
 **THEN — List All Findings, Ask One Question (default mode; `/improve audit` is in step 5)**
 
-1. **Print every finding as a numbered list in the chat** using the Proposal-Writing Standards above: numbered plain-English headline + `[batch]` or `[own question]` tag, followed by **Problem**, **If you say yes** (with `File:` and `Proposed:`), **If you say no**, and **Evidence** (`[Tier | Confidence | Source]` + verbatim quote or cited config excerpt `path:line`). Decide `[batch]` vs `[own question]` from the first option the finding lists (the one 'Apply all' would apply) BEFORE you count: an enforcement-gap finding whose first option is a 'Remove the cause' that deletes is `[own question]`. List `[own question]` findings last, under the heading 'Asked one by one'.
-2. **Ask ONE AskUserQuestion:** 'Apply all N (Recommended)' / 'Review one by one' / 'Apply none'. N counts the `[batch]` findings only. If N is 0, skip this question and ask each `[own question]` finding on its own. A free-text answer that names numbers ('all except 3 and 7') applies the rest of the batchable findings and treats the named ones as excluded.
+1. **Print every finding as a numbered list in the chat**, in the shape of the Proposal-Writing Standards above. The tags stay in the details file. Decide `[batch]` vs `[own question]` from the first option the finding lists (the one 'Apply all' would apply) BEFORE you count: an enforcement-gap finding whose first option is a 'Remove the cause' that deletes is `[own question]`. List `[own question]` findings last, under the heading 'I ask about these separately'.
+2. **Ask ONE question** (box or text: `plain-decisions.md`, 'The question')**:** 'Apply all N (Recommended)' / 'Review one by one' / 'Apply none'. The question names each change in one plain sentence, and the first option gives the expected time. N counts the `[batch]` findings only. If N is 0, skip this question and ask each `[own question]` finding on its own. A free-text answer that names numbers ('all except 3 and 7') applies the rest of the batchable findings and treats the named ones as excluded.
 3. **What each answer does.**
    - 'Apply all N': apply each batchable finding as its 'Proposed:' line says. For an enforcement-gap finding that is the first option the finding lists (the first of the 4a order that is possible). 'Modify' is never part of 'Apply all'. Then ask each exception finding on its own, one question each (Accept / Reject / Modify), in presentation order.
    - 'Review one by one': ask every finding, exceptions included, with Accept / Reject / Modify. If 8+ findings, after presenting 5, ask: "Continue with remaining findings, or apply what we have so far?"
-   - 'Apply none': apply nothing from the whole list, exceptions included, and ask nothing more. Say in the run summary 'T findings declined as a set (B batch, E own question)'.
-4. **Keeps its own question.** Write this as one short block under the list. A finding keeps its own question when its edit (a) removes, demotes or moves existing text or a file out of where it lives: a deleted file or memory, a deleted or demoted rule, a Content Misplacement move, a 'Remove the cause' that deletes; or (b) adds a row to `hooks/command_rules.json`, or changes a hook, a permission or a deny entry in any settings file, including 'Settings hook' (their scope follow-up question stays); or (c) is a 'Remove the cause' candidate from a memory note (the grammar is in `evidence-ledger.md`, "The candidate line"): it always keeps its own question, so 'Apply all' never decides one; or (d) is a 'Standing default' finding: its question names the default text and the target file, and its first option starts with 'Apply this default (Recommended)'. An exception is applied only after its own yes; 'Apply none' declines it with the set.
+   - 'Apply none': apply nothing from the whole list, exceptions included, and ask nothing more. Write in the details file 'T findings declined as a set (B batch, E own question)'.
+4. **Keeps its own question.** A finding keeps its own question when its edit (a) removes, demotes or moves existing text or a file out of where it lives: a deleted file or memory, a deleted or demoted rule, a Content Misplacement move, a 'Remove the cause' that deletes; or (b) adds a row to `hooks/command_rules.json`, or changes a hook, a permission or a deny entry in any settings file, including 'Settings hook' (their scope follow-up question stays); or (c) is a 'Remove the cause' candidate from a memory note (the grammar is in `evidence-ledger.md`, "The candidate line"): it always keeps its own question, so 'Apply all' never decides one; or (d) is a 'Standing default' finding: its question says in plain words what sessions will do without asking, and its first option starts with 'Apply this default (Recommended)'. An exception is applied only after its own yes; 'Apply none' declines it with the set.
    A candidate question: yes starts a session with the change as its brief (or prints the brief as a /plan-builder request where no session tool exists) and changes the line to `(open, started <date>: <name>)`; the brief tells that session to close the line as `(closed <date>: built <commit or plan>)` when its work merges. No closes the line as `(closed <date>: declined)` and records the normal rejection. 'Apply none', a skipped question or an ended run changes nothing, so the line waits for the next full-scope run.
 5. **`/improve audit` never offers 'Apply all'.** Each audit deletion, demotion and correction keeps its own question (see `relevance-audit.md`).
 
@@ -341,7 +352,7 @@ directly where found.
    `Read ~/.claude/references/improve/apply-changes.md` and follow the
    recipe for every approved finding whose type appears there. A plain edit to an
    existing file needs nothing from that file.
-5. Present a summary table in the conversation:
+5. Tell the user in the chat, per approved number and in the same plain words, what is different now and how to see it. Then append this table to the details file:
 
     ## Changes Applied
 
@@ -374,7 +385,7 @@ files — the ledger first.
 rejections (Phase 6 step 6) into that fresh copy, and write it back. **Write it even when nothing was applied and even when no
 finding was presented** — the held-back sightings are the whole point, and a run that
 only saves on success loses them. Schema and rules:
-`~/.claude/references/improve/evidence-ledger.md`. **ALWAYS add a sighting with `python3 ~/.claude/scripts/improve_ledger.py add-sighting --key K --session S --quote Q`, never by hand:** a hand-written write that indexed `gaps` by name was dropped with no error.
+`~/.claude/references/improve/evidence-ledger.md`. **ALWAYS add a sighting with `python3 ~/.claude/scripts/improve_ledger.py add-sighting --key K --session S --quote Q` and retire a gap with `python3 ~/.claude/scripts/improve_ledger.py retire --key K --layer shape|check|text`, never by hand:** a hand-written write that indexed `gaps` by name was dropped with no error and hand-written dict `retired` values crashed `pyramid_metrics.py`.
 
 **Full-scope stamp:** already touched in Phase 4 after Agent Failure Handling (`~/.gearbox-state/improve/last-full-scope`); nothing to do here, and never touch it after a fallback or current-conversation run.
 
@@ -387,7 +398,7 @@ only saves on success loses them. Schema and rules:
    - Batch-accepted findings as their own count (e.g., "Batch: 14 accepted"), apart from the per-category rates
    - Any "Modify" choices that reveal preferences (e.g., "user softened NEVER→SHOULD for style rules")
    - Detected patterns (e.g., "user prefers hooks over rule strengthening")
-3. If file exceeds 80 lines: summarize oldest raw entries into `## Patterns` section at the top (e.g., "3 runs rejected User Coaching tier → pattern: deprioritize"), then delete those raw entries
+3. If file exceeds 80 lines or 25,000 bytes (check both with `wc -lc`: a line limit alone let it grow to 49,908 bytes, and a larger file reaches a run as a 2 KB preview): summarize oldest raw entries into `## Patterns` section at the top (e.g., "3 runs rejected User Coaching tier → pattern: deprioritize"), then delete those raw entries
 4. Save updated file
 
 **File structure (for first-run creation):**

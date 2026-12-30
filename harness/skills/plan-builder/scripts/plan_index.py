@@ -92,10 +92,19 @@ def register_plan_in_project(plan_html_path, spec, project_root):
             f"- **[{title}]({rel_html})** · {n_sessions} sessions · {n_items} items · created {today}"
             f" · run: `/plan-execute {rel_dir}`\n"
         )
-        body = re.sub(
-            rf"^- \*\*\[[^\]]+\]\({re.escape(str(rel_html))}\).*\n", "", body, flags=re.MULTILINE
+        existing = re.compile(
+            rf"^- \*\*\[[^\]]+\]\({re.escape(rel_html)}\)\*\*([^\n]*)\n?", re.MULTILINE
         )
-        body = body.rstrip() + "\n" + entry
+        if any(re.search(r"\bsuperseded\b", m[1], re.I) for m in existing.finditer(body)):
+            print(f"Skipping superseded plan {rel_dir}", file=sys.stderr)
+            return None, None
+        body = existing.sub("", body)
+        active = re.search(r"^## (?:Active )?Plans[ \t]*$", body, re.MULTILINE)
+        if active:
+            pos = active.end()
+            body = body[:pos] + "\n\n" + entry + body[pos:].lstrip("\n")
+        else:
+            body = body.rstrip() + "\n" + entry
         tmp = index_path.with_name(f".{index_path.name}.{os.getpid()}.tmp")
         tmp.write_text(body)
         os.replace(tmp, index_path)

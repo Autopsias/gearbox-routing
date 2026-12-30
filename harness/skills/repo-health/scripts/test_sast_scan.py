@@ -148,6 +148,8 @@ def test_no_marker_weekly_pending_and_full_writes_marker(tmp_path, monkeypatch, 
     scan_calls = [c for c in _read_calls(log) if "scan" in c]
     assert len(scan_calls) == 1
     assert "--baseline-commit" not in scan_calls[0]
+    assert scan_calls[0][scan_calls[0].index("--exclude") + 1] == "_plans"  # plan records are not product code
+    assert scan_calls[0][scan_calls[0].index("--jobs") + 1] == "2"  # full scan: the 2 cores overnight.py reserves
 
 
 # ---------- 2. Ancestor marker -> ranged scan with --baseline-commit ----------
@@ -174,6 +176,7 @@ def test_ancestor_marker_runs_ranged_and_preserves_last_full_scan(tmp_path, monk
 
     scan_calls = [c for c in _read_calls(log) if "scan" in c]
     assert "--baseline-commit" in scan_calls[-1]
+    assert "--jobs" not in scan_calls[-1]  # the short ranged scan keeps the default workers
     idx = scan_calls[-1].index("--baseline-commit")
     assert scan_calls[-1][idx + 1] == c1
 

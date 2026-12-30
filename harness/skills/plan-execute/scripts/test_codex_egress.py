@@ -16,6 +16,7 @@ import subprocess
 
 import pytest
 
+import ssot_policy
 from codex_helpers import (
     _allow_line, _begin, _codex_session, _opt_in_line, _plant_secret,
     egress, make_plan, run,
@@ -551,3 +552,189 @@ def test_a_gitleaks_timeout_is_retried_then_reported_busy_not_restricted(monkeyp
     import codex_review_egress as cre
     assert cre.retry_when_idle(hit) == 2
     assert cre.retry_when_idle("a real .env file") is None
+
+
+def test_gitleaks_toml_allowlist_matches_symlinked_verify_state(git_root):
+    """2026-12-14: egress.py scans a symlink tree with --follow-symlinks, so gitleaks
+    sees absolute paths. Repo .gitleaks.toml must match (^|/)_plans/.../_verify_state/."""
+    from pathlib import Path
+
+    import egress
+
+    repo_toml = Path(__file__).resolve().parents[3] / ".gitleaks.toml"
+    (git_root / ".gitleaks.toml").write_text(repo_toml.read_text(encoding="utf-8"), encoding="utf-8")
+    locked = git_root / "_plans" / "demo-2026-12-10" / "_verify_state" / "s03.locked.json"
+    locked.parent.mkdir(parents=True)
+    locked.write_text(
+        '{"locked": {"hooks/test_honeytokens.py": '
+        '"4ba728f5be04c99fb494ef8d2f1a753d519a3eee5ca8bfacd0c20b37c70d4dad"}}\n',
+        encoding="utf-8",
+    )
+    _git_add(git_root)
+    assert egress._find_restricted(git_root) is None
+
+    # Negative control: a real non-SHA256 secret in the same file is still blocked.
+    _plant_secret(locked)
+    _git_add(git_root)
+    hit = egress._find_restricted(git_root)
+    assert hit and "s03.locked.json" in hit
+
+
+def test_tracked_env_templates_exempt_from_filename_rule_but_content_scanned(git_root):
+    """Git-tracked .env.example/.template/.sample files pass the filename rule
+    (still gitleaks-scanned); untracked templates, symlinks, real .env, and
+    templates containing secrets still fail closed."""
+    import egress
+
+    # Tracked clean templates pass
+    for name in (".env.example", ".env.template", ".env.sample", ".env.local.example"):
+        (git_root / name).write_text("APP_ENV=development\n", encoding="utf-8")
+    _git_add(git_root)
+    assert egress._find_restricted(git_root) is None
+
+    # Untracked template still blocks (fail closed)
+    untracked = git_root / ".env.untracked.example"
+    untracked.write_text("APP_ENV=dev\n", encoding="utf-8")
+    hit = egress._find_restricted(git_root)
+    assert hit and ".env.untracked.example" in hit
+    untracked.unlink()
+
+    # Symlink template still blocks
+    sym = git_root / ".env.link.example"
+    sym.symlink_to(git_root / ".env.example")
+    _git_add(git_root)
+    hit = egress._find_restricted(git_root)
+    assert hit and ".env.link.example" in hit
+    sym.unlink()
+    _git_add(git_root)
+
+    # Tracked non-template .env still blocks
+    real_env = git_root / ".env"
+    real_env.write_text("APP_ENV=prod\n", encoding="utf-8")
+    _git_add(git_root)
+    hit = egress._find_restricted(git_root)
+    assert hit and ".env" in hit
+    real_env.unlink()
+    _git_add(git_root)
+
+    # Tracked template with a planted secret is still caught by gitleaks
+    _plant_secret(git_root / ".env.example")
+    _git_add(git_root)
+    hit = egress._find_restricted(git_root)
+    assert hit and ".env.example" in hit and "gitleaks" in hit
+
+
+def test_nested_git_worktree_env_template_uses_own_index(git_root):
+    """A tracked .env.example inside a git-ignored linked worktree under
+    .plan-worktrees/ passes the filename rule using that worktree's own index,
+    while an untracked .env or untracked template inside it still fails closed."""
+    import egress
+
+    (git_root / ".gitignore").write_text(".plan-worktrees/\n", encoding="utf-8")
+    (git_root / ".env.example").write_text("APP_ENV=development\n", encoding="utf-8")
+    _git_add(git_root)
+    subprocess.run(
+        ["git", "-C", str(git_root), "-c", "user.name=t", "-c", "user.email=t@t",
+         "commit", "-q", "-m", "init"],
+        check=True,
+    )
+    wt = git_root / ".plan-worktrees" / "child"
+    subprocess.run(
+        ["git", "-C", str(git_root), "worktree", "add", "-q", "-b", "child", str(wt)],
+        check=True,
+    )
+    assert (wt / ".env.example").is_file()
+    assert egress._find_restricted(git_root) is None
+
+    untracked = wt / ".env.local.example"
+    untracked.write_text("APP_ENV=dev\n", encoding="utf-8")
+    hit = egress._find_restricted(git_root)
+    assert hit and ".env.local.example" in hit
+    untracked.unlink()
+
+    real_env = wt / ".env"
+    real_env.write_text("APP_ENV=prod\n", encoding="utf-8")
+    hit = egress._find_restricted(git_root)
+    assert hit and str(real_env) in hit
+
+
+def test_in_tree_symlink_to_pinned_file_does_not_double_spend_pin_budget(git_root):
+    """A symlink pointing at a .gitleaksignore-pinned tracked file must be
+    scanned once so one pin covers one underlying file instead of firing a
+    false positive when the symlink sorts before the real file."""
+    import egress
+
+    docs = git_root / "docs"
+    guides = docs / "guides"
+    alias_dir = docs / "a-alias"
+    guides.mkdir(parents=True)
+    alias_dir.mkdir(parents=True)
+    real = guides / "guide.md"
+    _plant_secret(real)
+    (alias_dir / "guide.md").symlink_to("../guides/guide.md")
+    (git_root / ".gitleaksignore").write_text(
+        "docs/guides/guide.md:aws-access-token:1\n", encoding="utf-8"
+    )
+    _git_add(git_root)
+    assert egress._find_restricted(git_root) is None
+
+    # A separate unpinned copy still fails closed.
+    other = guides / "other.md"
+    _plant_secret(other)
+    _git_add(git_root)
+    hit = egress._find_restricted(git_root)
+    assert hit and "other.md" in hit and "gitleaks" in hit
+
+
+_CLIENT_LINE = '- { client: "acme", names: "acme acme.example", vendors: "openai google", approved_by: "Owner", date: 2026-12-30 }'
+
+
+def _client_block(*lines, guard="data_sensitivity_guard"):
+    return "\n".join(["codex_peer:", f"  {guard}:", "    client_model_approvals:", *(f"      {ln}" for ln in lines), "providers: {}"])
+
+
+def test_client_approval_parses_one_shape_and_everything_else_approves_nothing():
+    names = ssot_policy.client_approved_names
+    good = _client_block(_CLIENT_LINE + "  # a note")
+    assert names(good, "openai") == names(good, "google") == {"acme", "acme.example"}
+    assert names(good, "anthropic") == frozenset()          # not on the line
+    everyone = _client_block(_CLIENT_LINE.replace("openai google", "openai zai someone"))
+    assert names(everyone, "openai") and not names(everyone, "zai") and not names(everyone, "someone")
+
+    for bad in (
+        "", _client_block(), _client_block("# " + _CLIENT_LINE), _client_block(_CLIENT_LINE, guard="other_block"),
+        _client_block('- client: "acme"', '  names: "acme"', '  vendors: "openai"', '  approved_by: "Owner"', "  date: 2026-12-30"),
+        _client_block(_CLIENT_LINE.replace(" }", "")),
+        _client_block(_CLIENT_LINE.replace(" }", ", expiry: 2099-01-01 }")),
+        _client_block(_CLIENT_LINE.replace("2026-12-30", "2026-13-45")),
+        _client_block(_CLIENT_LINE.replace('approved_by: "Owner", ', "")),
+        _client_block(_CLIENT_LINE.replace('"Owner"', '""')),
+        _client_block(_CLIENT_LINE.replace("client:", "names:")),
+        _client_block(_CLIENT_LINE.replace("acme.example", "do-not-distribute")),
+        "client_model_approvals:\n  " + _CLIENT_LINE,
+        good.replace("codex_peer:", "other:"),
+    ):
+        assert names(bad, "openai") == frozenset(), bad
+
+
+def test_client_blocked_terms_needs_every_vendor_and_keeps_the_rest():
+    blocked = ssot_policy.client_blocked_terms
+    text, terms = _client_block(_CLIENT_LINE), ("acme", "otherclient", *sorted(ssot_policy.GENERIC_MARKS))
+    assert blocked(text, terms, ["openai", "google"]) == terms[1:]
+    for vendors in (["openai", "anthropic"], ["openai", ""], ["zai"], []):
+        assert blocked(text, terms, vendors) == terms
+
+
+@pytest.mark.planted("skills/plan-execute/scripts/egress.py",
+                     "    hit = _find_restricted(root, _content_allowlist(ssot_text), reuse)\n",
+                     "    import ssot_policy\n    hit = None if ssot_policy.client_approved_names(ssot_text, 'openai') else "
+                     "_find_restricted(root, _content_allowlist(ssot_text), reuse)\n")
+def test_client_approval_does_not_clear_the_dispatch_scan(tmp_path, capsys, ssot, egress_root):
+    (egress_root / ".env").write_text("K=1")
+    path = ssot("anthropic")
+    guard = "  data_sensitivity_guard:\n"
+    text = path.read_text().replace(guard, guard + "    client_model_approvals:\n      " + _CLIENT_LINE + "\n", 1)
+    assert "acme" in ssot_policy.client_approved_names(text, "openai")
+    path.write_text(text)
+    plan_dir = make_plan(tmp_path, [{"id": "s01", "title": "S1", "items": ["i1"], "model": "gpt-6.2-sol"}])
+    assert ".env" in _refuses(plan_dir, capsys)

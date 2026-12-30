@@ -148,7 +148,7 @@ def _agents(tmp_path, **frontmatter):
     return str(agents)
 
 
-GOOD_AGENT = "model: claude-sonnet-5-5\neffort: medium"  # unit-test-fixer: workhorse / standard
+GOOD_AGENT = "model: claude-sonnet-5-6\neffort: medium"  # unit-test-fixer: workhorse / standard
 
 
 def test_strict_fails_on_unknown_agent(tmp_path):
@@ -163,7 +163,7 @@ def test_agent_frontmatter_drift_fails(tmp_path):
     # (a) wrong model; (b) an effort: key on a row pinned `effort: unset`
     agents = _agents(
         tmp_path,
-        unit_test_fixer="model: claude-opus-5-5\neffort: medium",
+        unit_test_fixer="model: claude-opus-5-6\neffort: medium",
         linting_fixer="model: claude-haiku-5-5\neffort: low",
     )
     proc = _verify(tmp_path, "--core", AGENTS_DIR=agents)

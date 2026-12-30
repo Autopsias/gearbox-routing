@@ -250,8 +250,8 @@ def plan_risk_warnings(spec, declared_writes=None):
             + ". One LLM review pass samples a surface that size at 15-31% recall and falls "
             "further as it grows, so rework rounds will keep finding NEW things in untouched "
             "code -- the sample, not regressions -- and the session may not converge. Consider "
-            "splitting at an item boundary. Advisory: a deliberately wide session is fine, with "
-            "its eyes open."
+            "splitting at an item boundary. For new oversized sessions, split the work or "
+            "document the technical reason in review_size_reason."
         )
     stale = stale_session_refs(spec) + stale_item_refs(spec)
     if stale:

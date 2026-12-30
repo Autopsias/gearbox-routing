@@ -102,13 +102,25 @@ def ack_push(plan_dir, note, ack_fn, land_fn):
     rec = ack_fn(plan_dir, note)
     if rec.get("action") != "land-acked":
         return rec
-    out = land_fn(plan_dir, answered=True)
+    ctx = lst.context(plan_dir)
+    st = (lst.load(plan_dir, ctx) or {}) if ctx else {}
+    lane = st.get("lane")
+    if lane == "pr":
+        import land_pr  # noqa: PLC0415 — land_pr imports this module; the run lock is already held
+        out = land_pr._land(plan_dir, al.is_auto_active(plan_dir, st))
+    elif lane == "local":
+        import land_local  # noqa: PLC0415 — as above
+        out = land_local._land(plan_dir, al.is_auto_active(plan_dir, st))
+    else:
+        out = land_fn(plan_dir, answered=True)
     ctx = lst.context(plan_dir)
     st = (lst.load(plan_dir, ctx) or {}) if ctx else {}
     action = out.get("action")
     moved = None
     if action == "landed":
         outcome = "carried" if (st.get("ack") or {}).get("carries") else "pushed"
+    elif action == "pr-ready":
+        outcome = "pr-ready"
     elif action == "land-awaits-review":
         outcome, moved = "awaits-review", (st.get("last_carry") or {}).get("reason") or "ack-binding"
     elif action == "land-locked" or out.get("kind") == "land-reserved":

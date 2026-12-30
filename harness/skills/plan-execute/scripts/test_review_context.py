@@ -314,7 +314,7 @@ def test_no_main_merge_leaves_the_base_alone(tmp_path):
     assert rvs.net_of_default_merges(base, r, "no-such-branch") == base
 
 
-def test_a_conflicting_merge_keeps_the_wide_surface(tmp_path):
+def test_a_conflicting_merge_shows_the_resolution_and_what_it_dropped(tmp_path):
     r, run, base = _fork(tmp_path)
     (r / "root.txt").write_text("plan side")
     run("git", "commit", "-qam", "plan edit")
@@ -326,8 +326,15 @@ def test_a_conflicting_merge_keeps_the_wide_surface(tmp_path):
     run("git", "push", "-q", "origin", "main")
     run("git", "fetch", "-q", "origin")
     run("git", "checkout", "-q", "plan")
-    run("git", "merge", "-q", "-s", "ours", "--no-edit", "origin/main")  # resolved by hand
-    assert rvs.net_of_default_merges(plan_tip, r, "main") == plan_tip
+    merge = subprocess.run(["git", "merge", "-q", "origin/main"], cwd=r, check=False,
+                           capture_output=True)
+    assert merge.returncode == 1  # conflicts
+    (r / "root.txt").write_text("both sides")
+    run("git", "commit", "-qam", "resolved by hand")
+    assert _surface(r, plan_tip) == {"root.txt", "main_only.txt"}  # the old, wide surface
+    assert _surface(r, rvs.net_of_default_merges(plan_tip, r, "main")) == {"root.txt"}
+    run("git", "rm", "-q", "main_only.txt")  # a main change the session dropped stays visible
+    assert _surface(r, rvs.net_of_default_merges(plan_tip, r, "main")) == {"root.txt", "main_only.txt"}
 
 
 def test_a_local_origin_ref_moved_by_the_session_folds_nothing(tmp_path):

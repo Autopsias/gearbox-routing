@@ -538,6 +538,9 @@ def test_a_missing_setup_binary_is_a_recorded_failure_not_a_crash(repo):
 def test_teardown_unlocks_removes_and_prunes_but_keeps_the_branch(repo):
     root = repo["root"]
     state = pwt.ensure_plan_worktree(repo["plan_dir"], project_root=root)
+    Path(state["path"], "work.txt").write_text("unmerged\n")
+    git(["add", "work.txt"], state["path"], check=True)
+    git(["commit", "-q", "-m", "work nobody merged"], state["path"], check=True)
     out = pt.remove_plan_worktree(repo["plan_dir"])
     assert out["status"] == "removed"
     assert not Path(state["path"]).exists()

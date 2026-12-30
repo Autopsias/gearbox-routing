@@ -17,9 +17,9 @@ import cf_check  # noqa: E402
 import exposure  # noqa: E402
 import health  # noqa: E402
 from exposure_testlib import (  # noqa: E402
-    CONF, CONFIRMED, EXPOSED, REAL_NODE, REAL_VENDORED_TREE, TODAY,
+    CONF, CONFIRMED, EXPOSED, REAL_NODE, REAL_VENDORED_TREE,
     _card_sast, _cli_record, _commit_change, _reviewing, _run, archived_candidate,
-    cli, git, lead, make_repo, needs_node, plant,
+    cli, git, lead, make_repo, needs_node, plant, today,
     record_run, rejected, unit)
 
 
@@ -80,6 +80,18 @@ def test_check_run_local_check_is_warn_even_with_artifact(exposure_repo, exposur
     (out / "agents" / "hunter-1" / "artifacts" / "out.txt").write_text("x")
     res = cf_check.check_run(out, exposure_repo)
     assert res["status"] == "warn" and "local check in a source-only run" in res["detail"]
+
+
+def test_stand_ins_stay_in_the_private_copy(tmp_path):
+    td = tmp_path / "copy"
+    td.mkdir()
+    bad = ("../out.txt", "/abs.txt", "agents/a/artifacts/../../../../out.txt", "agents/a/artifacts",
+           "agents/a/scratch/x", None, 7)
+    good = "agents/a/artifacts/ok.txt"
+    checks = [{"method": "local", "artifact": a} for a in (*bad, good)]
+    cf_check._stand_ins(td, [{"local_checks": checks}, "text", {"attempts": 3}])
+    assert [str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*") if p.is_file()] == [
+        f"copy/{good}"]
 
 
 def test_check_run_failing_validator_is_pending(exposure_repo, exposure_node):
@@ -191,7 +203,7 @@ def test_check_run_after_a_repin_is_pending(exposure_repo, exposure_node, monkey
     monkeypatch.setattr(exposure, "_vendored_tree", REAL_VENDORED_TREE)
     monkeypatch.setattr(vendor, "local_tree", lambda entry: "0" * 40)
     assert cf_check.check_run(plant(exposure_repo), exposure_repo) == {"status": "pending", "detail":
-        "check-run was written for tree ccbc33ed; re-check the run contract after the re-pin"}
+        "check-run was written for tree bf3bd971; re-check the run contract after the re-pin"}
     assert exposure.route(exposure_repo)[1].startswith("check-run was written for tree")   # M2
 
 
@@ -206,7 +218,7 @@ def test_check_run_names_what_is_new_since_the_prior_run(exposure_repo, exposure
     res = cf_check.check_run(plant(exposure_repo, [lead("lead-a"), rec_b],
                                    ledger=[unit("api"), deferred_a, deferred_b]), exposure_repo)
     assert res["detail"].startswith(
-        f"new since {TODAY}: 1 leads, 1 deferred units; carried: 2")
+        f"new since {today()}: 1 leads, 1 deferred units; carried: 2")
     assert res["detail"].index("Brand new fact.") < res["detail"].index("The proxy may strip")
     assert "billing / Access control, admin / Access control" in res["detail"]
 
@@ -321,11 +333,20 @@ def test_commit_during_check_run_is_pending(exposure_repo, exposure_node, monkey
 def test_agents_below_the_ledger_floor_is_pending(exposure_repo, exposure_node):
     out = plant(exposure_repo, [lead("l1")], ledger=[unit("api"), unit("db", agent_id="hunter-2")])
     assert cf_check.agent_floor(json.loads((out / "coverage-ledger.json").read_text()),
-                                [lead("l1")]) == 8          # 4 recon + 1 critic + 2 + 1
-    assert cf_check.check_run(out, exposure_repo, agents=7) == {"status": "pending", "detail":
-        "agent count below the ledger floor: 7 reported, the ledger shows at least 8"}
-    res = cf_check.check_run(out, exposure_repo, agents=8)
-    assert res["status"] == "warn" and "ledger floor 8 agent calls" in res["detail"]
+                                [lead("l1")]) == 7          # 4 recon + 1 critic + max(2, 1 + 1)
+    assert cf_check.check_run(out, exposure_repo, agents=6) == {"status": "pending", "detail":
+        "agent count below the ledger floor: 6 reported, the ledger shows at least 7"}
+    res = cf_check.check_run(out, exposure_repo, agents=7)
+    assert res["status"] == "warn" and "ledger floor 7 agent calls" in res["detail"]
+
+
+# 2026-12-22: a verifier that owns a carried lead's unit is one agent, not two
+def test_a_verifier_that_owns_its_unit_counts_once():
+    ledger = [unit("api")] + [unit(f"lead-{i}", agent_id=f"verify-{i}") for i in range(16)]
+    records = [lead(f"l{i}") for i in range(16)]
+    assert cf_check.agent_floor(ledger, records) == 22     # 5 + 1 hunter + 16 verifiers
+    grouped = [unit("api")] + [unit(f"lead-{i}", agent_id=f"verify-{i // 3}") for i in range(16)]
+    assert cf_check.agent_floor(grouped, records) == 22    # grouped verifiers still fall short
 
 
 # R2-L3: the detail lists the first five leads and points at the report

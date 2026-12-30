@@ -27,7 +27,7 @@ After `apply` reports a non-null `post_session`:
 
 1. `PYBP ship-begin <dir> --session sNN` (add `--resume` when the operator is resuming past a checkpoint or confirming a stale deploy; `--confirm-stale` to proceed past a `deploy-auth-stale` halt). It returns an `action`:
    - `noop` / `already-shipped` / `skipped` (e.g. `skip-if-partial`, `deploy-target-missing`) — nothing more to do; surface and continue.
-   - `deferred` (`reason: checkpoint:…`) — a human checkpoint outranks shipping. Stop; shipping fires on `--resume`.
+   - `deferred` (`reason: checkpoint:…`) — a human checkpoint outranks shipping. Stop; shipping fires on `--resume`. `reason: verify:<status>` — the session owes checks and is not DONE; finish `verify-finalize` first (a session forced to DONE still ships).
    - `locked` — another shipping holds a shared resource (`git:`/`push:`/`deploy:`/`gate:`); finish that one, then retry.
    - `failed` — surface `reason` + the **redacted** `stderr_excerpt`; the plan is halted. STOP. The operator fixes the root cause and resumes (shipping resumes at the failed step — it never re-runs the session).
    - `confirm-required` (`reason: deploy-auth-stale`) — an intervening session changed what this deploy ships, so the pre-authorization was downgraded. Surface the `rollback_hint` and the stale deploy, ask the operator, then re-run with `--resume`/`--confirm-stale` to proceed.

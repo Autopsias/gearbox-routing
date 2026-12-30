@@ -1,7 +1,7 @@
 """Remove a plan's external uv environments when it ends, and old unmarked ones by hand
 (contract §5, "External uv environments", cleanup).
 
-Two entry points, both called through plan_teardown.py:
+Three entry points. The first two are called through plan_teardown.py, the third by `run.py plan`:
 
 * ``prune_plan_uv(plan_dir)``: write the plan's tombstone (no lock needed; it stops new
   setups), take the plan lock EXCLUSIVE without waiting, then remove every key folder
@@ -11,6 +11,8 @@ Two entry points, both called through plan_teardown.py:
   existed) with their size and age; with ``apply``, remove one only when, under its key
   lock, it still has no marker, nothing inside changed for 7 days and ``lsof`` lists no
   open file inside it.
+* ``prune_finished_workers(plan_dir, statuses)``: a finished session's worker environment and cache,
+  while the plan still runs. The gate side stays: land runs the gates again.
 
 Every removal goes through a directory descriptor without following links: the child is
 opened ``O_NOFOLLOW``, renamed to ``.<name>.deleting`` inside its parent, checked to be
@@ -246,17 +248,19 @@ def write_tombstone(plan_dir):
     return path
 
 
-def prune_plan_uv(plan_dir):
+def prune_plan_uv(plan_dir, *, tombstone=True):
     """Step 1 of teardown. Never raises: ``uv_cleanup`` is ``done``, ``incomplete`` (a folder
     of this plan was validated but not removed), ``pending`` (the plan lock is busy) or
-    ``failed`` (``error`` says why). ``retry`` names the command for the last three."""
+    ``failed`` (``error`` says why). ``retry`` names the command for the last three.
+    ``tombstone=False`` (uv_merged.py): the plan has no recorded end, so setups stay allowed."""
     out = {"uv_cleanup": "failed", "removed": [], "kept": [], "retry": retry_command(plan_dir)}
     try:
         if not shutil.rmtree.avoids_symlink_attacks:
             raise uve.LockRefused("shutil.rmtree follows symlinks on this platform; nothing removed")
         base_root = uve.uv_root()[1]
         plan_id, phash = uve.folder_identity(plan_dir), uve.plan_hash(plan_dir)
-        write_tombstone(plan_dir)
+        if tombstone:
+            write_tombstone(plan_dir)
         locks = uve.locks_dir()
         with uve.held_lock(f"{phash}.lock", False, _PLAN_BUSY):
             root_fd = os.open(base_root, _DIR)
@@ -273,6 +277,53 @@ def prune_plan_uv(plan_dir):
     except (uve.LockRefused, OSError) as e:
         out["error"] = str(e)
     return out
+
+
+# ---- finished sessions of a plan that still runs ------------------------------------
+FINISHED = ("DONE", "WONTFIX", "DEFERRED")
+
+
+def prune_finished_workers(plan_dir, statuses):
+    """Remove the worker environment and cache of every finished session, and return the staged paths.
+    Under the session's locks each folder is only RENAMED; a detached process deletes it, so
+    `plan` never waits for minutes of unlinking. A busy lock or an error leaves the folder for
+    the next `plan` or for teardown. Never raises. A redispatched session gets a new one."""
+    staged = []
+    try:
+        base_root, plan_id = uve.uv_root()[1], uve.folder_identity(plan_dir)
+        names = [n for n in os.listdir(base_root) if KEY.fullmatch(n)]
+    except (uve.LockRefused, OSError):
+        return staged
+    for key in names:
+        base = base_root / key
+        try:
+            fd = os.open(base, _DIR)
+            try:
+                rec = _read_json("owner.json", fd)
+                if rec is None or rec.get("plan_dir") != plan_id or statuses.get(rec.get("session_id")) not in FINISHED:
+                    continue
+                _check_marker(rec, key, plan_id)
+                found = [n for n in os.listdir(fd) if n in ("worker", "worker-cache")]
+                staged += [str(base / n) for n in os.listdir(fd) if n.startswith(".worker") and n.endswith(".deleting")]
+                if not found:
+                    continue
+                with uve.held_lock(f"{uve.plan_hash(plan_dir)}.lock", True, _PLAN_BUSY), \
+                        uve.held_lock(f"{key}.lock", False, _KEY_BUSY):
+                    for n in found:
+                        gone = f".{n}.{time.time_ns()}.deleting"
+                        os.rename(n, gone, src_dir_fd=fd, dst_dir_fd=fd)  # single-writer: held_lock flocks <key>.lock
+                        staged.append(str(base / gone))
+            finally:
+                os.close(fd)
+        except (uve.LockRefused, OSError, ValueError):
+            continue
+    if staged:
+        try:
+            subprocess.Popen([sys.executable, "-I", "-c", "import shutil, sys\nfor p in sys.argv[1:]: shutil.rmtree(p, True)", *staged],
+                             cwd="/", start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass   # the next `plan` finds the .deleting folders again
+    return staged
 
 
 # ---- --prune-unmarked-uv: key folders made before owner markers existed --------------

@@ -10,6 +10,7 @@ Deep procedures for closing a plan: `land`, `land-repair`, `finish`, closing `ac
 - [`land-repair` and non-repairable parks](#land-repair-and-non-repairable-parks)
 - [Long gates (>540 s timeout)](#long-gates-540-s-timeout)
 - [The `finish` protocol](#the-finish-protocol)
+- [The next plan](#the-next-plan)
 - [Worktree-isolated parallel groups](#worktree-isolated-parallel-groups)
 - [Plan-level git isolation and the deploy seam](#example-isolation-plan-and-the-deploy-seam)
 
@@ -30,6 +31,12 @@ When any session's manifest entry carries `acceptance_review: true`:
 
 Without it, plan-execute checks only that the report file exists, so a review can close `DONE` over a failing criterion. A plan opts in by adding `"acceptance-closeout"` to its acceptance session's `verify.gates`: no registry entry, no flags. Do not add an `llm-review-*` gate to that session (`../../plan-builder/references/schemas.md` § "Closing acceptance review").
 
+**Merge anyway (failed review).** A parked land whose output has `accept_with` holds a red review. When the owner chooses to merge with it, run `land-verify --decision verified-on-box --note "<their words>"`, then `land` again: the gates behind the review run, and a `pr-ready` answer is merged with `merge_when_green.py <pr-url>`. It never covers a red test.
+
+**Owner waiver (land only).** When the owner accepts a gap (under `--auto`, a result that is only better than its goal needs no card: [rule](autonomous-mode.md#do-not-ask-when-the-pick-is-obvious-owner-2026-12-25)), put their words in a file and run `run.py land-waive <plan-dir> --criterion <N> --words-file <F>`, then `land` again. It records the words verbatim in `_evidence/acceptance-waivers.json`, which the land commits with the report, and keeps a second copy beside `land.json` under `.git`. The gate counts a waiver only when both copies agree, because every session can write in `_evidence/`; it is refused while a session runs. At land that criterion may be non-`ACHIEVED` and the closeout `PARTIAL`; the output says "pass by waiver". Every other rule holds, `BLOCKED` still fails, and a changed verdict word needs a new waiver. When no open gap is left, `land-waive` also marks the acceptance session `DONE` (`session_closed: true`), so nothing dispatches it again after the merge.
+
+**Order.** At land this gate runs first and alone: when it fails, the land parks before any model review is asked. In the PR lane the reviews (`llm-review-*`, `cross-family-review-*`, a skill named `*review`) run next, before every other gate, and a failed one ends the round: its repair changes the tree, so a test result on the old one is void.
+
 **Report format.** The report is `_evidence/acceptance-review.md` in the outer plan folder; the gate ignores the worktree's `_plans/` snapshot at session verify. It must END with a final block, with nothing after it:
 
 ```text
@@ -41,7 +48,7 @@ C2: INSUFFICIENT DATA (n=3)
 - One `CLOSEOUT: DONE|PARTIAL|BLOCKED` line and one `C<n>:` line per criterion, in either order: exactly the prompt's criterion numbers, each once. Blank lines are allowed. Do not put the block in a code fence.
 - Accepted words: `ACHIEVED`, `GAP`, `NOT ACHIEVED`, `NEVER CHECKED`, `INSUFFICIENT DATA`, `INSUFFICIENT DATA (n=<count>)`. The only suffix is ` — evidence: <text>` (or ` - evidence: <text>`). A leading list bullet, bold and backticks are ignored. Any other line that starts with `C<n>` or `CLOSEOUT` inside the block fails.
 - `C<n>` lines earlier in the report, above other text, are ignored.
-- Under `DONE`, every criterion must be `ACHIEVED`. An after-landing criterion may also be `NEVER CHECKED` or `INSUFFICIENT DATA`. A criterion is after-landing only when its text STARTS with `after-landing`, after its number and any emphasis. A later mention does not count.
+- Under `DONE`, every criterion must be `ACHIEVED`. An after-landing criterion may also be `NEVER CHECKED` or `INSUFFICIENT DATA`. A criterion is after-landing only when its text STARTS with `after-landing` or `after landing`, after its number and any emphasis. A later mention does not count.
 
 **Criteria list in the session prompt.** The gate reads the section under an `Acceptance criteria` heading (a bare `Criteria:` line is not found).
 
@@ -84,7 +91,8 @@ Under plan-level isolation, a session with no `post_session` git step needs no h
   - Before invoking a review skill, write its brief by the **land review stop rules** (`verify-gates.md` § "Land review stop rules"): agreed `Blocking rule:` line, delta-only scope after a passed round, simplify-or-patch decision card after 2 failed rounds on one mechanism.
   - If `stale_cwd_pids` is non-empty (processes holding a deleted land worktree — Codex fails with "failed to load configuration"), stop only the ones your own earlier review started, never another session's, then invoke.
 - **`kind: gate-on-box-verification`** — policy refusal (Codex-built plan, no Claude-verifier opt-in). Surface the brief and STOP; only a human answers with `PYBP land-verify <dir> --decision verified-on-box|blocked --note '<why>'` (continues the land in the same call). Never re-run `land` hoping it clears.
-- **`kind: pr-merged-unexpected` with local gates red** — the PR merged on green CI but a local gate run on that same head failed (for example a load flake). Check `main` yourself, then the owner answers with `PYBP land-verify <dir> --decision verified-on-box --note '<what you checked>'` (the note is required); the land then closes. Only gates red on the merged head qualify.
+- **`kind: pr-merged-unexpected` with local gates red** — the PR merged on green CI but a local gate run on that same head failed (for example a load flake). Check `main` yourself, then the owner answers with `PYBP land-verify <dir> --decision verified-on-box --note '<what you checked>'` (the note is required); the land then closes. Here, only gates red on the merged head qualify.
+- **`kind: pr-merged-unexpected` after a merge by hand** (no local gate run finished on the head, or commits came after the last checked one) — the same command, `land-verify <dir> --decision verified-on-box --note '<what you checked>'`. It needs every GitHub check on the merged head green; then the land closes.
 - **`kind: land-environment`** — comes before any gate in a repo with `requirements-ci.txt`: `python3` on PATH is not a venv with pytest. Run the two commands its brief names.
 - **Any other `land-parked`** (exit 1) — conflict, red/undecided gate, rejected push. Surface the brief and STOP; nothing was pushed or cleaned up.
 
@@ -95,11 +103,11 @@ Two-lane land is the default (owner decision; opt out to the legacy local path w
 The PR Lane opens a GitHub pull request and `scripts/merge_when_green.py` merges it; it runs when a `pull_request` workflow runs for the diff. Otherwise the Local Lane merges locally, gates the merged tree, then publishes. A land that started two-lane (`land.json` holds `lane`) continues two-lane on `land-resume` without the switch. A land that started on the old path stays there.
 
 When `/plan-execute --auto` is active (and `--no-auto-land` is not set), pass `--auto` to `land` and `land-resume`: the PR Lane merges once every gate and required CI check is green, and the Local Lane publishes. Auto-land enforces:
-- **Zero-exception provably-additive test-diff guard** (`scripts/auto_land_test_guard.py`) — refuses deleted/weakened tests or test-config tampering.
+- **Zero-exception provably-additive test-diff guard** (`scripts/auto_land_test_guard.py`) — refuses deleted/weakened tests or test-config tampering. A new test file may compute its defaults and its cases when the case list is provably not empty and carries no marks, and `docs/spec/` holds no tests. The first test setup of a repository still needs a person. `land-awaits-review` runs this check before the question: when its brief says `land-ack` refuses the merge, give the owner that reason and use the printed manual command after a yes.
 - **Strict required-CI-check / unverified-success guard** (`scripts/auto_land_guards.py`) — refuses to merge without verified green required checks and enforces active plan wall-clock + 5-rail safety checks.
 - **Bounded self-repair & transient retry** (`scripts/auto_land.py`) — up to 2 transient retries and up to 3 land-review self-repair rounds inside the 5 rails before parking.
 
-Three outcomes exit 0: `landed`, `pr-ready` and `pr-queued`. `pr-ready` means no `--auto`, `--no-auto-land`, or a human checkpoint / on-box review holds the merge: report the pull request URL and STOP. A person merges it, or `PYBP land-resume <dir> --auto` does. `pr-queued` means the helper asked for a merge that GitHub has not done yet: report it and STOP. A merge queue parks `pr-not-merged` instead, since a queue merges onto a base no gate ran on: a person takes it out of the queue or accepts it. `plan` then answers `pr-ready` or `pr-queued` as well, never `land` again, so do not loop. Once the pull request is merged, run `PYBP finish <dir>`. On a two-lane land it only reconciles the merged pull request and reports `landed_sha`; while the pull request is unmerged it parks `not-landed`.
+Three outcomes exit 0: `landed`, `pr-ready` and `pr-queued`. `pr-ready` means no `--auto`, `--no-auto-land`, or a human checkpoint / on-box review holds the merge: report the pull request URL and STOP. A person merges it, or `PYBP land-resume <dir> --auto` does. When the message says that `--auto` refuses the merge (for example the test-diff guard), `land-resume` parks again: after the owner's yes, merge the pull request with the repo's own merge route, then run `PYBP finish <dir>`. `pr-queued` means the helper asked for a merge that GitHub has not done yet: report it and STOP. A merge queue parks `pr-not-merged` instead, since a queue merges onto a base no gate ran on: a person takes it out of the queue or accepts it. `plan` then answers `pr-ready` or `pr-queued` as well, never `land` again, so do not loop. Once the pull request is merged, run `PYBP finish <dir>`. On a two-lane land it only reconciles the merged pull request and reports `landed_sha`; while the pull request is unmerged it parks `not-landed`.
 
 ### Review carry and the publish slot (contract §19.10)
 
@@ -155,6 +163,29 @@ Run `PYBP finish <dir>` with `run_in_background: true` and wait with `Monitor` (
 - **`finished`** — report in plain words: record (committed/pushed), leftovers (unpushed commits, plan worktree/branch), checkout (fast-forwarded, or blocked + command), and CI verdict (`pending` + `PYBP finish <dir> --no-wait`, `unknown` + reason, `descendant`, `inherited`). If `finish_mode` is `report-only`, say nothing was pushed and give `PYBP finish <dir> --apply`. Then run `PYBP plan <dir>` → returns `complete`.
 
 When `_plans_index.md` carries other plans' uncommitted rows and incoming commits add only rows the local file already holds in order, checkout saves a sha256-verified copy under `<git-dir>/finish-quarantine/<slug>/<attempt>/` with a JSON sidecar, fast-forwards, writes the local bytes back, and verifies bytes and mode (printing `kept your edits to _plans_index.md`, or reporting `kept_failed` with the quarantine path and restore command if another writer changed the file after the merge). Quarantine folders under `<git-dir>/finish-quarantine/` are kept for the owner to delete; no tool sweeps them.
+
+## The next plan
+
+A plan built from a line of a `SPEC.md` (it has a `spec_ref`) returns `complete` with `next_plan` (`scripts/next_plan.py`, read-only). The owner says one "go" per plan; you do the rest. Without `next_plan` in the output, skip this section. With `next_plan.error`, report it and stop.
+
+**Show this, in this order:**
+
+1. What this plan left open: each id in `gap` and `never_checked` with the reason from its `## Results` line in `SPEC.md`, and each id in `result_not_written` (the closing review wrote no line for it). If `status_in_spec` is not `done`, say that the closing review did not write it, and set it in the next plan's first commit.
+2. `next.title` in plain words, what the owner gets from it (read its `covers` requirements in `SPEC.md`), and each line of `owner_first`: only the owner can do those. Name `earlier_open` plans that the list still holds before it.
+3. One card with one pick: go, go with a change, or stop here. When the next plan builds on a `gap` id, the pick is to close that gap first. When it builds on a `never_checked` id, say so in the card, and put that check first in the next plan.
+
+`next` is null: every later plan is done. Say so, name any `earlier_open` plan, and stop.
+
+**The go is always the owner's, also under `--auto`:** `--auto` covers the plan it was given for, not the next one. Never start the next plan, and never write the owner's go for them.
+
+**On go:**
+
+1. Bring the finished work to where the next plan starts.
+   - `main_behind` is set (a repo with no remote, and the plan ran in a second work folder): the work is on `has_the_plan` and not on `branch`. Run `argv`. When git refuses because the two branches differ, merge `branch` into `has_the_plan` in the folder of this session, run the plan's gates there, then run `argv` again. Never force it.
+   - `main_behind` is null: with a remote, fast-forward the primary checkout from it. Without one, there is nothing to do.
+2. Start `next_plan.command` in a fresh session. The prompt holds the command, the owner's go in their words, every id that this plan left open with its reason, and this: "after /plan-harden, run /plan-execute on the folder with --auto".
+   - In Orca: `orca worktree create --name <repo>-<plan> --no-parent --base-branch <default branch> --agent claude --prompt '<prompt>'`. Read the new terminal once to see that the session works, then tell the owner its name.
+   - Without Orca: give the owner the prompt as one block to paste into a new session.
 
 ## Worktree-isolated parallel groups
 

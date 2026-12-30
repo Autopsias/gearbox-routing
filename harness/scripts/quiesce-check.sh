@@ -48,7 +48,7 @@ SID="${CLAUDE_CODE_SESSION_ID:-__none__}"
 WINDOW="${QUIESCE_WINDOW:-60}"          # seconds for the churn sample
 MODE="${QUIESCE_MODE:-narrow}"          # narrow | strict
 # D3 runtime surface. Keep in lockstep with [live-state] in scripts/deploy.pathspec.
-RUNTIME_RE="${QUIESCE_RUNTIME_RE:-^(projects/[^/]+/memory/|_plans/|evals/routing/(MISROUTES\.md|results/|outcomes\.ndjson|\.last-aggregated|adoptions\.ndjson|rejections\.ndjson)|evals/shadow/results/|evals/skill-evals/history\.ndjson|improve-ledger\.json|improve-learnings\.md)}"
+RUNTIME_RE="${QUIESCE_RUNTIME_RE:-^(projects/[^/]+/memory/|_plans/|evals/routing/(MISROUTES\.md|results/[^/]+/(ROUTING-[^/]*-(CHANGESET|DIFF(-TABLE)?)\.md|RETIRED-RULES\.md|DECAY-[^/]*-CHANGESET\.md|routing-retro-report\.html)|outcomes\.ndjson|\.last-aggregated|adoptions\.ndjson|rejections\.ndjson)|evals/skill-evals/history\.ndjson|improve-ledger\.json|improve-learnings\.md|\.claude/session-gate-durations\.json)}"
 TOLERATE_FILE="${QUIESCE_TOLERATE_FILE:-/dev/null}"
 FF_FILE="${QUIESCE_FF_FILE:-}"
 FAIL=0
@@ -162,12 +162,16 @@ for p in sys.stdin.buffer.read().split(b"\0"):
 a=$(probe) || die "Q2 probe t0 failed — cannot inspect the tracked surface"
 [ -n "$a" ] || die "Q2 probe t0 returned nothing — cannot establish stability"
 case "$a" in [0-9]*\ *) : ;; *) die "Q2 probe t0 malformed: [$a]" ;; esac
-sleep "$WINDOW"
+# A quiet window behind us is as good as one ahead of us: wait only for the part that is missing. 88 of the
+# last 98 passes had it already at t0, and the 3 changes it ever caught were run logs, tolerated since 2026-11-29.
+left=$(( ${a%% *} + WINDOW - $(date +%s) ))
+[ "$left" -le "$WINDOW" ] || left=$WINDOW   # a time stamp from the future
+[ "$left" -le 0 ] || sleep "$left"
 b=$(probe) || die "Q2 probe t1 failed — cannot inspect the tracked surface"
 [ -n "$b" ] || die "Q2 probe t1 returned nothing — cannot establish stability"
 case "$b" in [0-9]*\ *) : ;; *) die "Q2 probe t1 malformed: [$b]" ;; esac
 if [ "$a" = "$b" ]; then
-  echo "  Q2 PASS  tracked-surface newest mtime stable over ${WINDOW}s  [$a]"
+  echo "  Q2 PASS  tracked-surface newest mtime stable over ${WINDOW}s (waited $(( left > 0 ? left : 0 ))s)  [$a]"
 else
   echo "  Q2 FAIL  tracked surface changed during the ${WINDOW}s window"
   echo "         t0: $a"

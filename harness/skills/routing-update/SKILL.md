@@ -1,6 +1,6 @@
 ---
 name: routing-update
-description: "Research a model-landscape change and regenerate every routing surface through one operator-approved changeset. Use when the user says \"model update\", \"new model released\", \"update model routing\", \"pricing changed\", \"price cut\", \"model deprecated\", \"model GA'd\", \"recalibrate routing for <model>\", \"Claude Code binary bump\" (effort-honoring recheck), \"instruction decay\", \"are our rules still needed on the new model\", or reports model/pricing/deprecation news from EITHER provider in our lineup \u2014 Anthropic or OpenAI \u2014 that should flow into ~/.claude/model-routing.yaml. Not for judging whether current routing WORKS in practice (that's /routing-retro), and not for per-task model picks."
+description: "Check and update model routing after a release, price change, deprecation, effort change or CLI update. Covers Claude, Claude GLM, Codex and Antigravity. Use routing-retro to assess past outcomes."
 allowed-tools: [Read, Write, Edit, Bash, Glob, Grep, Skill, AskUserQuestion, WebFetch, WebSearch, mcp__exa__web_search_exa, mcp__exa__web_fetch_exa, mcp__exa__agent_run, mcp__perplexity-ask__perplexity_ask, mcp__ref__ref_search_documentation, mcp__ref__ref_read_url]
 effort: high  # SSOT recalibration is judgment-heavy (pricing/tier tradeoffs feed every future dispatch); the mechanical apply is checklist-driven. Verified honored in binary 2.1.170.
 ---
@@ -48,14 +48,22 @@ failure or a genuinely new decision discovered mid-apply comes back to the opera
   copy of it in your head).
 - Read `~/.claude/evals/routing/README.md` — the re-run triggers table decides what class
   of update this is and what post-apply eval it demands.
+- **Read accepted benchmark evidence offline (read-only dry run):** run
+  `python3 ~/.claude/skills/routing-update/scripts/read_modeval_bundle.py --dry-run` (verifies
+  the bundle named by `~/.claude/docs/modeval-bundle-pin.json` against its independent SHA-256
+  pin, enforces schema compatibility and freshness, and screens EVCC `[CANARY-CANDIDATE]`
+  entries without editing `model-routing.yaml`). If the bundle is missing, damaged, stale, or
+  incomplete, the reader exits non-zero and routing policy stays unchanged. Without the reader
+  script, skip this step.
 - `git -C ~/.claude status --short` — the apply step (5) requires a clean tree for the
   files it touches. Pre-existing unrelated dirt is fine (stage only your files at commit),
   but any pre-existing dirt ON a routing surface must be resolved or explicitly deferred
   by the operator before applying.
 - Classify the trigger:
-  - **binary bump** → the research step is a Core-36 multi-level run via
-    `python3 evals/historical/run_ladder.py run --run-name <name> --phase core36_anthropic --repeats 1 --core36 evals/historical/core36.json --provider anthropic --model sonnet --levels low medium high`
-    (for gateway providers `bedrock`/`openrouter`/`orca`, `run_ladder.py probe-model`), not web research.
+  - **binary bump** → the research step is a Core-36 multi-level run in the private benchmark
+    repository `<your-org>/<your-eval-repo>` (`run_ladder.py run --run-name <name> --phase core36_anthropic --repeats 1 --core36 core36.json --provider anthropic --model sonnet --levels low medium high`;
+    for gateway providers `bedrock`/`openrouter`/`orca`, `run_ladder.py probe-model`), not web research.
+    Consume its published output in Gearbox only via `evals/routing/modeval-bundle/`.
     See `references/research-protocol.md` §Binary-bump.
   - **new model / pricing / deprecation / tier-semantics change** → full research fan-out
     (step 2).
@@ -63,13 +71,28 @@ failure or a genuinely new decision discovered mid-apply comes back to the opera
     research for facts the report already grounds; still verify prices via `/claude-api`
     if any `prices:` row is touched.
 
-### 2. Research (parallel fan-out)
+### 2. Check each provider and task class
+
+- [ ] Run `python3 scripts/resolve_route.py` in the source checkout before and after the edit.
+  Compare every class, escalation, unavailable route and review setting across all profiles.
+- [ ] Check the installed catalogs with `codex debug models` and `agy models`.
+  Verify every routed effort, including the suffix on each Gemini ID.
+  For Claude and the `glm` alias, probe each alias with a harmless prompt, tools disabled,
+  and JSON output. Compare the served model in `modelUsage` with the requested alias.
+  Record session effort overrides separately. A CLI accepting a flag does not prove it binds.
+- [ ] Check builder, harden and execute against the same unpinned plan. Run
+  `scripts/pytest-m -q skills/plan-execute/scripts/test_route_at_dispatch_e2e.py`.
+  Check the review path separately with `scripts/pytest-m -q skills/plan-execute/scripts/test_codex_review_backend.py scripts/test_codex_supervised.py`.
+- [ ] Report missing access, quota refusals, prices and evidence gaps per provider.
+  Keep unmeasured choices provisional. Do not equate effort names or cost across vendors.
+
+### Research sources
 
 Follow `references/research-protocol.md`. Summary:
 
-- **`/claude-api` skill FIRST** — authoritative model IDs, pricing, deprecations, effort
+- **For Anthropic, use `/claude-api` when available** — authoritative model IDs, pricing, deprecations, effort
   availability per model. This is how the SSOT's `prices:` were verified originally
-  ("never from memory"). Any `prices:` diff MUST cite this.
+  ("never from memory"). For each vendor, cite its official model, price and deprecation pages. Leave unavailable prices unknown.
 - **External priors in parallel** — Exa (`mcp__exa__web_search_exa`, `mcp__exa__agent_run` for
   a genuinely new tier) + Perplexity for benchmarks/practitioner signal; `mcp__ref` for
   Anthropic docs deltas (effort doc, models overview, Claude Code model-config).
@@ -92,7 +115,7 @@ defaults, `effort_policy:` shapes, `agents:` pins, `degradation:` entries,
    `verify-routing.sh` but user-owned; drift here is a finding even when nothing else changed).
 
 Then map the change onto the **prose CONTENT** of the three skills that carry routing
-advice for both providers — `/plan-builder`, `/plan-harden`, `/plan-execute`. Their stamps
+advice for each provider — `/plan-builder`, `/plan-harden`, `/plan-execute`. Their stamps
 are guard-checked; their content is not, so this is where the SSOT and reality drift apart.
 List every rubric cell, lint rule and dispatch paragraph the change touches. Run
 `scripts/check_stale_values.py` with the superseded literals to get the mechanical half of
@@ -146,8 +169,8 @@ is only for retro-sourced proposal adopt/rollback decisions.
 
 - **Eval re-run scope** — from the runbook's re-run triggers table: binary bump → effort
   probe already run; price-only change → re-price existing Core-36 results against updated
-  `prices:` at minimum; new model GA / task_classes semantics change → recommend the
-  Core-36 calibration eval (`python3 evals/historical/run_ladder.py run --run-name <name> --phase <phase> --repeats 1 --core36 evals/historical/core36.json --provider <provider> --model <model> --levels <levels>`, where `<phase>` is `core36_<provider>` or `core36_gemini` for `agy`).
+  `prices:` at minimum; new model GA / task_classes semantics change → recommend a
+  Core-36 calibration eval in `<your-org>/<your-eval-repo>` (`run_ladder.py run --run-name <name> --phase <phase> --repeats 1 --core36 core36.json --provider <provider> --model <model> --levels <levels>`, where `<phase>` is `core36_<provider>` or `core36_gemini` for `agy`), then vendor and pin the accepted bundle under `evals/routing/modeval-bundle/` + `docs/modeval-bundle-pin.json`.
   Recommend, with the runbook row cited; the operator decides spend.
 - **Re-try failed plan sessions** (new model GA or generation change only) — list retired
   sessions whose retire reason names a failed review, a gate budget or a model

@@ -115,36 +115,44 @@ def checkout_lock(path, deadline=None, now_fn=time.time):
 
 
 def in_repo(owner, data, deadline=None, now_fn=time.time):
-    """Does git already hold `data` as an object? A kept copy of a plan page is an earlier merge's
-    copy of it, so git holds it; a copy git does not hold may be the only one, and is kept."""
+    """Does git already hold `data` as an object reachable from a retained ref? A kept copy of a
+    plan page is an earlier merge's copy of it, so a ref reaches it; an unreachable or missing
+    object may be the only copy, and is kept."""
     def run(*argv, **kw):
         return subprocess.run(["git", *argv], cwd=str(owner), capture_output=True, check=False,
                               timeout=_remaining(deadline, 60, now_fn), **kw)
     try:
         oid = run("hash-object", "--stdin", input=data)
-        return oid.returncode == 0 and run("cat-file", "-e", oid.stdout.decode().strip()).returncode == 0
+        sha = oid.stdout.decode().strip()
+        if oid.returncode != 0 or not sha:
+            return False
+        reach = run("log", "--all", f"--find-object={sha}", "-n", "1", "--format=%H")
+        return reach.returncode == 0 and bool(reach.stdout.decode().strip())
     except (subprocess.TimeoutExpired, TimeoutError):
         return False                              # not proven: the copy stays
 
 
 def _keep_copies(saved, take, owner=None, deadline=None, now_fn=time.time):
     """Copy each file in `take` to `saved`: `(take, stuck)`. A copy an earlier try kept is never
-    lost: a line list gets the kept lines first; a copy that is the start of the file now (a grown
-    event log) is superseded by it, and so is a kept plan page (not the event log) when the file
-    now is the new target and git holds the kept bytes (an earlier merge's copy). Any other file
-    whose kept copy differs is `stuck`, and then nothing is written."""
+    lost: the outcomes log gets the kept lines first; a copy that is the start of the file now (a
+    grown event log) is superseded by it, and so is a kept plan page (not the event log) when the
+    file now is the new target and git holds the kept bytes (an earlier merge's copy). Any other
+    file whose kept copy differs is `stuck`, and then nothing is written. A plans index that differs
+    is always `stuck`: a row more in the file now may be a row the copy deleted."""
     carried, stuck = [], []
     for path, verdict, mine, tracked in take:
         old = saved / path
         if old.is_file():
             kept = old.read_bytes()
-            if path in LINE_LISTS and not (path == lim.INDEX and (lim.ROW.search(kept) or lim.ROW.search(mine))):
+            if path == lim.INDEX:
+                stuck += [path] if kept != mine else []
+            elif path in LINE_LISTS:
                 mine = _both_lines(kept, mine)
             elif not mine.startswith(kept) and not _superseded(owner, path, verdict, kept, deadline, now_fn):
                 stuck.append(path)
         carried.append((path, verdict, mine, tracked))
     for path, _, mine, _ in [] if stuck else carried:
-        _write_copy(saved / path, mine, saved.with_name(f"{saved.name}-tmp"))
+        _write_copy(saved / path, mine, _tmp_dir(saved))
     return carried, stuck
 
 
@@ -175,11 +183,16 @@ def _blobs(owner, path, shas, deadline, now_fn):
         raise
 
 
-def _write_copy(dest, data, tmp_dir):
+def _tmp_dir(saved):
+    return saved.with_name(f"{saved.name}-tmp")
+
+
+def _write_copy(dest, data, tmp_dir, deadline=None, now_fn=time.time):
     """Write `dest` whole or not at all: a temp file, fsynced, then renamed onto it. A failed
     write leaves the copy an earlier try kept as it was. The temp file sits in `tmp_dir`, beside
     `ff-saved` and never in it, so a kill before the rename leaves nothing `_restore_saved` would
-    put back. Its short name never holds the file's own: a 255-byte name still fits."""
+    put back. Its short name never holds the file's own: a 255-byte name still fits. With
+    `deadline`, the window is read after the slow flush, just before the rename (TimeoutError)."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp_dir.mkdir(parents=True, exist_ok=True)
     tmp = tmp_dir / f"{os.getpid()}-{uuid.uuid4().hex[:12]}.tmp"
@@ -189,6 +202,7 @@ def _write_copy(dest, data, tmp_dir):
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
+        _remaining(deadline, 1, now_fn)
         os.replace(tmp,  # path-contained: our own state dir; dest is ff-saved or resolve_inside the checkout
                    dest)  # single-writer: the caller holds the run lock, or the checkout and list locks
     finally:

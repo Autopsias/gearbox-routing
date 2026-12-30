@@ -6,6 +6,7 @@ validators, binds the run to this repo and commit, and maps the result. The
 status rules live in one place, `_status` below. Anything that stops the check
 itself -> pending, never pass.
 """
+import contextlib
 import hashlib
 import os
 import re
@@ -14,6 +15,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from common import typed_items
 from exposure import (ACCEPTED, DOCS, RUN_NAME, SEP, VENDOR, bad_text, dirty,
                       dirty_message, head, loads, open_set, read_exposure, read_file, read_why, route,
                       runs_parent)
@@ -28,6 +30,8 @@ OPEN_UNIT = ("deferred", "blocked", "out_of_scope", "planned", "in_progress")
 REPORTS = ("architecture.md", "REPORT.md", "FINDINGS-DETAIL.md", "NEEDS-VALIDATION.md")
 FINGERPRINT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$")  # the vendored pattern, capped
 MAX_REASON = 2000
+# agents/<id>/artifacts/<names>, no name that starts with a dot: it cannot leave the folder
+ARTIFACT = re.compile(r"^agents/[a-z0-9][a-z0-9_-]{0,63}/artifacts(/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}){1,8}\Z")
 POLICY = "sandboxed-source-and-local-only"     # vendored SKILL.md, "Write isolation"
 
 
@@ -40,12 +44,28 @@ def cf_detail(repo, out_dir, agents, detail):
                      f"output: {Path(out_dir).resolve()}"])
 
 
-def _validate(node, raw):
+def _stand_ins(td, ledger):
+    """Empty files at the artifact paths of the ledger's local checks, beside the private copy.
+
+    The ledger validator refuses a local check whose artifact is not beside the ledger, and
+    it sees only the copy. `_check_gaps` looks for the real files and names every local check,
+    so the run stays an incomplete one that keeps its findings, not an unreadable one."""
+    attempts = [a for u in typed_items(ledger) for a in [u, *typed_items(u.get("attempts"))]]
+    for chk in [c for a in attempts for c in typed_items(a.get("local_checks"))]:
+        art = chk.get("artifact")
+        if chk.get("method") == "local" and isinstance(art, str) and ARTIFACT.match(art):
+            with contextlib.suppress(OSError):  # not writable: the validator then refuses it
+                (Path(td) / art).parent.mkdir(parents=True, exist_ok=True)
+                (Path(td) / art).touch()
+
+
+def _validate(node, raw, ledger):
     """Run both validators on private copies of the bytes check_run evaluates."""
     timeout = float(os.environ.get("EXPOSURE_VALIDATOR_TIMEOUT", "300"))
     with tempfile.TemporaryDirectory(prefix="check-run-") as td:
         for name, data in raw.items():
             (Path(td) / name).write_bytes(data)
+        _stand_ins(td, ledger)
         for script, doc in (("validate-findings.cjs", "findings.json"),
                             ("validate-coverage-ledger.cjs", "coverage-ledger.json")):
             try:
@@ -200,13 +220,15 @@ def _check_gaps(attempts, out):
 
 
 def agent_floor(ledger, findings):
-    """Fewest agent calls this ledger can show: 4 recon + 1 critic + each distinct
-    evidence owner (a unit or attempt owner, or a local check's agent_id) + one fresh
-    verifier per final record (quick profile)."""
+    """Fewest agent calls this ledger can show: 4 recon + 1 critic + the larger of
+    (distinct evidence owners: a unit or attempt owner, or a local check's agent_id) and
+    (one fresh verifier per final record + 1 hunter), quick profile. A verifier of a
+    carried lead is also its unit's owner, so adding the two counted it twice and refused
+    a correct run (2026-11-10: 21 calls against 23, 4 of them counted twice)."""
     owners = {o for u in ledger for a in [u, *(u.get("attempts") or [])]
               for o in [a.get("agent_id"), *(c.get("agent_id") for c in a.get("local_checks") or [])]
               if o}
-    return 5 + len(owners) + len(findings)
+    return 5 + max(len(owners), len(findings) + 1)
 
 
 def _capped(items, more):
@@ -323,7 +345,7 @@ def _prechecks(out, r, agents):
     raw, doc = _read_docs(out)
     if raw is None:
         return doc
-    failed = _validate(shutil.which("node"), raw)
+    failed = _validate(shutil.which("node"), raw, doc["coverage-ledger.json"])
     if failed:
         return failed
     meta, ledger, findings = (doc[n] for n in DOCS)

@@ -27,8 +27,9 @@ import time
 
 from govrun_config import EXIT_QUEUE_TIMEOUT, POLL_SECONDS
 from govrun_errors import Refused
-from govrun_locks import NOTE_SECONDS, _try_lock
-from govrun_queue import ahead, drop_ticket, take_ticket
+from govrun_locks import NOTE_SECONDS, REAP_SECONDS, WHY, _try_lock, try_aws
+from govrun_queue import ahead, before, drop_ticket, order, take_ticket, wait_reason
+from govrun_reaper import reap
 
 # 12 cores minus 2 for the desktop, the Claude sessions and the antivirus, which
 # together used 2-3 cores in the 2026-10-19 samples and are never wrapped.
@@ -66,11 +67,13 @@ def _take(want, budget):
     return []
 
 
-def acquire_cores(want, max_wait, waited_before=0.0):
+def acquire_cores(want, max_wait, waited_before=0.0, started_ns=None, room=None, note=None, placed=False, overflow=None):
     """Poll until `want` tokens are free. Returns (fds, waited_seconds).
 
     `waited_before` is time already spent queueing for the worker slot, so one
-    `--max-wait` bounds the whole wait, not each half of it.
+    `--max-wait` bounds the whole wait, not each half of it. `room`, `note` and `overflow`: see
+    govrun_locks.acquire. `placed`: a slot job that has its slot; the owner cannot hold it any
+    more, because then it would keep the slot and do nothing.
     """
     budget = core_budget()
     if want > budget:
@@ -78,12 +81,28 @@ def acquire_cores(want, max_wait, waited_before=0.0):
                       "Nothing ran.")
     start = time.monotonic() - waited_before
     next_note = 0.0
-    ticket_fd, ticket = take_ticket("cores")
+    ticket_fd, ticket = take_ticket("cores", started_ns)
+    seen = time.monotonic()
+    next_reap = seen
     while True:
-        fds = _take(want, budget) if ahead(ticket) == 0 else []
+        if time.monotonic() >= next_reap:  # a dead, superseded or overdue holder gives its cores back
+            reap(sweep=False)
+            next_reap = time.monotonic() + REAP_SECONDS
+        orders = order()
+        first = before(ticket, orders)
+        looked, seen = seen, time.monotonic()
+        if ticket.stem in orders["hold"] and not placed:
+            why = "hold"
+            start += seen - looked
+        else:
+            why = wait_reason(first, orders, room, time.monotonic() - start)
+        fds = _take(want, budget) if not why else []
         if fds:
             drop_ticket(ticket_fd, ticket)
             return fds, time.monotonic() - start
+        if note:
+            note(why or "place")
+        start += try_aws(overflow, len(first), ticket_fd, ticket, orders, why)
         waited = time.monotonic() - start
         if max_wait and waited >= max_wait:
             sys.stderr.write(
@@ -96,7 +115,7 @@ def acquire_cores(want, max_wait, waited_before=0.0):
         if waited >= next_note:
             sys.stderr.write(f"govrun: queued {waited:.0f}s for {want} free cores, "
                              f"{ahead(ticket)} job(s) ahead; "
-                             f"{budget - free_cores(budget)} of {budget} held.\n")
+                             f"{budget - free_cores(budget)} of {budget} held.{WHY.get(why, '')}\n")
             sys.stderr.flush()
             next_note = waited + NOTE_SECONDS
         time.sleep(POLL_SECONDS)
