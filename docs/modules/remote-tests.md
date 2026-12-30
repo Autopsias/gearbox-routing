@@ -8,7 +8,7 @@ working tree as it is now, also before you commit.
 |---|---|
 | **Status** | Optional · experimental |
 | **Platform** | macOS, Linux |
-| **Needs** | `gh` (signed in), `gitleaks`, and a GitHub repo, best a **private** one: for a public repo it tests committed code only. The template uses [RunsOn](https://runs-on.com) machines in your own AWS account, which cost money. You can write another runner label in the workflow. |
+| **Needs** | `gh` (signed in), `gitleaks`, and a GitHub repo, best a **private** one: for a public repo it tests committed code only. The template uses [RunsOn](https://runs-on.com) machines in your own AWS account, which cost money. |
 
 ## What you get
 
