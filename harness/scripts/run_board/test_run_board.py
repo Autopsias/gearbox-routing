@@ -450,6 +450,7 @@ class StillBoard(board_server.Board):
         """Read nothing."""
         self.token, self.clicks, self.today, self.coordinator = "t0ken", [], self, self
         self.starts = SimpleNamespace(start=self.pick)
+        self.projects = SimpleNamespace(page=lambda path: ("A project", "<h1>A</h1>") if path == "/projects/a" else None, open=lambda body: None if body.get("file") == 0 else "gone")
 
     def pick(self, body):
         return "closed" if body.get("card") == "gone" else None
@@ -501,7 +502,7 @@ def test_the_server_serves_the_page_and_nothing_else(port):
     assert ask(port, "GET", "/../board_server.py")[0] == 404
     assert ask(port, "GET", "/state.json", host="evil.example:%d" % port)[0] == 403
     assert ask(port, "GET", "/today.json")[1] == b'{"cards": []}'
-    assert all(b'content="t0ken"' in ask(port, "GET", path)[1] for path in ("/", "/runs"))
+    assert all(b'content="t0ken"' in ask(port, "GET", path)[1] for path in ("/", "/runs", "/projects/a"))
 
 
 def test_only_this_page_can_click(port):
@@ -515,6 +516,7 @@ def test_only_this_page_can_click(port):
     assert [post('{"card": "c"}', "/pick"), post('{"card": "gone"}', "/pick"), post('{"card": "c"}', "/pick", X_Board_Token="x")] == [200, 409, 403]
     assert [post("{}", "/check"), post("{}", "/check", X_Board_Token="x")] == [200, 403]
     assert [post('{"card": "c"}', "/visit"), post('{"card": "gone"}', "/visit"), post('{"card": "c"}', "/visit", X_Board_Token="x")] == [200, 409, 403]
+    assert [post('{"file": 0}', "/open"), post('{"file": 7}', "/open"), post('{"file": 0}', "/open", X_Board_Token="x"), post('{"file": 0}', "/open", Origin="http://evil.example")] == [200, 409, 403, 403]
     order = json.dumps({"do": "order", "text": "é" * 2000}, ensure_ascii=False).encode()
     assert [post(order, "/coordinator"), post('{"do": "bad"}', "/coordinator"), post(order, "/coordinator", X_Board_Token="x"), post(order, "/coordinator", Origin=None),
             post(order, "/coordinator", Host="evil.example")] == [200, 409, 403, 403, 403]

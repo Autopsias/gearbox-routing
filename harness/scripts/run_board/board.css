@@ -196,7 +196,7 @@ button.who{background:none;border:0;padding:0;color:inherit;font:inherit;text-al
   h1{font-size:27px;margin-top:12px}
   .top .views{order:3;margin-left:0}
   .views{flex-wrap:wrap;border-radius:22px}
-  .views a{padding:11px 10px}
+  .views a{padding:13px 10px}
   .advice{font-size:16px}
   .advice .act{display:block;margin:8px 0 0}
   main{display:flex;flex-direction:column}
@@ -240,5 +240,5 @@ button.who{background:none;border:0;padding:0;color:inherit;font:inherit;text-al
 @media (max-width:560px){
   .brand{display:none}                         /* one row: the views and the time of the last read */
   .top .views{order:0}
-  .views a{padding:11px 8px;font-size:13px}
+  .views a{padding:13px 8px;font-size:13px}
 }

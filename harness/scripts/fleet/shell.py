@@ -6,16 +6,12 @@ problem cards — can import it without importing each other. render.py re-expor
 every name here, so `render.e(...)` and friends keep working.
 """
 import hashlib
-import os
 import re
-import shlex
 from datetime import datetime
 from html import escape
 from pathlib import Path
 
 ASSETS = Path(__file__).resolve().parent / "assets"
-PLAN_BOARD_LAUNCHER = Path(__file__).resolve().parent.parent / "plan-board"
-PLAN_BOARD_OUTPUT = "~/.gearbox-state/plan-board/index.html"
 # One top bar for all pages, served by Run Board. No host and no port: a copy on
 # another port stays on that port. Opened from disk the bar leads nowhere.
 RUN_BOARD = "/"
@@ -69,30 +65,6 @@ def local_time(iso):
     return when.astimezone().strftime("%Y-%m-%d %H:%M %Z")
 
 
-def plan_board_banner(launcher=None):
-    """Render the top pointer banner when scripts/plan-board is executable."""
-    target = Path(PLAN_BOARD_LAUNCHER if launcher is None else launcher).resolve()
-    if not (target.is_file() and os.access(target, os.X_OK)):
-        return ""
-    cmd = "%s serve --open" % shlex.quote(str(target))
-    escaped_cmd = e(cmd)
-    return (
-        '<div class="plan-board-strip">'
-        '<aside class="wrap plan-board-banner" aria-label="Plan Board">'
-        '<span class="plan-board-label">Plan Board</span>'
-        '<span class="plan-board-desc">Cross-repo wave scheduling and closeout hygiene:</span>'
-        '<code class="plan-board-cmd">%s</code>'
-        '<button type="button" class="copy plan-board-copy" data-copy="%s" '
-        'data-copied="Copied command to clipboard." '
-        'data-copy-failed="Could not copy automatically. Select the command and copy it.">'
-        'Copy command</button>'
-        '<span class="plan-board-path">Output: <code>%s</code></span>'
-        '<span class="copy-status" role="status" aria-live="polite"></span>'
-        '</aside></div>'
-        % (escaped_cmd, escaped_cmd, e(PLAN_BOARD_OUTPUT))
-    )
-
-
 def page(title, body, snap, active, foot=""):
     shell = (ASSETS / "base.html").read_text(encoding="utf-8")
     nav = "".join(
@@ -106,7 +78,6 @@ def page(title, body, snap, active, foot=""):
             .replace("__NAV__", nav)
             .replace("__GENERATED_FULL__", e(snap["generated_at"]))
             .replace("__GENERATED__", e(stamp))
-            .replace("__PLAN_BOARD_BANNER__", plan_board_banner())
             .replace("__BODY__", body)
             .replace("__FOOT__", foot or
                      "Rendered from the fleet snapshot. On Run Board the buttons write; "

@@ -235,6 +235,7 @@ class Coordinator:
                 why = "Write 1 to %d characters." % MAX_ORDER
             if why:
                 return why
+            do = "start" if do == "resume" and any(r["agent"] and r["click"] == self.stands()[1]["id"] for r in self.of("checked")) else do      # a refused Start stays refused: four good Resumes did nothing
             self.add(do, **({"text": text} if do == "order" else {"mode": "on" if LIVE else "propose", "after": str(self.today.boss or "")} if do == "start" else {}))
         self.wake.set()
         return None
@@ -257,8 +258,7 @@ class Coordinator:
     def not_the_owners(self, start, last):
         """Why the tabs would refuse the directions, with the click that repairs it, or None. An order from before a new start is lost."""
         bad = self.by_agents([start, last])
-        when = bad and counts_from(max(r["ts"] for r in bad)) + " or later"
-        return AGENT % ("Stop and Start at %s, and then write your order again" if start in bad else "Resume at %s") % when if bad else None
+        return AGENT % ("Resume at %s or later%s" % (counts_from(max(r["ts"] for r in bad)), ", and then write your order again" * (start in bad))) if bad else None
 
     def limit(self):
         """Why no run may start today, or None."""

@@ -99,7 +99,7 @@ The AI rounds come first, so the owner sees only a version with no known main fa
 - **`flow` and `process`:** only when it changes what the owner must do.
 - **`technical` and `data`: never.** Report the result in one line.
 
-Show the thing itself, not a description. Put all looks of one stage into one message with one question for each, 5 minutes at most. Write the owner's words into `owner_look`.
+Show the thing itself, not a description. Put all looks of one stage into one message with one question for each, 5 minutes at most. Write the owner's words into `owner_look`. When you made a change that the owner asked for, write `waiting: ` before these words: the Projects page then shows them and asks for a new look.
 
 When nobody is there (`--auto`), take the version that won, write `waiting` in `owner_look`, and go on. A screen that still says `waiting` is a `GAP` in the closing review, so the plan does not merge before the owner looked.
 

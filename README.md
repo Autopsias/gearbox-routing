@@ -82,6 +82,7 @@ matches this repo.
 - `/plan-builder` turns a large job into a plan of sessions with a dashboard; `/plan-harden` stress-tests the plan.
 - `/plan-execute` runs each session in a fresh subagent on the model its task class needs, and counts it as done only when its checks pass (tests, an LLM review, a second model).
 - It stops at human checkpoints with a short brief, and merges into your main branch only after you approve.
+- `/plans-tidy` puts the open plans of all your repos in one order on one local page, and shows which can run at the same time.
 - `/spec-builder` writes the document before the plan with you: a vision, a brief, requirements, an architecture or a business case.
 - Run Board shows on one local page what waits for you, the state of each plan and each test run. `/followups` keeps checks that are due after the session ends.
 
@@ -107,7 +108,7 @@ matches this repo.
 - `/repo-health` scores a repo from 0 to 100 on a dashboard, splits findings into BLOCKING and ADVISORY, and keeps the history.
 - `/code-quality` holds file-size, function-length and complexity limits as a ratchet that only lets debt go down.
 - `/mcp-review` reviews a repo's MCP server or designs its first one; `/ci-speed` finds what makes CI slow and proves each repair.
-- `cirun` runs a repo's tests on a fresh AWS machine and brings the verdict back. An optional weekly job keeps your repos healthy with small reviewed repairs.
+- `cirun` runs a repo's tests on a fresh machine (GitHub's, your own or AWS) and brings the verdict back. An optional weekly job keeps your repos healthy with small reviewed repairs.
 - Test and CI fixers sort failures and send specialist subagents; `/ship-tail` takes a branch to a pull request with green CI, and never merges.
 
 [Modules →](docs/MODULES.md#code-quality-and-testing)

@@ -663,12 +663,32 @@ def test_a_start_that_an_agent_may_have_pressed_pauses_and_says_why(live):
     live.click({"do": "start"})
     live.tick()
     assert not live.prompts and not sent(live)
-    assert live.state()["mode"] == "paused" and "An agent used this page" in live.state()["why"] and "Press Stop and Start at " in live.state()["why"]
+    assert live.state()["mode"] == "paused" and "An agent used this page" in live.state()["why"] and "Press Resume at " in live.state()["why"]
     live.click({"do": "resume"})
     live.tick()
     assert live.state()["mode"] == "paused" and not live.prompts and len(asked) == 2          # one look for each click
     live.tick()
     assert len(asked) == 2
+
+
+@pytest.mark.planted("scripts/run_board/coordinator.py", 'do = "start" if do == "resume" and any(', 'do = "start" if do == "fly" and any(')
+def test_resume_after_a_refused_start_is_a_new_start(live):
+    """The Start of 17:38 was refused, and then four good Resumes paused again, because Resume kept that Start."""
+    live.agent = lambda first, last: True
+    live.click({"do": "start"})
+    live.tick()
+    live.agent = lambda first, last: False
+    assert live.stands()[0] == "paused" and live.click({"do": "resume"}) is None
+    live.tick()
+    assert live.stands()[0] == "on" and len(live.of("start")) == 2 and len(live.prompts) == 1
+
+
+@pytest.mark.planted("scripts/run_board/coordinator.py", 'any(r["agent"] and r["click"] ==', 'any(r["click"] ==')
+def test_resume_after_a_good_start_keeps_that_start(live):
+    live.click({"do": "start"})
+    live.tick()
+    assert live.click({"do": "pause"}) is None and live.click({"do": "resume"}) is None
+    assert len(live.of("start")) == 1 and live.of("resume")
 
 
 def test_a_refused_resume_names_the_minute_from_which_a_new_one_counts(live):

@@ -65,7 +65,7 @@ def lines(text):
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
-from _merge_attempts import report_retries, switch_hint  # noqa: E402
+from _merge_attempts import repeat_is_due, report_retries, switch_hint  # noqa: E402
 from _merge_overlap import local_ahead, overlap_refusals  # noqa: E402
 from _merge_plan import lock_dirs, plan_refusals  # noqa: E402
 from _workflow_yaml import _glob_match, _on_block, _path_filters, _paths_match, _strip_comments, is_expected  # noqa: E402, F401
@@ -223,12 +223,12 @@ def wait_for_settled(repo, pr, sha, a):
     """Recheck after the settle pause. Retry changed checks, but never wait on a replacement commit."""
     expected = expected_workflows(repo, sha, pr)
     deadline = min(_now() + a.timeout, a.deadline_epoch) if getattr(a, "deadline_epoch", None) is not None else _now() + a.timeout
-    reported = set()
+    reported, held = set(), {}
     while True:
         s = snapshot(repo, pr, expected, reported)
         if terminal_unmergeable(s["pr"], sha):
             return s, False
-        if settled(s):
+        if settled(s) and not repeat_is_due(repo, s["runs"], held, _now()):
             if _now() + a.settle > deadline:  # the settle pause must end inside the bound, else NO MERGE
                 return s, True
             _sleep(a.settle)

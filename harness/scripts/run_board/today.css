@@ -209,7 +209,7 @@ summary{color:var(--accent);cursor:pointer;width:fit-content;padding:4px 0}
   .boss dl{grid-template-columns:minmax(0,1fr);gap:2px}
   .boss dd+dt{margin-top:8px}
   .send button{padding:0 16px}
-  .visit{height:44px}
+  .visit{height:44px}.from p a{display:inline-block;padding:13px 0}
   summary{padding:12px 0}
   .advice a,.lines small a{padding-block:13px}
   .lines li{grid-template-columns:44px minmax(0,1fr)}

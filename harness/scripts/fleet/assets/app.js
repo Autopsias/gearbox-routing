@@ -49,48 +49,7 @@
     }).catch(function (e) { say("Could not reach the decision server: " + e.message, true); });
   }
 
-  /* ---- copy: a card's prompt or command to the clipboard. It never posts:
-     closing a plan is Claude's job, never a page write. ---- */
-  function copy(btn) {
-    var text = btn.getAttribute("data-copy") || "";
-    var box = btn.closest(".card") || btn.closest(".plan-board-banner");
-    var out = box ? (box.querySelector(":scope > .hold-result") ||
-                     box.querySelector(".copy-status")) : null;
-    var baseClass = out && out.classList.contains("copy-status") ? "copy-status" : "hold-result";
-    function say(msg, isError) {
-      if (out) { out.textContent = msg; out.className = baseClass + (isError ? " err" : ""); }
-    }
-    var failMsg = btn.getAttribute("data-copy-failed") ||
-      "Could not copy. Open Details and evidence and copy the text there.";
-    function fallback() {
-      var ta = document.createElement("textarea");
-      ta.value = text;
-      ta.setAttribute("readonly", "");
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      var ok = false;
-      try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
-      document.body.removeChild(ta);
-      say(ok ? (btn.getAttribute("data-copied") || "Copied.") : failMsg, !ok);
-    }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      try {
-        navigator.clipboard.writeText(text).then(function () {
-          say(btn.getAttribute("data-copied") || "Copied.", false);
-        }, fallback);
-      } catch (e) {
-        fallback();
-      }
-    } else {
-      fallback();
-    }
-  }
-
   document.addEventListener("click", function (ev) {
-    var c = ev.target.closest ? ev.target.closest(".copy") : null;
-    if (c) { copy(c); return; }
     var f = ev.target.closest ? ev.target.closest(".fu-act") : null;
     if (f) { fuAct(f); return; }
     var w = ev.target.closest ? ev.target.closest("[data-window]") : null;

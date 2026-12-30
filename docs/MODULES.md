@@ -31,6 +31,7 @@ path on the card, and read the cautions.
 | Module | What it does | Platform |
 |---|---|---|
 | [Plan pipeline](modules/plan-pipeline.md) | Builds a multi-session plan with a dashboard, runs it through subagents with checks, and merges only after your approval. How it works: [the plan framework](PLAN-FRAMEWORK.md) | Any |
+| [Open plans](modules/plans-tidy.md) | Puts the open plans of all your repos in one order on one local page, and keeps the order true | macOS, Linux |
 | [Spec builder](modules/spec-builder.md) | Writes a vision, brief, PRD, architecture or business case with you, a few questions at a time | Any |
 | [Run Board](modules/run-board.md) | Local pages: what waits for you, the state of each plan, test runs, repos and money. A coordinator passes on your answers | **macOS** — answers need the Orca app |
 | [Follow-up ledger](modules/follow-ups.md) | Dated checks that outlive the session that made them | Any |
@@ -63,7 +64,7 @@ path on the card, and read the cautions.
 | [Engineering skills](modules/engineering-skills.md) | Test-driven development, architecture deepening, MCP review, per-repo setup | Any |
 | [Flake detective](modules/flake-detective.md) | Proves a test is flaky and finds the cause | Pytest projects |
 | [Test and CI commands](modules/test-and-ci.md) | Fix failing tests or CI with parallel subagents; commit, push and get CI green; make CI faster | Any — needs `gh` |
-| [Remote test runs](modules/remote-tests.md) | Runs a repo's tests on a fresh AWS machine and returns the verdict | macOS, Linux — needs `gh`; costs money |
+| [Remote test runs](modules/remote-tests.md) | Runs a repo's tests on a fresh machine (GitHub's, your own or AWS) and returns the verdict | macOS, Linux — needs `gh`; can cost money |
 | [Support agents](modules/support-agents.md) | The specialist subagents that the commands above use | Any |
 | [Safe refactor](modules/safe-refactor.md) | Splits a large file behind a facade, with tests after each step | Any — needs `jq` |
 

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="board-token" content="{{token}}">
+<title>{{title}} · Run Board</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/board.css">
+<link rel="stylesheet" href="/today.css">
+<link rel="stylesheet" href="/projects.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<main id="main">
+  <header class="top">
+    <p class="brand">Run Board</p>
+    <nav class="views" aria-label="Views"><a href="/">Today</a><a href="/money">Money</a><a href="/projects" aria-current="page">Projects</a><a href="/followups">Follow-ups</a><a href="/runs">Test runs</a></nav>
+    <p class="fresh">Read at {{time}}</p>
+  </header>
+  <p class="alarm" id="said" role="alert" hidden></p>
+{{body}}
+</main>
+<script src="/projects.js"></script>
+</body>
+</html>

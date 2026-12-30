@@ -8,7 +8,7 @@ import pytest
 import cirun
 import cirun_cost as C
 import cirun_lib as L
-from cirun_testkit import Env
+from cirun_testkit import Env, sh
 
 REPO = "acme/widget"
 
@@ -175,6 +175,19 @@ def test_a_run_over_the_limit_leaves_the_older_run_and_pushes_nothing(env, capsy
     assert not env.origin_refs() and total() == round(300 + C.PRICE, 4)
     monkeypatch.setenv("CIRUN_RUN_KIND", "land")
     assert env.cirun(capsys)[0] == 0
+
+
+@pytest.mark.parametrize("label,code", [("ubuntu-latest", 0), ("runs-on=1/cpu=8", 75)])
+def test_the_aws_limit_stops_only_a_run_on_aws(env, capsys, label, code):
+    text = (env.top / ".github/workflows/cirun.yml").read_text().replace("jobs: {}\n", f"jobs:\n  shard:\n    runs-on: {label}\n")
+    env.write(".github/workflows/cirun.yml", text)
+    for cmd in (("add", "-A"), ("commit", "-qm", "lane"), ("push", "-q", "origin", "main")):
+        sh(env.top, "git", *cmd)
+    aws(env, 300.0)
+    C.refresh()
+    env.pass_run()
+    got, _, err = env.cirun(capsys)
+    assert (got, total()) == (code, 300.0), err
 
 
 def test_a_damaged_state_folder_never_fails_a_test_run(env, capsys):

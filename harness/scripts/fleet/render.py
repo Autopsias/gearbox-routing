@@ -224,7 +224,7 @@ def projects_block(snap, by_repo, colours, prefix=""):
     lost = orphans(snap)
     missing = ""
     if lost["plans"] or lost["alerts"]:
-        missing = ('<p class="sub">%d plans and %d alerts name a project this snapshot '
+        missing = ('<p class="sub">%d plans and %d alerts name a repository this snapshot '
                    'does not list, so they are in no card below.</p>'
                    % (len(lost["plans"]), len(lost["alerts"])))
     summary = (
@@ -242,7 +242,7 @@ def projects_block(snap, by_repo, colours, prefix=""):
                     '<p class="sub">No stale plans.</p>', len(stale_ages)))
     grid = '<div class="grid">%s</div>' % "".join(
         project_card(by_repo[r["name"]], colours, scale_max, prefix) for r in snap["repos"])
-    return section("Projects", len(snap["repos"]), summary + grid,
+    return section("Repositories", len(snap["repos"]), summary + grid,
                    "every plan by state — a picture of the fleet, not a task list")
 
 
@@ -253,7 +253,7 @@ def index_page(snap):
     colours = model_colours(snap)
     import waiting
     body = waiting.overview(snap, projects_block(snap, by_repo, colours))
-    return page("First Mate", body, snap, "/projects")
+    return page("Repositories · First Mate", body, snap, "/projects")
 
 
 def load(path):

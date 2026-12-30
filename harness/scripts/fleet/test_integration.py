@@ -105,7 +105,7 @@ def test_the_cli_default_reads_the_live_snapshot(e2e):
     site = e2e["home"] / "default-site"
     _run([str(HERE / "render.py"), "--out", str(site)], e2e["env"], e2e["home"])
     html = (site / "index.html").read_text(encoding="utf-8")
-    assert "Every project" in html and "questions from plans" not in html
+    assert "Every repository" in html and "questions from plans" not in html
     assert e2e["snap"]["repos"] and all(">%s</a></h3>" % r["name"] in html for r in e2e["snap"]["repos"])  # vacuous-ok: the list is asserted non-empty first
     fixture = render.load(HERE / "fixtures" / "snapshot.realistic.json")
     planted = {r["name"] for r in fixture["repos"]} - {r["name"] for r in e2e["snap"]["repos"]}
