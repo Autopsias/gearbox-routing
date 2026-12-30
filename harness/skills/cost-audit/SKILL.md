@@ -92,13 +92,6 @@ decision card of at most three options; the house shape is in
 `~/.claude/references/shared/decision-card-html.md`. Save any adopted change back into
 the baseline memory note with the date.
 
-Trial to 2026-12-17 (worth-adopting ledger, row 2026-11-17, Parrott): keep one living page.
-If the baseline memory note holds no `Data page:` URL, start the page from the Data type
-(`Artifact`, `action: "quickstart"`, `intent: "other"`; it names the Dashboard type, listed as
-"Data") and save its URL in the note. Else republish to that URL, so the trend stays on one
-page and each number shows its source. If the type is absent or the fill fails, publish the
-plain page as before and say so.
-
 ## Gotchas (observed)
 
 - **Lines are not requests.** One API request spans several transcript lines,

@@ -55,7 +55,8 @@ Copy and track these steps for a multi-step consultation:
   every named guest's vendor is on that client's `client_model_approvals` line in
   `model-routing.yaml` (one line per client, no end date). The line never clears `.env*`
   files, `gitleaks` findings, a missing scanner, the marks `client-confidential`,
-  `strictly-confidential` and `do-not-distribute`, or a `--deny-term`. In a GLM session the
+  `strictly-confidential` and `do-not-distribute`, or a `--deny-term`. The owner adds names,
+  one per line, in `~/.claude/client-names.txt` (`/repo-review` reads it too). In a GLM session the
   `claude` guest reaches z.ai, so no client approval covers it.
 - **Explicit consent for manual modes**: Standalone `/council` (no `--caller`), persistent
   rooms (`--room`, `--follow`), `--build`, `--debate`, and non-opted-in Gemini projects MUST

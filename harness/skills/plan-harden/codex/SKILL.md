@@ -420,10 +420,10 @@ actually gone, across the WHOLE `spec.json`:
 1. **Deleted-phrase sweep** — grep for the superseded rule's distinctive phrasing.
    A survivor outside the new text is a finding at the original hardening's
    severity (allow-list deliberate negations like *"there is no X"*).
-2. **Item-vs-prompt sweep** — no `items[].deliverable` / `human_summary` / `why`
-   may contradict the session prompt that consumes it. The common shape is a
-   prompt made branch-conditional while its item still demands the work
-   unconditionally.
+2. **Item-vs-prompt sweep** — no `items[].deliverable` / `human_summary` / `why` /
+   `description` / `agent_instructions` (rendered into `sessions/sNN.context.md`) may
+   contradict its session prompt (e.g. an updated prompt leaving stale `agent_instructions`
+   or an unconditional item deliverable).
 3. **Field-vs-prose sweep** — every `deliverable`, `verify.checks[].assert` and
    `dispatch.checkpoint` must be satisfiable on EVERY branch the prompt permits.
 4. **Schema-vs-writer sweep** — where a record shape is declared in one place and

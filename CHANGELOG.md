@@ -31,6 +31,8 @@ All notable changes to the Gearbox routing policy and framework. Format follows
 - A plan run says `routing v2.11.0`, not `routing vNone`.
 - The label "You are here" on a plan page is readable in dark mode.
 - A trial install inside the clone no longer blocks `scripts/update.py`.
+- The project page of the [Run Board](docs/modules/run-board.md) opens at once with the last facts and
+  reads new ones behind the page.
 - New tests: each link to a heading works, and each routing example in the README equals the policy.
 
 ### Added (two tools that now work for each user, 2026-12-30)

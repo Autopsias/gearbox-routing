@@ -18,6 +18,7 @@ sizes come from those scans.
 """
 import argparse
 import errno
+import hashlib
 import hmac
 import json
 import os
@@ -177,6 +178,7 @@ class Board:
         owners = (self.read_owners, lambda: 120 if self.spaces else 3)      # up to 6 s of git, so in its own loop
         today = (lambda: self.read_today() if self.due() else None, self.rest)
         boss = (self.coordinator.tick, lambda: 5 if self.problem.get("coordinator") else 0)       # a tick waits for itself
+        threading.Thread(target=self.projects.read, daemon=True).start()      # so that the first look does not wait
         for name, (work, pause) in {"mac": mac, "ci": ci, "owners": owners, "today": today, "coordinator": boss}.items():
             threading.Thread(target=self.loop, args=(name, work, pause), daemon=True).start()
 
@@ -246,10 +248,10 @@ def reload_when_changed(began):
             os.execv(sys.executable, [sys.executable, __file__, *(a for a in sys.argv[1:] if a != "--open")])
 
 
-def project_html(title, body, token):
+def project_html(title, body, read_at, token):
     """The body goes in last: words of a specification must not be able to name another gap of the page."""
     page = (HERE / "projects.html").read_text(encoding="utf-8")
-    for gap, words in (("token", token), ("time", time.strftime("%H:%M")), ("title", escape(title)), ("body", body)):
+    for gap, words in (("token", token), ("read", "%.3f" % read_at), ("mark", hashlib.sha256(body.encode()).hexdigest()[:16]), ("time", time.strftime("%H:%M", time.localtime(read_at))), ("title", escape(title)), ("body", body)):
         page = page.replace("{{%s}}" % gap, words, 1)
     return page.encode()
 

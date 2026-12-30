@@ -30,7 +30,7 @@ CONFIGURED_EXTERNAL_PROVIDERS: frozenset[str] = frozenset({
 LOCAL_DESTINATIONS: frozenset[str] = frozenset({"current_session"})
 ALL_KNOWN_DESTINATIONS: frozenset[str] = CONFIGURED_EXTERNAL_PROVIDERS | LOCAL_DESTINATIONS
 
-# The first six are examples: put the names of your own clients there.
+# The first six are examples. Your own clients: one name per line in ~/.claude/client-names.txt
 DEFAULT_CONFIDENTIAL_DENY_TERMS: tuple[str, ...] = (
     "globex",
     "globexenergy",
@@ -41,7 +41,7 @@ DEFAULT_CONFIDENTIAL_DENY_TERMS: tuple[str, ...] = (
     "client-confidential",
     "strictly-confidential",
     "do-not-distribute",
-)
+) + rpa.own_client_names()
 
 _SENSITIVE_DIR_NAMES: frozenset[str] = frozenset({
     ".aws",

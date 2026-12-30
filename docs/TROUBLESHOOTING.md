@@ -49,8 +49,8 @@ after the first answer of a session.
 ### I want my old settings back
 
 `install-module` saves a copy beside the file before each change:
-`~/.claude/settings.json.bak-<date>`. `install.sh` restores what it changed with
-`--uninstall`.
+`~/.claude/settings.json.bak-<date>`. Your other files are in
+`~/.claude/gearbox-backups/<time>/`. `install.sh` restores what it changed with `--uninstall`.
 
 ## A command was refused
 

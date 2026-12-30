@@ -11,11 +11,29 @@ import re
 from pathlib import Path
 from typing import Any
 
-# The first two lines are examples: put the names of your own clients there.
-DEFAULT_DENY_TERMS: tuple[str, ...] = (
+OWN_NAMES_FILE = Path(os.path.expanduser("~/.claude/client-names.txt"))
+
+
+def _own_names(path: Path) -> tuple[str, ...]:
+    """The user's own client names, one per line, in a file that no update replaces (/repo-review reads it too).
+
+    A file that exists but cannot be read, or a name that /repo-review cannot find in raw bytes, raises:
+    a request must not run with a part of the list."""
+    if not path.exists():
+        return ()
+    names = [line.split("#", 1)[0].strip() for line in path.read_text(encoding="utf-8-sig").splitlines()]
+    for name in filter(None, names):
+        if not re.fullmatch(r"[A-Za-z0-9 .,&'+@_-]+", name):
+            raise ValueError(f"{path}: {name!r} has a letter that the file scan cannot match. Write only the part "
+                             "of the name with plain letters, for example 'chnica' for 'T\u00e9chnica'")
+    return tuple(filter(None, names))
+
+
+# The first line holds examples. Your own clients: one name per line in ~/.claude/client-names.txt
+DEFAULT_DENY_TERMS: tuple[str, ...] = tuple(dict.fromkeys((
     "globex", "globexenergy", "globex.com", "initech", "vandelay", "hooli",
     "client-confidential", "strictly-confidential", "do-not-distribute",
-)
+) + _own_names(OWN_NAMES_FILE)))
 _GUEST_VENDORS: dict[str, str] = {"claude": "anthropic", "codex": "openai", "gemini": "google"}
 # The only profile folders that can sign in to Anthropic itself: the default one and Orca's copies of it.
 _ANTHROPIC_PROFILES = r"/(\.claude|Library/Application Support/orca/claude-profiles/[^/]+/home)"

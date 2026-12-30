@@ -98,6 +98,7 @@ def test_a_v7_manifest_dispatches_byte_identically(tmp_path, capsys, ssot, monke
     The closeout_schema kill switch is off here: `begin` adds that key to a claude batch, and with the switch
     off the bytes are today's, so the golden keeps proving nothing else moved."""
     monkeypatch.setenv("PLAN_EXECUTE_CLOSEOUT_SCHEMA", "off")
+    monkeypatch.setattr(run.dispatch_limits, "machine_warning", lambda: None)  # a busy machine adds a key
     ssot()
     plan_dir = make_plan(tmp_path, V7)
     _stamp(plan_dir, 7)
@@ -213,6 +214,13 @@ def test_record_refusal_validates_a_rung_of_the_resolved_ladder(tmp_path, capsys
 # --------------------------------------------------------------------------
 # 5. A routing-file change between attempts does not move the frozen cell
 # --------------------------------------------------------------------------
+@pytest.mark.parametrize("line, want", [
+    ("version: 50", 50), ('version: "2.11.0"  # semver', "2.11.0"), ("policy: x", None)])
+def test_routing_version_reads_the_number_and_the_quoted_semver(line, want):
+    """The public policy file quotes a semver; it read as None and printed "routing vNone"."""
+    assert rad.routing_version(f"# head\n{line}\nproviders: {{}}\n") == want
+
+
 def _move_standard_build(routing):
     text = routing.read_text()
     old = rad.routing_version(text)

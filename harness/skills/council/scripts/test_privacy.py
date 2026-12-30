@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, cast
@@ -491,6 +492,26 @@ def test_non_boolean_approvals_and_loose_config_types_refused_with_zero_calls(tm
     with pytest.raises(providers.PrivacyGateError, match="restricted project"):
         council.ask_council("Clean.", env_repo, ["gemini"], approved_privacy(env_repo, gemini_approved=True), executables=exes)
     assert read_captures(log_path) == []
+
+
+def test_the_users_own_client_names_stop_a_request(tmp_path: Path) -> None:
+    """An update replaces client_names.py, so names that a user typed there were lost without a word."""
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "client-names.txt").write_text("# my clients\nclient-confidential\nTyrell Corp\n\nwayne  # old\n", encoding="utf-8")
+    code = "import client_names as c; print(c._find_deny_term('Notes for tyrell corp', c.DEFAULT_DENY_TERMS), c.DEFAULT_DENY_TERMS[-2:], c.DEFAULT_DENY_TERMS.count('client-confidential'))"
+    out = subprocess.run([sys.executable, "-c", code], cwd=SCRIPT_DIR, env={**os.environ, "HOME": str(tmp_path)},
+                         capture_output=True, text=True, check=True).stdout
+    assert out.strip() == "Tyrell Corp ('Tyrell Corp', 'wayne') 1"  # a name listed twice could never be approved
+    assert client_names._own_names(tmp_path / "none.txt") == ()
+    with pytest.raises(OSError):
+        client_names._own_names(tmp_path)  # there, but not readable as a list
+    names = tmp_path / "names.txt"
+    names.write_text("\ufeffTyrell\n", encoding="utf-8")
+    assert client_names._own_names(names) == ("Tyrell",)  # a byte-order mark is not part of the name
+    for bad in ("T\u00e9chnica", "Acme (UK)"):
+        names.write_text(bad + "\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="plain letters"):
+            client_names._own_names(names)
 
 
 def test_default_deny_terms_symlink_path_duplicate_specs_and_redaction(tmp_path: Path) -> None:

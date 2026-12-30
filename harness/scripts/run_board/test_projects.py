@@ -2,6 +2,7 @@
 import json
 import subprocess
 import sys
+import threading
 import time
 from html import unescape
 from pathlib import Path
@@ -190,7 +191,7 @@ def test_a_prototype_that_says_waiting_waits_for_the_owner(look, waits):
 
 def test_the_pages_escape_the_words_of_the_specification_and_carry_the_facts_of_the_drawing(garden):
     v = view(garden)
-    title, page = v.page("/projects/garden-water")
+    title, page, _ = v.page("/projects/garden-water")
     assert title == "Garden <Water>" and "<h1>Garden &lt;Water&gt;</h1>" in page and "<b>frost" not in page and "style=" not in page
     drawn = json.loads(unescape(page.split('data-project="')[1].split('"')[0]))
     assert [len(drawn["plans"]), len(drawn["reqs"])] == [4, 6] and "1 line of SPEC.md is in a form" in page
@@ -234,8 +235,30 @@ def test_a_date_of_another_year_shows_its_year():
 
 
 def test_the_server_page_keeps_a_gap_name_that_stands_in_a_specification():
-    page = board_server.project_html("a & b", "<p>{{token}} {{title}}</p>", "t0ken").decode()
-    assert "<title>a &amp; b · Run Board</title>" in page and "<p>{{token}} {{title}}</p>" in page and page.count("t0ken") == 1
+    page = board_server.project_html("a & b", "<p>{{token}} {{title}}</p>", 1.5, "t0ken").decode()
+    assert "<title>a &amp; b · Run Board</title>" in page and "<p>{{token}} {{title}}</p>" in page and page.count("t0ken") == 1 and 'name="read" content="1.500"' in page
+
+
+def test_a_page_shows_the_last_facts_at_once_and_the_new_ones_later(garden, monkeypatch):
+    projects, gate, real = view(garden), threading.Event(), pr.read
+    assert "Water &lt;" not in projects.page("/projects")[1] and "Nobody carries a can" in projects.page("/projects/garden-water")[1]
+    monkeypatch.setattr(pr, "read", lambda *a: gate.wait(9) and real(*a))
+    (garden / "SPEC.md").write_text(SPEC.replace("Nobody carries a can", "The can stays dry"), encoding="utf-8")
+    projects.read_at -= 60
+    begin = time.monotonic()
+    assert "Nobody carries a can" in projects.page("/projects/garden-water")[1] and time.monotonic() - begin < 5
+    gate.set()
+    while "The can stays dry" not in projects.page("/projects/garden-water")[1]:
+        assert time.monotonic() - begin < 9
+        time.sleep(0.02)
+
+
+def test_all_work_folders_of_a_repository_share_one_git_folder(garden):
+    beside = garden.parent / "beside"
+    git(garden, "worktree", "add", "-q", str(beside), "-b", "other")
+    assert pr.repository(beside) == pr.repository(garden) == (garden / ".git").resolve()
+    (beside / ".git").write_bytes(b"\xff")
+    assert pr.repository(beside) != pr.repository(garden)
 
 
 def test_a_card_of_today_stands_on_the_page_of_the_project_whose_folder_its_tab_has(garden):

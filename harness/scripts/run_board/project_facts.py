@@ -58,7 +58,21 @@ def folders(home, snapshot):
     listed = (sj.load_dict(snapshot.read_text(encoding="utf-8")) or {}).get("repos") or [] if snapshot.is_file() else []
     beside = {Path(r["path"]).expanduser().parent for r in listed if r.get("path")}
     near = [p for b in sorted(beside | {home}) if b.is_dir() for p in b.iterdir()] + list((home / "orca" / "workspaces").glob("*/*"))
-    return [Path(t) for t in cs.checkouts([str(p) for p in near if (p / ".git").exists()])]
+    one = {repository(p): str(p) for p in near if (p / ".git").exists()}          # one folder names all others of its repository
+    return [Path(t) for t in cs.checkouts(sorted(one.values()))]
+
+
+def repository(tree):
+    """The git folder that all work folders of one repository share. Read from the files: git needs one process for each folder."""
+    git = tree / ".git"
+    try:
+        if git.is_file():
+            git = tree / git.read_text(encoding="utf-8").removeprefix("gitdir:").strip()
+            if (git / "commondir").is_file():
+                git /= (git / "commondir").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        pass                                            # a damaged folder counts as a repository of its own
+    return git.resolve()
 
 
 def front(text):
@@ -355,7 +369,7 @@ def read(address, name, spec, tree, when, trees, home=HOME):
 
 
 class Projects:
-    """The facts of the view. A request reads the files again; the search for new folders runs beside it."""
+    """The facts of the view. A page shows the last facts at once; a thread reads the files again, and the page takes the new facts when they differ."""
 
     def __init__(self, today, snapshot=cs.SNAPSHOT, home=HOME, find=None, show=subprocess.run, ask=handover.orca):
         self.today, self.snapshot, self.home, self.show, self.ask = today, snapshot, home, show, ask
@@ -367,8 +381,7 @@ class Projects:
             if time.time() - self.found_at < FIND_S:
                 return
             trees = self.find()
-            with ThreadPoolExecutor(8) as pool:
-                repo = dict(zip(trees, pool.map(lambda t: cs.git(t, "rev-parse", "--path-format=absolute", "--git-common-dir").strip(), trees)))
+            repo = {t: repository(t) for t in trees}
             self.sources = {a: (*found, [t for t in trees if repo[t] == repo[found[2]]]) for a, found in specs(trees).items()}
             self.found_at = time.time()
 
@@ -376,14 +389,25 @@ class Projects:
         """{address: facts}. One damaged project keeps its row and says so; the others stay."""
         if not self.found_at:
             self.search()                               # the first look waits for it
-        elif time.time() - self.found_at > FIND_S:
-            threading.Thread(target=self.search, daemon=True).start()
         with self.lock:
             if time.time() - self.read_at > READ_S:
                 with ThreadPoolExecutor(8) as pool:                                  # git takes most of the time
                     self.facts = dict(zip(self.sources, pool.map(self.one, self.sources.items())))
                 self.read_at = time.time()
+        if time.time() - self.found_at > FIND_S and not self.finding.locked():       # after the files: the two would slow each other down
+            threading.Thread(target=self.search, daemon=True).start()
         return self.facts
+
+    def last(self):
+        """The last facts, at once. Old ones are read again beside the page. Only the first look waits."""
+        if not self.read_at:
+            return self.read()
+        self.renew(READ_S)
+        return self.facts
+
+    def renew(self, age):
+        if time.time() - self.read_at > age and not self.lock.locked() and not self.finding.locked():
+            threading.Thread(target=self.read, daemon=True).start()
 
     def one(self, source):
         address, (name, file, tree, when, trees) = source
@@ -413,8 +437,7 @@ class Projects:
     def now(self):
         """The items that Today shows too: a prototype that is ready, and a question that stops work that runs or comes next.
         Today never waits for the files: a thread reads them, and the next look has them."""
-        if time.time() - self.read_at > NOW_S and not self.lock.locked() and not self.finding.locked():
-            threading.Thread(target=self.read, daemon=True).start()
+        self.renew(NOW_S)
         return [c for p in self.facts.values() for c in p.get("asks", []) if c["now"]]
 
     def asked(self, p, picks):
@@ -436,11 +459,12 @@ class Projects:
                 for r in sorted(rows, key=lambda r: -r["active_count"])]
 
     def page(self, path):
-        """(title, html) for this address, or None: the address is not ours."""
+        """(title, html, time of the facts) for this address, or None: the address is not ours."""
         address = path.removeprefix("/projects").strip("/")
         if path not in ("/projects", "/answers") and not path.startswith("/projects/"):
             return None
-        facts = self.read()
+        read_at = self.read_at                          # before the facts: a read that ends now must not make old facts look new
+        facts = self.last()
         broken = "".join('<p class="bad">%s is not read. %s</p>' % (e(p["name"]), e(p["problem"])) for p in facts.values() if "problem" in p)
         picks, cards = {p["card"]: p for p in ow.picks(self.today.picks)}, self.cards(facts)
         good = {a: {**p, "asks": self.asked(p, picks)} for a, p in facts.items() if "problem" not in p}
@@ -455,7 +479,7 @@ class Projects:
             title, body = facts[address]["name"], "<h1>%s</h1>" % e(facts[address]["name"])
         else:
             return None
-        return title, body + broken
+        return title, body + broken, read_at or self.read_at
 
     def open(self, body):
         """Show one file of the lists: a page or a film in its Mac app, a text file in Orca. Returns an error text, or None."""

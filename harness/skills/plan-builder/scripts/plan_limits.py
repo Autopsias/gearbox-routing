@@ -9,7 +9,10 @@ is too short cannot verify its own fix. The full numbers and the findings ledger
 that makes rework verify instead of re-sample: plan-execute/references/
 verify-gates.md, "Sizing the surface".
 """
+import os
+from pathlib import Path
 import re
+import subprocess
 import sys
 
 #: `verify.max_rework` default. 1 -> 2, measured: at 1 the loop is
@@ -235,7 +238,123 @@ def embedded_programs(spec, limit=EMBEDDED_PROGRAM_LINES):
     return out
 
 
-def plan_risk_warnings(spec, declared_writes=None):
+_TEST_PATH_RX = re.compile(
+    r"(?:^|[\s`'\"(])((?:[A-Za-z0-9_.-]+/)+test_[A-Za-z0-9_.-]+\.(?:py|sh))\b"
+)
+_INTEG_MERGE_RX = re.compile(
+    r"(?i)\b(?:git\s+merge|merge\s+(?:member\s+)?branches?\b|merge\s+`?s\d+)"
+)
+_INTEG_NEGATION_RX = re.compile(
+    r"(?i)\b(?:do\s+not|don't|never|already\s+merged|prohibits|runner-merged|runner's)\b"
+)
+
+
+def _iter_touch_tokens(spec):
+    """Yield concrete path tokens declared across `items[].touches`."""
+    for it in spec.get("items") or []:
+        raw = it.get("touches")
+        if isinstance(raw, list):
+            tokens = [str(x).strip() for x in raw]
+        elif isinstance(raw, str):
+            tokens = [t.strip() for t in raw.split(",")]
+        else:
+            continue
+        for tok in tokens:
+            if tok and tok != "[]":
+                yield tok
+
+
+def integration_merge_instructions(spec):
+    """`[(session_id, line)]` for `integrates_group` sessions whose prompt tells
+    the worker to run `git merge`. `run.py` already merges member branches before
+    dispatch and `plan_scope.py` forbids worker `git merge`."""
+    out = []
+    for s in spec.get("sessions") or []:
+        if not (s.get("dispatch") or {}).get("integrates_group"):
+            continue
+        for ln in (s.get("prompt") or "").split("\n"):
+            if _INTEG_MERGE_RX.search(ln) and not _INTEG_NEGATION_RX.search(ln):
+                out.append((s.get("id"), ln.strip()))
+                break
+    return out
+
+
+def gitignored_touches(spec, repo_root):
+    """Return concrete `items[].touches` paths ignored by git under `repo_root`."""
+    if not repo_root:
+        return []
+    root = Path(repo_root)
+    if not root.is_dir():
+        return []
+    concrete = sorted({
+        t for t in _iter_touch_tokens(spec)
+        if "*" not in t and "?" not in t and not t.startswith("/")
+    })
+    if not concrete:
+        return []
+    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(root), "check-ignore", "--", *concrete],
+            env=clean_env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if res.returncode not in (0, 1):
+        return []
+    return [ln.strip() for ln in res.stdout.split("\n") if ln.strip()]
+
+
+def missing_test_paths(spec, repo_root):
+    """`[(session_id, rel_path)]` for repo-relative `*/test_*.{py,sh}` paths named
+    in `sessions[].prompt` that neither exist under `repo_root` nor appear in any
+    item's `touches`."""
+    if not repo_root:
+        return []
+    root = Path(repo_root)
+    if not root.is_dir():
+        return []
+    declared = set(_iter_touch_tokens(spec))
+    out = []
+    for s in spec.get("sessions") or []:
+        sid = s.get("id")
+        for m in _TEST_PATH_RX.finditer(s.get("prompt") or ""):
+            rel = m.group(1).lstrip("./")
+            if rel.startswith(("_plans/", "_evidence/", "tmp/")):
+                continue
+            if not (root / rel).exists() and rel not in declared:
+                pair = (sid, rel)
+                if pair not in out:
+                    out.append(pair)
+    return out
+
+
+def repo_plan_risk_warnings(spec, repo_root):
+    """Repo-aware advisories requiring `repo_root` (gitignored touches, missing tests)."""
+    msgs = []
+    ignored = gitignored_touches(spec, repo_root)
+    if ignored:
+        msgs.append(
+            f"WARNING: {len(ignored)} path(s) in items[].touches are gitignored and "
+            "cannot be committed by a session: " + ", ".join(ignored)
+            + ". Remove them from touches or wrap external hooks without editing them. Advisory."
+        )
+    missing = missing_test_paths(spec, repo_root)
+    if missing:
+        msgs.append(
+            f"WARNING: {len(missing)} test path(s) named in session prompts neither exist "
+            "on disk nor appear in any item's touches: "
+            + ", ".join(f"{sid}: {rel}" for sid, rel in missing)
+            + ". Fix the path or declare the new test file in touches. Advisory."
+        )
+    return msgs
+
+
+def plan_risk_warnings(spec, declared_writes=None, repo_root=None):
     """Every advisory this module knows about, as plain strings. `build_plan`
     prints them at build time; `plan_mutate` folds them into a mutation's
     `validation_warnings`, which is the half that matters -- a mid-flight
@@ -276,12 +395,30 @@ def plan_risk_warnings(spec, declared_writes=None):
             "with tests. Have the session BUILD the script and run it, or point it at one that "
             "already exists. Advisory."
         )
+    merges = integration_merge_instructions(spec)
+    if merges:
+        msgs.append(
+            f"WARNING: {len(merges)} integration session prompt(s) instruct the worker to merge "
+            "member branches (" + ", ".join(sid for sid, _ in merges) + "), but run.py already "
+            "merges before dispatch and plan_scope.py forbids worker git merge. Verify the "
+            "runner's merged tree and run combined tests instead. Advisory."
+        )
+    if repo_root is not None:
+        msgs.extend(repo_plan_risk_warnings(spec, repo_root))
     return msgs
 
 
-def warn_plan_risks(spec, declared_writes=None, out=None):
+def warn_plan_risks(spec, declared_writes=None, out=None, repo_root=None):
     """Print `plan_risk_warnings`; returns them. build_plan's one call site."""
-    msgs = plan_risk_warnings(spec, declared_writes)
+    msgs = plan_risk_warnings(spec, declared_writes, repo_root=repo_root)
+    for m in msgs:
+        print(m, file=out or sys.stderr)
+    return msgs
+
+
+def warn_repo_plan_risks(spec, repo_root, out=None):
+    """Print repo-aware advisories (`gitignored_touches`, `missing_test_paths`)."""
+    msgs = repo_plan_risk_warnings(spec, repo_root)
     for m in msgs:
         print(m, file=out or sys.stderr)
     return msgs

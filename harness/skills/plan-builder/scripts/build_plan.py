@@ -3383,9 +3383,9 @@ def build(spec, out_path, project_root=None, preserve_state=False, roots=None,
     stamp = rad.manifest_stamp(spec, previous.get("plan_schema_version"), preserve_state)
     rad.check_locked_files(spec, project_root, out_path)
     spec = stamp_spec(spec, out_path)
-    # Build-time shipping guard: deploy targets / gates must resolve and git
-    # adapter flags must exist BEFORE manifest.json is written.
+    # Build-time shipping + repo-risk guards before manifest.json is written.
     reg_root = registry_root(project_root, out_path)
+    pl.warn_repo_plan_risks(spec, reg_root)
     validate_shipping_resolves(spec, reg_root)
     # Build-time verify guard: every verify gate id must resolve in the registry.
     validate_verify_resolves(spec, reg_root)

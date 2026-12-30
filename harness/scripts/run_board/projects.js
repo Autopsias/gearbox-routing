@@ -16,6 +16,28 @@ document.addEventListener("click", async (event) => {
   said.hidden = !said.textContent;
 });
 
+/* The page shows the last facts at once, and the board reads the files again behind it. When they differ, the page loads again,
+   or offers it when somebody already works on it. */
+(async () => {
+  const mine = document.querySelector("meta[name=read]");
+  let busy = false;
+  for (const what of ["pointerdown", "keydown", "input"]) addEventListener(what, () => { busy = true; }, {once: true});
+  if (Date.now() / 1000 - mine.content < 5) return;                       // 5: READ_S in project_facts.py
+  for (let i = 0; i < 20; i++) {
+    await new Promise((go) => setTimeout(go, 700));
+    const page = await fetch(location.pathname).then((r) => r.ok ? r.text() : "").catch(() => ""), next = page && new DOMParser().parseFromString(page, "text/html");
+    const read = next && next.querySelector("meta[name=read]");
+    if (!read || read.content === mine.content) continue;
+    if (read.dataset.mark === mine.dataset.mark) document.querySelector(".fresh").textContent = next.querySelector(".fresh").textContent;
+    else if (!busy) location.reload();
+    else {
+      said.innerHTML = 'Something changed here. <a href="">Show it</a>';
+      said.hidden = false;
+    }
+    return;
+  }
+})();
+
 /* The answers. A draft stays in the tab until Save, so a new load of the page loses no word. */
 for (const form of document.querySelectorAll(".reply")) {
   const words = form.querySelector("textarea"), save = form.querySelector("button"), key = "answer:" + form.dataset.card, choice = () => form.querySelector("input:checked")?.value;
