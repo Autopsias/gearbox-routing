@@ -10,7 +10,7 @@ that does not exist.
 3. Every skill folder, command and agent under harness/ is named by some card.
 4. docs/CATALOG.md matches what scripts/build_catalog.py generates from harness/.
 5. CHANGELOG.md names the date of the last sync (harness/SYNCED-FROM exported_at).
-6. README.md and CHANGELOG.md carry the policy version; every claude/ skill has
+6. README.md and CHANGELOG.md carry the policy version, README.md and its picture show the policy's routes; every claude/ skill has
    a card, card claude/ paths exist, and no doc names harness/CLAUDE.md.
 """
 import glob
@@ -99,10 +99,12 @@ def test_catalog_is_current():
 def test_catalog_attributes_ci_commands_to_their_card():
     catalog = (ROOT / "docs" / "CATALOG.md").read_text(encoding="utf-8")
     for name in ("ci-orchestrate", "ship-tail", "coverage"):
-        row = next(ln for ln in catalog.splitlines() if ln.startswith(f"| `{name}` | `/{name}`"))
+        row = next(ln for ln in catalog.splitlines() if ln.startswith(f"| `/{name}` |"))
         assert "(modules/test-and-ci.md)" in row, row
-    bmad = catalog.split("(modules/bmad.md)** · install", 1)[1].split("\n\n**", 1)[0]
-    assert "- 53 commands, listed on the card" in bmad, bmad
+    # the BMAD family is one row in its area, and a full list at the end
+    assert catalog.count("| `/bmad-") == 1
+    names = {p.stem for p in (ROOT / "harness" / "commands").glob("bmad-*.md")}
+    assert names == set(re.findall(r"^- `/(bmad-[\w-]+)`", catalog, re.M))
 
 
 def test_changelog_names_the_last_sync_date():
@@ -178,3 +180,44 @@ def test_harness_claude_md_is_template():
         "harness/CLAUDE.md must not exist (exported as harness/CLAUDE.md.template)")
     assert (ROOT / "harness" / "CLAUDE.md.template").is_file(), (
         "harness/CLAUDE.md.template must exist")
+
+
+def _headings(path):
+    """GitHub anchors of a Markdown file; a repeated heading gets -1, -2."""
+    text = re.sub(r"^(```|~~~).*?^\1", "", path.read_text(encoding="utf-8"), flags=re.M | re.S)
+    seen, out = {}, set()
+    for head in re.findall(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*$", text, re.M):
+        head = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", head).lower()
+        slug = re.sub(r"[^\w\- ]", "", head).replace(" ", "-")
+        n = seen.get(slug, 0)
+        seen[slug] = n + 1
+        out.add(f"{slug}-{n}" if n else slug)
+    return out
+
+
+def test_anchors_resolve():
+    dead = []
+    for doc in DOCS:
+        for target in LINK.findall(doc.read_text(encoding="utf-8")):
+            path, _, frag = target.partition("#")
+            if not frag or "://" in target or (path and not path.endswith(".md")):
+                continue
+            page = (doc.parent / path).resolve() if path else doc
+            if page.is_file() and frag not in _headings(page):
+                dead.append(f"{doc.relative_to(ROOT)} -> {target}")
+    assert not dead, "links to a heading that does not exist:\n" + "\n".join(dead)
+
+
+def test_routing_examples_match_the_policy():
+    """The README table, its picture and the guides show routes: they must be the policy's own."""
+    sys.path.insert(0, str(ROOT / "claude" / "scripts"))
+    from resolve_route import resolve
+    pages = {n: (ROOT / n).read_text(encoding="utf-8") for n in
+             ("README.md", "docs/assets/hero-dark.svg", "docs/assets/hero-light.svg")}
+    for task in ("mechanical", "standard_build", "agentic_build", "deep_reasoning", "linchpin"):
+        route = resolve(task, "anthropic", ssot_path=str(ROOT / "claude" / "model-routing.yaml"))
+        want = f"{route['model_id'].split('-')[1].title()} · {route['native_effort']}"
+        assert re.search(rf"\| `{task}` \|[^|]*\| {want} \|", pages["README.md"]), f"README.md: {task} is {want}"
+        for name in list(pages)[1:]:
+            assert re.search(rf">{task}</text>(?:(?!</text>).)*>{want}</text>", pages[name], re.S), (
+                f"{name}: {task} is {want}")

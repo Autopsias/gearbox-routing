@@ -1,8 +1,12 @@
 # NotebookLM (`/nlm-skill`)
 
-A guide that lets Claude drive Google NotebookLM through the `nlm` command
-line or the NotebookLM MCP server: notebooks, sources, audio overviews,
-reports and quizzes.
+Lets Claude work in Google NotebookLM for you: notebooks, sources, audio overviews, reports and quizzes.
+What you add to a notebook goes to Google.
+Claude reaches NotebookLM through the `nlm` command line or the NotebookLM MCP server.
+
+```bash
+./install-module notebooklm
+```
 
 | | |
 |---|---|
@@ -10,26 +14,45 @@ reports and quizzes.
 | **Platform** | Any, with a browser for the sign-in |
 | **Needs** | The `nlm` command line or the `notebooklm-mcp` MCP server, and a Google account with NotebookLM |
 
+## Use it
+
+Only you can start the skill. Type `/nlm-skill` and then your request.
+
+| You say | What happens |
+|---|---|
+| `/nlm-skill list my notebooks` | Claude lists your notebooks. |
+| `/nlm-skill add this URL to my research notebook` | Claude adds the page as a source. |
+| `/nlm-skill make a podcast from that notebook` | Claude starts an audio overview and can check its progress. |
+| `/nlm-skill delete the old notebook` | Claude shows what will be deleted and asks you first. |
+
+When both the command line and the MCP server are present, Claude asks which one to use.
+
 ## What you get
 
-- `harness/skills/nlm-skill/SKILL.md` — picks the CLI or the MCP server, and a quick reference.
-- `harness/skills/nlm-skill/references/` — workflows, CLI and MCP usage, troubleshooting, the full command list.
+- `harness/skills/nlm-skill/SKILL.md`: the rules and a quick command reference.
+- `harness/skills/nlm-skill/references/`: workflows, CLI and MCP usage, troubleshooting and the full command list.
 
 ## Install
+
+`./install-module notebooklm` does these steps for you.
+
+Install the `nlm` tool or the MCP server yourself. This repo does not include them.
+
+<details>
+<summary>Install by hand</summary>
 
 ```bash
 mkdir -p ~/.claude/skills
 cp -R harness/skills/nlm-skill ~/.claude/skills/
 ```
 
-Install the `nlm` tool or the MCP server yourself; this repo does not ship them.
-The skill's commands and flags follow `nlm` 0.3.19. Run `nlm --help` to check
-them against the version you install.
+</details>
 
 ## Check it works
 
-Run `nlm --version`, then type `/nlm-skill list my notebooks`. The first use
-asks you to sign in (`nlm login` opens a browser).
+1. Run `nlm --version`.
+2. Run `nlm login`. It opens a browser for the sign-in.
+3. Type `/nlm-skill list my notebooks`.
 
 ## Remove
 
@@ -39,8 +62,7 @@ rm -r ~/.claude/skills/nlm-skill
 
 ## Cautions
 
-- What you add to a notebook goes to Google.
-- The skill's own notes say a NotebookLM sign-in lasts about 20 minutes; run
-  `nlm login` again when commands start failing. That is the upstream service's
-  behaviour, not something this repo can check.
-- Only you can start it.
+- **Your content goes to Google.** Do not add a file that you must not send there.
+- **A delete cannot be undone.** The skill tells Claude to ask you before every delete.
+- **The sign-in lasts about 20 minutes, the skill says.** Run `nlm login` again when commands start to fail.
+- **Commands change between versions.** The skill follows `nlm` 0.3.19. Run `nlm --help` to compare.

@@ -160,6 +160,20 @@ def test_card_hook_entries_match_the_exported_settings():
     assert not drift, "card hook entries differ from harness/settings.json:\n" + "\n".join(drift)
 
 
+def test_an_update_saves_your_edited_file_and_only_that(tmp_path):
+    home = tmp_path / "claude"
+    im.install("git-safety", home, dry=False, with_optional=False)
+    assert not (home / "gearbox-backups").exists(), "a first install has nothing to save"
+    im.install("git-safety", home, dry=False, with_optional=False)
+    assert not (home / "gearbox-backups").exists(), "an equal file needs no copy"
+    mine = next(p for p in sorted(home.rglob("*")) if p.is_file() and p.name != "settings.json")
+    mine.write_text("my own edit")
+    im.install("git-safety", home, dry=False, with_optional=False)
+    saved = [p for p in (home / "gearbox-backups").rglob("*") if p.is_file()]
+    assert [p.read_text() for p in saved] == ["my own edit"]
+    assert mine.read_text() != "my own edit"
+
+
 def test_only_safe_commands_run():
     run, show, _ = im.split_script(
         "mkdir -p ~/.claude/x && cp a ~/.claude/x/\npython3 ~/.claude/x/setup.py install\n"

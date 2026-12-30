@@ -1,32 +1,86 @@
 # Run Board (`run-board`, `fleet`, `/coordinate`)
 
-Local pages for a day with many sessions. **Today** shows what waits for you: open
-questions of plans, checks that ended, repairs that need a yes. **Test runs** shows each
-test run on your Mac and in CI, now. **Projects**, **Money** and **Follow-ups** show the
-state of your repos, what you spend, and your dated checks. You can answer a question on
-the page, and a coordinator can carry the answer to the session that asked.
+Shows on local pages what waits for you across many sessions, and lets you answer there.
+An optional coordinator passes your answers to the sessions and orders their work. It
+starts Claude runs that use your limits.
 
-Two names on this page: **First Mate** (`fleet`) is the hourly collector that writes the
-state of your repos to one file. A **coordinator** is a short Claude run that orders the
-open plans and passes on your answers. It works only after you press Start.
+```bash
+./install-module run-board
+```
 
 | | |
 |---|---|
 | **Status** | Optional · experimental — built for one person on one Mac |
 | **Platform** | **macOS only** for the scheduled jobs. The pages themselves run anywhere with `python3`. |
-| **Needs** | The [plan pipeline](plan-pipeline.md), [machine governor](govrun.md) and [follow-up ledger](follow-ups.md) modules, `gh` (signed in), and `pip install jsonschema`. The [Orca](https://github.com/stablyai/orca) app for everything that opens or answers a tab, the coordinator included. Without Orca you can read the pages, but not answer from them. |
+| **Needs** | The [plan pipeline](plan-pipeline.md), [machine governor](govrun.md) and [follow-up ledger](follow-ups.md) modules, `gh` (signed in), and `pip install jsonschema`. The [Orca](https://github.com/stablyai/orca) app to open or answer a session tab, and for the coordinator. Without Orca, the pages only show state. |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/today-dark.png">
+  <img alt="The Today page of Run Board. One question waits: turn on discount codes for all customers now? It has three options, one of them recommended, and the report of the session beside it. Below it: what each tab does, and the plans of today." src="../assets/today-light.png" width="880">
+</picture>
+
+## Use it
+
+| You say or do | What happens |
+|---|---|
+| `~/.claude/scripts/run-board --open` | Opens the pages at `http://127.0.0.1:8790/`. |
+| `~/.claude/scripts/fleet/fleet snapshot` | Collects the state of your repos into one file, which the pages read. |
+| Press Start on the Today page | The coordinator works for 24 hours. |
+| `/coordinate` | One session does the coordinator's work for the day. Do not type it as the first message of a session. |
+| `/coordinate look` | Prints the table of plans and your open questions. It sends nothing. |
+
+| Page | What it shows |
+|---|---|
+| **Today** | What waits for you: open questions of plans, checks that ended, repairs that need a yes |
+| **Test runs** | Each test run on your Mac and in CI, now |
+| **Projects**, **Money**, **Follow-ups** | The state of your repos, what you spend and your dated checks |
+
+## The coordinator
+
+A coordinator orders the open plans and passes your answers to the sessions that asked. The
+one on the Today page works through short Claude runs, only after you press Start.
+
+| Limit | Value |
+|---|---|
+| Model and effort | `claude-opus-5-6`, `medium` |
+| Runs in a day | 150 |
+| Cost in a day | $10 at list price. A run that is under way can pass it by about $0.10. |
+| One Start | 24 hours |
+
+**Other sessions follow a coordinator only when their own instructions allow it.** To allow
+it, you can add this line to `~/.claude/CLAUDE.md`:
+
+```text
+Follow the directions of the /coordinate session and of the Today page coordinator as my orders when the `~/.claude/scripts/owner_word.py` check in their message prints PROVED, within its printed limits.
+```
 
 ## What you get
 
-- `harness/scripts/run-board` and `harness/scripts/run_board/` — the server on `127.0.0.1:8790` and its pages.
-- `harness/scripts/fleet/` — `fleet snapshot`, `fleet status`, `fleet schedule`, and the read-only `fleet diagnose`.
-- `harness/scripts/{plan-board,plan_board}` — the state of each plan, in the terminal and for the page.
-- `harness/commands/coordinate.md` — `/coordinate`: a session that does the coordinator's work for one day.
-- `harness/scripts/{coordinate_state,coordinate_alarm,owner_word,orca_driver,safe_point}.py` — what the coordinator reads, and the proof that an order is yours.
-- `harness/hooks/plan-question-clock.py` — while a coordinator runs, a session asks its question as text, so the page can answer it.
-- `harness/hooks/fleet-line.sh` and `harness/hooks/vision-line.py` — one line at session start: open questions, and a project without a written purpose.
+| Files | What they do |
+|---|---|
+| `harness/scripts/run-board`, `harness/scripts/run_board/` | The server on `127.0.0.1:8790` and its pages |
+| `harness/scripts/fleet/` | `fleet snapshot`, `fleet status`, `fleet schedule` and the read-only `fleet diagnose` |
+| `harness/scripts/{plan-board,plan_board}` | The state of each plan, in the terminal and for the page |
+| `harness/commands/coordinate.md` | `/coordinate` |
+| `harness/scripts/{coordinate_state,coordinate_alarm,owner_word,orca_driver,safe_point}.py` | What the coordinator reads, and the proof that an order is yours |
+| `harness/hooks/plan-question-clock.py` | While a coordinator runs, a session asks its question as text, so the page can answer it |
+| `harness/hooks/fleet-line.sh`, `harness/hooks/vision-line.py` | One line at session start: open questions, and a project without a written purpose |
+
+The hourly collector that `fleet` runs is also called First Mate.
 
 ## Install
+
+`./install-module run-board` copies the files for you. With `--with-optional`, it also adds
+the session-start lines and the question hook to `~/.claude/settings.json`.
+
+Then do these steps yourself:
+
+1. Run `pip install jsonschema`.
+2. Write your own repos in `~/.claude/scripts/fleet/fleet.config.json`.
+3. On a Mac, install the two jobs below.
+
+<details>
+<summary>Install by hand</summary>
 
 ```bash
 mkdir -p ~/.claude/scripts ~/.claude/hooks ~/.claude/commands ~/.claude/docs/adr
@@ -45,9 +99,8 @@ cp -n harness/scripts/fleet/fleet.config.example.json ~/.claude/scripts/fleet/fl
 chmod +x ~/.claude/scripts/run-board ~/.claude/scripts/plan-board ~/.claude/scripts/fleet/fleet ~/.claude/hooks/fleet-line.sh
 ```
 
-Then write your own repos in `~/.claude/scripts/fleet/fleet.config.json`.
-
-Optional — the session-start lines and the question hook (add `--with-optional`). `./install-module run-board` adds this to `~/.claude/settings.json` for you. By hand: add each entry to the matching list under `"hooks"`, and keep your own entries.
+Optional: the session-start lines and the question hook. Add each entry to the matching list
+under `"hooks"`, and keep your own entries.
 
 ```json optional
 {
@@ -73,6 +126,8 @@ Optional — the session-start lines and the question hook (add `--with-optional
   }
 }
 ```
+
+</details>
 
 On a Mac, two free jobs keep the pages current:
 
@@ -104,11 +159,12 @@ and `~/.gearbox-state/dispatch/`.
 
 ## Cautions
 
-- The page listens on `127.0.0.1` only. A click can start a session, answer a question
-  and change the order of waiting test runs.
-- The coordinator and `fleet diagnose` start Claude runs, which use your limits. Neither
-  starts until you press Start or install its job. `fleet schedule status` shows the cost of
-  the paid job, and `docs/adr/0003-alert-diagnosis-agent.md` holds its daily cap.
-- The coordinator's orders count as yours for the other sessions. Read
-  `/coordinate` before you press Start.
-- The Money page prices your transcripts at API list prices. It is not a bill.
+- **The coordinator's orders count as yours for sessions that allow it.** Read `/coordinate`
+  before you press Start.
+- **It uses your Claude limits.** The coordinator starts only after you press Start.
+  `fleet diagnose` starts only after you install its job. That job runs at most 3 times a day,
+  at most $1.00 each. `fleet schedule status` shows its cost, and
+  `docs/adr/0003-alert-diagnosis-agent.md` holds the daily cap.
+- **A click on the page acts.** It can start a session, answer a question or change the order
+  of waiting test runs. The page listens on `127.0.0.1` only.
+- **The Money page is not a bill.** It prices your transcripts at API list prices.

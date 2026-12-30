@@ -1,251 +1,183 @@
-# Methodology — calibrating Gearbox for your own setup
+# Methodology: set the policy for your own work
 
-This is the reusable method. It replaces a private decision-history (internal
-eval sweeps, one operator's model preferences) with a repeatable process you can
-run against *your* models, *your* providers, and *your* task mix.
+This page shows how to decide which model and which effort each kind of task
+gets. It starts with the procedure. Read
+[how routing works](../ARCHITECTURE.md) first for the words tier, intent and
+profile.
 
-Read [`ARCHITECTURE.md`](../ARCHITECTURE.md) first — it fixes the vocabulary
-(tiers, intent, provider profiles) this document assumes.
+The shipped values are examples. Replace them with what you measure.
 
----
+## The procedure
+
+1. Sort your typical tasks into the five classes (§1).
+2. Check your provider's current model ids and effort levels (§2).
+3. Run your own tasks on each tier at each effort level. Record pass rate and
+   cost per solved task (§2).
+4. Cut each ladder where quality stops rising (§2a).
+5. For each class, pick the cell that is good enough at the lowest cost (§2b).
+6. Write the values and their evidence into the policy (§2).
+7. Check the result, and review it on a schedule (§4).
+
+```bash
+bash claude/scripts/verify-routing.sh --core
+```
 
 ## 1. Classify a task into a tier
 
-Every task_class in `claude/model-routing.yaml` names a `{ tier, effort }` pair.
-When you meet a task that doesn't obviously match an existing row, classify it
-by asking, in order:
+Ask these questions in order:
 
-1. **Is correctness cheap to verify and the transformation rote?** (rename,
-   reformat, codemod, doc edit, mechanical dependency bump) → `mechanical` /
-   `cheap_fast`.
-2. **Is this a templated build with a clear spec — CRUD, wiring, scaffolding,
-   a well-understood feature shape?** → `standard_build` / `workhorse`.
-3. **Does it span multiple files, involve non-obvious integration, or require
-   genuine debugging (not "apply the known fix")?** → `agentic_build`, at
-   `thorough` intent. WHICH TIER this class resolves to is a calibration
-   result, not part of the definition: it can sit on `workhorse` (same tier as
-   #2, more depth) or on `frontier_reasoner`, and a frontier refresh can flip
-   the answer without anything about the class changing (§2b). The shipped
-   example puts it on `workhorse`; that is an illustration, not a finding.
-   Measure it on your own lineup (§2) rather than assuming either answer.
-4. **Is the judgment call itself hard** — architecture, an ambiguous tradeoff,
-   a security-sensitive design, a root cause that resisted two prior
-   attempts? → `deep_reasoning` / `frontier_reasoner`.
-5. **Is this call one-shot and load-bearing** — a decision the rest of a plan
-   or a migration rests on, not reversible by re-running it? → `linchpin` /
-   `frontier_reasoner` at `thorough` intent.
+| Question | Class | Tier, intent |
+|---|---|---|
+| Is the change rote and cheap to check (rename, format, codemod, dependency bump)? | `mechanical` | `cheap_fast`, `light` |
+| Is it a build with a clear spec (CRUD, wiring, scaffolding)? | `standard_build` | `workhorse`, `standard` |
+| Does it span files, need non-obvious integration or need real debugging? | `agentic_build` | `workhorse`, `thorough` |
+| Is the judgment itself hard (architecture, security design, unclear tradeoff, a root cause that resisted two attempts)? | `deep_reasoning` | `frontier_reasoner`, `thorough` |
+| Is it a one-shot decision that the rest of a plan rests on? | `linchpin` | `frontier_reasoner`, `thorough` |
 
-Tie-break rule: when a task matches two classes, pick the **higher** one and
-move on — the cost delta of over-classifying one task is small; the cost of
-a wrong low-tier call compounding through a plan is not. Don't relitigate the
-same tie-break twice; if it recurs, that's a sign the task_class boundary
-itself needs a row, not more judgment calls at dispatch time (see §4).
+If a task fits two classes, pick the higher one. One task that runs too high
+costs little. A wrong low call can spread through a whole plan. If the same tie
+comes back, change the class cues instead of deciding again each time.
+
+The tier of `agentic_build` is the value to measure first. The shipped example
+uses `workhorse`. On your models, `frontier_reasoner` can be the better answer.
+
+`deep_reasoning` and `linchpin` resolve to the same model and effort in the
+shipped policy. They differ in what you do around them, such as a second review.
 
 ## 2. Pick a `(tier, effort)` default for YOUR models
 
-The four provider profiles shipped in `claude/model-routing.yaml`
-(`anthropic`, `openai`, `gemini`, `zai`) are **dated, verify-before-use examples**,
-not settings to trust as-is. To calibrate your own:
+The policy ships four profiles: `anthropic`, `openai`, `gemini` and `zai`.
 
-1. **Confirm your `models:` map is current.** Tier → model id drifts every
-   release. Re-verify against the provider's own docs, not memory (see
-   `docs/PROVIDERS.md` for the per-provider staleness cadence).
-2. **Confirm the `effort:` map matches how the dial actually behaves today.**
-   The three native controls (Anthropic `effort`, OpenAI `reasoning_effort`,
-   Gemini `thinking_level`) are different in *kind*, not just naming — see
-   `ARCHITECTURE.md` §2. Never assume a provider's low/medium/high maps onto
-   another provider's, or onto a prior model generation's.
-3. **Find dead rungs and dominance before you rely on the ladder.** Run the
-   full grid — every tier × every effort rung — over a task set drawn from
-   *your* real work, and record accuracy (or pass rate) and cost per solved
-   task for each cell. Two things fall out of that grid, and neither can be
-   read off a vendor's docs.
+1. **Check the `models:` map.** Model ids change with each release. Read the
+   provider's docs, not your memory. [`PROVIDERS.md`](PROVIDERS.md) says how often.
+2. **Check the `effort:` map.** The three native controls differ in kind
+   ([`ARCHITECTURE.md`](../ARCHITECTURE.md) §2). Do not copy a mapping from
+   another provider or an older model.
+3. **Run the grid.** Take tasks from your real work. Run every tier at every
+   effort level. Record pass rate and cost per solved task for each cell.
+4. **Record the finding.** Fill `status`, `date`, `provider_version` and
+   `research_ref` in the profile's `calibration` block.
 
-4. **Write the finding into the profile, not just into your head.** Every
-   `providers.<name>.calibration` block carries `status`, `date`,
-   `provider_version`, and `research_ref` — fill all four so the next person
-   (or the next `/routing-update`) knows what was checked and when.
+Do not use a vendor's claims or another team's grid. Both can be stale when the
+provider ships a new model.
 
 ### 2a. Ladder saturation ("dead rungs")
 
-Walk one tier's row from the cheapest rung upward. Typically quality climbs,
-then flattens while cost keeps climbing. The rung where it flattens is your
-**saturation point**, and every rung above it is a **dead rung**: strictly more
-expensive, not measurably better.
+Walk one tier from the lowest level up. Quality usually rises, then stays flat
+while cost keeps rising. The level where it goes flat is the **saturation
+point**. Each level above it is a **dead rung**: it costs more and is not
+measurably better.
 
-This matters because providers routinely recommend their *top* rung for
-agentic coding. The recommended rung and the measured last-useful rung are
-different numbers, and only one of them was measured on your workload.
-Truncate `escalation.effort_ladder` at your saturation point, so that "still
-failing at the last useful rung" escalates by **model_ladder** rather than by
-buying more of something you've shown doesn't help. Keep any rung above it
-reachable only by explicit operator election.
+A provider may recommend its top level for agentic coding. That is not the same
+as the last level that helps on your tasks.
 
-*Hypothetically:* if a tier's `high` and `xhigh` rungs score the same while
-`xhigh` costs half again as much, `xhigh` is dead — truncate at `high`. The
-shape is what transfers; the letters and the percentages will not.
+End `escalation.effort_ladder` at the saturation point. A stuck task then moves to
+a stronger model. It does not buy more of an effort that does not help. A level
+above the cut stays available only when a person selects it.
+
+For example, if `high` and `xhigh` score the same and `xhigh` costs half as much
+again, end the ladder at `high`.
 
 ### 2b. Tier dominance (and inversions)
 
-Now read the grid **across** tiers. A **dominance** relation is one cell
-beating another on *both* axes at once — higher quality *and* lower cost per
-solved task. The intuition it breaks is "the expensive tier is for hard
-problems": a hot workhorse burns output-rate tokens on retries and can end up
-costing more per *outcome* than a calm frontier model that gets it right the
-first time. Effort multiplies output-billed tokens, so cranking effort is
-never free, and a stronger model at a *lower* rung is a real option.
+Now compare **across** tiers. One cell **dominates** another when it has higher
+quality and lower cost per solved task. This happens because effort adds output
+tokens, and a cheaper model that retries burns many of them. A stronger model at
+a lower level can cost less per result.
 
-The reason to re-run this after every frontier release is that dominance
-**inverts**. A new generation landing at the previous generation's price can
-flip which tier owns a whole task class in one step — nothing about the task
-changed, the provider did. If your `agentic_build` row has not been re-measured
-since the last frontier release, assume it is pointing at the wrong tier.
+Measure again after each major release. A new model at the old price can move a
+whole class to another tier, although the task did not change.
 
-*Hypothetically:* a refresh could make the frontier tier's middle rung beat the
-workhorse tier's top rung on both axes, which would move `agentic_build` up a
-tier and move the standing main-session default up one rung with it. The
-shipped `claude/model-routing.yaml` deliberately does **not** encode that
-outcome — it is an illustration, and a real calibration would likely move at
-least two of its rows.
-
-**A stale-calibration smell worth naming:** if two different effort *intents*
-(`light`, `standard`) resolve to the same native level in a tier's `effort.map`,
-the map was probably written against an older generation that wasn't elastic
-across the range. Re-measure before trusting it.
-
-Both findings come from your own eval sweep or a retrospective (§3) — never
-from a provider's marketing copy, and never from someone else's published grid,
-which is stale the moment their provider ships.
+If two intents map to the same level in one tier, check the map. It was probably
+written for an older model that had a narrower useful range.
 
 ## 3. Treat effort as escalation, not a ceiling
 
-The default `(tier, effort)` a task_class resolves to is a **floor for normal
-work**, not a cap you're stuck under when things go wrong. The escalation
-ladder in `claude/model-routing.yaml`'s `escalation:` block (and each
-provider's `escalation.effort_ladder` / `escalation.model_ladder`) exists
-precisely so a stuck task can climb:
+The class default is where normal work starts. It is not a limit. The trigger to
+go higher is **2 failures at the same root cause**. Do not go higher because a
+task feels hard. Do not stay low to save money after the trigger fired. A
+`mechanical` task that failed twice for one reason escalates like any other.
 
-- **Raise effort one rung first** — cheaper than raising tier, and the more
-  common fix (the model had the right approach but didn't push far enough).
-- **Then ask an advisor for a plan.** A single advisory agent reads the stuck
-  worker's state and hands back a plan; the original worker keeps its own tier
-  (`consult_advisor` in the policy).
-- **Then raise tier one rung** — only after the current tier's effort ladder
-  is exhausted.
-- **Then, only if the provider declares an apex model, use it** — and only
-  once the frontier tier's ladder is spent (`raise_to_apex_model`).
-- **Then pull in a second-model peer** (`codex_peer` block) — for
-  architecture decisions, irreversible changes, security-sensitive work, or a
-  task that's stuck even after escalating.
+The policy's `escalation.ladder` sets this order:
 
-The trigger is explicit and bounded: **2 failures at the same root cause** —
-not "this feels hard," which invites over-modeling from the first attempt.
-Never invert this into using effort/tier as a ceiling ("this is only a
-`mechanical` task, so it can never go past `cheap_fast`") — a `mechanical`
-task that's failed twice for the same reason has stopped being mechanical and
-earns the escalation walk like anything else.
+| Step | Who takes it |
+|---|---|
+| 1. Raise effort one level | The resolver |
+| 2. Ask one advisor agent for a plan. The stuck agent keeps its model. | You or your agent |
+| 3. Raise the tier one step | The resolver |
+| 4. Use the apex model, if the profile declares `apex_model` | You or your plan runner |
+| 5. Ask a second model to review (`codex_peer`) | You or your agent |
 
-**Dev-cost is a reason to try cheap first, never a reason to skip the ladder.**
-A workhorse attempt is cheap to try and fail fast; reaching straight for
-`frontier_reasoner` because a task is *plausibly* hard — without a failed
-cheaper attempt on record — spends compute the evidence hasn't earned yet.
-The inverse failure mode is just as real: don't let cost-consciousness turn
-into under-modeling once the 2-failure bar is actually met — at that point
-the ladder exists precisely so you climb it, not stall on it. The rule is
-symmetric: escalate on evidence, never on task-feel in either direction.
+Effort comes first because a tier costs more. Use a second model also for
+architecture, irreversible or security-sensitive work.
 
-**One escalation-only rung, and an optional apex.** A provider's standing
-`effort.map` stops at the rung `thorough` maps to. At most one rung above it
-(Anthropic's `xhigh` in the example profile) sits in the escalation ladder and
-nowhere else, so a stuck task can reach it but no task class defaults onto it.
-The provider's very top rung stays out of every ladder. A provider may also
-name an `apex_model` above `frontier_reasoner`: it is not a tier, nothing
-resolves to it, and it is the step after the frontier tier's whole ladder has
-failed at the same root cause. See `effort_policy` in
-`claude/model-routing.yaml`.
+The `effort_policy` block adds three rules:
 
-**Lowering a default is a different test.** Moving a task class to a cheaper
-effort asks "is it no worse?", not "is the dearer one better?". Ties count as
-evidence under that question, and the usual weaknesses of an LLM-judged eval
-all push toward "no worse". Read
-[`docs/adr/0001-low-effort-non-inferiority.md`](adr/0001-low-effort-non-inferiority.md)
-before you move a default down.
+- No class starts above `thorough`.
+- At most one level above that, such as Anthropic's `xhigh`, is in the escalation
+  ladder. It is in no `effort.map` row.
+- The provider's top level is in no ladder. Only a person selects it.
 
-`degrade:` is the separate, reactive-only counterpart: it fires on
-`entitlement`/`unavailable` signals (a tier got refused for access reasons),
-never on ordinary failure, and it never drops below the provider's `floor` —
-see `ARCHITECTURE.md` §3 for the full contract.
+The `zai` example is the exception to the last two rules. Its provider
+recommends `max` for coding, so its map and ladder use `max`.
+
+The apex model is not a tier. No class starts on it, and the resolver never
+returns it. Use it only when the whole frontier ladder has failed.
+
+**To lower a default, use a different test.** The question is "is the cheaper
+setting no worse?", not "is the dearer one better?". Ties count as evidence, and
+a weak eval pushes toward "no worse". Read
+[ADR 0001](adr/0001-low-effort-non-inferiority.md) first.
+
+**Degrade is separate.** It reacts to `entitlement` or `unavailable`, never to a
+normal failure, and never goes below the floor. The rules are in
+[`ARCHITECTURE.md`](../ARCHITECTURE.md) §3.
 
 ## 4. Run the retro → update loop
 
-Calibration is not a one-time setup step. Two skills close the loop:
+Calibration goes stale. Two skills close the loop:
 
-- **`/routing-retro`** — read-only. Mines recent session transcripts and the
-  misroute ledger (`claude/evals/routing/MISROUTES.md`) for signal: sessions
-  that were over-modeled (a `cheap_fast` job would have done), under-modeled
-  (a `frontier_reasoner` job landed on `workhorse` and needed a retry),
-  cost outliers, or receipt mismatches (what a session *claims* it ran at vs.
-  what routing said it should). It never edits the SSOT — its only write is an
-  operator-confirmed append to `MISROUTES.md`.
-- **`/routing-update`** — the write path. Takes a model-landscape change (new
-  model, price change, deprecation, a `/routing-retro` finding worth acting
-  on) and regenerates every affected surface — the provider's `models:` /
-  `effort.map` / `prices:` block, the semver bump, and the `CHANGELOG.md`
-  entry — through one operator-approved changeset. It never asserts a model
-  fact from memory: it hard-stops if no research tool (a research MCP —
-  Exa, Ref, or Perplexity; see `docs/INTEGRATION.md` "Dependencies &
-  companions") is available to verify against current provider docs.
+| Skill | What it does | What it writes |
+|---|---|---|
+| `/routing-retro` | Reads recent transcripts and the misroute ledger. Finds tasks that ran too high or too low, cost outliers and wrong receipts. | Only an entry in [`MISROUTES.md`](../claude/evals/routing/MISROUTES.md), after you confirm it |
+| `/routing-update` | Takes a new model, a price change, a deprecation or a retro finding. Researches it and proposes one changeset. | The policy, the version and `CHANGELOG.md`, after you approve |
 
-Cadence: run `/routing-retro` after roughly a week or ~30 sessions on a new
-calibration, or whenever a task class "feels" wrong in the moment (surface it
-immediately rather than waiting for the next scheduled retro). Route every
-accepted finding through `/routing-update` so the version bump and changelog
-entry land together — never hand-edit `model-routing.yaml`'s provider blocks
-outside that loop, or the calibration history stops being trustworthy.
+Run `/routing-retro` after about a week or 30 sessions on new values. Run it at
+once when a class feels wrong.
+
+`/routing-update` stops unless a research tool is connected: Exa, Ref or
+Perplexity. See [Dependencies & companions](INTEGRATION.md#dependencies--companions).
+
+Make each change to a provider block through `/routing-update`. Otherwise the
+version and the calibration history stop being reliable.
 
 ## 5. Add a brand-new provider
 
-Adding a provider never touches `task_classes:` — that vocabulary is
-provider-neutral by construction (`ARCHITECTURE.md` §1). Adding one means
-filling in a new `providers.<name>` block and nothing else:
+You add one `providers.<name>` block. You do not touch `task_classes:`, and you
+do not change code. The exact schema is in
+[`ARCHITECTURE.md`](../ARCHITECTURE.md) §3.
 
-1. **Research the model lineup.** Using a connected research MCP (never from
-   memory), find the provider's current lineup and assign one model id per
-   tier: `cheap_fast`, `workhorse`, `frontier_reasoner`. If the provider ships
-   fewer than three distinct capability points, tier-aliasing is legal — two
-   tiers may resolve to the same model id (`ARCHITECTURE.md` §3).
-2. **Research the effort/thinking dial.** Find the provider's native control
-   name (`effort:.control`) and its value set. Determine what the dial
-   actually governs — pure reasoning-depth ceiling, or something that also
-   shapes agentic behavior/spend the way Anthropic's does — and write that
-   distinction into the profile's comments so nobody assumes portability
-   later.
-3. **Fill `effort.map` per tier.** Map `light` / `standard` / `thorough` to
-   native levels for each tier. `standard` is mandatory in every non-null map
-   (the resolver falls back to it); `light` and `thorough` are optional. A
-   tier whose model rejects the dial gets `{ light: null, standard: null,
-   thorough: null }` — never a guessed value.
-4. **Research and fill prices.** One `in`/`out` $/MTok cell per tier under
-   `prices.<name>`, each stamped `as_of` and a `note` marking it
-   EXAMPLE-verify-pricing, plus a `source:` URL.
-5. **Fill escalation and degrade, or opt out explicitly.** Either supply
-   `escalation.effort_ladder` + `escalation.model_ladder` (with any known dead
-   rungs noted) and a `degrade.signals` / `ladder` / `floor` /
-   `effort_on_degrade`, or write the literal string `escalation: none` /
-   `degrade: none`. A missing block is a validation error — there is no
-   silent default.
-6. **Set `calibration:` honestly.** New profiles ship `status: unresearched`
-   with `map: null` placeholders until step 1-4 are actually done. Flipping to
-   `researched` without doing the research is the one thing the schema can't
-   catch for you — the guard only checks that `unresearched` is never the
-   *active* provider.
-7. **Switch to it.** Set `active_provider: <name>` — see `docs/PROVIDERS.md`
-   for the install-time and post-install switch paths — and run the drift
-   guard (`claude/scripts/verify-routing.sh --full`) to confirm the new profile
-   resolves every tier the task classes reference.
+1. **Models.** Research the current lineup with a research tool. Give each tier
+   one model id. Two tiers may share an id.
+2. **Effort control.** Find the control's name and levels. Write in a comment
+   what it changes: thinking depth only, or behaviour too.
+3. **`effort.map`.** Write one line for each tier. `standard` is mandatory.
+   `light` and `thorough` are optional. A model that rejects the control gets
+   `{ light: null, standard: null, thorough: null }`. Never guess a level.
+4. **Prices.** Under `prices.<name>`, give `in` and `out` per million tokens for
+   each tier, with `as_of`, a `note` and a `source`. For cost reports, also add a
+   `model_prices` row for each model id.
+5. **Ladders.** Write `escalation` and `degrade`, or the literal
+   `escalation: none` and `degrade: none`. A missing block is an error.
+6. **Status.** Keep `status: unresearched` until steps 1 to 4 are done. No script
+   can tell whether you did the research.
+7. **Switch.** Set `active_provider: <name>`, render the routing block, then run
+   the full check:
 
-No code changes are required to add a provider: the resolver
-(`claude/scripts/resolve_route.py`) and every consumer read the profile
-generically. If you find yourself editing resolver code to support a new
-provider, that's a sign the profile is missing a field the schema already
-has room for — check `ARCHITECTURE.md` §3 again before adding one.
+```bash
+python3 claude/scripts/render-routing-digest.py
+bash claude/scripts/verify-routing.sh --full
+```
+
+[`PROVIDERS.md`](PROVIDERS.md) covers the switch at install time and later. If
+you need to edit the resolver to add a provider, first read the schema again.

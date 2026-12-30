@@ -1,15 +1,10 @@
 # Office trust layer (`trust-run`, `trust-review` and seven sub-skills)
 
-Checks a memo, deck or workbook before it travels to a board, a client or an
-investor. You run one command, `trust-run`. It sends the file through nine
-skills in order and returns one readiness verdict with one fix list. A second
-model, in a fresh context, tries to find what is wrong. It never edits your file.
+Checks a memo, deck or workbook before it goes to a board, a client or an investor, and gives you one verdict and one fix list. It sends excerpts of your file to a second model that looks for what is wrong.
 
-Terms used on this page:
-
-- **Gearbox** is this repo: a copy of one working Claude Code setup, split into modules you pick from.
-- **Travel class** is how far a file will travel: Internal, Travels, or Board-or-Regulatory. A higher class gets a deeper review.
-- **Provider pack** is a small Python file that tells the trust skills which of your own tools can search and read your notes. Without one they use a folder of Markdown files instead.
+```bash
+./install-module trust-layer
+```
 
 | | |
 |---|---|
@@ -17,32 +12,59 @@ Terms used on this page:
 | **Platform** | Any with `python3` |
 | **Needs** | A second model for the cross-vendor reviewer: the Codex CLI, or a packet you paste into another vendor's chat app. Optional: a web search tool for outside facts, `TRUST_CORPUS_DIR` (a folder of Markdown notes the skills may search), `TRUST_MEMORY_DIR` (a folder for run memory), the [council](council.md) module (then the reviewer can be a Codex or Claude guest). |
 
+## Use it
+
+Type the command and name your files.
+
+```text
+/trust-run
+```
+
+Claude asks once for the files, the audience and the sources, and whether this is an update of an earlier version. Then it runs the checks. It waits for you at the end, and at the approval of a deck outline if it builds a deck.
+
+You get one verdict for the whole pack:
+
+| Verdict | What it means |
+|---|---|
+| `ready` | Every must-fix is fixed and checked again. Nothing limits the review. |
+| `ready-with-limitations` | No must-fix is open, but a waiver or a gap in the review remains. Each one is named. |
+| `blocked` | Something stops a verdict you can use, for example no reviewer from another vendor for a board file. |
+| `not-ready` | A must-fix is open. Do not send the file. |
+
+A file can also be marked `not-ready-for-forwarding`: the proof does not travel inside it.
+
+With the verdict you get a fix list, must-fix first, with the file and the place. Claims that the reviewer did not see are listed by name. Differences between the memo and the deck are listed too. Everything is under `.trust/<run_id>/`.
+
+For a board or regulator file, the reviewer must come from another company than the builder, or be a named expert. By default both are Claude models, so have Codex or another chat app ready. Else the verdict is `blocked`, unless a named owner signs off.
+
+## The nine skills
+
+`trust-run` calls the other eight in order. You can also use each one alone.
+
+| Skill | The question it answers |
+|---|---|
+| `trust-run` | Can this pack go out? |
+| `travel-class-router` | How far will the file travel: Internal, Travels, or Board-or-Regulatory? |
+| `office-source-packet` | What can the sources support, and where do they disagree? |
+| `office-update` | What changed since the last reviewed version? |
+| `document-doctor` | Is this `.docx`, `.pdf`, `.md` or `.html` file sound? |
+| `deck-architect` | What should each slide claim? |
+| `evidence-map` | Which source and workbook cell prove each claim? |
+| `workbook-doctor` | Can I trust the formulas and data in this Excel file? |
+| `trust-review` | What would a hostile reviewer find? |
+
+A higher travel class means a deeper review. The content can raise the class; only a logged waiver lowers it. The `trust-run` skill starts only when you type it. The others start by name or when your request matches.
+
 ## What you get
 
-All nine skills ship in this one module. Install the module and you have every
-skill `trust-run` calls.
-
-- `harness/skills/trust-run/` — the one-command orchestrator. It runs the steps in order and ends at a human gate that waits for you.
-- `harness/skills/trust-review/` — the hostile review. The reviewer runs in a fresh context on a different model, lists problems, and never edits. It repeats until no must-fix is open. The builder and the reviewer run on different models: by default the builder is `opus` and the reviewer is `sonnet` (Agent aliases). Pass `reviewer_model=` or `builder_model=` to change the pair; the run records the pair it used. Its `references/scripts/` folder holds the shared checks.
-- `harness/skills/travel-class-router/` — step 1, the front door. Sets the travel class, and raises it when the content looks risky.
-- `harness/skills/office-source-packet/` — the truth layer. Lists every source, splits claims into fact, assumption and estimate, and logs conflicts.
-- `harness/skills/office-update/` — the refresh branch. Re-checks only the claims that changed when you update a file you already reviewed.
-- `harness/skills/document-doctor/` — inspects a memo or HTML document (`.docx`, `.pdf`, `.md`, `.html`).
-- `harness/skills/deck-architect/` — builds a deck's argument first, then inspects the deck.
-- `harness/skills/evidence-map/` — ties each slide claim to the workbook cell and source behind it.
-- `harness/skills/workbook-doctor/` — inspects an Excel workbook for formula and data traps.
-
-The `trust-run` skill starts only when you type it (`/trust-run`). The others start by name or when your request matches.
-
-## Skills they call or recommend
-
-- `trust-run` calls `travel-class-router`, `office-source-packet`, `office-update`, `document-doctor`, `deck-architect`, `evidence-map`, `workbook-doctor` and `trust-review`. All are in this module.
-- `trust-review` calls `travel-class-router`, `office-update`, `deck-architect`, `evidence-map`, `workbook-doctor` and `document-doctor`.
-- The seven sub-skills also call each other: `travel-class-router`, `office-source-packet`, `office-update`, `document-doctor`, `deck-architect`, `evidence-map`, `workbook-doctor`.
-- Optional, not in Gearbox: the `pptx`, `docx`, `xlsx` and `pdf` skills from Anthropic. `workbook-doctor` finds the `xlsx` skill's `recalc.py` through `SKILLS_ROOT` to recalculate a workbook.
-- Optional, off unless installed: the finance validators `finance:variance-analysis`, `finance:reconciliation`, `finance:audit-support` and `finance:financial-statements`. `workbook-doctor` recommends only the ones it finds by exact folder name. Set `WD_FINANCE_SKILLS=1` to treat all four as present.
+All nine skills are in this one module, under `harness/skills/`, one folder for each name in the table. Shared scripts are in `trust-review/references/scripts/`.
 
 ## Install
+
+`./install-module trust-layer` does these steps for you. Add `--with-optional` to also install the Python packages that read Office files. Set the two folder variables yourself if you want them.
+
+<details>
+<summary>Install by hand</summary>
 
 Copy all nine skill folders. The skills find each other by folder name, so keep them side by side.
 
@@ -55,15 +77,13 @@ cp -R harness/skills/travel-class-router harness/skills/office-source-packet \
    harness/skills/workbook-doctor ~/.claude/skills/
 ```
 
-The document and deck inspectors read Office files with `markitdown`,
-`python-pptx` and `openpyxl`. Install them with pip if you do not have them.
+The document and deck inspectors read Office files with `markitdown`, `python-pptx` and `openpyxl`.
 
 ```bash
 python3 -m pip install --user "markitdown[docx,pptx,xlsx,pdf]" python-pptx openpyxl  # optional
 ```
 
-To let the skills search your own notes, point them at a folder of Markdown
-files, and give the builder a place for run memory:
+To let the skills search your own notes, point them at a folder of Markdown files. You can also give the builder a folder for run memory:
 
 ```bash
 export TRUST_CORPUS_DIR=~/notes       # optional: notes the skills may search and read
@@ -72,37 +92,17 @@ export TRUST_MEMORY_DIR=~/trust-memory  # optional: standing corrections for the
 
 A folder named `quarantine` inside `TRUST_CORPUS_DIR` is never searched or read.
 
+</details>
+
 ## Check it works
 
-Ask the registry which tools it can bind. It prints one line per operation
-(internal search, web search, reviewer and others): the provider it chose, marked
-`(degraded)` when that is a weaker fallback, or `unbound` when none was found.
-It ends with the provider packs it loaded and any that failed.
+This command shows which tools the skills can use. Replace `TOOL_ONE,TOOL_TWO` with the names of the tools your session has.
 
 ```bash
 python3 ~/.claude/skills/trust-review/references/scripts/adapter_registry.py --resolve --tools "TOOL_ONE,TOOL_TWO"
 ```
 
-Replace `TOOL_ONE,TOOL_TWO` with the names of the tools your session has, comma-separated. With no
-`--tools` it assumes no tool servers are connected, so most operations show
-`(degraded)` or `unbound`. A degraded or unbound operation is named in the run's verdict.
-
-## Write a provider pack for your own knowledge tool
-
-A pack is one file named `provider_pack_<name>.py`, placed beside
-`adapter_registry.py` in `trust-review/references/scripts/`. You can also keep it
-anywhere and list its path in `OTL_PROVIDER_PACKS` (paths separated as in `PATH`).
-A pack declares data only and imports nothing from the registry:
-
-- `PROVIDERS` — `{operation: [{"id", "kind", "match", "note", "preferred", "before"}]}`. Each entry is inserted before the generic provider whose id is `before`, or at the end of the chain. `kind` is `mcp`, `local` or `builtin`. For `mcp`, `match` is a list of groups of tool-name pieces that must all appear in a tool's name.
-- `local_caps()` — optional. Returns the capability ids your pack detects.
-- `PARSERS`, `LABELS`, `THEME` — optional hooks for your tool's result rows, chain labels and the digest page colours.
-
-A pack that fails to import, or has one bad provider id, is skipped whole and
-listed under the packs that failed. The run then continues on the generic chain.
-A pack cannot remove or reorder generic providers. See
-`trust-review/references/capability-inventory.md` for the operations and
-`test_provider_packs.py` in the same scripts folder for working examples.
+It prints one line for each operation, such as internal search, web search or reviewer: the provider, `(degraded)` for a weaker fallback, or `unbound` for none. Without `--tools` it assumes no tool servers, so many lines show `(degraded)` or `unbound`.
 
 ## Remove
 
@@ -116,10 +116,21 @@ rm -r ~/.claude/skills/travel-class-router ~/.claude/skills/office-source-packet
 
 ## Cautions
 
-- **It sends excerpts of your file to the reviewer model.** What it sends follows the run's sensitivity setting: excerpts are redacted, and whole sensitive files are not sent by default. Check that your data rules allow the reviewer vendor.
-- It is experimental. The reviewer model is pinned in the skill; change it to a model you can reach.
-- The review costs several model runs per round, and it repeats until no must-fix is open or the round cap is hit. Hitting the cap with anything open gives a not-ready verdict.
-- A run with a missing tool (no web search, no notes folder) degrades and says so. It does not pretend the check happened.
-- The run ends at a human gate. The verdict is read-only until you acknowledge the full finding set.
-- `council_reviewer.py` and `council_select.py` can ask a guest model of another vendor. They need the [Council](council.md) module; without it the standard reviewer does the work.
-- `office-update`'s `route_checks.py` is not in this repo. The skill says so and checks every claim again.
+- **Excerpts of your file go to the reviewer model.** Sensitive text is redacted and whole sensitive files are not sent by default. Check that your data rules allow the reviewer vendor.
+- **Web checks send queries to your search provider.** The skills sanitise confidential claim text first. A restricted board file skips the web check unless a named owner waives that.
+- **The review costs several model runs for each round.** It repeats until no must-fix is open or it reaches the round limit. At the limit with a must-fix open, the verdict is `not-ready`.
+- **A missing tool lowers the coverage.** Without web search or a notes folder, the run continues and says what it did not check.
+
+## Settings and extensions
+
+**Models.** The builder is `opus` and the reviewer is `sonnet` by default. If you cannot reach one, pass `builder_model=` or `reviewer_model=`. The run records the pair.
+
+**Other skills.** These are not in Gearbox. The `pptx`, `docx`, `xlsx` and `pdf` skills from Anthropic are optional. `workbook-doctor` uses the `xlsx` skill's `recalc.py` through `SKILLS_ROOT`. It recommends the finance skills `finance:variance-analysis`, `finance:reconciliation`, `finance:audit-support` and `finance:financial-statements` only when installed. `WD_FINANCE_SKILLS=1` treats all four as present.
+
+**Council reviewer.** It needs the [Council](council.md) module.
+
+**Updates.** `route_checks.py` of `office-update` is not in this repo, so the skill checks every claim again.
+
+**Provider packs.** A provider pack is a Python file that tells the skills how to search your own knowledge tool. Without one they use a folder of Markdown files. Name it `provider_pack_<name>.py` and put it beside `adapter_registry.py`. You can also list its path in `OTL_PROVIDER_PACKS` (paths separated as in `PATH`).
+
+A pack that fails to import, or has a bad provider id, is skipped whole and listed. A pack cannot remove or reorder generic providers. The pack format (`PROVIDERS`, `local_caps()`, `PARSERS`) is described in `pack_loader.py`, and `test_provider_packs.py` has working examples.

@@ -1,10 +1,11 @@
 # Cost and usage (`/cost-audit`, `/myusage-self-assessment`)
 
-`/cost-audit` measures what your Claude Code sessions cost, from the local
-session transcripts: prompt-cache hit rate, what caused each cache rewrite, the
-effort used, and API-equivalent dollars by model.
-`/myusage-self-assessment` reads your whole session history and writes a
-ranked list of what to build or fix in your setup.
+Shows what your Claude Code sessions cost and what to fix in your setup.
+The scripts read records on your machine. Claude reads their output, which costs tokens, and `/myusage-self-assessment` costs a lot.
+
+```bash
+./install-module cost-and-usage
+```
 
 | | |
 |---|---|
@@ -12,14 +13,34 @@ ranked list of what to build or fix in your setup.
 | **Platform** | Any with `python3`. Both read `~/.claude/projects/`. |
 | **Needs** | `/cost-audit`: `~/.claude/scripts/model_prices.py` and a `~/.claude/model-routing.yaml` with a `model_prices:` block. Both: `~/.claude/references/shared/`. The Artifact tool for the one-page reports. |
 
+## Use it
+
+| You say | What happens |
+|---|---|
+| `/cost-audit`, or "how much are sessions costing" | Claude measures the last 14 days: cost by model, cache hit rate, causes of cache rewrites, effort levels, cost of each skill. It compares with your saved baseline. You get one page and a decision card with at most 3 options. |
+| `/myusage-self-assessment` | Claude reads a digest of your session history with many subagents. For each repeated pattern it says: build a skill, add an automation, apply a fix, or do nothing. It appends the ranked list to `~/.claude/reflection-notes.md`. It builds and installs nothing. |
+
+Only you can start `/myusage-self-assessment`. On the first `/cost-audit`, save the numbers as your baseline.
+
+To run the cost measure without Claude:
+
+```bash
+python3 ~/.claude/skills/cost-audit/scripts/cache_effort_baseline.py 14
+```
+
 ## What you get
 
-- `harness/skills/cost-audit/` — the skill and `scripts/cache_effort_baseline.py`, the measuring script. The script finds the harness three folders above itself, so it must live at `~/.claude/skills/cost-audit/scripts/`.
-- `harness/scripts/model_prices.py` — reads the prices for each model id from the policy file.
-- `harness/skills/myusage-self-assessment/` — five phases, a digest script (`digest_sessions.py`) and a safe-append script. The digest counts a session as interactive when you typed at least one message in the terminal or the desktop app, and it skips the temporary-folder checkouts that eval runs leave (`--include-temp-projects` reads them; on a large machine that takes about 9 minutes). Use `--since-days 60`, because Claude Code deletes older transcripts, so compare with the numbers the last report recorded and do not recount. The report now has an auto-mode refusal section, grouped by reason.
-- Trial until 2026-12-17: `/cost-audit` keeps one living report page. If the baseline note holds no `Data page:` link, it creates the page from the Artifact tool's Data type and saves the link. Later runs republish to the same link, so the trend stays on one page and each number shows its source. If the Data type is missing or the fill fails, it publishes the plain page as before and says so.
+- `harness/skills/cost-audit/`: the skill and its scripts. They must live at `~/.claude/skills/cost-audit/scripts/`.
+- `harness/scripts/model_prices.py`: reads the price of each model from the policy file.
+- `harness/skills/myusage-self-assessment/`: the skill, a digest script (`digest_sessions.py`), a report of auto-mode refusals and a safe append script.
 
 ## Install
+
+`./install-module cost-and-usage` does these steps for you.
+If you already have `~/.claude/model-routing.yaml`, copy only the `model_prices:` block from `harness/model-routing.yaml` into it.
+
+<details>
+<summary>Install by hand</summary>
 
 ```bash
 mkdir -p ~/.claude/skills ~/.claude/scripts ~/.claude/references
@@ -29,8 +50,7 @@ cp -R harness/references/shared ~/.claude/references/
 cp -n harness/model-routing.yaml ~/.claude/model-routing.yaml    # -n: never replace your own
 ```
 
-If you already have `~/.claude/model-routing.yaml`, copy only its
-`model_prices:` block from `harness/model-routing.yaml`.
+</details>
 
 ## Check it works
 
@@ -39,9 +59,7 @@ python3 ~/.claude/skills/cost-audit/scripts/cache_effort_baseline.py 14
 python3 ~/.claude/skills/myusage-self-assessment/scripts/digest_sessions.py --pretty --out /tmp/digest.json
 ```
 
-The first prints spend, cache rewrites and the effort mix for session files
-changed in the last 14 days. It counts every request in each such file, so a
-recently resumed old session also adds its older requests. The second counts your sessions and costs no model calls.
+The first prints cost, cache rewrites and effort levels. The second counts your sessions and uses no model.
 
 ## Remove
 
@@ -52,10 +70,10 @@ rm ~/.claude/reflection-notes.md      # optional: the self-assessment log
 
 ## Cautions
 
-- **Check `model_prices:` against the models you use.** The shipped block has
-  rows for the current Claude models (prices as of 2026-10-09). A model with
-  no row is skipped and listed on a `NOT PRICED` line, so the totals are low.
-- The dollar figures are API-equivalent prices, not your bill on a subscription.
-- Both read every session transcript, so the reports can contain private text.
-- `/myusage-self-assessment` sends many subagents over your history. It is
-  expensive. Only you can start it.
+- **The dollar figures are API list prices.** On a subscription, they are not your bill.
+- **Check `model_prices:` against the models you use.** A model with no row is left out and named on a `NOT PRICED` line, so the totals are low.
+- **Reports can contain private text** from your session records. Read a report before you share it.
+- **`/myusage-self-assessment` is expensive.** It runs its analysis on the strongest model you have.
+- **The 14 days count files, not requests.** A file changed in that time counts all its requests, also older ones.
+- **Claude Code deletes old transcripts.** The self-assessment looks at the last 60 days and skips temporary folders. Compare with the numbers of your last report.
+- **One `/cost-audit` step names the folder `~/your-private-harness`.** Put a folder of yours there.

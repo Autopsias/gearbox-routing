@@ -13,7 +13,8 @@ The card is the single source: the tool runs the ```bash blocks and merges the
 rm inside the Claude home. Any other command (a tool install, a dry run, a job
 that must be looked at first) is printed for you to run yourself. A block tagged
 `optional`, or a line ending in `# optional...`, is skipped unless you pass
---with-optional. settings.json is backed up before every change.
+--with-optional. A file that an install would change is copied to
+<Claude home>/gearbox-backups/<time>/ first; settings.json gets a .bak- copy.
 
 Removal never deletes files: Remove steps can touch files another module shares,
 or your own data, so the tool prints them for you to read and run.
@@ -27,6 +28,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -97,6 +99,24 @@ def run_script(lines, home):
     res = subprocess.run(["bash", "-c", script], cwd=ROOT, env=env, capture_output=True, text=True)
     if res.returncode:
         sys.exit(f"a copy step failed (exit {res.returncode}):\n{res.stderr.strip()}")
+
+
+def backup_changed(lines, home):
+    """Copy each file that these steps would change, so an update never loses your edit."""
+    saved = home / "gearbox-backups" / time.strftime("%Y%m%d-%H%M%S")
+    count = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        fresh = Path(tmp)
+        run_script([l for l in lines if not l.startswith("cp -n ")], fresh)  # cp -n keeps your file
+        for new in fresh.rglob("*"):
+            mine = home / new.relative_to(fresh)
+            if new.is_file() and mine.is_file() and mine.read_bytes() != new.read_bytes():
+                copy = saved / new.relative_to(fresh)
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(mine, copy)
+                count += 1
+    if count:
+        print(f"  saved your copy of {count} changed file(s) in {saved}")
 
 
 def load_settings(path):
@@ -180,6 +200,7 @@ def install(name, home, dry, with_optional):
     if dry:
         print("  would run:\n    " + "\n    ".join(run))
     else:
+        backup_changed(run, home)
         run_script(run, home)
         print(f"  copied its files into {home}")
     settings_path = home / "settings.json"

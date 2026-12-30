@@ -1,36 +1,37 @@
 # Security policy
 
+Report a security problem in private. Do not open a public issue.
+
 ## Reporting a vulnerability
 
-If you find a security issue in Gearbox (the guard scripts, resolver, or
-install/uninstall paths — e.g. a way to make `install.sh` write outside its
-declared target, or a way to make `verify-routing.sh` report a false PASS),
-please report it privately rather than opening a public issue. Use GitHub's
-private vulnerability reporting on this repository: open the `Security` tab and
+Use GitHub's private vulnerability reporting on this repository: open the `Security` tab and
 choose `Report a vulnerability`. Only the maintainers see the report.
 
-Please include: the affected script/version, a reproduction (ideally against
-a throwaway `--claude-home`, never against a live install), and the
-impact you believe it has.
+Include:
 
-## Scope notes specific to this project
+- the affected script and version,
+- the steps to reproduce it, ideally with a throwaway `--claude-home`, never a live install,
+- the impact that you think it has.
 
-- **Gearbox is a policy file + shell/Python guard scripts, not a network
-  service.** Most realistic risk is local: a crafted `model-routing.yaml` or
-  fixture tricking `install.sh` or `verify-routing.sh` into unsafe file
-  operations (path traversal, clobbering files outside `--claude-home`,
-  silently passing a guard that should fail).
-- **The shipped example provider profiles (anthropic/openai/gemini/zai) are not
-  a security boundary** — they're dated, illustrative pricing/model data.
-  Treat inaccuracies there as a data-quality bug (`docs/PROVIDERS.md`
-  staleness cadence), not a vulnerability, unless they cause an unsafe code
-  path.
-- We do not consider "the shipped example profile is stale" alone a security
-  issue — file that as a normal issue instead.
+## In scope
 
-## Response
+The guard scripts, the resolver, and the install and uninstall paths. For example:
 
-We aim to acknowledge reports within a few days and to land a fix or
-mitigation before any public disclosure. Given this is a small
-community-maintained framework, please be patient and feel free to follow up
-if you don't hear back.
+- a way to make `install.sh` write outside its target,
+- a way to make `verify-routing.sh` report a false PASS.
+
+Gearbox is a policy file with shell and Python guard scripts, not a network service. The
+most realistic risk is local. A crafted `model-routing.yaml` or fixture could cause path
+traversal, overwrite files outside `--claude-home`, or pass a guard that should fail.
+
+## Not in scope
+
+The example provider profiles (anthropic, openai, gemini, zai) are not a security boundary.
+They are dated examples of model and price data. A wrong or old value is a normal issue,
+unless it causes an unsafe code path. See [docs/PROVIDERS.md](docs/PROVIDERS.md).
+
+## What to expect
+
+We aim to acknowledge a report within a few days. We aim to release a fix or mitigation
+before any public disclosure. A small community maintains Gearbox, so follow up if you do
+not hear back.

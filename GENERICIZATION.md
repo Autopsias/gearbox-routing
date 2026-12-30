@@ -1,158 +1,140 @@
 # Genericization rules
 
-Binding scrub rules for **every** change that ports content from a private
-deployment (`~/.claude`) into a public repo. Apply at port time, before the
-first content-bearing commit — a public repo ships its full git history, so a
-string redacted later still leaks. Use this checklist when forking Gearbox from
-your own deployment, or when contributing back a change extracted from one.
+These rules bind each change that moves content from a private setup (`~/.claude`) into a
+public repo. Apply them **before the first commit** with the content. A public repo ships
+its full history, so a string removed later still leaks. Use them when you fork Gearbox or
+contribute a change from your own setup. [HARNESS.md](docs/HARNESS.md) shows how an export
+runs.
 
 ## Replacements
 
 | Source content | Ships as |
 |---|---|
-| Your client / customer names and any corpus/graph references to them | `<your-confidential-corpus>` |
-| Your personal knowledge-base / vault paths | a generic placeholder path (e.g. `~/your-vault`) |
-| Real plan / project directory paths | a synthetic example path |
-| `MISROUTES.md` real ledger entries | header + format only, **zero real rows** |
-| Concrete model ids / tiers / prices | dated **verify-before-use examples** (see `ARCHITECTURE.md` §3) |
-| Your username, machine paths (`/Users/<you>/...`) | `~` or generic placeholders |
-| The source repo's commit SHA in `harness/SYNCED-FROM` | export date + pipeline version only (below) |
-| `harness/scripts/deploy.pathspec`'s `[mode-0600]` credential-file list | fictional `REPLACE_ME_*` placeholders (below) |
+| Client and customer names, and references to their data | `<your-confidential-corpus>` |
+| Your knowledge-base or vault paths | a generic path (such as `~/your-vault`) |
+| Real plan and project paths | an example path |
+| Real `MISROUTES.md` entries | header and format only, **zero real rows** |
+| Model ids, tiers and prices | dated **verify-before-use examples** ([ARCHITECTURE.md](ARCHITECTURE.md) §3) |
+| Your user name and machine paths (`/Users/<you>/...`) | `~` or placeholders |
+| The source commit SHA in `harness/SYNCED-FROM` | export date and pipeline version only |
+| The `[mode-0600]` file list in `harness/scripts/deploy.pathspec` | `REPLACE_ME_*` placeholders |
+
+## What the export changes
+
+- The manifest's `scrub_rules` run on each text file in `harness/`.
+- `CLAUDE.md` ships as `CLAUDE.md.template`. A placeholder replaces its routing digest,
+  which holds private calibration data.
+- `settings.json` keeps only `hooks` and `statusLine`. A hook ships only if each file that
+  it names ships too.
+- The script hash pinned in `scripts/prod-status-pinned.sh` becomes a placeholder.
+- `harness/model-routing.yaml` is a copy of the public `claude/model-routing.yaml`, adjusted
+  for Claude Code. The private policy never ships.
+- Python bytecode and `private-never` entries do not ship.
+
+The export copies only what the manifest lists as publishable. Keep credentials, session
+transcripts, histories, caches, backups and runtime state out of it.
 
 ### Provenance: what the export stamps, and what it does not
 
-`harness/SYNCED-FROM` carries **`exported_at` and `pipeline_version`, nothing
-else.** A source-repo commit id is not resolvable by anyone reading this repo,
-so it was never provenance a public reader could act on — it was a permanent,
-unique token correlating this repo to a private history, republished on every
-sync. The field list is a closed **allowlist** (`check_provenance_stamp()` in
-`scripts/sync_scan.py`, run inside scan layer 2, therefore enforced by
-`pre-push`): any other key in that file blocks the push. An allowlist, not a
-"no SHA-shaped token" regex, because the class to keep out is *every*
-private-tier fact about the source repo, not just the one removed last time.
+`harness/SYNCED-FROM` carries **`exported_at` and `pipeline_version`, nothing else**. A
+reader cannot resolve a private commit id. It would only link this repo to a private
+history, again on each export.
 
-The source revision is still recorded — in `gearbox-export-provenance.jsonl`,
-appended next to the (private-tier, out-of-repo) export manifest, joined to the
-public stamp by the identical `exported_at` timestamp. The row is appended only
-after every scan is green, so a failed run leaves none. A ledger the pipeline
-cannot write is a hard failure, not a silent skip: it is the only record there
-is. See `scripts/README.md` §Provenance.
+The two fields are a closed allowlist. Any other key, or a value in the wrong form, fails
+the scan and blocks the push. An allowlist also stops private facts that nobody expected.
+The source revision goes to a private ledger
+([scripts/README.md](scripts/README.md#provenance-split-by-tier)).
 
 ### `deploy.pathspec`: policy shape ships, deployment map does not
 
-The deploy classifier's three sections are not the same disclosure, so the
-export treats them differently (`_scrub_deploy_pathspec` in
-`scripts/sync_scrub.py`):
+- `[live-state]`, `[settings-churn-keys]`, `[codex-target]` and `[codex-render]` ship real.
+  They are generic patterns and standard paths. Without them, the exported classifier
+  classifies nothing.
+- `[mode-0600]` ships fictional. The real list shows which files hold credentials.
 
-- `[live-state]` and `[settings-churn-keys]` ship **real**. They are generic
-  categories — glob classes over runtime surfaces this harness documents openly,
-  and the Claude Code binary's own settings keys. Templating them would buy no
-  privacy and would leave an exported classifier that classifies nothing.
-- `[mode-0600]` ships **fictional**. That list is a map of which files on a
-  deploy target hold credentials: per-deployment, and of no use to an adopter,
-  who has their own. The exported names are `REPLACE_ME_*` placeholders.
+A placeholder file name would protect nothing. So `harness/scripts/gearbox` **refuses to
+deploy** while a `REPLACE_ME_` entry remains.
 
-The obvious objection is that fictional names ship a classifier that silently
-protects nothing — a missing file is skipped by design in that tighten-only
-`chmod` pass. So `harness/scripts/gearbox` **refuses to deploy** while any `REPLACE_ME_`
-entry remains. Loud, at the point of harm, instead of quiet.
-
-Everything outside the section bodies is **regenerated from a template** rather
-than filtered, so private prose in the source's comments cannot ride along after
-a future edit, and an **unrecognized section is a hard failure** — a section the
-transform has not classified could be anything, and defaulting to "publish it"
-is how maps leak. The transform names none of the strings it removes: whole-
-section replacement needs no match string, which is the same reason scrub
-strings live in the manifest rather than in the published script.
+The export writes the rest of the file from a template, so private comments cannot pass. An
+unknown section stops the export.
 
 ## Drops
 
-- **All `epic-*` agent rows** in the `agents:` block of
-  `claude/model-routing.yaml`, and the cross-check machinery in `claude/` that
-  references them. That policy does not assign models to the epic-dev suite. The
-  suite itself still ships in the harness (`harness/commands/epic-dev.md`,
-  `harness/agents/epic-implementer.md`), with its own assignments file,
-  `harness/epic-dev-assignments.yaml`.
+- All `epic-*` rows in the `agents:` block of `claude/model-routing.yaml`, and the checks in
+  `claude/` that use them. That policy assigns no models to the epic-dev suite. The suite
+  still ships in the harness, with `harness/epic-dev-assignments.yaml`.
 
-## Exclusions (never ported at all)
+## Exclusions (never ported)
 
-- `evals/routing/{results,harness,probe,graders,tasks}` — operator eval data,
-  sweep outputs, and graders. Only the `evals/routing` README/runbook shape and
-  `MISROUTES.md` template ship.
-- Any other private eval tree (`evals/<name>/**`), in full: distilled
-  `results/**` reports, harness/probe/grader code, and any transcript-derived
-  content. None of it is a generic category the way `[live-state]` globs are;
-  all of it is operator/session-specific. None of it ships, at any tier.
-- `.routing-guard.log` and any other runtime logs.
-- Anything matched by the leak-defence scanner (below).
+- `evals/routing/{results,harness,probe,graders,tasks}`: eval data, outputs and graders.
+  Only the README shape and the `MISROUTES.md` template ship.
+- Each other private eval tree (`evals/<name>/**`), in full: reports, code and anything
+  taken from transcripts.
+- `.routing-guard.log` and other runtime logs.
+- Anything that the scans match.
+
+## How the scans decide
+
+The export and the pre-push hook run the same scan code, over the **whole** repo and not
+only `harness/`. No file is exempt from the second layer.
+
+| Layer | What it reads | Fails on |
+|---|---|---|
+| 1. Secrets | files on disk | a `gitleaks` finding with `.gitleaks.toml` (`semgrep` if `gitleaks` is missing), or Python bytecode that Git does not ignore |
+| 2. Blocked patterns | tracked files, and new files that Git does not ignore | a manifest `blocked_patterns` match, an unreadable file, an extra field in `SYNCED-FROM`, or a hook that names a missing file |
+| 2b. Outgoing objects (push only) | new commit messages, authors and files | a blocked pattern, a forbidden commit trailer or new bytecode |
+
+Layer 2 ignores case. It also reads UTF-16, percent-encoded, base64 and Claude project-key
+forms of the text.
+
+The result is `GREEN` only when each layer passes. It is `RED` on any finding, or when no
+secret scanner is installed. `--allow-missing-scanner` gives `INCOMPLETE` instead of that
+last `RED`. Such a run exits 0, but **you must not publish it**.
+
+A secret scanner alone is not enough. `gitleaks` passes a document that names your client or
+your home folder. Layer 2 catches those.
+
+### Why the manifest lives outside this repo
+
+The manifest holds the private values as data: the blocked patterns and the scrub rules. A
+copy in a public repo would publish them. Only a fake example ships,
+`scripts/sync-from-claude.manifest.example.json`. The script refuses a manifest inside the
+repo. It also refuses an empty one or one with the wrong schema version.
 
 ## Leak defence (fail-closed)
 
-Three hooks, all fail-closed, guarding three different moments. **Enable them
-once per clone with `git config core.hooksPath .githooks`** — git does not do
-this for you on clone, and an unwired clone has no gate at all (see "Why CI
-cannot scan for identifiers" below).
+Turn the hooks on once for each clone: `git config core.hooksPath .githooks`.
 
-- **`.githooks/pre-commit` — pinned gitleaks** (version recorded in the hook)
-  with the committed `.gitleaks.toml`. gitleaks missing or version-drifted =
-  commit blocked, never skipped.
-- **`.githooks/commit-msg` — no session / co-author trailers.** See "Commit
-  trailers" below.
-- **`.githooks/pre-push` — the last gate before publication.** Three layers,
-  all fail-closed: pinned gitleaks; the **blocked-pattern sweep** (every
-  confidential-identifier regex from the export manifest); the same sweep over
-  the exact objects a push would create (new commits, their messages and
-  identity fields, and every new blob); and an **allowlist of what may
-  publish** (a new top-level path blocks the push).
-  Layers 1–2 are executed by reusing `scripts/sync-from-claude.py --scan-only`,
-  so the gate cannot drift away from the export pipeline's own scan.
-  - **A secrets scanner alone is not enough.** gitleaks looks for *credentials*.
-    It returns GREEN on a document naming your client or your home directory —
-    verified. The blocked-pattern layer is what catches those.
-  - The manifest holds the confidential values **as data**, so it lives
-    **outside** this repo; point `GEARBOX_EXPORT_MANIFEST` at your own copy.
-    There is no default path — a default would have to name a real private
-    location. **No manifest = no push**; the hook never degrades to a
-    secrets-only scan.
-  - **The scan has no path exemptions.** It used to skip the sync script by
-    name, on the reasoning that a scrub rule legitimately contains the strings
-    it matches. That reasoning made the one file holding every confidential
-    literal the one file no gate could see. The literals now live in the
-    manifest instead.
-- The CI gitleaks job uses the same pinned version and also fails closed — but
-  it is a **credentials** scan only, not an identifier scan (next section).
-- Scrubbing happens **before** content lands in a commit; a post-hoc worktree grep
-  is not a defence because history retains the original blob.
+| Hook | What it blocks |
+|---|---|
+| `.githooks/pre-commit` | a `gitleaks` finding or staged Python bytecode. It needs the version pinned in the hook. |
+| `.githooks/commit-msg` | session and co-author trailers |
+| `.githooks/pre-push` | the three scan layers, and any top-level path that is not on its allowlist |
+
+A missing tool blocks the action. It never skips the check. The pre-push hook needs
+`GEARBOX_EXPORT_MANIFEST`, with no default. With no manifest, there is no push.
+
+To add a top-level path, add it to `ALLOWED` in `.githooks/pre-push`. In a linked
+`git worktree`, the shared hooks path can point to the main clone. Then push with
+`git -c core.hooksPath=.githooks push ...`, and fast-forward the main clone after the merge.
+
+### Why the gate is on `push`, not just `commit`
+
+You can amend or reset a local commit. A push cannot be undone. A force-push only stops a
+branch from pointing at the content. The fork network and the commit SHA can still reach it.
 
 ### Why CI cannot scan for identifiers
 
-**`.github/workflows/verify.yml` runs structural checks only. A green CI run is
-not evidence that a change is identifier-clean.**
+**A green CI run does not show that a change is free of private names.** The pattern list is
+the list of names to keep private. To give it to GitHub Actions, even as a secret, would
+upload it to the platform that publishes this repo. So CI does not run that scan.
 
-The blocked-pattern sweep is driven by the private-tier export manifest, and
-that manifest's *contents are the denylist* — the client names, personal paths,
-host identifiers and plan slugs the pipeline exists to keep unpublished.
-Supplying it to GitHub Actions as a repository secret would upload the entire
-list to the same platform this repo is published on, in order to check that the
-repo does not name them. That is not a trade worth making, so **the manifest is
-never uploaded and CI does not run that sweep.** CI's job name and its own log
-output say so, so a reader is never left inferring coverage that does not exist.
+CI runs structural checks, `gitleaks` for credentials, and a check of the hook files. The
+local pre-push hook is the **only** gate for private names. A clone without the hooks has no
+gate.
 
-What CI does check, all manifest-free: `verify-routing.sh --full --strict`,
-`install.sh` into a fresh directory, pinned gitleaks (credentials), and the
-integrity of the local gate files.
-
-**Residual risk, and the one thing that closes it.** The local `pre-push` hook
-is now the *only* gate that can catch an identifier leak. A push from a clone
-that never ran `git config core.hooksPath .githooks` is completely unguarded.
-That single command is the whole defence — run it immediately after cloning, and
-confirm with `git config core.hooksPath`.
-
-As partial cover, CI verifies that `.githooks/pre-commit`, `.githooks/commit-msg`
-and `.githooks/pre-push` are executable in the git index and byte-identical to
-`.githooks/CHECKSUMS.sha256`. That makes weakening or deleting a hook visible in
-review; it cannot make an unwired clone run one. Regenerate the checksums
-deliberately when a hook legitimately changes:
+CI checks that the three hooks are executable and match `.githooks/CHECKSUMS.sha256`. A
+change to a hook is then visible in review. After a real hook change, run:
 
 ```bash
 shasum -a 256 .githooks/pre-commit .githooks/commit-msg .githooks/pre-push \
@@ -161,61 +143,22 @@ shasum -a 256 .githooks/pre-commit .githooks/commit-msg .githooks/pre-push \
 
 ### Commit trailers: this repo carries none
 
-**No commit on this repo may carry a `Claude-Session:` trailer, a session URL,
-or a `Co-Authored-By:` trailer.**
+No commit carries a `Claude-Session:` trailer, a session URL or a `Co-Authored-By:` trailer.
+A session URL is a private identifier. A co-author line tells which model wrote the change.
+Write a subject and a body that say what changed and why.
 
-The surrounding environment's global commit convention appends them to every
-commit. That is right for a private repo and wrong here: a session URL is a
-private-tier identifier and a co-author line discloses which model wrote the
-change, both published irreversibly with the commit. It is why an earlier
-outgoing range on this repo had to be rebuilt before it was ever pushed, and
-left alone it would recur on every future export commit.
+`commit-msg` refuses such a message. `pre-push` refuses to push one, also when the commit
+was made without hooks.
 
-The exception is structural, not a note someone has to remember, and it is
-enforced in both directions:
+### Rotate-on-leak
 
-- **`.githooks/commit-msg`** rejects the message at commit time.
-- **`.githooks/pre-push`** (scan layer 2b, `FORBIDDEN_COMMIT_TRAILERS` in
-  `scripts/sync_scan.py`) rejects any *outgoing commit message* carrying
-  them — so a commit made with `--no-verify` still cannot be pushed.
-
-Those patterns are hardcoded rather than manifest-driven: they are generic
-trailer key names, not confidential values, so the gate works on any clone.
-Write the message as subject + body — what changed and why — and nothing else.
-Provenance for this repo is the `harness/SYNCED-FROM` stamp, not a trailer — and
-that stamp carries an export date and a pipeline version, never a source-repo
-revision (see below).
-
-### Why the gate is on `push`, not just `commit`
-
-A local commit is recoverable — amend it, reset it, nobody saw it. **A push is
-not.** Once a blob reaches GitHub it stays reachable: the fork network keeps
-otherwise-unreachable objects alive on sibling repos, and a commit SHA remains
-fetchable by a short prefix long after a force-push "removed" it. `git push
---force` does not unpublish anything; it only stops a branch from pointing at
-the object. The only defence that works is refusing the **first** push.
-
-### Rotate-on-leak runbook
-
-If something published anyway, in this order:
-
-1. **Rotate every credential in the pushed blob first** — before any history
-   rewrite. A rewrite does not un-disclose a secret; assume it was scraped
-   within seconds.
-2. Only then rewrite history (`git-filter-repo` / BFG) and force-push.
-3. **Open a GitHub Support request** to garbage-collect the unreachable objects
-   and purge the fork network. A rewrite alone leaves the old SHAs fetchable —
-   until Support confirms, treat the content as public.
-4. If the leak was a **non-rotatable identifier** (a client name, a home path, a
-   person's name), rewriting is cosmetic. Record it, and fix the scrub rule in
-   your export manifest so the whole class cannot recur.
+If something was published, rotate each exposed credential first. Then follow the
+[leak-response runbook](docs/HARNESS.md#leak-response-runbook).
 
 ## Verification per port session
 
-Before committing ported content, grep the staged diff for your own
-confidential identifiers — client names, username, vault/knowledge-base name,
-real project paths — plus `epic-` (dropped rows). Keep this list OUT of the
-repo: in a git-ignored local file or an untracked scan config that your
-pre-commit hook reads. Never put real identifiers in the tracked
-`.gitleaks.toml` — that file is published, so the list would publish the very
-names it protects. Any hit is a stop-and-fix, not a warning.
+Before you commit ported content, search the staged diff for your own private identifiers:
+client names, user name, vault name, real project paths, and `epic-` (dropped rows). Keep
+the list **out of the repo**, in an ignored file or an untracked scan config. Never put real
+identifiers in the tracked `.gitleaks.toml`, because that publishes them. Stop and fix each
+hit.

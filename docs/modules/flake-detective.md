@@ -1,27 +1,57 @@
 # Flake detective (`/flake-detective`)
 
-Proves that a pytest test is flaky with a measured failure rate, finds which
-of six causes it is, and suggests a matching fix.
+Proves with a measured failure rate that a pytest test is flaky, finds the cause and suggests a fix.
+A flaky test passes and fails on the same code.
+
+```bash
+./install-module flake-detective
+```
 
 | | |
 |---|---|
 | **Status** | Optional · stable |
 | **Platform** | Pytest projects. Docker is optional (CPU-limit simulation). |
-| **Needs** | `pytest`, and `pytest-xdist` for the parallel steps |
+| **Needs** | `pytest`, and `pytest-xdist` and [govrun](govrun.md) for the parallel steps |
+
+## Use it
+
+| You say | What happens |
+|---|---|
+| "this test passes locally and fails in CI" | It reruns the test, changes one thing at a time and names the cause. |
+| "this test is flaky, a rerun made it pass" | The same. You get the failure rate, the cause and a suggested fix. |
+
+It sorts causes into six types: shared fixture state, shared resources, test order, patches that leak,
+differences in CI and asyncio. A single failure, or a test that never passes, is not a flake.
+It sends that to `/diagnose` ([investigation](investigation.md)).
+
+To rerun one test yourself, for example 22 times, each in a new pytest process:
+
+```bash
+bash ~/.claude/skills/flake-detective/scripts/flake-rerun.sh -- tests/test_x.py 22
+```
+
+The result ends with a verdict such as `flaky`, `deterministic-pass` or `deterministic-fail`.
 
 ## What you get
 
-- `harness/skills/flake-detective/SKILL.md` — the triage gate and the hand-off.
-- `playbook.md`, `taxonomy.md`, `fix-patterns.md` — the procedure, the six causes and the fixes.
-- `scripts/flake-rerun.sh` — runs one test N times as separate pytest processes and gives a verdict.
+- `harness/skills/flake-detective/SKILL.md`: the first test of "is it a flake" and the hand-off to other skills.
+- `playbook.md`, `taxonomy.md`, `fix-patterns.md`: the steps, the six causes and the fixes.
+- `scripts/flake-rerun.sh`: reruns one test and gives a verdict.
 
 ## Install
+
+`./install-module flake-detective` does these steps for you.
+
+<details>
+<summary>Install by hand</summary>
 
 ```bash
 mkdir -p ~/.claude/skills
 cp -R harness/skills/flake-detective ~/.claude/skills/
 chmod +x ~/.claude/skills/flake-detective/scripts/flake-rerun.sh
 ```
+
+</details>
 
 ## Check it works
 
@@ -39,5 +69,7 @@ rm -r ~/.claude/skills/flake-detective
 
 ## Cautions
 
-- It runs your tests many times: by default up to 5 minutes per test.
-- A suggested fix can change fixtures or test order. Review it before you accept.
+- **It runs your tests many times**, by default up to 5 minutes per test.
+- **A suggested fix can change fixtures or test order.** Review it before you accept.
+- **Its fallback steps can use Docker or ask CI to rerun.** The CI way needs a temporary commit that you push.
+- **It adds a line to `.claude/flake-detective.log`** in a repo that has a `.claude/` folder.

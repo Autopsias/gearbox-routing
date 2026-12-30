@@ -6,6 +6,33 @@ All notable changes to the Gearbox routing policy and framework. Format follows
 
 ## [Unreleased]
 
+### Changed (all guides and module pages, 2026-12-30)
+- **New [README](README.md) and [documentation index](docs/README.md).** The first page says what
+  Gearbox does, shows it, and gives the first install in three lines.
+- **New guides:** [your first plan](docs/FIRST-PLAN.md), [what each part sends](docs/PRIVACY.md) and
+  [troubleshooting](docs/TROUBLESHOOTING.md), sorted by the message that you see.
+- **All 40 module pages have one form:** what it does, what you say, how to check it, how to
+  remove it, and its cautions.
+- **[The list of all parts](docs/CATALOG.md)** has one plain line for each part and says who
+  starts it, you or Claude.
+
+### Added (safer updates, 2026-12-30)
+- `./install-module` saves a copy of each file that it changes, in `~/.claude/gearbox-backups/`.
+  Before, an update replaced a file that you had edited, without a copy.
+- **[Council](docs/modules/council.md) and [Repo review](docs/modules/repo-review.md)** read the
+  names of your clients from `~/.claude/client-names.txt`. An update keeps this file. If you typed
+  names into `client_names.py` or `review_packet_policy.py`, move them to the new file first.
+- **[Plan pipeline](docs/modules/plan-pipeline.md)**: the normal install now has the Codex review
+  scripts and the method for prototypes. Before, a review check could not start without the
+  optional parts.
+
+### Fixed (guides and checks, 2026-12-30)
+- The weekly staleness job reported success when the check failed. It now opens the issue.
+- A plan run says `routing v2.11.0`, not `routing vNone`.
+- The label "You are here" on a plan page is readable in dark mode.
+- A trial install inside the clone no longer blocks `scripts/update.py`.
+- New tests: each link to a heading works, and each routing example in the README equals the policy.
+
 ### Added (two tools that now work for each user, 2026-12-30)
 - **[Open plans](docs/modules/plans-tidy.md)** (`/plans-tidy`), a new module: one numbered order and
   one local page for the open plans of all your repos. `plans_scan.py --init <folder>` finds the

@@ -1,30 +1,42 @@
 # UI design and review (`ui-craft`)
 
-Designs, builds and reviews any user interface: web apps, sites, dashboards,
-HTML reports and Artifact pages, plus product mock-ups and demo animations. It
-reads the design rules of [Stageshow](https://github.com/benjitaylor/skills)
-(Benji Taylor's skill) in place, checks that text fits its boxes, and has two
-blind reviewers (a Claude subagent and Codex) judge screenshots in rounds.
+Designs, builds and reviews user interfaces, and judges them from screenshots rather than code. It sends those screenshots to Codex (OpenAI) as a second reviewer, and needs a one-time download from GitHub.
+
+```bash
+./install-module ui-craft
+```
 
 | | |
 |---|---|
 | **Status** | Optional · stable |
 | **Platform** | Any with `git`, `python3`, Node.js and `npm` |
-| **Needs** | A one-time download of Stageshow from GitHub (below). The Codex CLI for the second reviewer; without it the skill runs one reviewer and says so. |
+| **Needs** | A one-time download of Stageshow from GitHub (below). Google Chrome. `uv` for marked pictures. The Codex CLI for the second reviewer; without it the skill runs one reviewer and says so. |
+
+## Use it
+
+| You say | What happens |
+|---|---|
+| "review the layout of <page or URL>" or "does this look right" | Screenshots at desktop and phone width, two reviewers who see no code, then marked pictures and a list: blocking first. |
+| "clean up this page" or "build a settings screen" | Claude builds the change, then reviews it in at most 3 rounds. |
+| "does this need a redesign" | Claude compares your page with 3 to 5 outside products and shows 2 or 3 directions. You pick. |
+| "make a product mock-up" or "hero animation" | A demo scene with the Stageshow tools. |
+
+The design rules come from [Stageshow](https://github.com/benjitaylor/skills), Benji Taylor's skill. A script also checks that text fits its boxes.
 
 ## What you get
 
-- `harness/agents/ui-craft-reviewer.md` reviews the design.
-- `harness/skills/ui-craft/SKILL.md` — the modes: BUILD, REVIEW, DIRECTION (is the structure right), DEMO (mock-ups) and UPSTREAM (take a new Stageshow release).
-- `harness/skills/ui-craft/references/` — how to review real pages, the direction review, and the upstream steps.
-- `harness/skills/ui-craft/scripts/` — `fetch_vendor.sh` (downloads Stageshow), `stage.sh` (an npm work copy outside your repos), `shoot.mjs` (screenshots and a site crawl), `check_refs.py`, `mark.py` and `codex_review.sh`.
-- `harness/skills/ui-craft/vendor.json` — the Stageshow commit the skill is pinned to, and its content hash.
-
-This repo does not ship Stageshow itself. Its code is MIT, but some of its
-artwork (app icons and brand marks) is not, so you download it from its own
-repo under its own terms.
+- `harness/skills/ui-craft/SKILL.md`: the modes BUILD, REVIEW, DIRECTION (is the structure right), DEMO and UPSTREAM (take a new Stageshow release).
+- `harness/agents/ui-craft-reviewer.md`: the Claude reviewer.
+- `harness/skills/ui-craft/references/`: how to review real pages, the direction review and the upstream steps.
+- `harness/skills/ui-craft/scripts/`: download, screenshots, checks, picture marks and the Codex call.
+- `harness/skills/ui-craft/vendor.json`: the pinned download versions and their hashes.
 
 ## Install
+
+`./install-module ui-craft` copies the files. Then download Stageshow yourself, once.
+
+<details>
+<summary>Copy the files by hand</summary>
 
 ```bash
 mkdir -p ~/.claude/skills
@@ -33,14 +45,15 @@ cp harness/agents/ui-craft-reviewer.md ~/.claude/agents/
 cp -R harness/skills/ui-craft ~/.claude/skills/
 ```
 
-Then download Stageshow once:
+</details>
 
 ```bash
 bash ~/.claude/skills/ui-craft/scripts/fetch_vendor.sh
 ```
 
-It fetches the pinned commit into `~/.claude/skills/ui-craft/vendor/stageshow`,
-and refuses the download if its git tree hash is not the one in `vendor.json`.
+The script refuses the download if its git tree hash is not the one in `vendor.json`. This repo does not ship Stageshow: its code is MIT, but some of its artwork (app icons and brand marks) is not.
+
+The review also uses the `jury` capture scripts from `juliobsz/skills` on GitHub. Get them with `bash ~/.claude/skills/ui-craft/scripts/fetch_vendor.sh jury`.
 
 ## Check it works
 
@@ -48,9 +61,7 @@ and refuses the download if its git tree hash is not the one in `vendor.json`.
 python3 ~/.claude/skills/ui-craft/scripts/check_refs.py
 ```
 
-It prints `check_refs: all references found`. Then ask Claude to "review the
-layout of <a page or URL>": it takes screenshots, and the reviewers answer
-with findings.
+It prints `check_refs: all references found`. Then ask Claude to "review the layout of <a page or URL>".
 
 ## Remove
 
@@ -62,10 +73,6 @@ rm -rf ~/.cache/ui-craft    # the npm work copy, if stage.sh built one
 
 ## Cautions
 
-- `stage.sh` runs `npm ci --ignore-scripts` on Stageshow's locked packages, in
-  `~/.cache/ui-craft/`. No package runs code at install, but it does download
-  packages from npm.
-- The second reviewer sends screenshots to Codex (OpenAI). Do not review a page
-  that shows data you may not send there.
-- A new Stageshow release is not taken by itself: follow
-  `references/upstream.md`, then move the pin in `vendor.json`.
+- **The second reviewer sends screenshots to Codex (OpenAI).** Do not review a page that shows data you may not send there.
+- **It downloads more code when it runs.** `stage.sh` runs `npm ci --ignore-scripts`, so no package runs code at install. A capture can fetch `axe-core` from a CDN, and BUILD can run `npx modern-web-guidance`.
+- **A new Stageshow release is not taken by itself.** Follow `references/upstream.md`, then move the pin in `vendor.json`.

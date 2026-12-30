@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate docs/CATALOG.md: every skill, command, subagent and hook in harness/.
+"""Generate docs/CATALOG.md: every skill, command, subagent and hook in harness/ and claude/.
 
     python3 scripts/build_catalog.py            write docs/CATALOG.md
     python3 scripts/build_catalog.py --check    exit 1 if docs/CATALOG.md is stale
@@ -97,7 +97,7 @@ def card_for(rel, stem):
     for card in CARDS:
         if rel in _card_globs(card):
             return card
-    for card in CARDS:
+    for card in sorted(CARDS, key=lambda c: c.stem != stem):  # a card with the part's own name wins
         if re.search(rf"(?<![\w-]){re.escape(stem)}(?![\w-])", card.read_text(encoding="utf-8")):
             return card
     return None
@@ -110,12 +110,15 @@ def link(card):
     return f"[{title}](modules/{card.name})"
 
 
-def rows_for(units, start):
+def rows_for(units, prefix=""):
+    """[(name, first sentence of the description, who starts it, card link)]"""
     rows = []
     for path, name in units:
-        rel = str(path.relative_to(ROOT))
         meta = frontmatter(path if path.is_file() else path / "SKILL.md")
-        rows.append((name, start(meta, name), summary(meta.get("description", "")), link(card_for(rel, name))))
+        starts = ("Claude" if meta.get("user-invocable") == "false" else
+                  "You" if meta.get("disable-model-invocation", "").startswith("true") else "You or Claude")
+        rows.append((prefix + name, summary(meta.get("description", "")), starts,
+                     link(card_for(str(path.relative_to(ROOT)), name))))
     return rows
 
 
@@ -126,31 +129,26 @@ def hook_rows():
         for group in groups:
             for hook in group.get("hooks", []):
                 m = re.search(r"hooks/([\w.-]+)", hook.get("command", ""))
-                if not m:
-                    continue
-                when = event + (f" ({group['matcher']})" if group.get("matcher") not in (None, "", "*") else "")
-                seen.setdefault(m.group(1), []).append(when)
-    rows = []
-    for name, events in sorted(seen.items()):
-        path = HARNESS / "hooks" / name
-        desc = summary(first_doc_line(path)) if path.exists() else ""
-        rows.append((name, ", ".join(dict.fromkeys(events)), desc,
-                     link(card_for(f"harness/hooks/{name}", Path(name).stem))))
-    return rows
+                if m and (HARNESS / "hooks" / m.group(1)).exists():  # another app's hook is not ours to list
+                    seen.setdefault(m.group(1), []).append(event)
+    return [(name, summary(first_doc_line(HARNESS / "hooks" / name)),
+             "Claude Code, at " + ", ".join(f"`{e}`" for e in dict.fromkeys(events)),
+             link(card_for(f"harness/hooks/{name}", Path(name).stem)))
+            for name, events in sorted(seen.items())]
 
 
-def table(head, rows):
+def table(rows, head=("Part", "What it does", "Who starts it", "Module")):
     out = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
-
-    def cell(i, v):
-        return f"`{v}`" if i == 0 else re.sub(r"(?<!\\)\|", r"\\|", v)
-
-    out += ["| " + " | ".join(cell(i, v) for i, v in enumerate(r)) + " |" for r in rows]
+    out += ["| " + " | ".join(re.sub(r"(?<!\\)\|", r"\\|", v) for v in (f"`{r[0]}`", *r[1:])) + " |" for r in rows]
     return "\n".join(out)
 
 
 MODULES = ROOT / "docs" / "MODULES.md"
-COLLAPSE = 8  # a card with more commands than this shows one line with the count
+LINES = ROOT / "docs" / "catalog-lines.json"  # lines for people; descriptions stay as Claude reads them
+FAMILIES = {  # many parts of one kind: one row in the tables, so a reader can scan them
+    "/bmad-": ("/bmad-…", "{n} commands of the BMAD method, from product brief to tested code. [List](#bmad-commands)"),
+    "tier-": ("tier-…", "{n} agents, one for each model and effort. A plan picks one for each session."),
+}
 
 
 def areas():
@@ -169,128 +167,92 @@ def anchor(heading):
     return re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-")
 
 
-SHORT = 110  # line length in the by-area view, so a reader can scan it
-LINES = ROOT / "docs" / "catalog-lines.json"  # optional lines for people; descriptions stay as Claude reads them
-
-
-def people_lines():
+def people_lines(names):
     """{catalogue name: short line} from docs/catalog-lines.json, keys starting with _ skipped."""
-    if not LINES.exists():
-        return {}
-    return {k: v for k, v in json.loads(LINES.read_text(encoding="utf-8")).items() if not k.startswith("_")}
-
-
-def by_area(s, c, h):
-    """One section per module-index area; under it each module, its install line and its parts.
-
-    Each part is (name, short line, card link, kind)."""
-
-    def card_of(link):
-        return (re.search(r"\(modules/([\w.-]+\.md)\)", link) or [None, None])[1]
-
-    parts = [(f"/{r[0]}", r[2], r[3], "skill", "") for r in s] + \
-            [(f"/{r[0]}", r[2], r[3], "command", "") for r in c] + \
-            [(r[0], r[2], r[3], "hook", f" *(hook, runs on {r[1]})*") for r in h]
-    own = people_lines()
-    stale = sorted(set(own) - {p[0] for p in parts})
+    own = {k: v for k, v in json.loads(LINES.read_text(encoding="utf-8")).items() if not k.startswith("_")}
+    stale = sorted(set(own) - set(names))
     if stale:  # a renamed or removed part must not keep a line nobody shows
         sys.exit(f"docs/catalog-lines.json names no part: {', '.join(stale)}")
-    parts = [(p[0], own.get(p[0], p[1]), *p[2:]) for p in parts]
-    placed, out, jump = set(), [], []
+    return own
+
+
+def fold(rows):
+    """Replace the rows of each family with one row, at the place of the first."""
+    out, done = [], set()
+    for r in rows:
+        prefix = next((f for f in FAMILIES if r[0].startswith(f)), None)
+        if prefix is None:
+            out.append(r)
+        elif prefix not in done:
+            done.add(prefix)
+            name, text = FAMILIES[prefix]
+            out.append((name, text.format(n=sum(x[0].startswith(prefix) for x in rows)), *r[2:]))
+    return out
+
+
+def by_area(rows):
+    """One table for each area of the module index, in the order of its cards."""
+    out, jump, placed = [], [], set()
     for heading, cards in areas():
-        blocks = []
-        for card in cards:
-            mine = [p for p in parts if card_of(p[2]) == card]
-            if not mine:
-                continue
-            placed |= {(p[0], p[3]) for p in mine}
-            lines = [f"**{mine[0][2]}** · install: `./install-module {card[:-3]}`", ""]
-            cmds = [p for p in mine if p[3] == "command"]
-            for p in mine:
-                if p[3] == "command" and len(cmds) > COLLAPSE:
-                    continue
-                lines.append(f"- `{p[0]}` — {summary(p[1], SHORT)}{p[4]}")
-            if len(cmds) > COLLAPSE:
-                lines.append(f"- {len(cmds)} commands, listed on the card")
-            blocks.append("\n".join(lines))
-        if blocks:
+        mine = [r for card in cards for r in rows if f"(modules/{card})" in r[3] and r[0] not in placed]
+        placed |= {r[0] for r in mine}
+        if mine:
             jump.append(f"[{heading}](#{anchor(heading)})")
-            out.append(f"### {heading}\n\n" + "\n\n".join(blocks))
-    rest = [f"- `{p[0]}` ({p[3]}) — {summary(p[1], SHORT)}{p[4]} · {p[2]}" for p in parts
-            if (p[0], p[3]) not in placed]
+            out.append(f"## {heading}\n\n{table(fold(mine))}")
+    rest = [r for r in rows if r[0] not in placed]
     if rest:  # a part whose card is not in the module index still gets a line
-        jump.append("[Not in the module index](#not-in-the-module-index)")
-        out.append("### Not in the module index\n\n" + "\n".join(rest))
+        out.append(f"## Not in the module index\n\n{table(rest)}")
     return " · ".join(jump), "\n\n".join(out)
 
 
 def render():
-    skills = sorted((p, p.name) for p in (HARNESS / "skills").iterdir()
-                    if (p / "SKILL.md").exists())
-    commands = sorted((p, p.stem) for p in (HARNESS / "commands").glob("*.md"))
-    agents = sorted((p, p.stem) for p in (HARNESS / "agents").glob("*.md"))
-
-    def skill_start(meta, name):
-        if meta.get("user-invocable") == "false":
-            return "Claude starts it"
-        if meta.get("disable-model-invocation") == "true":
-            return f"`/{name}` only"
-        return f"`/{name}`, or Claude starts it"
-
-    s, c, a, h = (rows_for(skills, skill_start),
-                  rows_for(commands, lambda m, n: f"`/{n}`"),
-                  rows_for(agents, lambda m, n: "A command, a skill or Claude dispatches it"),
-                  hook_rows())
-    jump, grouped = by_area(s, c, h)
-    return f"""<!-- Generated by scripts/build_catalog.py from harness/. Do not edit by hand. -->
+    # claude/skills holds a few that harness/ does not have; the same name in both is one part
+    folders = {p.name: p for base in (ROOT / "claude", HARNESS) for p in (base / "skills").iterdir()
+               if (p / "SKILL.md").exists()}
+    skills = rows_for(sorted((p, n) for n, p in folders.items()), "/")
+    commands = rows_for(sorted((p, p.stem) for p in (HARNESS / "commands").glob("*.md")), "/")
+    agents = [(n, d, "A skill, a command or Claude", m)
+              for n, d, _, m in rows_for(sorted((p, p.stem) for p in (HARNESS / "agents").glob("*.md")))]
+    hooks = hook_rows()
+    own = people_lines([r[0] for r in skills + commands + agents + hooks])
+    s, c, a, h = ([(r[0], own.get(r[0], r[1]), *r[2:]) for r in rows] for rows in (skills, commands, agents, hooks))
+    jump, grouped = by_area(s + c + h)
+    bmad = "\n".join(f"- `{r[0]}`: {r[1]}" for r in c if r[0].startswith("/bmad-"))
+    return f"""<!-- Generated by scripts/build_catalog.py from harness/ and claude/. Do not edit by hand. -->
 # Catalogue
 
-Everything in `harness/`, one line each. The line is the first sentence of the
-part's own description. To install a part, open its module card: the card
-lists every file the part needs, and how to check and remove it.
+Every skill, command, subagent and hook, one line each:
+{len(s)} skills, {len(c)} commands, {len(a)} subagents and {len(h)} hooks.
+To look for a word, use your browser's find (Ctrl+F or Cmd+F).
 
-The page has two halves. **By what you want to do** groups every skill,
-command and hook under the areas of [the module index](MODULES.md). **A to Z**
-lists every part by kind, subagents too. Use your browser's find (Ctrl+F or
-Cmd+F) to look for a word.
+The last column opens the module card. It says how to install the part, how to check it and
+how to remove it.
 
-**How you start each kind of part:**
+{jump} · [Subagents](#subagents)
 
-- **Skill** — type `/name`, or Claude starts it when your request matches its
-  description.
-- **Command** — type `/name`.
-- **Subagent** — you do not start it. A command, a skill or Claude sends work
-  to it.
-- **Hook** — Claude Code runs it on the event shown. It does nothing until
-  you wire it in your own `~/.claude/settings.json`, as its card shows.
+**Who starts it**
 
-Counts: {len(s)} skills · {len(c)} commands · {len(a)} subagents · {len(h)} hooks.
-
-## By what you want to do
-
-{jump}
+- **You**: type the name, for example `/repo-health`.
+- **You or Claude**: type the name, or say what you want. Claude starts it when your request
+  fits.
+- **Claude Code, at …**: a hook. It runs at that moment, after you install its module.
 
 {grouped}
 
-## A to Z
-
-[Skills](#skills) · [Commands](#commands) · [Subagents](#subagents) · [Hooks](#hooks)
-
-## Skills
-
-{table(("Skill", "How you start it", "What it does", "Module card"), s)}
-
-## Commands
-
-{table(("Command", "How you start it", "What it does", "Module card"), c)}
-
 ## Subagents
 
-{table(("Subagent", "How it starts", "What it does", "Module card"), a)}
+You do not start these. A skill, a command or Claude gives them work.
 
-## Hooks
+{table([(n, d, m) for n, d, _, m in fold(a)], ("Subagent", "What it does", "Module"))}
 
-{table(("Hook", "Runs on", "What it does", "Module card"), h)}
+## BMAD commands
+
+<details>
+<summary>All commands that start with <code>/bmad-</code></summary>
+
+{bmad}
+
+</details>
 """
 
 

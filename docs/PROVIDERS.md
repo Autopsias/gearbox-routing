@@ -1,114 +1,79 @@
-# Providers — choosing and switching
+# Providers and agents
 
-Gearbox ships four worked provider profiles — `anthropic`, `openai`,
-`gemini`, `zai` — inside `claude/model-routing.yaml`'s `providers:` block. Exactly
-one is active at a time (`active_provider:`). This doc covers picking one at
-install time, switching later, and what "effort" means on each.
+Gearbox works with the models of four companies. You choose one when you install, and change
+it later in one line. The task classes stay the same: only the model names change.
 
-For the schema every profile satisfies (models/effort/escalation/degrade
-shape), see [`ARCHITECTURE.md`](../ARCHITECTURE.md) §3. For *how to research
-and fill in* a provider (including a brand-new one), see
-[`docs/METHODOLOGY.md`](METHODOLOGY.md) §2 and §5.
+## The models
 
-## Choosing at install time
+| Provider | Easy work | Normal work | Hard work | The word for effort |
+|---|---|---|---|---|
+| `anthropic` | Claude Haiku 5.5 | Claude Sonnet 5.6 | Claude Opus 5.6 | `effort` |
+| `openai` | `gpt-6-luna` | `gpt-6.2-sol` | `gpt-6.3-astra` | `reasoning.effort` |
+| `gemini` | `gemini-3.5-flash-lite` | `gemini-4-hydrogen` | `gemini-4-neon` | `thinking_level` |
+| `zai` | `glm-5.3-flash` | `glm-5.3-flash` | `glm-5.4` | `reasoning_effort` |
+
+These are examples. We checked them on each company's own pages on 2026-12-30. The Z.ai
+names had their last live test on 2026-11-27. Model names and prices change, so check them
+before you rely on them. The full data is in
+[`claude/model-routing.yaml`](../claude/model-routing.yaml).
+
+With `anthropic`, Claude Fable 5.2 stands above the table. Work gets there only after a
+failure on Opus, or when you ask for it.
+
+## Choose one
 
 ```bash
-./install.sh --accept-example-profile --provider anthropic     # default
 ./install.sh --accept-example-profile --provider openai
-./install.sh --accept-example-profile --provider gemini
-./install.sh --accept-example-profile --provider zai           # an effort-steep example (see below)
 ```
 
-Add `--platform claude|codex|antigravity` and `--target-home DIR` (or
-`--claude-home DIR`) to choose the platform and target (see
-[`INSTALL.md`](INSTALL.md)).
-`--accept-example-profile` is required because the shipped profiles are dated
-examples; pass `--profile FILE` instead once you have your own.
+Without `--provider`, you get the usual one for your agent: `anthropic` for Claude Code,
+`openai` for Codex, `gemini` for Antigravity. All flags: [Install](INSTALL.md#options).
 
-`--provider` sets `active_provider:` in the installed copy of
-`claude/model-routing.yaml` and re-renders the routing digest so your rules
-file's (`CLAUDE.md` or `AGENTS.md`) `BEGIN/END ROUTING` block shows resolved
-model names for that provider, not abstract tier labels. Omit the flag to use
-the platform default (`anthropic` for `claude`, `openai` for `codex`, `gemini`
-for `antigravity`).
+To change it later, follow [Change the provider](INSTALL.md#change-the-provider). The change
+is complete when the check says `PASS`.
 
-## Switching later
+## Which agent can use what
 
-`active_provider:` is the **only line a provider swap edits** — that
-invariant is load-bearing throughout the schema (`task_classes:` never
-changes when you switch). To switch:
+| Agent | What works |
+|---|---|
+| **Claude Code** | Everything. The author uses Gearbox in it every day |
+| **OpenAI Codex** | The routing policy, the plan runner, and [Codex versions of 21 skills](MODULES.md#use-a-module-in-codex) |
+| **Google Antigravity** | The routing policy and four skills, in the app and in the command line |
+| **Claude Code on GLM models** | The plan runner can run a plan on Z.ai models, from a separate Claude Code setup (`~/.claude-glm`) |
+| **Claude Code on Gemini models** | [A guide](../harness/docs/gemini-claude-code-setup.md) with a proxy. Experimental |
+| **Another agent, or your CI** | The policy is a YAML file, and the resolver is one Python function. [Integration](INTEGRATION.md) |
 
-1. Edit `active_provider:` in `claude/model-routing.yaml`.
-2. Confirm the target profile's `calibration.status` is `researched`, not
-   `unresearched` — an unresearched profile as the *active* one is a hard
-   validation error (see below), not a soft warning.
-3. Re-render the digest so `CLAUDE.md` / `AGENTS.md` reflects the new
-   provider's resolved
-   model names: run `claude/scripts/render-routing-digest.py` on the edited
-   policy (the exact command is in
-   [INSTALL.md § Change the provider](INSTALL.md#change-the-provider)). Do not
-   re-run `install.sh` with your old flags for this: it copies this repo's
-   policy over the installed one and sets the provider from `--provider`, which
-   undoes your edit.
-4. Re-run the drift guard: `claude/scripts/verify-routing.sh --full`. It checks
-   that every `task_classes[*].tier` resolves under the new
-   `providers[active_provider].models`, that `version:` is present and
-   semver-shaped, that `resolve_route.py` resolves every task class for every
-   provider, and that the `CLAUDE.md` / `AGENTS.md` block matches the policy —
-   so run it after step 3. It does not check other consumers you may have
-   registered in the policy's `consumers:` block; keep those in sync yourself.
+Hooks, the status line and subagent files are functions of Claude Code. They do not work in
+other agents.
 
-There is no partial-switch state: either the guard is green on the new
-provider, or you haven't actually switched.
+## Effort is not the same everywhere
 
-## Per-provider effort semantics
+"High" at one company is not "high" at another. So the policy never compares them. It says
+`light`, `standard` or `thorough`, and each provider has its own table for these words.
 
-**There is no cross-provider effort equivalence** — see `ARCHITECTURE.md` §2
-for why this is a permanent design decision, not a gap to fill later. Each
-profile's `effort.map` is that provider's own policy for translating the
-neutral `light` / `standard` / `thorough` intent into its native dial:
+| Provider | What the setting changes |
+|---|---|
+| `anthropic` | All output: the thinking, the text and the number of tool calls. A low effort makes the agent do less, not only think less |
+| `openai` | How long the model thinks before the visible answer |
+| `gemini` | The limit for thinking. The model can use less. Do not send `thinking_budget` with it: the API refuses both together |
+| `zai` | Thinking is always on. Z.ai recommends `max` for code, so only light work gets a lower level |
 
-| Provider | Native control | What it actually governs |
-|---|---|---|
-| `anthropic` | `effort` | ALL token spend (text + tool calls + thinking) **and** visibly shapes agentic behavior — how many tool calls, how much preamble, how tightly the model scopes to what was asked. Turning it down changes how the agent behaves, not just how long it thinks. |
-| `openai` | `reasoning_effort` (Responses API: `reasoning.effort`; Chat Completions: `reasoning_effort`) | Internal reasoning-token depth before the visible response. Not documented to carry Anthropic's agentic-behavior-shaping property. |
-| `gemini` | `thinking_level` | A maximum-depth ceiling on internal reasoning before responding. A bound, not a spend-shaping dial. Mutually exclusive with the legacy `thinking_budget` param (setting both is a 400 error). |
-| `zai` | `reasoning_effort` (`low` / `high` / `max`) | Thinking is always on. The vendor recommends `max` for coding, so every serious intent maps to `max` and only `light` keeps a low rung. Two models carry three tiers: `cheap_fast` and `workhorse` share one id, and the escalation walk skips the aliased rung. |
+When a model has no such setting, the table says `null`, and you leave the setting out.
 
-Each provider's `effort.map` in `claude/model-routing.yaml` is the actual
-intent → native-level table, per tier, with a `source:` doc link and an
-inline note on any tier whose model rejects the dial entirely (mapped to
-`null` for every intent — omit the param rather than guess a value). Read
-that block directly rather than trusting a summary here to stay current.
+## Keep the names correct
 
-## Staleness cadence for the shipped example profiles
+A wrong model name or an old price makes each route wrong. Check a provider when it brings a
+new model, and at least four times a year:
 
-The four shipped profiles (`anthropic` / `openai` / `gemini` / `zai`) are dated
-examples, correct as of their `calibration.date`. **Re-verify each example
-provider's model ids, prices, and effort-dial semantics against that
-provider's current docs on the earlier of: that provider's next model
-release, or at least quarterly.** When you do:
+1. Type `/routing-update` in your clone of this repo. It reads the pages of the company,
+   shows the change, and waits for your yes.
+2. Or do it by hand: correct `models:`, `effort.map` and `prices` for that provider, set
+   `calibration.date` to today, and run the [check](INSTALL.md#check-it-later).
 
-1. Confirm/update `models:`, `effort.map`, and `prices.<name>` against
-   first-party docs (never memory — see `docs/METHODOLOGY.md` §2).
-2. Bump `calibration.date` (and `provider_version` if the provider names
-   one) to the day you checked.
-3. Run the drift guard — it only warns (it does not fail) once
-   `calibration.date` crosses the staleness horizon, including in the normal
-   CI build (`.github/workflows/verify.yml`). A separate weekly job
-   (`.github/workflows/staleness.yml`) fails and opens an issue when a
-   provider's `calibration.date` is stale, so a re-verify that isn't stamped
-   will surface on its own. Neither job reads the `as_of` dates on model and
-   price lines: keep those in step with `calibration.date` yourself.
-4. Land the update through `/routing-update` so the version bump and
-   CHANGELOG entry travel with it (`docs/METHODOLOGY.md` §4).
+The check warns when a date is too old. In this repo, a weekly job also opens an issue.
+Decide who does this in your team. If nobody does, the examples become old without a sign.
 
-**Owner:** whoever runs `/routing-update` for this deployment. If that's
-unowned in your setup, assign it before you rely on the shipped profiles past
-one quarter — an unowned staleness cadence is how "verify-before-use example"
-quietly becomes "trusted stale data."
+## Add another provider
 
-## Provider not in the shipped set?
-
-Adding a new one is a data-only change — no code, no schema change. Follow
-`docs/METHODOLOGY.md` §5 end to end.
+You add data, not code. [The steps](METHODOLOGY.md) are in section 5. The format is in
+[ARCHITECTURE.md](../ARCHITECTURE.md), section 3.

@@ -1,29 +1,52 @@
 # Outside-idea triage (`/worth-adopting`, `/jev-fit-scan`)
 
-`/worth-adopting` reads an outside source (an article, a video transcript, a
-post, a repo) and judges each idea in it against your repo: ADOPT, TRIAL, PARK
-or DROP. `/jev-fit-scan` finds places in a repo where one vendor's
-verdict-only model (TypeSafe's Jev) could replace a model call.
+Tells you which ideas from an article, video, post or repo are worth adding to your own
+repo. `/worth-adopting` gives each idea a verdict: ADOPT, TRIAL, PARK or DROP.
+`/jev-fit-scan` finds places in your repo where TypeSafe's Jev, a model that only returns
+verdicts, can replace a model call.
+
+```bash
+./install-module outside-ideas
+```
 
 | | |
 |---|---|
-| **Status** | Optional. `worth-adopting`: stable. `jev-fit-scan`: niche — useful only if you consider that vendor. |
-| **Platform** | Any with `python3` and web access |
-| **Needs** | A web fetch tool for URLs. `jev-fit-scan --deep` also needs Claude Code's Workflow tool, `gh` and `curl`. |
+| **Status** | Optional. `worth-adopting`: stable. `jev-fit-scan`: niche, useful only if you consider that vendor. |
+| **Platform** | Any with `python3`, `git` and web access |
+| **Needs** | A web fetch tool for URLs. `/worth-adopting` needs a repo with `origin/main`, and `yt-dlp` and `ffmpeg` for videos. `jev-fit-scan --deep` needs Claude Code's Workflow tool, `gh` and `curl`. |
+
+## Use it
+
+| You say | What happens |
+|---|---|
+| `/worth-adopting <URL>`, or "is this worth adopting" with a link or pasted text | It reads the whole source and searches your repo for each idea. You get a short answer, a report and, when there is something to decide, at most three options. |
+| `/worth-adopting <URL> --repo <path>` | The same, judged against another repo. |
+| `/jev-fit-scan` | It reads the current Jev docs and your repo. It reports where Jev fits, or that it fits nowhere. |
+
+Neither command builds the changes that it proposes.
 
 ## What you get
 
-- `harness/skills/worth-adopting/` — a 7-step checklist, one verdict per idea, a report template and a ledger template. It also looks for where an idea applies above the target repo, keeps the source's main principles (three at most) apart from its concrete proposals, and checks the three weakest drops before it reports.
-- `harness/skills/worth-adopting/scripts/wa_ledger.py` — the only way the skill reads or writes the ledger. `find '<author>|<tool>|<slug>'` prints one short line per matching row; `row '<date or source>'` prints one row, or one cell with `--field result`. A ledger row is 1 to 5 KB, so reading the whole file overflows the tool output and a cut cell reads as a fact. `scripts/x_source.py` saves one X post as a text source, with picture sheets of its video (needs `ffmpeg`). `scripts/youtube_source.py <url> <out-dir>` saves a YouTube video as one text source: the captions, with a marker at each moment the picture changes (a slide, a screen, a demo).
-- `harness/skills/jev-fit-scan/` — the scan, the fit rules, a dated snapshot of the vendor docs, and scripts (`jev_docs.py`, `scan_sites.py`, `site_signals.py`, `deep_scan.workflow.js`). The `evals/` folder holds test fixtures only.
+- `harness/skills/worth-adopting/`: a 7-step checklist, a report template and the ledger (the list of sources you judged before).
+  - `scripts/wa_ledger.py` reads and writes the ledger.
+  - `scripts/x_source.py` saves one X post as text, with pictures.
+  - `scripts/youtube_source.py` saves a YouTube video's captions and screen changes.
+- `harness/skills/jev-fit-scan/`: the scan, the fit rules, a dated copy of the vendor docs and the scripts (`jev_docs.py`, `scan_sites.py`, `site_signals.py`, `deep_scan.workflow.js`). Its `evals/` folder holds test data only.
 
 ## Install
+
+`./install-module outside-ideas` does these steps for you.
+
+<details>
+<summary>Install by hand</summary>
 
 ```bash
 mkdir -p ~/.claude/skills
 cp -R harness/skills/worth-adopting harness/skills/jev-fit-scan ~/.claude/skills/
 rm -r ~/.claude/skills/jev-fit-scan/evals     # optional: test fixtures
 ```
+
+</details>
 
 ## Check it works
 
@@ -32,7 +55,7 @@ python3 ~/.claude/skills/jev-fit-scan/scripts/jev_docs.py --self-test
 ```
 
 It prints `self-test ok`. For the other skill, type `/worth-adopting <a blog post URL>`:
-you get one verdict per idea, or "nothing here".
+you get one verdict for each idea, or "nothing here".
 
 ## Remove
 
@@ -42,19 +65,18 @@ rm -r ~/.claude/skills/worth-adopting ~/.claude/skills/jev-fit-scan
 
 ## Cautions
 
-- `/worth-adopting` writes a report and a ledger file
-  (`docs/worth-adopting/LEDGER.md`) in the target repo. It builds nothing.
-  Its step 1 makes a worktree from `origin/main` and works there, so a local
-  checkout that is behind cannot hide an earlier run from the ledger.
-  Read and change the ledger with `wa_ledger.py`, never with `cat`, `grep` or
-  an editor: a cell cut by hand is not a fact.
-- It mentions a placeholder repo name (`~/your-private-harness`) from the
-  original setup. Name your target repo, or pass `--repo <path>`.
-- For an X link, `x_source.py` asks a public service, `api.fxtwitter.com`, for the
-  text of the post. That service sees the link.
-- The optional challenge by another vendor's model needs the [Council](council.md)
-  module and `council_auto_policy` with `enabled: true`. Without them it is skipped.
-- `/jev-fit-scan` sends no repo content out. In deep mode, its agents read web
-  pages, which it treats as untrusted data. Keep permission prompts on.
-- `/jev-fit-scan` can only be started by you (`disable-model-invocation`).
-- Its vendor snapshot is dated. It goes stale.
+- **`/worth-adopting` writes to your repo and opens a pull request.** It works in a new
+  worktree from `origin/main`. After you answer, it opens one pull request with the report
+  and the ledger row, under `docs/worth-adopting/`. It also saves a preview in `~/Downloads/`.
+- **A large repo turns on the deep scan of `/jev-fit-scan`.** It happens over 90 candidate
+  places and starts parallel agents. Pass `--no-deep` to stop that. Those agents read web
+  pages, so keep permission prompts on.
+- **An X link goes to a third party.** `x_source.py` asks `api.fxtwitter.com` for the post.
+- **The skill files name a placeholder repo, `~/your-private-harness`.** Name your target
+  repo, or pass `--repo <path>`.
+- **A second opinion from another vendor is optional.** It needs [Council](council.md) with
+  `council_auto_policy` set to `enabled: true`. Without them it is skipped.
+- **`/jev-fit-scan` sends no repo content to TypeSafe or a search engine.** Only you can
+  start it.
+- **The stored copy of the Jev docs goes stale.** The scan reads the live docs, and marks
+  each fact that it could not check.
