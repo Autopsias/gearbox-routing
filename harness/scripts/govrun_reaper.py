@@ -82,7 +82,7 @@ def proc_start(pid):
 
 
 def ancestor_claude():
-    """(pid, start) of the nearest ancestor process named claude, else (None, None)."""
+    """(pid, start) of the nearest ancestor process that is an agent (claude, or agy: Antigravity), else (None, None)."""
     table = {}
     for line in _ps("-A", "-o", "pid=,ppid=,comm=").splitlines():
         parts = line.split(None, 2)
@@ -93,7 +93,7 @@ def ancestor_claude():
         ppid = table.get(pid, (0, ""))[0]
         if ppid <= 1:
             return None, None
-        if table.get(ppid, (0, ""))[1] == "claude":
+        if table.get(ppid, (0, ""))[1] in ("claude", "agy"):
             return ppid, proc_start(ppid)
         pid = ppid
     return None, None
@@ -115,15 +115,20 @@ def _jobs_dir():
     return d
 
 
+def size_key(argv_hash):
+    """The same command needs another size in another repository; all worktrees of one repository share it."""
+    return hashlib.sha1(f"{_git('rev-parse', '--path-format=absolute', '--git-common-dir')}\0{argv_hash}".encode()).hexdigest()[:16]
+
+
 def write_job(klass, cmd, max_run=None):
     """Write this process's job record (atomic) and return it. Deadline stays null
     until full admission (see start_deadline), so queue time never counts."""
     claude_pid, claude_start = ancestor_claude()
-    pid = os.getpid()
+    pid, argv_hash = os.getpid(), hashlib.sha1("\0".join(cmd).encode()).hexdigest()[:16]
     rec = {
         "pid": pid, "pgid": os.getpgrp(), "pid_start": proc_start(pid),
         "class": klass, "program": os.path.basename(cmd[0]) if cmd else "?",
-        "argv_hash": hashlib.sha1("\0".join(cmd).encode()).hexdigest()[:16],
+        "argv_hash": argv_hash, "size_key": size_key(argv_hash),
         "repo": _git("rev-parse", "--show-toplevel"),
         "branch": _git("rev-parse", "--abbrev-ref", "HEAD"),
         "session_id": os.environ.get("CLAUDE_CODE_SESSION_ID") or None,
@@ -141,6 +146,17 @@ def _store(rec):
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(rec) + "\n")
     os.replace(tmp, path)
+
+
+def note_job(rec, **facts):
+    """Add facts to a waiting job's record (why it waits, its size), for Run Board. Writes only a change."""
+    if all(rec.get(k) == v for k, v in facts.items()):
+        return
+    rec.update(facts)
+    try:
+        _store(rec)
+    except OSError:
+        pass  # the record is advisory
 
 
 def start_deadline(rec, acquired_at):

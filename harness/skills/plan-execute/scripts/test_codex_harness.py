@@ -425,7 +425,7 @@ def test_plan_harness_codex_discloses_egress_on_turn_one(tmp_path, capsys, ssot,
     out = json.loads(capsys.readouterr().out)
     assert out["harness"] == "codex"
     assert out["egress"] == {"root": str(egress_root), "restricted_hit": None,
-                             "opted_in": False}
+                             "opted_in": False, "google_opted_in": False}
 
     # A restricted tree is named BEFORE any dispatch — by then the orchestrator
     # (itself a Codex process) has already read the tree, so this is the only

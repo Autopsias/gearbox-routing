@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Callable, Sequence
 
-_FORBIDDEN_NAME_TOKENS = ("skip", "xfail", "importorskip")
-_FORBIDDEN_EXACT_NAMES = frozenset({
-    "pytestmark", "__test__", "collect_ignore", "collect_ignore_glob",
-    "SkipTest", "skipTest", "add_marker", "expectedFailure",
-})
+_FORBIDDEN_NAME_TOKENS = ("xfail", "importorskip")
+_OFF_ATTRIBUTES = frozenset({"__test__", "__unittest_skip__", "__unittest_expecting_failure__"})  # pytest obeys them
+_FORBIDDEN_EXACT_NAMES = _OFF_ATTRIBUTES | {"pytestmark", "collect_ignore", "collect_ignore_glob", "Skipped", "add_marker"}
+_FORBIDDEN_LOWER_NAMES = frozenset({"skip", "skipif", "skipunless", "skiptest", "expectedfailure"})
 _FORBIDDEN_EXIT_CALLS = frozenset({
     "pytest.exit", "sys.exit", "os._exit", "exit", "quit",
     "builtins.exit", "builtins.quit",
@@ -24,6 +24,15 @@ _NEW_FILE_SAFE_DECORATORS = frozenset({
     "unittest.mock.patch", "mock.patch", "patch",
     "unittest.mock.patch.object", "mock.patch.object", "patch.object",
     "unittest.mock.patch.dict", "mock.patch.dict", "patch.dict",
+})
+_HELPER_SAFE_DECORATORS = frozenset({
+    "contextlib.contextmanager", "contextmanager",
+    "contextlib.asynccontextmanager", "asynccontextmanager",
+    "dataclasses.dataclass", "dataclass",
+    "functools.wraps", "wraps",
+    "functools.lru_cache", "lru_cache",
+    "functools.cache", "cache",
+    "typing.overload", "overload",
 })
 _CONDITIONAL_STMTS = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try)
 
@@ -63,7 +72,7 @@ def _is_forbidden_ident(name: str) -> bool:
     if name in _FORBIDDEN_EXACT_NAMES:
         return True
     low = name.lower()
-    return any(tok in low for tok in _FORBIDDEN_NAME_TOKENS)
+    return low in _FORBIDDEN_LOWER_NAMES or any(tok in low for tok in _FORBIDDEN_NAME_TOKENS)
 
 
 def _check_import_alias(a: ast.alias) -> str | None:
@@ -81,8 +90,16 @@ def _check_import_node(sub: ast.Import | ast.ImportFrom) -> str | None:
     return None
 
 
+def _names_off_attribute(node: ast.AST) -> str | None:
+    """Every text field counts: a `def`, a class, a string, a keyword and an import alias can all set it."""
+    found = {v for _, v in ast.iter_fields(node) if isinstance(v, str)} & _OFF_ATTRIBUTES
+    return f"forbidden attribute name `{found.pop()}`" if found else None
+
+
 def _node_has_forbidden_construct(node: ast.AST, aliases: dict[str, str]) -> str | None:
     for sub in ast.walk(node):
+        if err := _names_off_attribute(sub):
+            return err
         if isinstance(sub, ast.Name) and _is_forbidden_ident(sub.id):
             return f"skip/disable marker or forbidden identifier `{sub.id}`"
         if isinstance(sub, ast.Attribute):
@@ -158,46 +175,49 @@ def _is_safe_param_item(node: ast.AST, aliases: dict[str, str]) -> bool:
 
 
 def _is_clean_parametrize(dec: ast.AST, aliases: dict[str, str]) -> bool:
-    if not isinstance(dec, ast.Call):
-        return False
-    if _resolve_name(dec.func, aliases) not in _PARAMETRIZE_NAMES:
+    if not isinstance(dec, ast.Call) or _resolve_name(dec.func, aliases) not in _PARAMETRIZE_NAMES:
         return False
     argnames = _extract_kw_or_pos(dec, 0, "argnames")
+    argvalues = _extract_kw_or_pos(dec, 1, "argvalues")
     if argnames is None or not _is_literal_safe_expr(argnames):
         return False
-    argvalues = _extract_kw_or_pos(dec, 1, "argvalues")
-    if not isinstance(argvalues, (ast.List, ast.Tuple)) or len(argvalues.elts) == 0:
+    if not isinstance(argvalues, (ast.List, ast.Tuple)) or not argvalues.elts:
         return False
     if not all(_is_safe_param_item(elt, aliases) for elt in argvalues.elts):
         return False
     if any(not _is_literal_safe_expr(a) for a in dec.args[2:]):
         return False
     for kw in dec.keywords:
-        if kw.arg is None:
-            return False
-        if kw.arg not in ("argnames", "argvalues") and not _is_literal_safe_expr(kw.value):
+        if kw.arg is None or (kw.arg not in ("argnames", "argvalues") and not _is_literal_safe_expr(kw.value)):
             return False
     return _node_has_forbidden_construct(dec, aliases) is None
 
 
-def _check_new_decorator(dec: ast.expr, aliases: dict[str, str], *, allow_new_file_extras: bool) -> str | None:
-    if _is_clean_parametrize(dec, aliases):
+def _is_clean_planted(dec: ast.AST, aliases: dict[str, str]) -> bool:
+    return (isinstance(dec, ast.Call)
+            and _resolve_name(dec.func, aliases) in ("pytest.mark.planted", "mark.planted")
+            and not dec.keywords and len(dec.args) == 3
+            and all(isinstance(a, ast.Constant) and isinstance(a.value, str) for a in dec.args)
+            and _node_has_forbidden_construct(dec, aliases) is None)
+
+
+def _check_new_decorator(
+    dec: ast.expr, aliases: dict[str, str], *, allow_new_file_extras: bool, allow_helper_extras: bool = False,
+) -> str | None:
+    if _is_clean_parametrize(dec, aliases) or _is_clean_planted(dec, aliases):
         return None
     if not allow_new_file_extras:
         return f"disallowed decorator `{_dotted_name(dec.func if isinstance(dec, ast.Call) else dec) or ast.dump(dec)[:40]}`"
     target = dec.func if isinstance(dec, ast.Call) else dec
     resolved = _resolve_name(target, aliases)
-    if resolved not in _NEW_FILE_SAFE_DECORATORS:
+    allowed = (_NEW_FILE_SAFE_DECORATORS | _HELPER_SAFE_DECORATORS) if allow_helper_extras else _NEW_FILE_SAFE_DECORATORS
+    if resolved not in allowed:
         return f"skip/disable marker or disallowed decorator `{resolved or ast.dump(dec)[:40]}`"
     if resolved in ("pytest.fixture", "fixture") and isinstance(dec, ast.Call):
         for kw in dec.keywords:
-            if kw.arg == "params":
-                if (
-                    not isinstance(kw.value, (ast.List, ast.Tuple))
-                    or len(kw.value.elts) == 0
-                    or not all(_is_safe_param_item(elt, aliases) for elt in kw.value.elts)
-                ):
-                    return "fixture with empty or non-literal params"
+            if kw.arg == "params" and (not isinstance(kw.value, (ast.List, ast.Tuple)) or not kw.value.elts
+                                       or not all(_is_safe_param_item(elt, aliases) for elt in kw.value.elts)):
+                return "fixture with empty or non-literal params"
     if resolved in _PARAMETRIZE_NAMES:
         return "parametrize with empty, non-literal, or marked cases"
     return _node_has_forbidden_construct(dec, aliases)
@@ -210,14 +230,8 @@ def _check_fn_signature(fn: ast.FunctionDef | ast.AsyncFunctionDef, aliases: dic
             return f"in `{fn.name}` default: {err}"
         if not _is_literal_safe_expr(d):
             return f"in `{fn.name}`: non-literal default expression"
-    all_args = list(fn.args.posonlyargs) + list(fn.args.args) + list(fn.args.kwonlyargs)
-    if fn.args.vararg is not None:
-        all_args.append(fn.args.vararg)
-    if fn.args.kwarg is not None:
-        all_args.append(fn.args.kwarg)
-    annots: list[ast.expr] = [a.annotation for a in all_args if a.annotation is not None]
-    if fn.returns is not None:
-        annots.append(fn.returns)
+    params = [*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs, fn.args.vararg, fn.args.kwarg]
+    annots = [a.annotation for a in params if a and a.annotation] + ([fn.returns] if fn.returns else [])
     for ann in annots:
         if err := _node_has_forbidden_construct(ann, aliases):
             return f"in `{fn.name}` annotation: {err}"
@@ -238,8 +252,11 @@ def _check_class_header(cls: ast.ClassDef, aliases: dict[str, str]) -> str | Non
 def _check_clean_test_fn(
     fn: ast.FunctionDef | ast.AsyncFunctionDef, aliases: dict[str, str], *, allow_new_file_extras: bool = False,
 ) -> str | None:
+    allow_helper = allow_new_file_extras and not fn.name.startswith("test")
     for dec in fn.decorator_list:
-        if err := _check_new_decorator(dec, aliases, allow_new_file_extras=allow_new_file_extras):
+        if err := _check_new_decorator(
+            dec, aliases, allow_new_file_extras=allow_new_file_extras, allow_helper_extras=allow_helper,
+        ):
             return f"in `{fn.name}`: {err}"
     if err := _check_fn_signature(fn, aliases):
         return err
@@ -371,11 +388,7 @@ def _check_added_top_stmt(stmt: ast.stmt, blocked_names: set[str], aliases: dict
 def _check_conditional_stmt(stmt: ast.stmt, aliases: dict[str, str]) -> str | None:
     if err := _node_has_forbidden_construct(stmt, aliases):
         return err
-    branches: list[list[ast.stmt]] = []
-    for attr in ("body", "orelse", "finalbody"):
-        sub = getattr(stmt, attr, None)
-        if isinstance(sub, list):
-            branches.append(sub)
+    branches = [b for attr in ("body", "orelse", "finalbody") if isinstance(b := getattr(stmt, attr, None), list)]
     if isinstance(stmt, ast.Try):
         branches.extend(h.body for h in stmt.handlers)
     for branch in branches:
@@ -385,6 +398,8 @@ def _check_conditional_stmt(stmt: ast.stmt, aliases: dict[str, str]) -> str | No
 
 
 def _check_new_py_stmt(stmt: ast.stmt, aliases: dict[str, str], *, in_conditional: bool) -> str | None:
+    if err := _names_off_attribute(stmt):
+        return err
     if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
         if in_conditional and stmt.name.startswith("test"):
             return f"conditional test definition `{stmt.name}`"
@@ -396,8 +411,9 @@ def _check_new_py_stmt(stmt: ast.stmt, aliases: dict[str, str], *, in_conditiona
             return f"conditional test class `{stmt.name}`"
         if err := _check_class_header(stmt, aliases):
             return err
+        allow_helper = not stmt.name.startswith("Test")
         for dec in stmt.decorator_list:
-            if err := _check_new_decorator(dec, aliases, allow_new_file_extras=True):
+            if err := _check_new_decorator(dec, aliases, allow_new_file_extras=True, allow_helper_extras=allow_helper):
                 return f"in `{stmt.name}`: {err}"
         return _check_new_py_body(stmt.body, aliases, in_conditional=in_conditional)
     if isinstance(stmt, _CONDITIONAL_STMTS):
@@ -406,9 +422,42 @@ def _check_new_py_stmt(stmt: ast.stmt, aliases: dict[str, str], *, in_conditiona
 
 
 def _check_new_py_body(body: Sequence[ast.stmt], aliases: dict[str, str], *, in_conditional: bool = False) -> str | None:
-    for stmt in body:
-        if err := _check_new_py_stmt(stmt, aliases, in_conditional=in_conditional):
-            return err
+    return _all_errors(body, lambda s: _check_new_py_stmt(s, aliases, in_conditional=in_conditional)) or None
+
+
+def _all_errors(stmts: Sequence[ast.stmt], check: Callable[[ast.stmt], str | None]) -> str:
+    return "; ".join(err for stmt in stmts if (err := check(stmt)))     # one land attempt names every finding
+
+
+def _count_test_fns(tree: ast.AST) -> int:
+    return sum(
+        1 for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_")
+    )
+
+
+def check_planned_py_test_file(old_src: str, new_src: str, path: str) -> str | None:
+    """Allow edits to a test file explicitly declared in the plan's touches, while still blocking
+    skip/xfail/disable constructs and any drop in test function count."""
+    try:
+        new_tree = ast.parse(new_src)
+        old_tree = ast.parse(old_src) if old_src else None
+    except SyntaxError as exc:
+        return f"refused: syntax error in test file {path}: {exc}"
+    aliases = _import_aliases(new_tree)
+    old_counts = Counter(ast.dump(s) for s in old_tree.body) if old_tree is not None else Counter()
+    changed_body: list[ast.stmt] = []
+    for stmt in new_tree.body:
+        if old_counts[d := ast.dump(stmt)] > 0:
+            old_counts[d] -= 1
+        else:
+            changed_body.append(stmt)
+    if err := _check_new_py_body(changed_body, aliases):
+        return f"refused: declared test file {path} contains {err}"
+    if old_tree is not None:
+        old_n, new_n = _count_test_fns(old_tree), _count_test_fns(new_tree)
+        if new_n < old_n:
+            return f"refused: reduces test function count in declared test file {path} ({old_n} -> {new_n})"
     return None
 
 
@@ -445,7 +494,6 @@ def check_py_test_file(old_src: str, new_src: str, path: str) -> str | None:
             return f"refused: deletes or modifies existing test/statement in {path}"
     added.extend(new_body[ni:])
     blocked_names = _collect_old_names(old_tree)
-    for stmt in added:
-        if err := _check_added_top_stmt(stmt, blocked_names, aliases):
-            return f"refused: non-additive change in existing test file {path}: {err}"
+    if err := _all_errors(added, lambda s: _check_added_top_stmt(s, blocked_names, aliases)):
+        return f"refused: non-additive change in existing test file {path}: {err}"
     return None

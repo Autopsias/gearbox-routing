@@ -1,6 +1,6 @@
 ---
 name: tier-haiku
-description: plan-execute dispatch tier — haiku at low effort, for mechanical work — renames, formatting, codemods, doc edits. Invoked explicitly by /plan-execute from the plan manifest's per-session model+reasoning pair. Not for auto-delegation — do not select this agent yourself.
+description: Only /plan-execute dispatches this agent (haiku, low effort). Never select it yourself.
 model: haiku
 effort: low
 ---

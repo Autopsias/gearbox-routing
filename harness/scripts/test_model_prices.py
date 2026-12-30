@@ -33,6 +33,14 @@ def test_rates_match_the_served_id_exactly(tmp_path):
     assert model_prices.rates(t, None) is None
 
 
+def test_a_new_model_borrows_the_newest_row_of_its_family_only():
+    t = dict.fromkeys(("claude-opus-4-8", "claude-opus-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-haiku-5-5>100000"))
+    assert model_prices.newest_in_family(t, "claude-opus-5-6") == "claude-opus-5-5"
+    assert model_prices.newest_in_family(t, "claude-haiku-6") == "claude-haiku-5-5"   # never the long-prompt entry
+    for other in ("claude-newname-1", "gpt-6.2-sol", "", None):
+        assert model_prices.newest_in_family(t, other) is None
+
+
 def test_the_block_ends_at_the_next_top_level_key_and_is_optional(tmp_path):
     p = tmp_path / "ssot.yaml"
     p.write_text(SSOT)

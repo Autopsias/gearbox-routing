@@ -252,6 +252,11 @@ def source_label(source: pathlib.Path) -> str:
 
 
 def render(name: str, source: pathlib.Path, desc: str, body: str) -> str:
+    if name == "repo-health":
+        # The mirror lacks the vendor tree and Gearbox's shared ontology tools.
+        directory = source_label(source.parent)
+        body = re.sub(r"^`<skill>` below .*", lambda _: f"Use the complete installation at `{directory}`.", body, flags=re.M)
+        body = body.replace("<skill>/", f"{directory}/")
     # Emit the frontmatter with PyYAML rather than by hand. Descriptions carry
     # colons, quotes, ">" and apostrophes; hand-rolled quoting got many of them
     # wrong in one pass, and an unparseable skill is an absent skill.

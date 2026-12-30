@@ -49,11 +49,13 @@ in the changeset's Confidence section.
 Trigger: the `claude` binary version changed (effort honoring is binary-version-dependent
 and unobservable post-hoc — it has flipped inert→live between adjacent versions before).
 
-1. Run `python3 evals/historical/run_ladder.py run --run-name <name> --phase core36_anthropic --repeats 1 --core36 evals/historical/core36.json --provider anthropic --model sonnet --levels low medium high`
+1. In `<your-org>/<your-eval-repo>`, run `python3 run_ladder.py run --run-name <name> --phase core36_anthropic --repeats 1 --core36 core36.json --provider anthropic --model sonnet --levels low medium high`
    (or substitute the target `--model`; for gateway providers `bedrock`/`openrouter`/`orca`,
-   `python3 evals/historical/run_ladder.py probe-model --provider <provider> --model <model>`
-   probes effort-dial support; costs real trials). Its per-(model,effort) verdicts are the
-   research output.
+   `python3 run_ladder.py probe-model --provider <provider> --model <model>` probes effort-dial
+   support; costs real trials). The per-(model,effort) verdicts from that `run_ladder.py`
+   run or probe in `model-eval` are the research output; vendor accepted scorecards into
+   Gearbox at `evals/routing/modeval-bundle/` and verify offline with
+   `python3 ~/.claude/skills/routing-update/scripts/read_modeval_bundle.py --dry-run`.
 2. If the dial is inert anywhere it matters: that's the changeset content — document which
    pairs are inert on this binary, and propose whatever the SSOT should say about it. Do
    not silently keep effort pins the binary ignores.

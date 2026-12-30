@@ -117,11 +117,28 @@ def extract(raw):
 _NO_CHECKPOINT = frozenset({"", "null", "none"})
 
 
-def parse_and_validate_schema(json_text):
+def _no_duplicate_keys_hook(pairs):
+    out = {}
+    for k, v in pairs:
+        if k in out:
+            raise ValueError(f"duplicate JSON key {k!r}")
+        out[k] = v
+    return out
+
+
+def _load_closeout_json(json_text):
     try:
-        data = json.loads(json_text)
+        return json.loads(json_text, object_pairs_hook=_no_duplicate_keys_hook), None
     except json.JSONDecodeError as e:
-        return {"status": "json_error", "raw": json_text, "error": str(e)}
+        return None, {"status": "json_error", "raw": json_text, "error": str(e)}
+    except ValueError as e:
+        return None, {"status": "json_error", "raw": json_text, "error": str(e), "retryable_schema_error": False}
+
+
+def parse_and_validate_schema(json_text):
+    data, err = _load_closeout_json(json_text)
+    if err is not None:
+        return err
     if not isinstance(data, dict):
         return {
             "status": "schema_error",
@@ -242,7 +259,8 @@ def verify_skill_violations(data):
                  "passes, or report BLOCKED. Only when the SAME failure reproduces on the unchanged base "
                  "commit (or the owner waived it), add 'verify_skill.waiver' naming that base commit and "
                  "the failing check")
-    return v
+    import repo_verify
+    return v + repo_verify.coverage_violations(data)
 
 
 def _plan_impact_schema(all_ids):
@@ -279,6 +297,7 @@ def build_closeout_schema(manifest, sessions):
     no claude member. Output is deterministic: sorted enums, fixed key order, no per-member const."""
     if os.environ.get(CLOSEOUT_SCHEMA_ENV, "").strip().lower() == "off" or not sessions:
         return None
+    import repo_verify
     version = manifest.get("plan_schema_version") or 0
     items = sorted({i for s in sessions for i in s.get("items", [])})
     item_list = {"type": "array", "items": {"type": "string", "enum": items} if items else {"type": "string"}}
@@ -291,7 +310,7 @@ def build_closeout_schema(manifest, sessions):
         "verify_skill": {"type": "object", "required": ["result"], "properties": {
             "result": {"type": "string", "enum": sorted(VERIFY_SKILL_RESULTS)},
             "reason": {"type": ["string", "null"]},
-            "waiver": {"type": ["string", "null"]}}},
+            "waiver": {"type": ["string", "null"]}, **repo_verify.COVERAGE_SCHEMA}},
         # Declared because a structured answer follows the declared properties, not the prompt text:
         # an undeclared `evidence` was left out or nested in notes (2 reworks).
         "evidence": {"type": ["array", "null"]},
@@ -314,8 +333,8 @@ def closeout_schema_digest(schema):
 
 def semantic_verify(data, session_id, session_items, all_session_ids=None,
                     plan_schema_version=None):
-    """items_completed/blocked subset of session.items, no overlap, full
-    coverage for DONE, session-id match — plus ``plan_impact`` on v3+ plans and
+    """items_completed/blocked subset of session.items, no overlap, every item
+    completed for DONE, session-id match — plus ``plan_impact`` on v3+ plans and
     the BLOCKED ``decision_brief`` on v5+ plans."""
     violations = []
     if data["session"] != session_id:
@@ -339,9 +358,10 @@ def semantic_verify(data, session_id, session_items, all_session_ids=None,
         violations.append(f"items both completed and blocked: {sorted(overlap)}")
 
     if data["result"] == "DONE":
-        covered = completed | blocked
-        if covered != scope:
-            missing = scope - covered
+        # A blocked item is unfinished work: land reads session statuses only, so DONE would publish without it.
+        if blocked & scope:
+            violations.append(f"result=DONE but items are blocked: {sorted(blocked & scope)}; use PARTIAL or BLOCKED")
+        if missing := scope - completed - blocked:
             violations.append(
                 f"result=DONE but items not all accounted for; uncovered: {sorted(missing)}"
             )
@@ -370,12 +390,17 @@ def run_pipeline(raw, session_id, session_items, all_session_ids=None,
     is 'ok' (with 'parsed') or one of the failure states with diagnostics."""
     step = extract(raw)
     if step["status"] != "ok":
-        return step
+        return cn.mark_retryable_schema(
+            step, session_id, plan_dir, schema_repair_attempts, args=args, raw=raw,
+        )
     warnings = list(step.get("warnings", ()))
     step = parse_and_validate_schema(step["json_text"])
     if step["status"] != "ok":
-        return cn.mark_retryable_schema(step, session_id, plan_dir, schema_repair_attempts, args=args)
+        return cn.mark_retryable_schema(
+            step, session_id, plan_dir, schema_repair_attempts, args=args, raw=raw,
+        )
     warnings.extend(step.get("warnings", ()))
+    warnings.extend(cn.normalize_auto_fields(step["parsed"], plan_dir, args=args))
     out = semantic_verify(step["parsed"], session_id, session_items,
                           all_session_ids=all_session_ids, plan_schema_version=plan_schema_version)
     if plan_dir and out["status"] == "ok":
@@ -384,7 +409,13 @@ def run_pipeline(raw, session_id, session_items, all_session_ids=None,
         if problem := repo_verify.closeout_error(plan_dir, session_id, out["parsed"]):
             out.update(status="semantic_error", violations=[problem])
     warnings.extend(out.get("warnings", ()))
-    return {**out, "warnings": warnings} if warnings else out
+    if warnings:
+        out = {**out, "warnings": warnings}
+    if out["status"] != "ok":
+        return cn.mark_retryable_schema(
+            out, session_id, plan_dir, schema_repair_attempts, args=args, raw=raw,
+        )
+    return out
 
 
 def closeout_digest(parsed):

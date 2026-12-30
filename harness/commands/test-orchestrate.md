@@ -95,6 +95,15 @@ If TEST_FIX_COUNT >= 3: Auto-escalate to STRATEGIC_MODE=true
 
 Report the mode: "Operating in [TACTICAL/STRATEGIC] mode."
 
+### 0e. Local Route Resolution & Check Order (`[choose-02:test-diagnosis:claude]`)
+
+This step applies only where `~/.claude/scripts/skill_routes.py` exists. Before running checks or dispatching fixers, resolve `test-diagnosis` through `scripts/skill_routes.py` (`resolve_route`, `select_allowed_checks`, `run_test_workflow`; policy in `references/skill-routes.json`, rules in `references/skill-routing.md`):
+- Reserve once per `(task_id, action_id, evidence_revision)` via `ReservationLedger` before executing; a repeated event records `skipped` and does not repeat the run.
+- Share parent time, usage, and retry limits via `ExecutionBudget`; NEVER retry an uncertain side effect.
+- Run checks in resolved order: deterministic failures run `narrow_repro` first; divergent results on the same revision permit bounded `flake-detective` investigation; shared changes widen testing (`widened_suite`); `required_suite` and policy required checks ALWAYS run.
+- Diagnosis NEVER auto-shifts to commit, publication, or model escalation (keep `--no-chain` default for diagnosis unless the caller explicitly requests chaining).
+- Record `requested`, `selected`, `executed`, `skipped`, `failed`, and `verified` as distinct outcomes, and compare independent read-only failure-report checks (collection/import vs runtime assertion) via `compare_failure_report_orders` without reordering dependent checks or sending data elsewhere.
+
 ---
 
 ## STEP 0.5: Ralph Loop Mode Detection

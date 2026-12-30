@@ -52,6 +52,14 @@ def _key(table, model_id):
     return None
 
 
+def newest_in_family(table, model_id):
+    """The newest `claude-<family>-` key for an id with no row of its own, or None.
+    Its price is an ESTIMATE: the caller must label it."""
+    m = re.match(r"claude-([a-z]+)-", model_id or "")
+    keys = [k for k in table if m and ">" not in k and k.startswith(f"claude-{m.group(1)}-")]
+    return max(keys, key=lambda k: [int(n) for n in re.findall(r"\d+", k)], default=None)
+
+
 def rates(table, model_id):
     """The (in, out, cache_read, cache_write_5m, cache_write_1h) row for a served id, or None.
 

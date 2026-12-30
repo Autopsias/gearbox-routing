@@ -1,6 +1,6 @@
 ---
 name: tier-sonnet-max
-description: plan-execute dispatch tier (zai lane) — sonnet at max effort, the GLM workhorse rung for normal build work. Under the GLM tree's env remap this token IS glm-5.3-flash; z.ai recommends flash at max reasoning explicitly. Invoked explicitly by /plan-execute from the plan manifest's per-session model+reasoning pair. Not for auto-delegation — do not select this agent yourself.
+description: Only /plan-execute dispatches this agent (sonnet, max effort). Never select it yourself.
 model: sonnet
 effort: max
 ---

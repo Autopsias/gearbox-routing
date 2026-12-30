@@ -31,14 +31,19 @@ _CLAUDE_SUBDIRS = frozenset({"commands", "skills", "agents"})
 _FORCE_PATHS = frozenset(
     "scripts/gearbox-classify.py scripts/deploy.pathspec scripts/codex_supervised.py scripts/codex_watchdog.py "
     "scripts/resolve_route.py scripts/model_prices.py scripts/resolve_route_demo.py skills/_shared/grill-adversarial-review.md "
-    "scripts/agent_janitor.py scripts/janitor_codex_broker.py scripts/janitor_paths.py".split())  # via land_broker
+    "scripts/agent_janitor.py scripts/janitor_codex_broker.py scripts/janitor_lima.py scripts/janitor_paths.py "
+    "scripts/_improve_evidence_store.py scripts/improve_evidence.py scripts/improve_focus.py "
+    "scripts/improve_focus_evidence.py scripts/improve_ledger.py "
+    "scripts/govrun_room.py scripts/govrun_config.py scripts/govrun_errors.py "  # via dispatch_limits
+    "scripts/worktree_archive.py scripts/worktree_facts.py "
+    "scripts/cirun_lib.py scripts/cirun_only.py scripts/cirun_result.py".split())  # via land_broker, plan_improve_handoff & start_check
 _FORCE_DIRS = (
     ".github/workflows", ".github/actions", "githooks", "scripts/quality", "references/adversarial-review", "commands", "agents", "_bmad",
     "skills/adversarial-review", "skills/review-adversarial-general", "skills/code-review", "skills/plan-execute/scripts", "skills/plan-execute/references")
 _FORCE_NAMES = frozenset(
     "makefile gnumakefile conftest.py pyproject.toml pytest.ini setup.cfg package-lock.json npm-shrinkwrap.json pnpm-lock.yaml "
     "go.sum model-routing.yaml claude.md claude.local.md agents.md .review-exclude "
-    "codex_review_backend.py scoped_claude_review.py verifier_park.py review_context.py review_size_check.py review_finding_lines.py "
+    "codex_review_backend.py scoped_claude_review.py verifier_park.py review_context.py review_size_check.py review_finding_lines.py specialist_review.py "
     "untrusted_block.py egress.py ssot_policy.py gitleaks_run.py empty_surface.py review_surface_guard.py proc_group.py "
     "safe_json.py latest_by_key.py gate_timing.py land_pr_carry.py land_answer.py auto_land.py".split())
 _FORCE_NAME_GLOBS = ("requirements*.txt", "*.lock", ".gitleaks*", "settings*.json", "eval-gates*.json", "llm_review_*.py", "codex_review_*")

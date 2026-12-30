@@ -15,6 +15,8 @@ Run: pytest skills/routing-retro/scripts/test_aggregate_outcomes.py -q
 """
 import json
 
+import pytest
+
 import aggregate_outcomes as ao
 import retro_common
 from retro_test_helpers import EPOCH, _canary, _cohort, _rec, _run, _write
@@ -724,4 +726,19 @@ def test_evcc_canary_rejects_non_finite_and_small_class_regression(tmp_path, sso
     assert [c["ladder_id"] for c in out["evcc_canary_candidates"]] == ["small_class_ok"]
 
 
-
+def test_reject_without_a_pin_file_uses_the_ledger_only(tmp_path, ssot_path, monkeypatch):
+    """A public install has no pin. A named scorecard or a damaged pin is still refused."""
+    pin = tmp_path / "no-pin.json"
+    monkeypatch.setattr(ao, "default_pin_path", lambda: pin)
+    ledger = tmp_path / "outcomes.ndjson"
+    _write(ledger, [r for i in range(6) for r in _cohort(f"ok{i}", result="passed")])
+    pid = ao.run(ledger, ssot_path)["cells"][0]["proposal"]["proposal_id"]
+    scorecard = tmp_path / "scorecard.json"
+    scorecard.write_text("{}")
+    with pytest.raises(ValueError, match="missing_pin"):
+        ao.reject(ledger, ssot_path, pid, "no", scorecard_path=scorecard)
+    pin.write_text("{")
+    with pytest.raises(ValueError, match="bundle rejected"):
+        ao.reject(ledger, ssot_path, pid, "no")
+    pin.unlink()
+    assert ao.reject(ledger, ssot_path, pid, "no")["proposal_id"] == pid

@@ -4,8 +4,7 @@
 #   bash codex_review.sh <brief.md> <answer.md> <frame.png>...
 #
 # The brief is the same prompt the Sonnet reviewer gets (REVIEW step 4, or the structural
-# brief in references/direction.md). The model comes from ~/.codex/config.toml; the effort is
-# set here, because a run outside the user's Codex session ignores the user config.
+# brief in references/direction.md).
 # It prints nothing for 1 to 5 minutes: run it in the background and read <answer.md> after.
 # Exit 0 = answer written, 2 = not run (no codex, no brief, a missing frame, or an empty answer).
 set -euo pipefail
@@ -19,7 +18,7 @@ for f in "$@"; do [ -f "$f" ] || { echo "no frame: $f" >&2; exit 2; }; done
 
 # The prompt goes before --image: the flag takes several files, so a prompt after it is read
 # as a file name and Codex stops with "No prompt provided via stdin".
-codex exec -s read-only --skip-git-repo-check -c model_reasoning_effort=high \
+codex exec -s read-only --skip-git-repo-check --ignore-user-config --ignore-rules -m gpt-6.3-astra -c model_reasoning_effort=medium \
   -o "$answer" "$(cat "$brief")" --image "$@" < /dev/null > "$answer.log" 2>&1 \
   || { echo "codex failed: see $answer.log" >&2; exit 2; }
 [ -s "$answer" ] || { echo "codex wrote no answer: see $answer.log" >&2; exit 2; }

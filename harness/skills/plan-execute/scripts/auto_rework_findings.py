@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 import re
 from typing import Any
 
+import adversarial_ledger as advl
+import auto_accept_open as aao
 import auto_policy as ap
 import llm_review_ledger as lrl
 import safe_json as sj
+from verify_pass import gate_by_name
 
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\[.*?\])\s*```", re.S)
 _FILE_LINE_RE = re.compile(r"(?m)^\s*(?:[-*]\s+)?(\S+\.\w+:\d+\s*[-–:]\s*.+)$")
@@ -85,9 +89,16 @@ def _extract_from_ledger(
 ) -> tuple[int, str, list[Any]] | None:
     if not plan_dir or not session_id:
         return None
-    level, reviewer, _floor, _rule_on = _gate_review_opts(gate, gate_spec, text)
-    candidates = [f"{session_id}.{level}.{reviewer}"] if level else []
-    candidates.append(session_id)
+    resolved = advl.resolve_ledger_key(session_id, gate, gate_spec, text)
+    candidates: list[str] = [resolved] if resolved else []
+    if not resolved:
+        level, reviewer, _floor, _rule_on = _gate_review_opts(gate, gate_spec, text)
+        if level:
+            candidates.append(f"{session_id}.{level}.{reviewer}")
+        if str(gate or "").strip().removeprefix("gate:").lower() == "adversarial-review":
+            candidates.append(f"{session_id}.adversarial.skill")
+    if session_id not in candidates:
+        candidates.append(session_id)
     for key in candidates:
         if not lrl.ledger_path(plan_dir, key).exists():
             continue
@@ -113,6 +124,56 @@ def _is_non_fixed_item(item: Any) -> bool:
     if sj.get_str(d, "prior", "").strip().lower() == "fixed":
         return False
     return sj.get_str(d, "status", "").strip().lower() not in _NON_BLOCKING_STATUS
+
+
+def _verified_progress(path: Path, entry: dict[str, Any]) -> dict[str, list[str]] | None:
+    """Only explicit fixes in the gate's verified snapshot count. Omission is not a fix."""
+    records, raw = advl._read_strict_records(path)
+    if not records or not raw or hashlib.sha256(raw).hexdigest() != entry.get("ledger_sha256"):
+        return None
+    attempt = lrl.last_attempt(records)
+    if attempt != entry.get("ledger_attempt") or aao._gate_rule(records) is None:
+        return None
+    prior = lrl.latest_by_id([r for r in records if r.get("attempt", 0) < attempt])
+    latest = lrl.latest_by_id(records)
+    pending = {"open", "unverifiable"}
+    before = {fid for fid, row in prior.items() if aao._norm_status(row) in pending}
+    after = {fid for fid, row in latest.items() if aao._norm_status(row) in pending}
+    if len(after) != entry["count"] or ap.canonical_finding_signature(sorted(after)) != entry["signature"]:
+        return None
+    fixed = {fid for fid in before if latest[fid].get("attempt") == attempt and latest[fid].get("status") == "fixed"}
+    return {"new": sorted(after - before), "persistent": sorted(after & before), "resolved": sorted(fixed)}
+
+
+def review_attempt(
+    plan_dir: str | Path, session_id: str, state: dict[str, Any], gate: str,
+    gates: list[dict[str, Any]] | None, source: str,
+) -> dict[str, Any]:
+    """Keep fallback counts for unbound reviews, but never infer a fix from a changed report."""
+    spec = gate_by_name(gates, gate) if gates else None
+    count, signature, _ = extract_blocking_findings(
+        source, plan_dir=plan_dir, session_id=session_id, gate=gate, gate_spec=spec,
+    )
+    binding = advl.pop_verify_binding(state, gate, spec)
+    if binding is None:
+        binding = aao.record_argv_ledger_binding(plan_dir, session_id, state, gate, gates)
+    entry = {"count": count, "signature": signature, **binding}
+    if binding and (path := advl.resolve_ledger_path(plan_dir, session_id, gate, spec)):
+        if progress := _verified_progress(path, entry):
+            entry["progress"] = progress
+    return entry
+
+
+def finding_progress(state: dict[str, Any], gate: str) -> dict[str, Any]:
+    """Expose just this retry's verified IDs as structured data, outside the worker prompt."""
+    history = (sj.get_dict(state, "findings_by_gate") or {}).get(gate)
+    if not isinstance(history, list) or not history or not isinstance(history[-1], dict):
+        return {}
+    latest = history[-1]
+    if latest.get("attempt") != state.get("rework_count") or not latest.get("ledger_sha256"):
+        return {}
+    progress = sj.get_dict(latest, "progress")
+    return {"finding_progress": progress} if progress else {}
 
 
 def _is_blocking_item(

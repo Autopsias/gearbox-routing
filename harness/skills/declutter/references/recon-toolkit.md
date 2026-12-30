@@ -14,7 +14,7 @@
 
 ```bash
 for d in <src-root>/*/; do
-  echo "$(find "$d" -name '*.<ext>' -exec cat {} + 2>/dev/null | wc -l | tr -d ' ') $d"
+  find "$d" -name '*.<ext>' -exec cat {} + 2>/dev/null | wc -l | tr -d ' \n'; echo " $d"
 done | sort -rn
 ```
 

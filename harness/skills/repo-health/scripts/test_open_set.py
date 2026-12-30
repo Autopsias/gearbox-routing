@@ -17,9 +17,9 @@ import exposure  # noqa: E402
 import health  # noqa: E402
 import runlog  # noqa: E402
 from exposure_testlib import (  # noqa: E402
-    CONF, DEFERRED_ADMIN, TODAY, _accepted_prior, _cli_record, _commit_change,
+    CONF, DEFERRED_ADMIN, _accepted_prior, _cli_record, _commit_change,
     _deep_text, _revalidation, _reviewing, _run, cli, lead, make_repo,
-    archived_candidate, needs_node, plant, record_run, rejected, unit)
+    archived_candidate, needs_node, plant, record_run, rejected, today, unit)
 
 
 @needs_node
@@ -150,7 +150,7 @@ def test_new_since_counts_against_the_open_set(exposure_repo):
     _run(exposure_repo, [lead("lead-a")])
     _run(exposure_repo, [lead("lead-b")])                 # drops lead-a, which stays open
     res = _run(exposure_repo, [lead("lead-a"), lead("lead-b")])
-    assert res["detail"].startswith(f"new since {TODAY}: 0 leads, 0 deferred units; carried: 2")
+    assert res["detail"].startswith(f"new since {today()}: 0 leads, 0 deferred units; carried: 2")
 
 
 def test_open_set_survives_edits_to_the_accepted_run(exposure_repo, exposure_node):
@@ -336,7 +336,7 @@ def test_open_items_prints_the_inherited_open_set(exposure_repo, exposure_node, 
         "no open items from earlier recorded runs\n"
     _run(exposure_repo, [lead("lead-a")], [unit("api"), unit("admin", "deferred", **DEFERRED_ADMIN)])
     lines = cli("open-items", exposure_repo, env=env).stdout.splitlines()
-    assert lines == [f"open items from the run accepted {TODAY}: 2", "lead\tlead-a\tLead lead-a",
+    assert lines == [f"open items from the run accepted {today()}: 2", "lead\tlead-a\tLead lead-a",
                      f"unit\t{unit('admin')['coverage_id']}\tadmin / Access control"]
     assert "exposure.py open-items ." in _deep_text()
 

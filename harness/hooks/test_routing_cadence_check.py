@@ -128,7 +128,19 @@ def check_decay_and_cleanup():
         assert "always-loaded instructions at 25201/28000 B (90%)" in run_dc()
 
 
+def check_new_model():
+    """The hook reads the real model-routing.yaml: known ids stay silent, an unknown Claude id gives one line."""
+    mod = load()
+    for raw, fires in (('{"model": "claude-opus-99"}', True), ('{"model": "claude-opus-99[1m]"}', True),
+                       ('{"model": "claude-opus-5-5"}', False), ('{"model": "claude-opus-5-5[1m]"}', False),
+                       ('{"model": "glm-5.4"}', False), ('{"model": 7}', False), ("[]", False), ("not json", False), ("", False)):
+        mod._MESSAGES[:] = []
+        mod.new_model_line(raw)
+        assert len(mod._MESSAGES) == fires, (raw, mod._MESSAGES)
+
+
 def main():
+    check_new_model()
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         assert run_review(tmp, 5, True) == "", "fresh stamp must be silent"

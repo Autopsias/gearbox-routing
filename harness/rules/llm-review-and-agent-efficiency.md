@@ -19,5 +19,6 @@ Invariants only; measurements and incident history live in `~/.claude/docs/refer
 
 <!-- /claude-only -->
 - **Resume a stalled agent ONCE.** If resume yields little or nothing, dispatch a FRESH agent naming the existing on-disk state ("X and Y already exist; verify, do not rebuild").
+- **ALWAYS state an ETA and re-arm a check timer when reporting a still-running job** — a one-shot timeout fires once, leaving the owner waiting until they ask "check and eta".
 
 Cost reporting itself is in `~/.claude/CLAUDE.md` ("Report compounding cost unprompted via decision card").

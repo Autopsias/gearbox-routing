@@ -1,6 +1,6 @@
 ---
 name: tier-fable-xhigh
-description: plan-execute dispatch tier - fable at xhigh effort, the RARE apex of the SSOT's standing escalation ladder - reached from Opus-high only when the session is one of the genuinely hard, long-horizon or stuck-agentic-loop cases that justifies going past fable-high. Invoked explicitly by /plan-execute from the plan manifest's per-session model+reasoning pair. Not for auto-delegation - do not select this agent yourself.
+description: Only /plan-execute dispatches this agent (fable, xhigh effort). Never select it yourself.
 model: fable
 effort: xhigh
 ---

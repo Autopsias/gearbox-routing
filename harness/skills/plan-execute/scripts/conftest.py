@@ -29,6 +29,19 @@ def checkout_tier_agents(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_session_time_limit(monkeypatch):
+    """`begin` puts the time-limit line in front of every prompt. Off here, so tests can compare
+    prompts byte for byte; the tests of the limit turn it on again."""
+    monkeypatch.setenv("PLAN_EXECUTE_SESSION_LIMIT_MIN", "0")
+
+
+@pytest.fixture(autouse=True)
+def calm_processor(monkeypatch):
+    """`begin` measures the processor for two seconds. The suite must not wait for that, or depend on this machine."""
+    monkeypatch.setenv("GOVRUN_CPU_BUSY", "0")
+
+
+@pytest.fixture(autouse=True)
 def isolated_outcome_ledger(tmp_path, monkeypatch):
     """EVERY test in this suite writes outcome-ledger records to an ISOLATED
     path, never the real tracked `evals/routing/outcomes.ndjson` — any test
@@ -53,6 +66,25 @@ def isolated_uv_venv_root(tmp_path, monkeypatch):
     """EVERY test derives locked-check uv environments under a temporary folder, never
     the real ~/.gearbox-state/worktree-venvs. A test of the default root deletes it itself."""
     monkeypatch.setenv("PLAN_EXECUTE_UV_VENV_ROOT", str(tmp_path / "uv-venvs"))
+
+
+@pytest.fixture(autouse=True)
+def isolated_followup_ledger(tmp_path, monkeypatch):
+    """EVERY test books follow-ups in a temporary file, never the owner's real list. Measured
+    2026-12-22: 400 of its 485 open items came from two tests, about 13 per full run."""
+    monkeypatch.setenv("FOLLOWUP_LEDGER", str(tmp_path / "followups-isolated.json"))
+
+
+@pytest.fixture(autouse=True)
+def isolated_worktree_archive(tmp_path, monkeypatch):
+    """A teardown saves ignored files of merged work: never into the real ~/.gearbox-state/worktree-archive."""
+    monkeypatch.setenv("WORKTREE_ARCHIVE", str(tmp_path / "worktree-archive"))
+
+
+@pytest.fixture(autouse=True)
+def no_disk_floor(monkeypatch):
+    """`begin` refuses on an almost full disk; the suite must not depend on this machine's free space."""
+    monkeypatch.setenv("PLAN_EXECUTE_MIN_FREE_GB", "0")
 
 
 @pytest.fixture(autouse=True)
@@ -133,7 +165,7 @@ def _no_ambient_plan_execute_env(monkeypatch):
     # ONLY the keys verify injects for a review gate. The suite uses PLAN_EXECUTE_*
     # as its own config namespace (SKIP_BROWSER_CHECKS, EGRESS_ROOT, OUTCOME_LEDGER);
     # a whole-prefix scrub fought those fixtures and proved nothing.
-    for k in ("PLAN_EXECUTE_REVIEW_BASE", "PLAN_EXECUTE_REVIEW_SCOPE",
+    for k in ("PLAN_EXECUTE_REVIEWER", "PLAN_EXECUTE_HARNESS", "PLAN_EXECUTE_REVIEW_BASE", "PLAN_EXECUTE_REVIEW_SCOPE",
               "PLAN_EXECUTE_PLAN_DIR", "PLAN_EXECUTE_SESSION", "PLAN_EXECUTE_INTENT_FILE"):
         monkeypatch.delenv(k, raising=False)
 
@@ -227,3 +259,22 @@ def _legacy_land_default_for_legacy_tests(monkeypatch, request):
     except in test files that directly test the ON-by-default two-lane router."""
     if request.path.name not in ("test_land_route.py", "test_auto_land.py", "test_auto_land_wiring.py"):
         monkeypatch.setenv("PLAN_EXECUTE_TWO_LANE", "0")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_council_auto_for_tests(tmp_path, monkeypatch, request):
+    """Isolate council XDG state dir and pin PLAN_EXECUTE_COUNCIL_AUTO=0 for legacy tests
+    so unit tests outside test_stuck_council_wiring.py never invoke live Council CLIs."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg-state"))
+    if request.path.name != "test_stuck_council_wiring.py":
+        monkeypatch.setenv("PLAN_EXECUTE_COUNCIL_AUTO", "0")
+
+
+@pytest.fixture(autouse=True)
+def _legacy_auto_default_for_legacy_tests(monkeypatch, request):
+    """Legacy plan-execute tests predate auto-mode-by-default; pin PLAN_EXECUTE_AUTO_DEFAULT=0
+    except in test files that directly test the ON-by-default execution autonomy."""
+    if request.path.name not in ("test_auto_default.py", "test_auto_publish_gate.py"):
+        monkeypatch.setenv("PLAN_EXECUTE_AUTO_DEFAULT", "0")
+    else:
+        monkeypatch.delenv("PLAN_EXECUTE_AUTO_DEFAULT", raising=False)

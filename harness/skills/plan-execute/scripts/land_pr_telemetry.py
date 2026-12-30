@@ -24,6 +24,10 @@ def tree_id(ctx, stop_cls):
     rc, out, err = git(["ls-tree", "-r", "-z", "--full-tree", "HEAD"], ctx["plan_tree"], strip=False)
     if rc:
         raise stop_cls("head-unreadable", f"git ls-tree HEAD failed: {err[:500]}")
+    if names := lst.hidden(ctx["plan_tree"]):
+        raise stop_cls("hidden-edit", f"git hides {len(names)} file(s) of {ctx['plan_tree']} from `git status`, so a gate "
+                       f"could pass on text that is not committed: {names[:5]}. Run `git update-index --no-skip-worktree "
+                       "--no-assume-unchanged -- <file>` there, commit or drop the edit, and land again.")
     own = f"\t_plans/{ctx['slug']}/"
     rows = [r for r in out.split("\0") if own not in r]
     return hashlib.sha256("\0".join(rows).encode()).hexdigest()

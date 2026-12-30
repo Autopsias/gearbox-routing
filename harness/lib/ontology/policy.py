@@ -45,21 +45,24 @@ def _values_overlap(v1: Any, v2: Any) -> bool:
 
 
 def _dedupe(items: list[str]) -> list[str]:
-    seen: set[str] = set()
-    out: list[str] = []
-    for item in items:
-        if item not in seen:
-            seen.add(item)
-            out.append(item)
-    return out
+    return list(dict.fromkeys(items))
 
 
 def _active_policies(contract: dict[str, Any]) -> list[dict[str, Any]]:
-    return [
-        p
-        for p in (contract.get("policies") or [])
-        if isinstance(p, dict) and p.get("lifecycle") == "active" and p.get("status") != "rejected"
-    ]
+    policies = contract.get("policies") or []
+    return [p for p in policies if isinstance(p, dict) and p.get("lifecycle") == "active" and p.get("status") != "rejected"]
+
+
+def _unreadable(pol: Any, action: dict[str, Any]) -> str | None:
+    """Why ``pol`` may be a deny rule for ``action`` that nobody can read, or None."""
+    if not isinstance(pol, dict):
+        return "is not an object"
+    app, lifecycle = pol.get("applicability"), pol.get("lifecycle")
+    if pol.get("status") == "rejected" or lifecycle in ("retired", "superseded"):
+        return None
+    if not isinstance(app, dict):
+        return "has no readable applicability"
+    return f"has unreadable lifecycle {lifecycle!r}" if lifecycle != "active" and _applicability_matches(app, action) else None
 
 
 def _applicability_matches(app: dict[str, Any], action: dict[str, Any]) -> bool:
@@ -211,14 +214,15 @@ def _check_structured_matcher(val: Any, spec: dict[str, Any]) -> tuple[bool, lis
 
 
 def _check_permitted_value(fname: str, val: Any, permitted: Any) -> tuple[bool, list[str]]:
+    no_rule = False, [f"add permitted_changes.{fname} to the policy"]  # constrained, but nobody said to what
     if isinstance(permitted, dict):
         if fname not in permitted:
-            return True, []
+            return no_rule
         allowed = permitted[fname]
     elif isinstance(permitted, list):
         allowed = permitted
     else:
-        return True, []
+        return no_rule
     if isinstance(allowed, list):
         if any(_strict_eq(val, item) for item in allowed):
             return True, []
@@ -297,15 +301,15 @@ def evaluate_action(contract: dict[str, Any], action: dict[str, Any]) -> dict[st
                 suggestions=hints,
                 uncovered_terms=cov["uncovered"],
             )
-    if explicit_pol is not None:
-        return _evaluate_policy_constraints(explicit_pol, action)
-    # A policy whose lifecycle nobody can read may be a deny rule: if it applies, it denies.
-    unreadable = [p for p in (contract.get("policies") or []) if isinstance(p, dict) and p.get("status") != "rejected"
-                  and p.get("lifecycle") not in ("active", "retired", "superseded")]
-    for p in unreadable:
-        if isinstance(p.get("applicability"), dict) and _applicability_matches(p["applicability"], action):
-            return _verdict("DENY", str(p.get("id")), f"Policy '{p.get('id')}' has unreadable lifecycle {p.get('lifecycle')!r}")
-    matched = [p for p in active if isinstance(p.get("applicability"), dict) and _applicability_matches(p["applicability"], action)]
+    for i, p in enumerate(contract.get("policies") or []):
+        if why := _unreadable(p, action):
+            pid = str(p.get("id")) if isinstance(p, dict) else f"#{i}"
+            return _verdict("DENY", pid, f"Policy '{pid}' {why}")
+    matched = [p for p in active if _applicability_matches(p["applicability"], action)]
+    if explicit_pol is not None:  # a name picks an allow rule; it neither makes it apply nor switches off a deny or escalate rule
+        if explicit_pol.get("effect") == "allow" and not any(p is explicit_pol for p in matched):
+            return _verdict("DENY", str(policy_id), f"Policy '{policy_id}' does not apply to this action")
+        matched = [explicit_pol, *(p for p in matched if p is not explicit_pol and p.get("effect") != "allow")]
     if not matched:
         return _verdict("ESCALATE", None, "No active policy matches action")
     priority = {"deny": 0, "escalate": 1, "allow": 2}  # an unknown effect ranks with deny: it denies
@@ -326,7 +330,7 @@ def detect_policy_contradictions(contract: dict[str, Any]) -> list[dict[str, Any
             if e2 not in ("allow", "deny") or e1 == e2 or not isinstance(a2, dict):
                 continue
             if _applicabilities_overlap(a1, a2):
-                id1, id2 = str(p1["id"]), str(p2["id"])
+                id1, id2 = str(p1.get("id", "(no id)")), str(p2.get("id", "(no id)"))
                 out.append(
                     {
                         "code": "policy_contradiction",

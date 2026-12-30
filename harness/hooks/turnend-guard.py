@@ -66,15 +66,15 @@ RECENT_S = 120
 # Prose failed three times (2026-10-11, 2026-11-10), so the guard checks it.
 # "not checked" joined: a reply with a 'Not checked' list and 'Needs you: nothing'
 # left half of the owner's request as an outline (18 of 588 such replies carry the words).
-# "your uncommitted <file>" is the owner's own work from before the session, not open work of
-# the agent's (2026-12-07, Transcriber: blocked "Your uncommitted `tools/jpr_calendar_export.py` ...",
-# then "your own uncommitted files" after the first fix).
-# 2026-12-09: open work counts only from a labelled line ("Still open: x", "**Not checked**" over a
-# list), never from words in prose. Prose words about the owner's files or another terminal blocked
-# correct replies again and again (#428, #441, #442, #501; 2026-12-08: "The guard matched my words
-# about the other terminal, not a task."). The agent's own "I did not check" stays a prose hit.
-OPEN_LABEL = r"not (?:yet )?(?:checked|done|filed)|still open|left open|open follow-?ups?|open"
+# "your uncommitted <file>" is the owner's own work from before the session, not open work of the agent's
+# (2026-12-07, another repository: blocked "Your uncommitted `tools/jpr_calendar_export.py` ...").
+# 2026-12-09: open work counts only from a labelled line ("Still open: x", "**Not checked**" over a list, "To do later: x"
+# since 2026-12-13), never from words in prose: those blocked correct replies about the owner's files or another terminal
+# (#428, #441, #442, #501). The agent's own "I did not check" stays a prose hit.
+OPEN_LABEL = r"not (?:yet )?(?:checked|done|filed)|still open|left open|open follow-?ups?|open|still to do(?: later)?|to do later|later"
 SELF_SKIP_RE = re.compile(r"\bI did not (?:check|examine|verify|run|test|measure)\b", re.I)
+# The same skip offered for later is open work whatever 'Needs you' names (2026-12-23, a start alert repeated unchecked).
+SKIP_OFFER_RE = re.compile(SELF_SKIP_RE.pattern + r"(?=[\s\S]*\btell me if you want me to\b)", re.I)
 NONE_RE = re.compile(r"\W*(?:none|nothing|n/?a)\W*$", re.I)
 LIST_ITEM_RE = re.compile(r"\s*(?:[-*+]|\d+\.)\s+\S")
 QUOTED_RE = re.compile(r'`[^`\n]{0,60}`|"[^"\n]{0,60}"|“[^”\n]{0,60}”')
@@ -100,8 +100,8 @@ BANG_RE = re.compile(r"`!\s*([^`\n]+?)\s*`")
 # ~/.ssh and ~/.aws/credentials are closed paths too (user CLAUDE.md): a `! sed ... ~/.ssh/config` drew 2 blocks.
 SECRET_CMD_RE = re.compile(r"credentials/|\.aws/credentials|\.ssh/|secret|\.env\b|token|password|keychain|\bauth\s+login\b", re.I)
 # A 'Next:' line with a date is the dated timer the block message asks for (2026-12-06: a reply
-# whose Next: line named 2026-12-13 was blocked for 'uncommitted' work held to that date).
-DATED_NEXT_RE = re.compile(r"Next:[^\n]*?\b20\d{2}-\d{2}-\d{2}\b")
+# whose Next: line named 2026-12-13 was blocked for 'uncommitted' work held to that date). A date in a path or a plan name is no timer.
+DATED_NEXT_RE = re.compile(r"Next:[^\n]*?(?<![\w/.-])20\d{2}-\d{2}-\d{2}\b")
 # The same date on an open-work line names its dated follow-up (2026-12-12: "Not checked: …" was blocked).
 DATED_RE = re.compile(r"\b20\d{2}-\d{2}-\d{2}\b")
 # A card line that opens with "Pick: D1" names the pick too (2026-12-07: "- **Pick: D1.**" was blocked);
@@ -114,8 +114,8 @@ PICK_RE = re.compile(
 
 
 def open_work(body: str) -> str:
-    """The first labelled line that names open work, or the agent's own skipped check ('' when none)."""
-    lines = body.split("\n")
+    """Every labelled line that names open work, and every skipped check of the agent ('' when none)."""
+    lines, hits = body.split("\n"), []
     for i, line in enumerate(lines):
         bare = re.sub(r"^\s*(?:[-*+]\s+|\d+\.\s+|#{1,6}\s+)?", "", line).replace("*", "").replace("_", "").strip()
         m = re.fullmatch(rf"(?:{OPEN_LABEL})\s*(?::\s*(.*))?", bare, re.I)
@@ -126,9 +126,9 @@ def open_work(body: str) -> str:
             nxt = next((x for x in lines[i + 1:] if x.strip()), "")
             rest = nxt.strip() if LIST_ITEM_RE.match(nxt) else ""
         if rest and not NONE_RE.match(rest) and not DATED_RE.search(rest):
-            return line.strip()
-    m = SELF_SKIP_RE.search(QUOTED_RE.sub(" ", body))
-    return m.group(0) if m else ""
+            hits.append(line.strip()[:80])
+    hits += [m.group(0) for m in SELF_SKIP_RE.finditer(QUOTED_RE.sub(" ", body))]
+    return "' and '".join(dict.fromkeys(hits))
 
 
 def needs_nothing(body: str) -> bool:
@@ -268,9 +268,10 @@ def background_outstanding(transcript_path: str | None) -> int:
     last_note, resumed = {}, {}  # agent id -> line number
     with open(transcript_path, errors="replace") as fh:
         for i, line in enumerate(fh):
+            if '"hookName":"SessionStart:resume"' in line:  # a restart ends them all, and no notice comes
+                issued, results, waiting, resumed = {}, {}, set(), {}
             if "tool_use" in line:
-                for a in _scan_blocks(line, issued, results, sends, stopped):
-                    resumed[a] = i
+                resumed.update(dict.fromkeys(_scan_blocks(line, issued, results, sends, stopped), i))
             for note in NOTE_RE.findall(line) if "<task-notification>" in line else ():
                 done.update(TOOL_RE.findall(note))
                 task = (TASK_RE.findall(note) or [None])[0]
@@ -321,7 +322,7 @@ def last_reply_text(transcript_path: str | None) -> str:
         with open(transcript_path or "", "rb") as fh:
             fh.seek(0, os.SEEK_END)
             fh.seek(max(0, fh.tell() - 400_000))
-            lines = fh.read().decode(errors="replace").splitlines()
+            lines = fh.read().decode(errors="replace").split("\n")
     except OSError:
         return ""
     for line in reversed(lines):
@@ -347,7 +348,7 @@ def _turn_tool_text(transcript_path: str | None) -> str | None:
         with open(transcript_path or "", "rb") as fh:
             fh.seek(0, os.SEEK_END)
             fh.seek(max(0, fh.tell() - 2_000_000))
-            lines = fh.read().decode(errors="replace").splitlines()
+            lines = fh.read().decode(errors="replace").split("\n")
     except OSError:
         return None
     parts: list[str] = []
@@ -396,29 +397,28 @@ def reply_guard(payload: dict, session_id: str) -> int:
     # gate); it is not open work. And a reply sent while background work runs is a
     # wait, not an end: both blocked every reworded status reply.
     body = re.sub(r"(?m)^State:.*$", "", text)
-    hit = open_work(body) if needs_nothing(body) and not DATED_NEXT_RE.search(body) else ""
-    if hit:
-        if background_outstanding(payload.get("transcript_path")):
-            return 0
-        # The matched words, so the retry fixes the right phrase (a past-tense 'left open' blocked too).
-        msg = (f"TURN-END GUARD: your reply says 'Needs you: nothing' but also names open work "
-               f"(matched: '{hit[:80]}'). "
-               "Do the work you can do now, or put each item in a decision card or a dated timer, "
-               "then send the reply again. This block fires once per reply.\n")
-    elif merge_parked_on_owner(body):
-        msg = ("TURN-END GUARD: your 'Needs you' line hands the owner a merge that a gate script runs "
-               "(merge-pr.sh or merge_when_green.py). A merge through the gate script is yours: run it, "
-               "then send the reply again. This block fires once per reply.\n")
-    elif unpicked_decision(body):
-        msg = ("TURN-END GUARD: your 'Needs you' line asks for a decision, but the reply names no pick. "
-               "Say what is to decide, give each option in one line, and name your pick "
-               "('my pick: ...'), then send the reply again. This block fires once per reply.\n")
-    elif cmd := unrun_bang_command(body, payload.get("transcript_path")):
-        msg = (f"TURN-END GUARD: your reply hands the owner '! {cmd}', but no tool call in this turn ran it. "
-               "A refusal of one command does not predict another: run the exact command once yourself, "
-               "then send the reply again with what it printed. This block fires once per reply.\n")
-    else:
+    hit = (open_work(body) if needs_nothing(body) and not DATED_NEXT_RE.search(body) else "") or "".join(
+        SKIP_OFFER_RE.findall(QUOTED_RE.sub(" ", body))[:1])
+    if hit and background_outstanding(payload.get("transcript_path")):
         return 0
+    # Every fault in one block: one at a time, the owner got the same answer three times.
+    faults = []
+    if hit:  # the matched words, so the retry fixes the right phrase (a past-tense 'left open' blocked too)
+        faults.append(f"your reply ends the turn but names open work (matched: '{hit[:400]}'). "
+                      "Do the work you can do now, or put each item in a decision card or a dated timer.")
+    if merge_parked_on_owner(body):
+        faults.append("your 'Needs you' line hands the owner a merge that a gate script runs (merge-pr.sh "
+                      "or merge_when_green.py). A merge through the gate script is yours: run it.")
+    if unpicked_decision(body):
+        faults.append("your 'Needs you' line asks for a decision, but the reply names no pick. Say what is "
+                      "to decide, give each option in one line, and name your pick ('my pick: ...').")
+    if cmd := unrun_bang_command(body, payload.get("transcript_path")):
+        faults.append(f"your reply hands the owner '! {cmd}', but no tool call in this turn ran it. A refusal of "
+                      "one command does not predict another: run it once yourself and report what it printed.")
+    if not faults:
+        return 0
+    msg = ("TURN-END GUARD: " + "\nAlso: ".join(faults)
+           + "\nThen send the reply again. This block fires once per reply.\n")
     try:
         sf = resolve_inside(state_dir(), f"{session_id}.reply.json")
     except ValueError:  # a session id that leaves the state folder: no state, no block
@@ -432,7 +432,7 @@ def reply_guard(payload: dict, session_id: str) -> int:
         return 0
     try:
         sf.parent.mkdir(parents=True, exist_ok=True)
-        sf.write_text(json.dumps({"sig": sig}))
+        sf.write_text(json.dumps({"sig": sig}))  # single-writer: one file per session, only its own Stop hook
     except OSError:
         return 0
     sys.stderr.write(msg)

@@ -120,7 +120,7 @@ and a skill that hands work to it tells Claude to follow its `SKILL.md`.
 
 ## Whole-repo review
 
-**Added 2026-09-26. Canonical:** `/repo-health` — the primary door for deterministic + multi-pass whole-repo review (not a diff). Its arguments name the seven goals (`all` runs all seven): three **preset checks** (`health`, `security`, `performance`) and four **design reviews** (`refactoring`, `over-engineering`, `trust-ladder`, `test-value`). With no argument it runs the three preset checks without asking and asks one multi-select question for the design reviews; a headless run does `health` only. Every run ends with one decision card, and a run that includes a review writes `.claude/health/REVIEW.md`. It sets `disable-model-invocation: true`, so only the user starts it; for a standalone candid Good / Bad / Ugly architectural, agentic-readiness, evals, and ways-of-working readout without running the `/repo-health` probe suite, `skills/repo-review` (`/repo-review`) covers that angle.
+**Added 2026-09-26. Canonical:** `/repo-health` — the primary door for deterministic + multi-pass whole-repo review (not a diff). Its arguments name the seven goals (`all` runs all seven): three **preset checks** (`health`, `security`, `performance`) and four **design reviews** (`refactoring`, `over-engineering`, `trust-ladder`, `test-value`). With no argument it runs the three preset checks without asking and asks one multi-select question for the design reviews; a headless run does `health` only. Every run ends with one decision card, and a run that includes a review writes `.claude/health/REVIEW.md`. It sets `disable-model-invocation: true`, so only the user starts it; for a standalone Good / Bad / Ugly review of user outcomes, architecture, quality, efficiency, robustness, engineering practices, agent readiness, evals and upgrade options without running the `/repo-health` probe suite, `skills/repo-review` (`/repo-review`) covers that angle.
 
 | Part | Kind | Role under `/repo-health` |
 |---|---|---|
@@ -169,9 +169,7 @@ It exits 1 when this file is missing; when a canonical target or preserved wrapp
 worker is missing (7 named files, the 8 testarch presets, the 3 research presets); when a
 demoted wrapper lacks its `skill-unification s08` marker; or when
 `commands/adversarial-review.md` lacks its hunter section or `skills/diagnose/SKILL.md`
-lacks its `--deep` mode. Its sweep over `commands/`, `agents/`, `skills/`, `_plans/*`,
-`CLAUDE.md` and per-project `MEMORY.md` only counts the files that name a demoted entry;
-it never fails on them.
+lacks its `--deep` mode.
 
 Two limits. It checks only the files it names: it does not check that the research
 guide exists. And `skills/diagnose` resolves only where `.agents` sits beside the tree (as

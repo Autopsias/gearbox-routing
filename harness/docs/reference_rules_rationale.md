@@ -179,6 +179,33 @@ repo got no update, fix that", and "the other session still got shit".
 The mechanism exists and is cheap: `ListAgents` names every addressable peer,
 `SendMessage` reaches one. Neither needs the operator's involvement.
 
+## An owner answer that another session passes on needs proof
+
+From 1 to 5 December 2026 one session passed the owner's answers to at least 8 plan sessions. Careful
+sessions refused them ("a peer relay is not owner approval"), so the owner typed the same answer again. The
+other direction is worse: "the operator approved option 1" named a different delete on production
+than the one he had approved. In 30 days, 168 of 729 messages between sessions mentioned an owner decision.
+
+`scripts/owner_word.py` settles it from the transcripts. The `origin.kind: human` mark is not enough: Orca
+types agent text into terminals and Claude Code records it as human (4 prompts in the same 30 days). So the
+script also needs a question before the answer, and no agent typing into a terminal just before it. Money,
+credentials, a public release and a permanent delete stay outside it. Source: METR's report on Anthropic's
+agent fleet (worth-adopting ledger), where one relayed rule reached hundreds of agents.
+
+### The coordinator's directions count as the owner's orders
+
+On 2026-12-26 two of three answers that the `/coordinate` session carried were refused, one of them with proof.
+The platform text on each peer message says that it is never the owner's approval, and no rule of the owner said
+otherwise for the coordinator. On 2026-12-27 the owner ordered: "you need to give messages/directions other
+sessions acept dilligently. let's make sure that happens from now on".
+
+A name in a message proves nothing, so `owner_word.py --coordinator <from>` starts from the sender address that
+Claude Code stamps, finds the session behind it, and asks if the owner's newest `/coordinate` of the last 24 hours
+was typed there. The limits stay: money, credentials, wider permissions, a public release, a permanent delete and
+every permission prompt need the owner in that tab. Open sessions read a new `CLAUDE.md` only after `/clear` or
+`/compact`, so the script prints the order too. An `agent launch` with a literal prompt that is not the quote no
+longer blocks a proof: it opens a new terminal ("Reply OK" in one tab blocked a real "A1" in another).
+
 ## ALWAYS write a deliverable for its named audience
 
 Two sessions, same complaint. Kuzushi 2026-10-24, on a guide text: "I still can't
@@ -244,3 +271,20 @@ for `$'\t'`: "ANSI-C quoting ($'...') is not supported — REFUSING, fail-closed
 **REPL 2 h limit and memory writes.** *Why:* stopped at the 2 h limit in 3 sessions (2026-11-23, 2026-11-26); a
 watcher died with 0 of 20 searches sent. A memory write held the 2 h limit, its
 third such wait.
+
+## Examples and history moved out of the always-loaded rules
+
+The rules keep their conditions; these examples and dates explain them.
+
+- **Retrospective marker** (`Improve: ran` / `Improve: not run`): it saves the owner asking whether a retrospective already ran in the session.
+- **Denied `Read` paths:** the deny states the intent, so a shell command or script is no way round it.
+- **Quality over development cost (Codex):** agents inherit human effort estimates from training data and over-penalize "expensive" options that are cheap for an agent to build. Retired for Claude after a clean decay probe; that probe never ran on a Codex model, so the rule stays there.
+- **No `git stash`:** hidden state cannot be verified, survives across sessions, and makes work look lost.
+- **Commit checks:** `githooks/pre-commit` runs the same type, size, complexity and lock checks the commit runs, about 35 s.
+- **Full suite in CI:** it takes about 9 min in CI and far longer on a loaded Mac.
+- **ugrep wrapper:** `.{0,120}x.{0,120}` on non-ASCII text fails with "exceeds complexity limits".
+- **Recursive walks:** `~/your-private-harness` held 214k files, 185k of them in the ignored `.plan-worktrees` and `.claude` folders.
+- **`grep -c` of 0:** seen twice in one session; two deployed files looked unchanged.
+- **`git rev-parse --short` with two refs:** prints `fatal: Needed a single revision`, because `--short` implies `--verify`.
+- **REPL `$` gets no stdin:** seen in two sessions.
+- **One REPL `$` call per item:** 20 calls took 21 s against 1.3 s for one shell loop; 42 parallel calls blocked a session.

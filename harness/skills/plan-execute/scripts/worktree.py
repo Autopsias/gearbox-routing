@@ -46,6 +46,7 @@ import group_scope as gs
 import parallel_contract as pc
 import run_state_io as rsi
 import ship_state_io as ssio
+import worktree_leftovers as wl
 
 # Contract §4 "Retry is per member, in its own worktree" — the worktree and
 # branch are addressed by (group, session), so a re-dispatch reuses both.
@@ -60,25 +61,12 @@ DEFAULT_STAGGER_MS = 250
 
 GIT_TIMEOUT = 300
 
-# Tool caches that do NOT count as "content worth preserving" at cleanup time.
-#
-# Deliberately tiny and closed. The hazard cleanup exists to avoid is S02 §6 —
-# real agent OUTPUT living in a git-invisible path and being destroyed — and a
-# `__pycache__` a verify gate just created is not that. Without this list every
-# cleanup on every Python project refuses, which trains an operator to reach for
-# `--force` reflexively, and a reflexive `--force` destroys the real thing the
-# check was built for. Nothing here is a dependency tree or a build output
-# directory: `node_modules/`, `dist/`, `build/` and friends stay on the
-# preserve-and-report side on purpose.
-CACHE_DIRS = frozenset((
-    "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox",
-))
-CACHE_SUFFIXES = (".pyc", ".pyo")
-CACHE_NAMES = frozenset((".DS_Store",))
-
 
 class WorktreeError(RuntimeError):
     """A git operation the caller must surface, never swallow."""
+    stdout = ""
+    stderr = ""
+    worktree_path = ""
 
 
 # --------------------------------------------------------------------------
@@ -140,14 +128,6 @@ def _porcelain(cwd, *, ignored=False):
     if rc != 0:
         raise WorktreeError(f"git status failed in {cwd}: {err}")
     return [ln for ln in out.splitlines() if ln.strip()]
-
-
-def _is_cache(path):
-    parts = [p for p in path.replace("\\", "/").split("/") if p]
-    if any(p in CACHE_DIRS for p in parts):
-        return True
-    name = parts[-1] if parts else ""
-    return name in CACHE_NAMES or name.endswith(CACHE_SUFFIXES)
 
 
 def _status_paths(lines):
@@ -468,16 +448,20 @@ def commit_member(plan_dir, manifest, session_id, message):
         return None
     import auto_hygiene  # noqa: PLC0415
     import auto_policy  # noqa: PLC0415
-    rc, out, err = auto_hygiene.safe_commit_with_autofix_retry(
-        path, ["commit", "-m", message], plan_dir, session_id,
-        auto_mode=auto_policy.get_auto_mode(plan_dir), slug=None)
+    import uv_envs  # noqa: PLC0415
+    locked = None if (manifest.get("plan_schema_version") or 0) >= 8 else False
+    with uv_envs.applied_uv_env(plan_dir, session_id, path, locked=locked):
+        rc, out, err = auto_hygiene.safe_commit_with_autofix_retry(
+            path, ["commit", "-m", message], plan_dir, session_id,
+            auto_mode=auto_policy.get_auto_mode(plan_dir), slug=None)
     if rc != 0:
-        # `git add -A` respects .gitignore, so an all-ignored worktree can stage
-        # nothing. Say so instead of failing opaquely — the content is still on
-        # disk and cleanup will refuse to remove it.
-        if "nothing to commit" in (out + err):
+        import commit_rework as crw  # noqa: PLC0415
+        if crw.is_clean_nothing_to_commit(path, out, err):  # classified + empty index
             return None
-        raise WorktreeError(f"commit failed in {path}: {(err or out).strip()}")
+        combined = "\n".join(s for s in (out.strip(), err.strip()) if s)
+        exc = WorktreeError(f"commit failed in {path}: {combined}")
+        exc.stdout, exc.stderr, exc.worktree_path = out, err, str(path)
+        raise exc
     _, sha, _ = git(["rev-parse", "HEAD"], path, check=True)
     entry.setdefault("commits", []).append(sha)
     _save(plan_dir, group, state)
@@ -573,7 +557,7 @@ def merge_group(plan_dir, manifest, group, *, integration_session):
     # at its later first dispatch it is the merged tip and the gates review nothing.
     import review_context as rvc  # noqa: PLC0415 — lazy: it imports plan_scope → worktree
     pre_merge = rvc.head_sha(root)  # THIS round's start: the only safe reset target
-    rvc.record_base(plan_dir, integration_session, pre_merge)
+    rvc.record_integration_base(plan_dir, manifest, integration_session, pre_merge, root)
     # Skip only the tip already merged (old state re-merges once: "Already up to date").
     merged, tips = [], state.get("merged_tips") or {}
     for sid in order:
@@ -675,8 +659,8 @@ def teardown_worktree(root, path, force, drop_ignored=False):
         if path.is_dir():
             git(["worktree", "repair", str(path)], root)
             all_leftovers = _porcelain(path, ignored=True)
-            leftovers = [ln for ln, p in zip(all_leftovers, _status_paths(all_leftovers))
-                         if not _is_cache(p) and not (drop_ignored and ln.startswith("!! "))]
+            listed = set(git(["config", "--get-all", wl.REBUILDABLE_KEY], root)[1].splitlines())
+            leftovers = wl.worth_keeping(path, all_leftovers, _status_paths(all_leftovers), listed, drop_ignored)
             if leftovers and not force:
                 return "preserved", {"path": str(path), "content": leftovers[:20],
                                       "caches_ignored": len(all_leftovers) - len(leftovers)}

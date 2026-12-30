@@ -702,16 +702,21 @@ def _run_all_checks():
     _check_acceptance_review_gates()
     _check_acc_gate_classes()
 
-def test_dashboard_js_guard_skips_on_eslint_timeout(monkeypatch, tmp_path, capsys):
-    """A hung eslint invocation must warn and skip, not stall or fail the build."""
+@pytest.mark.parametrize("warning", ["timed out after", "not installed locally"])
+def test_dashboard_js_guard_skips_unavailable_eslint(monkeypatch, tmp_path, capsys, warning):
+    """Keep building on timeout or absence. Never fetch eslint via npx."""
     monkeypatch.delenv("PLAN_EXECUTE_SKIP_BROWSER_CHECKS", raising=False)
-    monkeypatch.setattr(build_plan.shutil, "which", lambda _name: "/usr/bin/fake-eslint")
-
+    monkeypatch.setattr(build_plan.shutil, "which", lambda name: "/usr/bin/node" if name == "node" else None)
+    binary = "/usr/bin/fake-eslint" if warning == "timed out after" else None
+    monkeypatch.setattr(build_plan, "_find_eslint_binary", lambda: binary)
     real_run = subprocess.run
+    calls = []
 
     def _hang(cmd, **kw):
-        if cmd[0] != "/usr/bin/fake-eslint":
+        assert cmd[0] != "npx"
+        if "eslint" not in str(cmd[0]):
             return real_run(cmd, **kw)
+        calls.append(cmd[0])
         assert kw.get("timeout"), "eslint subprocess has no timeout"
         raise subprocess.TimeoutExpired(cmd, kw["timeout"])
 
@@ -719,27 +724,21 @@ def test_dashboard_js_guard_skips_on_eslint_timeout(monkeypatch, tmp_path, capsy
     out = tmp_path / "plan"
     build_plan.build(copy.deepcopy(BASE), out)
     assert (out / "PLAN.html").exists()
-    assert "timed out after" in capsys.readouterr().err
+    assert calls == ([binary] if binary else [])
+    assert warning in capsys.readouterr().err
 
 
-def test_dashboard_js_guard_skips_fast_without_npx_when_eslint_absent(monkeypatch, tmp_path, capsys):
-    """Missing eslint must skip without calling npx (which hits the npm registry even with --no-install)."""
-    monkeypatch.delenv("PLAN_EXECUTE_SKIP_BROWSER_CHECKS", raising=False)
-    monkeypatch.setattr(build_plan.shutil, "which", lambda name: "/usr/bin/node" if name == "node" else None)
-    monkeypatch.setattr(build_plan, "_find_eslint_binary", lambda: None)
-
-    real_run = subprocess.run
-
-    def _forbid_npx(cmd, **kw):
-        if cmd[0] == "npx" or "eslint" in str(cmd[0]):
-            raise AssertionError(f"must not spawn npx/eslint when eslint is absent: {cmd}")
-        return real_run(cmd, **kw)
-
-    monkeypatch.setattr(build_plan.subprocess, "run", _forbid_npx)
-    out = tmp_path / "plan"
-    build_plan.build(copy.deepcopy(BASE), out)
-    assert (out / "PLAN.html").exists()
-    assert "not installed locally" in capsys.readouterr().err
+def test_dashboard_js_guard_prefers_local_eslint_to_cache(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(build_plan, "SCRIPT_DIR", tmp_path)
+    monkeypatch.setattr(build_plan.shutil, "which", lambda name: None)
+    assert build_plan._find_eslint_binary() is None
+    for root in (tmp_path / ".npm/_npx/abc", tmp_path):
+        binary = root / "node_modules/.bin/eslint"
+        binary.parent.mkdir(parents=True)
+        binary.touch(mode=0o755)
+        assert build_plan._find_eslint_binary() == str(binary)
 
 
 def test_rebuild_prunes_removed_session_files(tmp_path):

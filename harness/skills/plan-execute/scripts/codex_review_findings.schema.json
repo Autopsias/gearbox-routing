@@ -20,7 +20,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["file", "line", "severity", "title", "why", "rule"],
+        "required": ["file", "line", "severity", "title", "why", "rule", "impact"],
         "properties": {
           "file": {"type": "string"},
           "line": {"type": "integer"},
@@ -29,6 +29,11 @@
             "enum": ["blocker", "critical", "high", "medium", "low", "info"]
           },
           "rule": {"type": ["string", "null"], "description": "The blocking-rule number this finding meets, \"none\" when it meets none, null when the prompt gave no rule."},
+          "impact": {
+            "type": "string",
+            "enum": ["normal-use", "leak", "data-loss", "attack", "edge"],
+            "description": "What the defect does when it happens. leak, data-loss or attack (an attack this change must stop can reach it) when one applies; else normal-use; edge only when it needs a hand-damaged file, a state the product never writes, or several unlikely faults at once. Not sure: not edge."
+          },
           "title": {"type": "string", "description": "One short phrase naming the defect."},
           "why": {"type": "string", "description": "The defect and its evidence, one or two sentences."}
         }

@@ -504,3 +504,255 @@ def test_empty_surface_auto_base_respects_breaker_and_records_decision(tmp_path:
     assert ap.get_auto_action_counts(plan_dir2, SID)["session_auto_actions"] == 1
     decisions = list((plan_dir2 / "_decisions").glob(f"{SID}.auto-*.md"))
     assert len(decisions) == 1 and "empty_surface_auto_base" in decisions[0].read_text()
+
+
+# ---------------------------------------------------------------------------
+# CO-01: --auto verify_skill synonyms, missing & allowlisted semantic_error repair
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(("raw_val", "expected"), [
+    ("passed", "pass"),
+    ("OK", "pass"),
+    ("skipped", "not_run"),
+])
+def test_auto_verify_skill_result_synonyms_gated_on_auto(tmp_path: Path, raw_val: str, expected: str) -> None:
+    plan_auto = tmp_path / "auto"
+    plan_auto.mkdir()
+    ap.set_auto_mode(plan_auto, True)
+    raw = _block(_make_closeout(verify_skill={"result": raw_val}))
+
+    got = cp.run_pipeline(raw, "s01", ["wake-02"], plan_dir=plan_auto)
+    assert got["status"] == "ok", got
+    assert got["parsed"]["verify_skill"]["result"] == expected
+    assert any("closeout_normalized: verify_skill.result" in w for w in got.get("warnings", [])), got
+
+    # Non---auto (auto_mode=False and plan_dir=None) stays 100% unchanged
+    plan_off = tmp_path / "off"
+    plan_off.mkdir()
+    ap.set_auto_mode(plan_off, False)
+    off = cp.run_pipeline(raw, "s01", ["wake-02"], plan_dir=plan_off)
+    assert off["status"] == "semantic_error", off
+    assert not off.get("retryable_schema_error")
+    assert not any("verify_skill.result" in w for w in off.get("warnings", []))
+
+    no_dir = cp.run_pipeline(raw, "s01", ["wake-02"], plan_dir=None)
+    assert no_dir["status"] == "semantic_error", no_dir
+    assert not no_dir.get("retryable_schema_error")
+
+
+def test_auto_verify_skill_fail_synonyms_never_retry_on_done(tmp_path: Path) -> None:
+    plan_dir = tmp_path / "plan"
+    plan_dir.mkdir()
+    ap.set_auto_mode(plan_dir, True)
+    for bad_val in ("failed", "ERROR", "fail", "FAIL", " fail "):
+        raw = _block(_make_closeout(verify_skill={"result": bad_val, "reason": "tests broke"}))
+        got = cp.run_pipeline(raw, "s01", ["wake-02"], plan_dir=plan_dir, schema_repair_attempts=0)
+        assert got["status"] == "semantic_error", got
+        assert got.get("retryable_schema_error") is False, got
+    assert ap.get_auto_action_counts(plan_dir, "s01")["session_auto_actions"] == 0
+
+
+def test_auto_semantic_error_allowlist_and_exclusions(tmp_path: Path) -> None:
+    # 1. Allowlisted: uncovered items, case-fold duplicate, invalid verify_skill.result, malformed decision_brief
+    cases = [
+        _make_closeout(items_completed=[], items_blocked=[]),
+        _make_closeout(items_completed=["wake-02", "WAKE-02"]),
+        _make_closeout(verify_skill={"result": "bogus"}),
+        _make_closeout(result="BLOCKED", items_completed=[], items_blocked=["wake-02"]),
+    ]
+    for idx, payload in enumerate(cases):
+        p = tmp_path / f"allow_{idx}"
+        p.mkdir()
+        ap.set_auto_mode(p, True)
+        got = cp.run_pipeline(
+            _block(payload), "s01", ["wake-02"],
+            plan_schema_version=9, plan_dir=p, schema_repair_attempts=0,
+        )
+        assert got["status"] == "semantic_error", got
+        assert got.get("retryable_schema_error") is True, (idx, got)
+        decs = list((p / "_decisions").glob("s01.auto-*.md"))
+        assert len(decs) == 1
+        assert got["violations"][0] in decs[0].read_text()
+
+    # 2. Excluded: session mismatch halts immediately and never charges budget (semantic_error and schema_error)
+    p_sess = tmp_path / "excl_session"
+    p_sess.mkdir()
+    ap.set_auto_mode(p_sess, True)
+    got_sess = cp.run_pipeline(
+        _block(_make_closeout(session="s99")), "s01", ["wake-02"],
+        plan_dir=p_sess, schema_repair_attempts=0,
+    )
+    assert got_sess["status"] == "semantic_error"
+    assert got_sess.get("retryable_schema_error") is False
+    bad_schema_sess = _make_closeout(session="s99")
+    del bad_schema_sess["notes"]
+    got_schema_sess = cp.run_pipeline(
+        _block(bad_schema_sess), "s01", ["wake-02"],
+        plan_dir=p_sess, schema_repair_attempts=0,
+    )
+    assert got_schema_sess["status"] == "schema_error"
+    assert got_schema_sess.get("retryable_schema_error") is False
+    assert ap.get_auto_action_counts(p_sess, "s01")["session_auto_actions"] == 0
+
+
+def test_auto_skipped_verify_skill_preserves_repo_verify_reason_check(tmp_path: Path) -> None:
+    plan_dir = _fixture_tree(tmp_path, restricted=False)
+    ap.set_auto_mode(plan_dir, True)
+    rsi.log_event(
+        plan_dir, "dispatch_started", session_ids=[SID],
+        verify_skills={SID: {"path": ".claude/skills/verify/SKILL.md", "base": "0" * 40}},
+    )
+    raw = _block({
+        "session": SID, "result": "DONE", "items_completed": ["item-1"], "items_blocked": [],
+        "notes": {SID: "done"}, "verify_skill": {"result": "skipped"},
+    })
+    got = cp.run_pipeline(raw, SID, ["item-1"], plan_dir=plan_dir, schema_repair_attempts=0)
+    assert got["status"] == "semantic_error", got
+    assert any("must explain why the dispatched project check did not run" in v for v in got["violations"])
+    assert got.get("retryable_schema_error") is True
+
+
+def test_closeout_repair_respects_checkpoint_credentials_and_no_auto(tmp_path: Path) -> None:
+    import argparse  # noqa: PLC0415
+
+    # 1. Missing closeout with raw credentials/auth signal -> Rail 3 blocks retry
+    p_cred = tmp_path / "cred"
+    p_cred.mkdir()
+    ap.set_auto_mode(p_cred, True)
+    got_cred = cp.run_pipeline(
+        "Stopped because missing credentials and 401 unauthorized from API.",
+        "s01", ["wake-02"], plan_dir=p_cred, schema_repair_attempts=0,
+    )
+    assert got_cred["status"] == "missing"
+    assert got_cred.get("error")
+    assert got_cred.get("retryable_schema_error") is False
+    assert got_cred.get("auto_rail_blocked", {}).get("rail") == ap.RAIL_AUTH_CREDENTIALS
+
+    # 1b. Raw credentials/auth warning BEFORE a parsed closeout with uncovered items -> Rail 3 still blocks
+    raw_prose_cred = (
+        "Stopped because missing credentials and 401 unauthorized from API.\n\n"
+        f"<plan-execute-closeout>\n{json.dumps(_make_closeout(items_completed=[]))}\n</plan-execute-closeout>"
+    )
+    got_prose_cred = cp.run_pipeline(
+        raw_prose_cred, "s01", ["wake-02"], plan_dir=p_cred, schema_repair_attempts=0,
+    )
+    assert got_prose_cred["status"] == "semantic_error"
+    assert got_prose_cred.get("retryable_schema_error") is False
+    assert got_prose_cred.get("auto_rail_blocked", {}).get("rail") == ap.RAIL_AUTH_CREDENTIALS
+
+    # 2. Parsed closeout with human_checkpoint_reason -> Rail 4 blocks retry
+    p_hc = tmp_path / "hc"
+    p_hc.mkdir()
+    ap.set_auto_mode(p_hc, True)
+    got_hc = cp.run_pipeline(
+        _block(_make_closeout(items_completed=[], human_checkpoint_reason="Need owner approval")),
+        "s01", ["wake-02"], plan_dir=p_hc, schema_repair_attempts=0,
+    )
+    assert got_hc["status"] == "semantic_error"
+    assert got_hc.get("retryable_schema_error") is False
+    assert got_hc.get("auto_rail_blocked", {}).get("rail") == ap.RAIL_HUMAN_ONLY_OR_SCOPE_CUT
+
+    # 3. Manifest requires_human_checkpoint -> Rail 4 blocks retry on missing closeout
+    man_dir = tmp_path / "man"
+    man_dir.mkdir()
+    p_man = _fixture_tree(man_dir, restricted=False)
+    mpath = p_man / "manifest.json"
+    manifest = json.loads(mpath.read_text())
+    manifest["sessions"][0]["requires_human_checkpoint"] = True
+    mpath.write_text(json.dumps(manifest, indent=2))
+    ap.set_auto_mode(p_man, True)
+    got_man = cp.run_pipeline(
+        "All done, forgot the closeout tag.", SID, ["item-1"],
+        plan_dir=p_man, schema_repair_attempts=0,
+    )
+    assert got_man["status"] == "missing"
+    assert got_man.get("retryable_schema_error") is False
+    assert got_man.get("auto_rail_blocked", {}).get("rail") == ap.RAIL_HUMAN_ONLY_OR_SCOPE_CUT
+
+    # 4. Explicit --no-auto leaves missing and semantic_error outputs untouched (no new diagnostic fields)
+    p_no = tmp_path / "no_auto"
+    p_no.mkdir()
+    ap.set_auto_mode(p_no, True)
+    no_auto_args = argparse.Namespace(auto=False, no_auto=True)
+    got_no = cp.run_pipeline(
+        "All done, forgot the closeout tag.", "s01", ["wake-02"],
+        plan_dir=p_no, schema_repair_attempts=0, args=no_auto_args,
+    )
+    assert got_no == {"status": "missing"}
+    got_no_sess = cp.run_pipeline(
+        _block(_make_closeout(session="s99")), "s01", ["wake-02"],
+        plan_dir=p_no, schema_repair_attempts=0, args=no_auto_args,
+    )
+    assert got_no_sess["status"] == "semantic_error"
+    assert "retryable_schema_error" not in got_no_sess
+
+
+def test_apply_retryable_closeout_reprompts_once_then_halts(tmp_path: Path) -> None:
+    plan_dir = _fixture_tree(tmp_path, restricted=False)
+    ap.set_auto_mode(plan_dir, True)
+    (plan_dir / "_closeouts" / f"{SID}.json").unlink()
+    rsi.log_event(plan_dir, "dispatched", session_ids=[SID])
+    rsi.log_event(plan_dir, "receipt_recorded", session_ids=[SID], agent_id="a1", route="task")
+    out_file = tmp_path / "missing_closeout.txt"
+    out_file.write_text("I completed the changes and tests pass.\n")
+
+    run_py = SCRIPTS / "run.py"
+    first = subprocess.run(
+        [sys.executable, str(run_py), "apply", str(plan_dir), "--session", SID, "--output-file", str(out_file)],
+        capture_output=True, text=True, check=False,
+    )
+    assert first.returncode == 1, first.stderr
+    first_json = json.loads(first.stdout)
+    assert first_json["applied"] is False
+    assert first_json["failure"] == "missing"
+    assert first_json.get("retryable_schema_error") is True
+    assert not (plan_dir / "HALT_NOTICE.txt").exists()
+
+    second = subprocess.run(
+        [sys.executable, str(run_py), "apply", str(plan_dir), "--session", SID, "--output-file", str(out_file)],
+        capture_output=True, text=True, check=False,
+    )
+    assert second.returncode == 1, second.stderr
+    second_json = json.loads(second.stdout)
+    assert second_json["applied"] is False
+    assert second_json["failure"] == "missing"
+    assert not second_json.get("retryable_schema_error")
+    assert (plan_dir / "HALT_NOTICE.txt").exists()
+
+
+@pytest.mark.parametrize("payload", [
+    _make_closeout(session="s99"),
+    _make_closeout(verify_skill={"result": "fail", "reason": "pytest failed"}),
+])
+@pytest.mark.parametrize("wrapper", [
+    lambda j: f"Summary.\n\n<plan-execute-closeout>\n{j}\n",
+    lambda j: f"Summary.\n\n<plan-execute-closeout>\n{j}.",
+    lambda j: f"Prose mentioning {{}} and {{unclosed.\n{j}\n</plan-execute-closeout>",
+    lambda j: f"Summary without tags.\n{j}\nTrailing prose.",
+    lambda j: f"```json\n<plan-execute-closeout>\n{j}\n</plan-execute-closeout>\n```",
+    lambda j: f"Prose {{}}.\n{j}&lt;/plan-execute-closeout&gt;",
+    lambda j: f"Envelope: {{\"result\": {j}}}",
+])
+def test_incomplete_closeout_tags_respect_retry_exclusions(tmp_path: Path, payload: dict, wrapper) -> None:
+    plan_dir = tmp_path / "plan"
+    plan_dir.mkdir()
+    ap.set_auto_mode(plan_dir, True)
+    raw = wrapper(json.dumps(payload))
+    got = cp.run_pipeline(raw, "s01", ["wake-02"], plan_dir=plan_dir, schema_repair_attempts=0)
+    assert got["status"] == "missing", got
+    assert got.get("retryable_schema_error") is False, got
+    assert ap.get_auto_action_counts(plan_dir, "s01")["session_auto_actions"] == 0
+
+
+def test_incomplete_closeout_tags_respect_safety_rails(tmp_path: Path) -> None:
+    for idx, raw in enumerate([
+        f"<plan-execute-closeout>\n{json.dumps(_make_closeout(human_checkpoint_reason='Need approval'))}.",
+        f"Prose {{}}.\n{json.dumps(_make_closeout(irreversible=True))}\n</plan-execute-closeout>",
+    ]):
+        plan_dir = tmp_path / f"rail_{idx}"
+        plan_dir.mkdir()
+        ap.set_auto_mode(plan_dir, True)
+        got = cp.run_pipeline(raw, "s01", ["wake-02"], plan_dir=plan_dir, schema_repair_attempts=0)
+        assert got["status"] == "missing", got
+        assert got.get("retryable_schema_error") is False, got
+        assert got.get("auto_rail_blocked", {}).get("allowed_auto") is False, got

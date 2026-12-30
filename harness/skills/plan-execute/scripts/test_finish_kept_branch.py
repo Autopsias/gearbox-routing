@@ -16,7 +16,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 import land_state as lst  # noqa: E402
 import plan_teardown as pt  # noqa: E402
-from _land_fixture import build_repo, run_cli  # noqa: E402
+from _land_fixture import build_repo, isolate, run_cli, work  # noqa: E402
 from test_plan_teardown import _hook, _origin_tip, _pushed_and_landed  # noqa: E402
 from worktree import git  # noqa: E402
 
@@ -120,3 +120,18 @@ def test_a_removed_remote_says_nothing_is_left_and_never_reads_a_tip(fx, monkeyp
     msg = pt.manual_remote_delete(iso["plan_dir"], ctx, st)
     assert "no longer has a remote" in msg and "nothing remote left to delete" in msg
     assert "`" not in msg and "None" not in msg
+
+
+def test_a_plan_merged_by_hand_is_sent_to_the_command_that_closes_it(fx):
+    import finish
+    iso = isolate(fx, "plan-a")
+    work(iso["tree"], "a.txt", "x\n")
+    git(["merge", "-q", "--no-edit", iso["branch"]], fx["root"], check=True)
+    git(["push", "-q", "origin", "HEAD"], fx["root"], check=True)
+    finish.arm(iso["plan_dir"])
+    brief = finish.finish(iso["plan_dir"], timeout_s=0, apply=True)["brief"]
+    cmd = shlex.split(brief.split("close it with `run.py ")[1].split("`")[0])
+    assert cmd[:2] == ["retire-plan", str(iso["plan_dir"])]
+    rc, out = run_cli(*cmd)
+    assert rc == 0 and out["status"] != "refused", out
+    assert not iso["tree"].exists()

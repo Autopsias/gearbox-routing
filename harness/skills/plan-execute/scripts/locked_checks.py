@@ -18,7 +18,9 @@ or deleting the record (a deleted snapshot fails the attempt, and the rework's
 argv gates only.
 """
 import hashlib
+import json
 import os
+import tomllib
 from importlib import machinery
 from pathlib import Path
 
@@ -91,12 +93,15 @@ def locked_paths_note(plan_dir, session_id, session):
 
 def protected(rel):
     """Is this repo-relative path a test-configuration file? Case-folded, because
-    macOS resolves ``Conftest.py`` when pytest asks for ``conftest.py``."""
+    macOS resolves ``Conftest.py`` when pytest asks for ``conftest.py``.
+    ``*.egg-info/**`` is excluded as a transient editable-install build artifact."""
     *dirs, name = rel.lower().split("/")
+    if any(d.endswith(".egg-info") for d in dirs):
+        return False
     return (name in _CONFIG or name.endswith(".pth") or name in _STARTUP_FILES
             or any(d in _STARTUP for d in dirs)
             or (name == "entry_points.txt" and bool(dirs)
-                and dirs[-1].endswith((".dist-info", ".egg-info"))))
+                and dirs[-1].endswith(".dist-info")))
 
 
 def _sha(path):
@@ -122,7 +127,48 @@ def package_inits(root, paths):
     return {r: _sha(Path(root) / r) for r in sorted(rels)}
 
 
-def _walk(root, rel, seen):
+def _declared_pyprojects(manifest, session_id):
+    """Repo-relative ``pyproject.toml`` paths named in this session's ``items[].touches``."""
+    if not manifest:
+        return frozenset()
+    s = mio.session_by_id(manifest).get(session_id) or {}
+    wanted = set(s.get("items") or [])
+    out = set()
+    for it in manifest.get("items") or []:
+        if it.get("id") not in wanted:
+            continue
+        raw = it.get("touches") or ""
+        parts = raw.split(",") if isinstance(raw, str) else raw
+        for p in parts:
+            rel = str(p).strip().lstrip("./")
+            if rel.lower().endswith("pyproject.toml"):
+                out.add(rel)
+    return frozenset(out)
+
+
+def _pyproject_pytest_sha(path):
+    """Hash only ``[tool.pytest*]`` tables of a declared-touched ``pyproject.toml``.
+
+    Symlinks and unparseable TOML fall back to ``_sha`` (fail closed)."""
+    p = Path(path)
+    if p.is_symlink():
+        return _sha(p)
+    try:
+        data = tomllib.loads(p.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return _sha(p)
+    tool = data.get("tool")
+    tool_map = tool if isinstance(tool, dict) else {}
+    pytest_cfg = {k: v for k, v in tool_map.items() if k == "pytest" or k.startswith("pytest_")}
+    blob = json.dumps(pytest_cfg, sort_keys=True, default=str).encode("utf-8")
+    return "pytest-toml:" + hashlib.sha256(blob).hexdigest()
+
+
+def _config_sha(root, rel, section_only):
+    return _pyproject_pytest_sha(Path(root) / rel) if rel in section_only else _sha(Path(root) / rel)
+
+
+def _walk(root, rel, seen, section_only=frozenset()):
     """Protected files inside a folder git lists but never enters: a nested
     repository or a symlinked folder. Follows links, inside the repo or out;
     ``seen`` (real paths already walked, seeded with the root) stops every loop."""
@@ -137,11 +183,11 @@ def _walk(root, rel, seen):
         for f in files:
             r = (Path(d) / f).relative_to(root).as_posix()
             if protected(r):
-                found[r] = _sha(Path(root) / r)
+                found[r] = _config_sha(root, r, section_only)
     return found
 
 
-def config_files(root):
+def config_files(root, section_only=frozenset()):
     """``{path: sha256}`` for every test-configuration file under ``root`` —
     tracked, untracked AND ignored. ``ls-files --others`` without an exclude flag
     lists ignored files too; ``git diff`` alone would miss both."""
@@ -152,13 +198,13 @@ def config_files(root):
     for rel in filter(None, out.split("\0")):
         if rel.endswith("/") or (Path(root, rel).is_symlink() and Path(root, rel).is_dir()):
             if not rel.startswith(_OTHER_WORKTREES):
-                found.update(_walk(root, rel, seen))
+                found.update(_walk(root, rel, seen, section_only))
         elif protected(rel):
-            found[rel] = _sha(Path(root) / rel)
+            found[rel] = _config_sha(root, rel, section_only)
     return found
 
 
-def _take(session_id, root, paths, generation):
+def _take(session_id, root, paths, generation, section_only=frozenset()):
     """The snapshot record, or LockRefused naming what is missing. Writes nothing."""
     if not root or not Path(root).is_dir():
         raise LockRefused(f"{session_id}: no folder to resolve verify.locked in ({root!r})")
@@ -176,19 +222,21 @@ def _take(session_id, root, paths, generation):
     rc, head, _ = wt.git(["rev-parse", "HEAD"], root)
     return {"session": session_id, "generation": generation, "repo_root": str(root),
             "begin_sha": head if rc == 0 else None, "locked": locked,
-            "package_init": package_inits(root, paths), "test_config": config_files(root)}
+            "package_init": package_inits(root, paths),
+            "pytest_section_only": sorted(section_only),
+            "test_config": config_files(root, section_only)}
 
 
 def _load(plan_dir, session_id):
     return ssio.read_json_with_bak(snapshot_path(plan_dir, session_id))
 
 
-def snapshot(plan_dir, session_id, repo_root, paths, generation=None):
+def snapshot(plan_dir, session_id, repo_root, paths, generation=None, *, section_only=frozenset()):
     """Hash ``paths`` (and the test configuration) under ``repo_root`` into
     ``_verify_state/<sid>.locked.json``. Raises LockRefused when a path is missing."""
     if generation is None:
         generation = est.session_state(plan_dir, session_id)["generation"]
-    rec = _take(session_id, repo_root, paths, generation)
+    rec = _take(session_id, repo_root, paths, generation, section_only)
     ssio.durable_write_json(snapshot_path(plan_dir, session_id), rec)
     rsi.log_event(plan_dir, "locked_checks_snapshot", session_ids=[session_id],
                   generation=generation, begin_sha=rec["begin_sha"], locked=sorted(rec["locked"]))
@@ -211,17 +259,18 @@ def begin(plan_dir, manifest, sessions):
             continue
         gen = est.session_state(plan_dir, sid)["generation"]
         root = pscope.plan_cwd(plan_dir, sid) or wt.repo_root(plan_dir)
+        sec_only = _declared_pyprojects(manifest, sid)
         try:
             uv_venv_base(plan_dir, sid, root)   # an untrusted uv root refuses here, not mid-gate
             if (_load(plan_dir, sid) or {}).get("generation") == gen:
                 continue
-            todo[sid] = (root, paths, gen, _take(sid, root, paths, gen))
+            todo[sid] = (root, paths, gen, sec_only, _take(sid, root, paths, gen, sec_only))
         except LockRefused as e:
             refusals.append(str(e))
     if refusals:
         raise SystemExit("refusing to begin (locked checks):\n  " + "\n  ".join(refusals))
-    for sid, (root, paths, gen, _) in todo.items():
-        snapshot(plan_dir, sid, root, paths, gen)
+    for sid, (root, paths, gen, sec_only, _) in todo.items():
+        snapshot(plan_dir, sid, root, paths, gen, section_only=sec_only)
 
 
 def _moved(before, now, kind):
@@ -247,8 +296,9 @@ def check(plan_dir, session_id, repo_root=None):
     inits = rec.get("package_init") or {}
     out += _moved(inits, {p: _sha(root / p) for p in inits},
                   "package initializer of a locked check")
+    sec_only = frozenset(rec.get("pytest_section_only") or ())
     try:
-        now = config_files(root)
+        now = config_files(root, sec_only)
     except LockRefused as e:
         return out + [(str(root), "changed", f"write folder ({e})")]
     return out + _moved(rec.get("test_config") or {}, now, "test-configuration file")

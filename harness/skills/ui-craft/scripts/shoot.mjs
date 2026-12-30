@@ -100,6 +100,17 @@ for (const p of pages) {
         overflow: d.scrollWidth > innerWidth ? d.scrollWidth - innerWidth : 0,
         pinned: [...document.querySelectorAll('body *')].filter((e) => /fixed|sticky/.test(getComputedStyle(e).position)).length,
         h1: document.querySelector('h1')?.innerText.trim().slice(0, 80) ?? '(no h1)',
+        split: splitWords(),
+      }
+      // Short words that the browser breaks in the middle ("Correc tions"): a column is too narrow.
+      function splitWords() {
+        const out = new Set(), walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+        for (let n; (n = walk.nextNode());) for (const w of n.data.matchAll(/(?<![\p{L}\p{N}_./-])\p{L}{4,14}(?![\p{L}\p{N}_]|[./-][\p{L}\p{N}])/gu)) {
+          const r = document.createRange()
+          r.setStart(n, w.index); r.setEnd(n, w.index + w[0].length)
+          if (new Set([...r.getClientRects()].filter((b) => b.width).map((b) => Math.round(b.top))).size > 1) out.add(w[0])
+        }
+        return [...out]
       }
     })
     const name = pages.length > 1 ? `${o.name}-${slug(p)}` : o.name
@@ -109,6 +120,7 @@ for (const p of pages) {
     shots.push({ page: p, width: w, frame: `${name}-${w}.png`, ...m, errors })
     console.log(`${name} @${w}: ${m.screens} screens, ${m.words} words, h1 "${m.h1}"` +
       (m.overflow ? `, HORIZONTAL OVERFLOW ${m.overflow}px` : '') +
+      (m.split.length ? `, SPLIT WORDS ${m.split.slice(0, 8).join(' ')}` : '') +
       (m.pinned ? `, ${m.pinned} fixed/sticky` : '') +
       (errors.length ? `, PAGE ERRORS: ${errors.join(' | ')}` : ''))
     if (errors.length) failed = true

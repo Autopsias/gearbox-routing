@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import govrun_reaper  # noqa: E402
 from conftest import govrun, holder  # noqa: E402
 from govrun_reaper import proc_start  # noqa: E402
 
@@ -213,7 +214,7 @@ def test_govrun_writes_its_record_with_session_deadline_and_hash(state, jobs):
 
 def test_max_run_overrides_the_class_default(state):
     out = govrun(state, "--max-run", "77", "--", "true")
-    assert out.returncode == 0
+    assert out.returncode == 0 and "may run 77 s" in out.stderr
     # exec'd away already; the record stays until the next reap and holds the override
     rec = json.loads(next((state / "jobs").glob("*.json")).read_text())
     assert rec["max_run"] == 77 and rec["class"] == "interactive"
@@ -254,6 +255,14 @@ def test_a_live_cirun_attempt_is_not_swept(state, tmp_path):
 
 
 # --- a failed read must never end a process or drop a live job's record --------
+
+@pytest.mark.parametrize("program, found", [("claude", (71, "start")), ("agy", (71, "start")), ("vim", (None, None))])
+def test_a_job_under_claude_or_antigravity_belongs_to_an_agent(monkeypatch, program, found):
+    """Without this, a stuck job of Antigravity counts as the job of a person, and the reaper only reports it."""
+    monkeypatch.setattr(govrun_reaper, "_ps", lambda *a: f"{os.getpid()} 70 python3\n70 71 /bin/zsh\n71 1 /x/bin/{program}\n")
+    monkeypatch.setattr(govrun_reaper, "proc_start", lambda pid: "start")
+    assert govrun_reaper.ancestor_claude() == found
+
 
 @pytest.fixture
 def ps_fails_for(tmp_path):

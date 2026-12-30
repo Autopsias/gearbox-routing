@@ -1,15 +1,8 @@
-# Fix plan — every finding as one plan-builder plan
+# Fix plan — reconcile findings before drafting
 
-A fix plan turns a repo-health report into one executable plan, built by the
-`plan-builder` skill and run by `/plan-execute`. Use it when the findings are
-more than one round of dispatches can clear, or when some fixes need a human
-call in the middle.
-
-It has three entry points, so the plan is never lost because nobody asked for
-it at the start. A user who asks plan-builder directly ("make a plan to fix the
-repo-health findings") reaches it too: plan-builder's SKILL.md sends it to
-steps 1–3 below, and it skips step 4. `<skill>` in the commands is always the
-repo-health directory, also when plan-builder runs them.
+Use a fix plan for multiple rounds of fixes or decisions during execution.
+Check existing work first. When plan-builder calls this procedure directly,
+run steps 1–3 and skip step 4. `<skill>` always means the repo-health directory.
 
 | Entry | When | What runs first |
 |---|---|---|
@@ -26,6 +19,22 @@ the world and is older than 7 days goes back to `pending`, and an edited tree
 drops the probe results: those rows come back as `"dispatch": "probe"` and the
 plan measures them in its first session. The reuse path never re-runs the
 probes itself — measuring is plan work, not a reason to repeat the report.
+
+## Check existing work
+
+In Git, run `git worktree list --porcelain`. Compare the current and primary checkout
+commits with `git rev-list --left-right --count HEAD...<primary-sha>`. Check local
+edits too. Respect an explicit branch target. For a repository-wide review from
+a stale checkout, verify findings on the current integration branch before planning.
+Run the health procedure on the intended checkout. Do not switch branches or discard edits.
+
+Read `_plans_index.md` where present in the current, primary and active sibling
+worktrees. Outside Git, use the project's own index. Check overlapping plans
+against their status, scope and evidence. A plan title or merged commit alone
+cannot prove a fix. Verify each claimed fix on the intended revision. Keep
+unverified findings open. Prefer updating a matching plan with only the gaps.
+Explain any need for a separate plan. If nothing remains after verification,
+report the coverage and stop before drafting.
 
 ## Procedure
 
@@ -44,16 +53,19 @@ probes itself — measuring is plan work, not a reason to repeat the report.
    exists **and** its header commit is HEAD. Otherwise name it as left out
    because it describes another commit — an old finding planned as current is
    a guess dressed as a task.
+   Map each row and current finding to the evidence from **Check existing work**.
+   Exclude verified fixes and link work covered by an active plan. Keep pending
+   probes visible. If all work is covered, report the mapping and build no new plan.
 4. **Start plan-builder** with the Skill tool (`plan-builder`). Give it the path
    of `fix-routes.json`, the `REVIEW.md` path from step 3 when it is current,
-   and the mapping rules below. Plan-builder owns the interview, the session
+   the mapping and the target revision. Plan-builder owns the interview, the session
    grouping, the models and the checks; this skill owns only the input.
 
 ## Mapping rules for plan-builder
 
 - **Exit 2 on stale = zero fix sessions.** If `fix-routes --handoff` exits 2,
   do not plan any fix sessions; re-run `health.py collect --repo <repo>` first.
-- **One row is one plan item.** Use the emitted `plan_item.title` and
+- **One uncovered row is one plan item.** Use the emitted `plan_item.title` and
   `plan_item.description` verbatim. On `omit_detail=True` (`"omit_detail": true`)
   rows, NEVER copy raw `detail` into `item.description` or `sessions/*.context.md`.
 - **The row's `plan_session.prompt` is the session prompt**, verbatim

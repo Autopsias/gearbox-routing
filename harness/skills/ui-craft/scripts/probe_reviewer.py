@@ -22,10 +22,13 @@ def _events(stream_text):
     for ln in stream_text.split("\n"):
         try:
             ev = json.loads(ln)
+            if not isinstance(ev, dict):
+                raise ValueError("row is not an object")
         except ValueError:
+            if ln.strip():
+                print("probe_reviewer: skipped an unreadable row", file=sys.stderr)
             continue
-        if isinstance(ev, dict):
-            out.append(ev)
+        out.append(ev)
     return out
 
 

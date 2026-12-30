@@ -450,3 +450,10 @@ def test_both_docs_agree_on_what_exit_2_means():
         assert "reach" in text, (
             f"{label} describes exit 2 without the could-not-reach-its-feed case, "
             f"which run_tool_probe records as GAP: {text.strip()!r}")
+
+
+def test_a_probe_run_leaves_no_temporary_folder():
+    code = "import probe_checks; print(probe_checks.temp_dir('repo-health-probe-'))"
+    r = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parent,
+                       capture_output=True, text=True, check=True)
+    assert "repo-health-probe-" in r.stdout and not Path(r.stdout.strip()).exists()

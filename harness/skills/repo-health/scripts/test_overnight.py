@@ -23,6 +23,12 @@ def _git(repo: Path, *args: str) -> str:
     return p.stdout.strip()
 
 
+def _inner(argv):
+    """The step command after the govrun wrapper, without the optional `taskpolicy -b`."""
+    inner = argv[argv.index("--") + 1:]
+    return inner[2:] if inner[:2] == ["taskpolicy", "-b"] else inner
+
+
 def _make_repo(tmp_path: Path, name: str = "demo", *, with_pkg: bool = False) -> Path:
     repo = tmp_path / name
     repo.mkdir()
@@ -96,8 +102,7 @@ def test_collect_runs_before_scan_secrets(tmp_path, monkeypatch):
 
     def fake_runner(argv, env, timeout_s):
         del env, timeout_s
-        idx = argv.index("taskpolicy")
-        inner = argv[idx + 2:]
+        inner = _inner(argv)
         seen.append(inner[2])  # health.py subcommand
         return 0, json.dumps({"status": "pass", "detail": "ok"}), ""
 
@@ -220,7 +225,7 @@ def test_failed_step_does_not_stop_next_step(tmp_path, monkeypatch):
 
     def fake_runner(argv, env, timeout_s):
         del env, timeout_s
-        sub = argv[argv.index("taskpolicy") + 4]
+        sub = _inner(argv)[2]
         ran.append(sub)
         if sub == "scan-sast":
             return 1, "", "semgrep crashed"
@@ -231,6 +236,42 @@ def test_failed_step_does_not_stop_next_step(tmp_path, monkeypatch):
     statuses = {s["kind"]: s["status"] for s in hb["steps"]}
     assert statuses == {"collect": "ok", "sast": "failed", "secrets": "ok"}
     assert hb["unfinished"] == [{"repo": str(repo.resolve()), "kind": "sast"}]
+
+
+def test_failed_step_books_one_keyed_followup_and_main_calls_it(tmp_path, monkeypatch):
+    fu = tmp_path / "followup.py"
+    fu.write_text("", encoding="utf-8")
+    payload = {"steps": [
+        {"repo": "/r/a", "name": "a", "kind": "sast", "status": "failed", "detail": "timed out: full sast scan passed its 10800s cap"},
+        {"repo": "/r/a", "name": "a", "kind": "secrets", "status": "ok", "detail": "clean"},
+        {"repo": "/r/b", "name": "b", "kind": "suite", "status": "skipped", "detail": "current"},
+    ]}
+    calls = []
+
+    def fake_run(argv, **kw):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "booked", "")
+
+    assert overnight.book_failed_steps(payload, followup=fu, runner=fake_run) == 1
+    assert len(calls) == 1 and calls[0][2] == "add"
+    assert calls[0][calls[0].index("--key") + 1] == "overnight-failed-a-sast"
+    assert calls[0][calls[0].index("--repo") + 1] == "/r/a"
+    assert "timed out: full sast scan passed its 10800s cap" in calls[0][calls[0].index("--check") + 1]
+    # No follow-up tool (a machine without the harness) and a tool that cannot start: no call, no error.
+    assert overnight.book_failed_steps(payload, followup=tmp_path / "missing.py", runner=fake_run) == 0 and len(calls) == 1
+
+    def broken_run(argv, **kw):
+        raise OSError("cannot start")
+
+    assert overnight.book_failed_steps(payload, followup=fu, runner=broken_run) == 0
+    # main() hands the run record to the booking.
+    seen = []
+    monkeypatch.setattr(overnight, "run_job", lambda cfg, state_dir: payload)
+    monkeypatch.setattr(overnight, "book_failed_steps", lambda p: seen.append(p) or 0)
+    cfg_path = tmp_path / "cfg.json"
+    cfg_path.write_text(json.dumps({"repos": []}), encoding="utf-8")
+    assert overnight.main(["--config", str(cfg_path), "--state-dir", str(tmp_path / "state")]) == 0
+    assert seen == [payload]
 
 
 def test_overnight_never_takes_repo_lock_itself(tmp_path, monkeypatch):
@@ -297,8 +338,7 @@ def test_unfinished_step_from_last_run_runs_first_even_after_head_moved(tmp_path
 
     def fake_runner(argv, env, timeout_s):
         del env, timeout_s
-        idx = argv.index("taskpolicy") + 2
-        cmd_sub = argv[idx + 2]
+        cmd_sub = _inner(argv)[2]
         repo_arg = argv[argv.index("--repo") + 1]
         order.append((Path(repo_arg).name, cmd_sub))
         return 0, json.dumps({"status": "pass", "detail": "ok"}), ""
@@ -351,8 +391,8 @@ def test_lock_taken_by_overnight_step_records_job_deadline(tmp_path, monkeypatch
     cfg = {"job_deadline_s": 120, "sast_cap_s": 10800, "repos": [{"name": "lockdl", "path": str(repo)}]}
 
     def direct_runner(argv, env, timeout_s):
-        # Strip govrun + taskpolicy wrapper and run the inner health.py command directly.
-        inner = argv[argv.index("taskpolicy") + 2:]
+        # Strip the govrun (+ taskpolicy) wrapper and run the inner health.py command directly.
+        inner = _inner(argv)
         p = subprocess.run(inner, capture_output=True, text=True, env=env, timeout=timeout_s)
         return p.returncode, p.stdout, p.stderr
 
@@ -390,6 +430,14 @@ def test_dry_run_lists_steps_with_caps_without_mutating(tmp_path, monkeypatch):
     assert "cap=7200s" in text
     assert "cap=10800s" in text
     assert "taskpolicy -b" in text
+
+
+def test_sast_step_runs_at_normal_priority_and_other_steps_keep_taskpolicy():
+    for kind in ("sast", "secrets", "collect", "suite-wt"):
+        argv, _env = overnight.build_step_command({"kind": kind, "repo": "/r", "name": "r"}, 60, govrun="/fake/govrun")
+        # semgrep under taskpolicy -b passed its 3 h cap; the other steps stay low priority.
+        assert ("taskpolicy" in argv) is (kind != "sast"), kind
+        assert _inner(argv)[1].endswith(".py"), argv
 
 
 def test_queued_step_keeps_run_budget_and_timeout_kills_detached_grandchild(tmp_path, monkeypatch):
@@ -491,7 +539,7 @@ def test_corrupt_repo_exception_isolated_and_heartbeat_written(tmp_path, monkeyp
     def fake_runner(argv, env, timeout_s):
         del env, timeout_s
         repo_arg = Path(argv[argv.index("--repo") + 1]).name
-        sub = argv[argv.index("taskpolicy") + 4]
+        sub = _inner(argv)[2]
         ran.append((repo_arg, sub))
         if repo_arg == "bad" and sub == "scan-sast":
             raise RuntimeError("runner exploded")
@@ -537,9 +585,10 @@ def test_remote_suite_repo_recreates_missing_suite_and_sast_worktrees(tmp_path, 
     cfg = {"repos": [{"name": "remote-only", "path": str(repo)}]}
     steps = overnight.build_base_steps(cfg)
     assert [s["kind"] for s in steps] == ["collect", "suite-wt", "sast", "secrets"]
+    assert [s["cores"] for s in steps if s["kind"] == "sast"] == [2]  # = semgrep --jobs of a full scan (sast_scan.py)
 
     def direct_runner(argv, env, timeout_s):
-        inner = argv[argv.index("taskpolicy") + 2:]
+        inner = _inner(argv)
         p = subprocess.run(inner, capture_output=True, text=True, env=env, timeout=timeout_s)
         return p.returncode, p.stdout, p.stderr
 
@@ -585,7 +634,7 @@ def test_deleted_sast_worktree_with_valid_marker_is_not_skipped_by_overnight(tmp
     monkeypatch.setattr(secrets_scan, "last_marker", lambda _r: external_results.resolve_commit(repo, "HEAD", allow_head=True))
 
     def direct_runner(argv, env, timeout_s):
-        inner = argv[argv.index("taskpolicy") + 2:]
+        inner = _inner(argv)
         p = subprocess.run(inner, capture_output=True, text=True, env=env, timeout=timeout_s)
         return p.returncode, p.stdout, p.stderr
 

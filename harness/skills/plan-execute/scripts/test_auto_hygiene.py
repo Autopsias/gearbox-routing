@@ -196,9 +196,7 @@ def test_legacy_non_auto_preserves_generating_hook_while_auto_refuses_unknown(tm
     rc_legacy, _, _ = ah.safe_commit_with_autofix_retry(
         root, ["commit", "-m", "legacy"], plan_dir, "s03", auto_mode=False, slug=SLUG,
     )
-    assert rc_legacy == 0
-    _, committed, _ = wt.git(["show", "--name-only", "--format=", "HEAD"], root, check=True)
-    assert "src/generated.txt" in committed.splitlines()
+    assert rc_legacy != 0, "manual mode must also refuse unknown hooks without retrying"
 
 
 @pytest.mark.parametrize(
@@ -304,12 +302,13 @@ def test_clean_worktree_refuses_secret_files_fail_closed(tmp_path: Path, secret_
 def test_clean_worktree_refuses_sensitive_paths_fail_closed(tmp_path: Path) -> None:
     fx = _init_repo(tmp_path)
     root, plan_dir = fx["root"], fx["plan_dir"]
-    (root / "hooks").mkdir()
-    (root / "hooks" / "guard.py").write_text("# sensitive\n", encoding="utf-8")
+    # Self-permission/policy files remain hard-blocked in Rail 2.
+    (root / ".claude").mkdir()
+    (root / ".claude" / "settings.json").write_text("{}\n", encoding="utf-8")
 
-    res = ah.clean_worktree_for_auto_land(root, plan_dir, ["hooks/guard.py"], root / ".git", session_id="s03")
+    res = ah.clean_worktree_for_auto_land(root, plan_dir, [".claude/settings.json"], root / ".git", session_id="s03")
     assert res["status"] == "refused" and res["rail"] == ap.RAIL_SECURITY_EGRESS_WAIVER
-    assert (root / "hooks" / "guard.py").exists() and not (root / ".git" / ah.QUARANTINE_DIR).exists()
+    assert (root / ".claude" / "settings.json").exists() and not (root / ".git" / ah.QUARANTINE_DIR).exists()
 
 
 def test_clean_worktree_refuses_out_of_scope_tracked_edit(tmp_path: Path) -> None:

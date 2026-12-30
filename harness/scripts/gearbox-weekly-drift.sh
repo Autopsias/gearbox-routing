@@ -22,7 +22,6 @@ if [ "$rc" != "0" ]; then
   n="$(printf '%s\n' "$out" | awk '/^HARNESS-CODE/ { print $NF }' | head -1)"
   printf '[%s] DRIFT rc=%s — %s harness-source file(s) edited in %s\n' "$ts" "$rc" "${n:-?}" "$CD" >> "$LOG"
   printf '%s\n' "$out" | sed 's/^/    /' >> "$LOG"
-  osascript -e "display notification \"${n:-some} harness file(s) edited directly in ~/.claude\" with title \"gearbox: harness drift\" subtitle \"run: ~/.claude/scripts/gearbox harvest\"" 2>/dev/null || true
 else
   printf '[%s] ok — no harness drift\n' "$ts" >> "$LOG"
 fi
@@ -37,7 +36,6 @@ doc_failed="$(printf '%s\n' "$doc_out" | head -1 | grep -oE 'failed=[0-9]+' | cu
 printf '[%s] doc_check: failed=%s rc=%s\n' "$ts" "${doc_failed:-?}" "$doc_rc" >> "$LOG"
 if [ "$doc_rc" != "0" ]; then
   printf '%s\n' "$doc_out" | sed 's/^/    /' >> "$LOG"
-  osascript -e "display notification \"${doc_failed:-some} doc_check claim(s) failed\" with title \"gearbox: doc_check drift\" subtitle \"run: python3 ~/.claude/scripts/doc_check.py --strict\"" 2>/dev/null || true
 fi
 
 # Vendored third-party skills (each skills/<name>/vendor.json): has upstream
@@ -51,8 +49,6 @@ for vj in "$CD"/skills/*/vendor.json; do
   printf '[%s] vendor %s: rc=%s\n' "$ts" "$sk" "$v_rc" >> "$LOG"
   if [ "$v_rc" != "0" ]; then
     printf '%s\n' "$v_out" | sed 's/^/    /' >> "$LOG"
-    if [ "$v_rc" = "1" ]; then msg="upstream update to review"; else msg="could not check upstream"; fi
-    osascript -e "display notification \"$sk: $msg\" with title \"gearbox: vendored skill\" subtitle \"see $LOG\"" 2>/dev/null || true
   fi
 done
 
@@ -68,11 +64,6 @@ for vj in "$CD"/docs/worth-adopting/upstream/*/vendor.json; do
   printf '[%s] upstream %s: rc=%s\n' "$ts" "$sk" "$v_rc" >> "$LOG"
   if [ "$v_rc" != "0" ]; then
     printf '%s\n' "$v_out" | sed 's/^/    /' >> "$LOG"
-    if [ "$v_rc" = "1" ]; then msg="outside source moved: run upstream_delta.py --record"; else msg="could not check outside source"; fi
-    osascript -e "display notification \"$sk: $msg\" with title \"gearbox: upstream record\" subtitle \"see $LOG\"" 2>/dev/null || true
   fi
 done
 printf '[%s] upstream records: %s checked\n' "$ts" "$up_n" >> "$LOG"
-if [ "$up_n" = "0" ]; then  # zero records checked means the glob found nothing: an alert, not only a log line
-  osascript -e 'display notification "no outside-source record was checked" with title "gearbox: upstream record" subtitle "see the drift log"' 2>/dev/null || true
-fi

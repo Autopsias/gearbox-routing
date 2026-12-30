@@ -122,6 +122,15 @@ def test_build_prompt_still_has_no_new_files_section_when_there_are_none():
     assert "UNTRACKEDNESS" not in g.build_prompt("low", "")
 
 
+def test_size_banner_emits_split_signal_for_large_surfaces():
+    small = srf.size_banner((4, 80, 20))
+    assert "SPLIT SIGNAL" not in small
+    wide = srf.size_banner((11, 100, 20))
+    assert "SPLIT SIGNAL" in wide
+    tall = srf.size_banner((3, 1200, 350))
+    assert "SPLIT SIGNAL" in tall
+
+
 # --------------------------------------------------------------- change A
 def test_gate_completed_carries_a_duration_and_the_per_attempt_split(tmp_path):
     t0 = gt.now()

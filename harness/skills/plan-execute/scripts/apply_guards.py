@@ -102,6 +102,23 @@ def unlabelled_inline_fix(plan_dir, session_id):
     return refused
 
 
+def model_seconds(plan_dir, session_id):
+    """Seconds from the last dispatch of the session to its first receipt after that, from run.ndjson; None when one is missing."""
+    try:
+        rows, _ = sj.load_rows((Path(plan_dir) / "run.ndjson").read_bytes())
+    except OSError:
+        return None
+    start = end = None
+    for r in rows:
+        if session_id not in sj.get_list(r, "session_ids", []):
+            continue
+        if r.get("event") == "dispatch_started":
+            start, end = sj.parse_iso_aware(r.get("ts")), None
+        elif r.get("event") == "receipt_recorded" and end is None:
+            end = sj.parse_iso_aware(r.get("ts"))
+    return round((end - start).total_seconds(), 1) if start and end else None
+
+
 def refuse_if_unlabelled_inline_fix(plan_dir, session_id, out):
     """A refused receipt can go unread (its output is often discarded), so `apply` repeats it."""
     reason = unlabelled_inline_fix(plan_dir, session_id)

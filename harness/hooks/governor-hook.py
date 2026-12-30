@@ -19,9 +19,15 @@ WHY EVERYTHING SLOW IS OFF THE HOT PATH. The same docs: a command hook that
 reaches its timeout "is canceled ... the hook renders no decision", and "don't
 count on a stalled hook to act as a gate". A hook that stalls therefore DISARMS
 enforcement silently — and it would stall under exactly the swap-thrash this
-governor exists to prevent. So: no `sys.path` surgery, no import of govrun, no
-subprocess. The worker budget is an INLINED LITERAL below, and the only
+governor exists to prevent. So: no `sys.path` surgery, no import of govrun, and no
+subprocess but the one below. The worker budget is an INLINED LITERAL below, and the only
 filesystem read on the decision path is one small `config.json`.
+
+A SMALL TEST WAITS ONLY FOR MEMORY. A pytest run without -n may skip
+govrun while this Mac has LIGHT_NEEDS_GB free. Below that it is refused with the
+same fix, so it waits in the queue: that day 202 runs of 7.7 hours ran beside the
+queue and none in it. The measure is one `vm_stat` (about 10 ms, 2 s at most), only
+for a command that leads with pytest; when it cannot be read, the run is allowed.
 
 The ONE import that is not stdlib is `governor_parse`, the sibling this file's
 command parsing was extracted into (this file had reached 545
@@ -108,12 +114,18 @@ and `disarmed` inside the hook — because the wrapper only exists in the
 deployed settings.json and the hook is also run directly by `govrun --status`
 and by the tests.
 
-Self-check: hooks/test_governor_hook.py, hooks/test_governor_parse.py
+ANTIGRAVITY sends its `run_command` calls here too (~/.gemini/config/hooks.json, kept
+by `gearbox deploy`: gearbox-classify.py). Its call holds `toolCall` and its deny is
+`{"decision": "deny"}`. Probed on agy 1.6.5: a non-zero exit, a timeout and
+an empty answer all let the command run.
+
+Self-check: hooks/test_governor_hook.py, test_governor_parse.py, test_governor_agy.py
 """
 import datetime
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -127,7 +139,7 @@ from pathlib import Path
 # `fail_open` cannot catch this — it is defined further down this same module,
 # so it does not exist yet when the import runs.
 try:
-    from governor_parse import (ENV_S_UNRESOLVED, docker_subcommand,
+    from governor_parse import (ENV_ASSIGNMENT, ENV_S_UNRESOLVED, docker_subcommand,
                                 numprocesses, peel, pytest_args, segments)
 except Exception as exc:  # noqa: BLE001 — a broken sibling is not only ImportError
     PARSE_IMPORT_ERROR = exc
@@ -165,6 +177,25 @@ DISARMED = (
     "`gearbox deploy` carries both, since ~/.claude is a clone of the repo. To "
     "run one command anyway, prefix it with "
 ) + BYPASS_TOKEN + "."
+
+LIGHT = (
+    "this Mac has {free:.1f} GB of free memory, too little for one more test beside "
+    "the queue. Nothing ran. The queue starts it when there is memory: {remedy}"
+)
+LIGHT_NEEDS_GB = 2.5  # govrun_room: RESERVE_GB + GB_SINGLE; test_the_light_limit_and_the_measure_match_govrun pins it
+
+LONG = (
+    "this test run is long and AWS can take it, so it must not load this Mac. Nothing ran. Put "
+    "`~/.claude/scripts/govrun --max-wait 0` before the same pytest command (no `timeout` in front of it), with "
+    "run_in_background and this call's timeout at 600000. It goes to AWS at once; when AWS cannot take it, it "
+    "waits in the queue here. Long means: {many} or more test files, or a folder in `long_runs` of "
+    ".claude/cirun-targets.json. One to {few} files need no govrun. Tests that need this Mac: put GOVRUN_LOCAL=1 before govrun."
+)
+AGY_NOTE = (
+    " In Antigravity there is no run_in_background and no timeout to set: use WaitMsBeforeAsync 500 and "
+    "NotificationTimeoutSeconds 600. The command goes on in the background; wait for its result."
+)
+MANY_FILES = 5  # govrun_overflow.MANY_FILES; test_the_file_count_matches_govrun pins it
 
 PYTEST_NAMES = {"pytest", "py.test"}
 
@@ -249,7 +280,55 @@ def heavy(segment, index, earlier=()):
     return None
 
 
-def decide(command):
+def free_gb():
+    """Memory that a new process can take without a swap, or None (govrun_room.available_gb, without its import)."""
+    if given := os.environ.get("GOVRUN_FREE_GB"):
+        return float(given)
+    try:
+        out = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=2, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    pages = re.findall(r"^Pages (?:free|inactive|speculative|purgeable):\s+(\d+)\.", out, re.M)
+    size = re.search(r"page size of (\d+) bytes", out)
+    return sum(map(int, pages)) * int(size[1]) / 2**30 if size and len(pages) == 4 else None
+
+
+def light(segment, index):
+    return index is not None and os.path.basename(segment[index]) in PYTEST_NAMES | {"pytest-m"}
+
+
+def aws_takes(segment, index, earlier, cwd):
+    """True when govrun would send this direct run to AWS at once. govrun_overflow.plan decides, so the rule has no copy
+    here. Its import takes 0.1 s: a run of a few files, or in a repository without AWS, returns before it."""
+    names = {}  # `W=/a/b; cd $W/api; pytest`: this check failed on it 13 times and 29
+    for words in earlier:
+        for word in words:
+            word = re.sub(r"\$(\w+|\{\w+\})", lambda m: names.get(m[1].strip("{}"), m[0]), word)
+            if ENV_ASSIGNMENT.match(word):
+                name, _, value = word.partition("=")
+                names[name] = value
+        if words[0] == "cd" and len(words) == 2:
+            cwd = os.path.join(cwd, os.path.expanduser(word))
+    if not any((p / ".claude" / "cirun-targets.json").is_file() for p in (Path(cwd), *Path(cwd).parents)):
+        return False
+    start = next(i for i, word in enumerate(segment) if i == index or re.fullmatch(r"(python[\d.]*|uv)", os.path.basename(word)))
+    cmd = []
+    for word in segment[start:]:
+        if word[:1] in "<>" or word[:2] in ("2>", "1>"):
+            break
+        cmd += sorted(str(p.relative_to(cwd)) for p in Path(cwd).glob(word)) if "*" in word and word[0] != "/" else [word]
+    if 0 < sum(word.split("::")[0].endswith(".py") for word in cmd) < MANY_FILES:
+        return False
+    sys.path.append(str(Path(__file__).resolve().parent.parent / "scripts"))
+    from govrun_overflow import LOCAL_ENV, plan
+    if any(word.split("=")[0] in (*LOCAL_ENV, "GOVRUN_LOCAL") for words in (*earlier, segment[:start]) for word in words if "=" in word):
+        return False
+    os.chdir(cwd)
+    job = plan(cmd, "interactive", False, {})
+    return job is not None and job.long_run
+
+
+def decide(command, cwd="."):
     """`("deny", reason)`, `("bypass", command)`, or None to stay silent."""
     segs = segments(strip_quoted_heredocs(command))
     if not segs:
@@ -263,6 +342,14 @@ def decide(command):
         index, govrun_leads = peel(segment)
         hit = heavy(segment, index, segs[:position])
         if hit is None:
+            if light(segment, index) and not govrun_leads:
+                if (free := free_gb()) is not None and free < LIGHT_NEEDS_GB:
+                    return "deny", LIGHT.format(free=free, remedy=REMEDY)
+                try:
+                    if aws_takes(segment, index, segs[:position], cwd):
+                        return "deny", LONG.format(many=MANY_FILES, few=MANY_FILES - 1)
+                except Exception as exc:  # noqa: BLE001 — only this check fails open; the next segment is still checked
+                    fail_open(exc)
             continue
         what, workers = hit
         if not govrun_leads:
@@ -295,8 +382,9 @@ def emit(payload):
     sys.stdout.flush()
 
 
-def deny(reason):
-    emit({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+def deny(reason, agy=False):
+    emit({"decision": "deny", "reason": reason + AGY_NOTE} if agy else
+         {"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                  "permissionDecision": "deny",
                                  "permissionDecisionReason": reason}})
 
@@ -338,18 +426,22 @@ def fail_open(exc):
 # --- entry point -------------------------------------------------------------
 
 def read_command(raw):
-    """The Bash command in this hook payload, or None if it isn't one."""
+    """The Bash command in this hook payload, or None if it isn't one; then its folder, and if Antigravity sent it."""
     event = json.loads(raw or "{}")
-    if not isinstance(event, dict) or event.get("tool_name") != "Bash":
-        return None
-    tool_input = event.get("tool_input")
-    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    if not isinstance(event, dict):
+        return None, ".", False
+    call = event.get("toolCall")
+    if agy := isinstance(call, dict):
+        shell, args, key = call.get("name") == "run_command", call.get("args"), "CommandLine"
+    else:
+        shell, args, key = event.get("tool_name") == "Bash", event.get("tool_input"), "command"
+    command = args.get(key) if shell and isinstance(args, dict) else None
     if not isinstance(command, str) or not command.strip():
-        return None
-    return command
+        command = None
+    return command, event.get("cwd") or ".", agy
 
 
-def disarmed(command):
+def disarmed(command, agy=False):
     """Refuse, loudly, because the parser is gone. See the docstring's three
     error rules: this is the one failure that is permanent and machine-wide, so
     it is the one that denies instead of failing open. `GOVRUN_BYPASS=1` is
@@ -362,18 +454,18 @@ def disarmed(command):
               "command - allowing it", file=sys.stderr)
         return 0
     print(f"governor-hook: DISARMED - {detail}", file=sys.stderr)
-    deny(DISARMED.format(detail=detail))
+    deny(DISARMED.format(detail=detail), agy)
     return 0
 
 
 def main():
     try:
-        command = read_command(sys.stdin.read())
+        command, cwd, agy = read_command(sys.stdin.read())
         if command is None:
             return 0
         if PARSE_IMPORT_ERROR is not None:
-            return disarmed(command)
-        verdict = decide(command)
+            return disarmed(command, agy)
+        verdict = decide(command, cwd)
         if verdict is None:
             return 0
         action, reason = verdict
@@ -385,7 +477,7 @@ def main():
         if hook_mode() == "warn":
             warn(reason)
             return 0
-        deny(reason)
+        deny(reason, agy)
     except Exception as exc:  # noqa: BLE001 — deliberate: see fail_open
         fail_open(exc)
     return 0

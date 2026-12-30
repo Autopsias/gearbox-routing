@@ -8,6 +8,7 @@ for (post the cost line) is the price of the second clear. `run_state_io`
 re-exports `clear_halt` from here; the imports are lazy to avoid the cycle.
 """
 from pathlib import Path
+import re
 
 
 class HaltClearRefused(Exception):
@@ -29,7 +30,12 @@ def _ledgers(plan_dir, sid):
         sj.resolve_inside(vs, sid)
     except ValueError:  # an empty or escaping session id has no ledgers (clear_halt passes "" when no session halted)
         return []
-    names = sorted(f.name[:-len(_LEDGER)] for f in vs.glob(f"{sid}.*{_LEDGER}"))
+    archived = re.compile(rf"^{re.escape(sid)}\.r\d+\.")
+    names = sorted(
+        f.name[:-len(_LEDGER)]
+        for f in vs.glob(f"{sid}.*{_LEDGER}")
+        if not archived.match(f.name)
+    )
     return [(n, lrl.load(plan_dir, n)) for n in names]
 
 
@@ -49,7 +55,7 @@ def open_unaccepted(plan_dir, sid):
 def rounds_line(plan_dir, sid):
     """New findings per review round, for the halt reason: the number that shows a
     loop which does not converge. '' with fewer than two rounds."""
-    out, flat = [], False
+    out, flat, rose = [], False, False
     for name, recs in _ledgers(plan_dir, sid):
         first = {}
         for r in recs:
@@ -61,13 +67,20 @@ def rounds_line(plan_dir, sid):
             out.append(f"{name}: {rounds} review rounds, new findings per round "
                        f"{','.join(map(str, counts))}")
             flat = flat or counts[-1] >= counts[-2] > 0
+            rose = rose or any(b > a for a, b in zip(counts, counts[1:]))
     if not out:
         return ""
     # The split advice only when a count did NOT fall. 2026-12-03 (s01): 8,2,2,1 fell and
     # the review passed, yet the halt said "split" -- the halt came from another gate.
-    return "; ".join(out) + (". A count that does not fall is the reviewer's sample of a "
-                             "surface too large for one pass: split, or accept on record."
-                             if flat else ". The count falls: the review is converging.")
+    # 2026-12-14 (s07, s09): 3,3,6,3,1 fell at the end and the halt said "converging".
+    if flat:
+        advice = (". A count that does not fall is the reviewer's sample of a "
+                  "surface too large for one pass: split, or accept on record.")
+    elif rose:
+        advice = ". The count rose during the loop: make the session smaller, or accept on record."
+    else:
+        advice = ". The count falls: the review is converging."
+    return "; ".join(out) + advice
 
 
 def unmet_exit(plan_dir, sid):
@@ -161,7 +174,10 @@ def clear_halt(plan_dir, cost_report=None, decision=None, exit_=None, answer_fil
         # crash between the two leaves the record unreferenced. A bare clear drops an older id.
         state.setdefault("halt_answer", {})[sid] = ca.record_halt_answer(plan_dir, sid, text) if text else None
     clears[sid] = n + 1
-    state["halt"] = {"set": False, "reason": None, "by_session": None, "at": None, "kind": None}
+    if (state.get("halt") or {}).get("kind") == "verification_limit":
+        (state.get("local_blocks") or {}).pop(sid, None)
+    state["halt"] = {"set": False, "reason": None, "by_session": None, "at": None, "kind": None,
+                     "cleared_session": sid or None}   # a limit raised next belongs to it
     rsi.save_state(plan_dir, state)
     notice = Path(plan_dir) / "HALT_NOTICE.txt"
     if notice.exists():

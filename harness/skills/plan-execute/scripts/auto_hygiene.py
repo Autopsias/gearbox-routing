@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import stat
 import tempfile
 from typing import Any
@@ -19,6 +20,7 @@ import uuid
 
 import auto_hygiene_git as ahg
 import auto_policy as ap
+import commit_preflight as cpf
 import parallel_contract as pc
 import plan_ship as pship
 import run_state_io as rsi
@@ -27,6 +29,7 @@ import worktree as wt
 
 UTC = timezone.utc
 QUARANTINE_DIR = "auto-hygiene-quarantine"
+FILES_DIR = "files"  # a saved file never shares a name with sidecar.json or a patch
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -96,9 +99,17 @@ def _inspect_auto_index(
     excluded = [p for p in staged if _is_excluded_plan_path(p, slug)]
     if not non_plans:
         return None, excluded, "no staged paths outside _plans/"
-    if ap.is_restricted_or_secret_path(non_plans, plan_dir):
+    if ap.is_restricted_or_secret_path(non_plans, plan_dir, tree=tree):
         return None, excluded, "refused: staged path hits restricted or secret path policy"
     return non_plans, excluded, ""
+
+
+def _is_retryable_formatter_failure(out: str, err: str) -> bool:
+    """Permit commit retry ONLY when both streams classify cleanly as an allowlisted formatter."""
+    cls = cpf.classify_commit_failure(out, err)
+    if cls["hard_stops"] or cls["unrecognized_blocking_lines"]:
+        return False
+    return ahg.match_autofix_formatter(f"{out}\n{err}") is not None
 
 
 def _retry_autofix_once(
@@ -107,7 +118,7 @@ def _retry_autofix_once(
     commit_env: dict[str, str] | None, slug: str | None = None,
 ) -> tuple[int, str, str]:
     rc, out, err = first_result
-    rail = ap.classify_safety_rail("local_commit", {"plan_dir": str(plan_dir), "paths": non_plans})
+    rail = ap.classify_safety_rail("local_commit", {"plan_dir": str(plan_dir), "tree": str(tree), "paths": non_plans})
     if not rail.allowed_auto:
         return 1, "", f"refused by safety rail {rail.rail}: {rail.reason}"
     budget_ok, budget_reason = _check_budget_available(plan_dir, sid)
@@ -130,11 +141,13 @@ def _retry_autofix_once(
     rsi.log_event(
         plan_dir, "commit_hook_autofix_retry", session_ids=[sid],
         formatter=matched_fmt, files=modified,
+        attempt1_stdout=cpf._redact_full(out)[:200],
+        attempt1_stderr=cpf._redact_full(err)[:200],
     )
     rc2, out2, err2 = ahg.git_run(base_args, tree, env=commit_env)
     if rc2 == 0 and commit_env is not None:
         ahg.sync_real_index_after_temp_commit(tree, post_non_plans)
-    return rc2, out2, err2
+    return rc2, "\n".join(s for s in (out, out2) if s), "\n".join(s for s in (err, err2) if s)
 
 
 def _commit_with_auto_retry(
@@ -149,6 +162,8 @@ def _commit_with_auto_retry(
         if commit_env is not None:
             ahg.sync_real_index_after_temp_commit(tree, non_plans)
         return 0, out, err
+    if not _is_retryable_formatter_failure(out, err):
+        return rc, out, err
     matched_fmt = ahg.match_autofix_formatter(f"{out}\n{err}")
     if matched_fmt is None:
         return rc, out, err
@@ -169,15 +184,16 @@ def safe_commit_with_autofix_retry(
     cwd: str | Path, commit_argv: list[str] | tuple[str, ...], plan_dir: str | Path,
     session_id: str | None, auto_mode: bool = False, slug: str | None = None,
 ) -> tuple[int, str, str]:
-    """Commit with legacy non-`--auto` parity or fail-closed 1x formatter autofix retry."""
+    """Commit with fail-closed 1x formatter autofix retry in both manual and `--auto` modes."""
     tree, args = Path(cwd), _normalize_commit_argv(commit_argv)
     if _has_no_verify(args):
         return 1, "", "refused: --no-verify is forbidden"
     if not auto_mode:
         rc, out, err = pship._git(args, str(tree))
-        if rc != 0 and wt._hooks_rewrote_the_tree(str(tree)):
-            pship._stage(str(tree), slug=slug)
-            rc, out, err = pship._git(args, str(tree))
+        if rc != 0 and wt._hooks_rewrote_the_tree(str(tree)) and _is_retryable_formatter_failure(out, err):
+            pship._stage(str(tree), slug=slug, plan_dir=plan_dir)
+            rc2, out2, err2 = pship._git(args, str(tree))
+            return rc2, "\n".join(s for s in (out, out2) if s), "\n".join(s for s in (err, err2) if s)
         return rc, out, err
     non_plans, excluded, err_msg = _inspect_auto_index(tree, plan_dir, slug=slug)
     if non_plans is None:
@@ -264,12 +280,15 @@ def _stage_untracked_to_quarantine(
     records: list[dict[str, str]] = []
     originals: list[Path] = []
     for rel in untracked:
-        src, dst = sj.resolve_inside(tree, rel), sj.resolve_inside(qdir, rel)
+        src, dst = sj.resolve_inside(tree, rel), sj.resolve_inside(qdir / FILES_DIR, rel)
         digest = _write_verified_bytes(dst, _read_regular_file_bytes(src))
+        shutil.copymode(src, dst)
         originals.append(src)
         records.append({
             "path": rel, "sha256": digest, "quarantine": str(dst),
-            "restore_command": f"cp {shlex.quote(str(dst))} {shlex.quote(str(src))}",
+            "restore_command": (
+                f"mkdir -p {shlex.quote(str(src.parent))} && cp -p {shlex.quote(str(dst))} {shlex.quote(str(src))}"
+            ),
         })
     return records, originals
 
@@ -318,17 +337,17 @@ def _commit_in_scope_tracked(
 
 
 def _preflight_hygiene(
-    plan_dir: str | Path, sid: str, all_checked: list[str], kind: str,
+    plan_dir: str | Path, tree: Path, sid: str, all_checked: list[str], kind: str,
 ) -> tuple[ap.SafetyDecision | None, dict[str, Any] | None]:
     budget_ok, budget_reason = _check_budget_available(plan_dir, sid)
     if not budget_ok:
         return None, {"status": "budget_exhausted", "rail": ap.RAIL_CIRCUIT_BREAKER, "reason": budget_reason}
-    if ap.is_restricted_or_secret_path(all_checked, plan_dir):
+    if ap.is_restricted_or_secret_path(all_checked, plan_dir, tree=tree):
         return None, {
             "status": "refused", "rail": ap.RAIL_SECURITY_EGRESS_WAIVER,
             "reason": "restricted or secret path detected", "refused": all_checked,
         }
-    rail = ap.classify_safety_rail(kind, {"plan_dir": str(plan_dir), "paths": all_checked})
+    rail = ap.classify_safety_rail(kind, {"plan_dir": str(plan_dir), "tree": str(tree), "paths": all_checked})
     if not rail.allowed_auto:
         return None, {"status": "refused", "rail": rail.rail, "reason": rail.reason, "refused": all_checked}
     return rail, None
@@ -341,9 +360,19 @@ def clean_worktree_for_auto_land(
 ) -> dict[str, Any]:
     """Commit in-scope tracked edits and sha256-quarantine untracked scratch before auto-land."""
     tree_path, slug, sid = Path(tree), Path(plan_dir).resolve().name, session_id or "plan"
+    if unmerged := ahg.unmerged_paths(tree_path):
+        return _hygiene_res(
+            "refused", rail=ap.RAIL_HUMAN_ONLY_OR_SCOPE_CUT, reason="unmerged_conflicts", refused=unmerged,
+        )
     tracked, untracked, all_checked, _ = ahg.parse_porcelain_z(tree_path)
     if not tracked and not untracked:
         return _hygiene_res("clean")
+    owner = pship.plan_owner_files(plan_dir)
+    if theirs := [p for p in all_checked if _in_declared_touches(p, owner)]:
+        return _hygiene_res(
+            "refused", rail=ap.RAIL_HUMAN_ONLY_OR_SCOPE_CUT,
+            reason=f"the owner commits these files (post_session.git: owner): {theirs}", refused=theirs,
+        )
     declared = pc._touch_paths(declared_touches)
     in_scope = [p for p in tracked if _in_declared_touches(p, declared)]
     out_of_scope = [p for p in tracked if p not in in_scope]
@@ -353,7 +382,7 @@ def clean_worktree_for_auto_land(
     kind = "hygiene_commit" if (in_scope and not untracked) else (
         "hygiene_quarantine" if (untracked and not in_scope) else "dirty_tree_hygiene"
     )
-    rail, err_res = _preflight_hygiene(plan_dir, sid, all_checked, kind)
+    rail, err_res = _preflight_hygiene(plan_dir, tree_path, sid, all_checked, kind)
     if err_res is not None or rail is None:
         return _hygiene_res(**(err_res or {"status": "refused"}))
     if out_of_scope:
@@ -421,7 +450,10 @@ def quarantine_blocked_session_edits(
     tracked, untracked, all_checked = ahg.filter_porcelain_paths(tracked, untracked, all_checked, only_paths)
     if not tracked and not untracked:
         return _blocked_res("clean")
-    rail, err_res = _preflight_hygiene(plan_dir, session_id, all_checked, "hygiene_quarantine")
+    # `git rm --cached` on an ignored file: git reports only the deletion, and the reset below writes over the file.
+    forgotten = ahg.staged_deleted_paths(tree_path) & set(tracked)
+    untracked = sorted(set(untracked) | {p for p in forgotten if os.path.lexists(tree_path / p)})
+    rail, err_res = _preflight_hygiene(plan_dir, tree_path, session_id, all_checked, "hygiene_quarantine")
     if err_res is not None or rail is None:
         return _blocked_res(**{k: v for k, v in (err_res or {"status": "refused"}).items() if k != "refused"})
     if _find_unsupported_untracked(tree_path, untracked):

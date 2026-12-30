@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -25,15 +26,21 @@ import gate_expect as gx  # noqa: E402
 import land_gate as lgt  # noqa: E402
 import land_state as lst  # noqa: E402
 import remote_gate as rg  # noqa: E402
+import shipping as shp  # noqa: E402
 import ship_state_io as ssio  # noqa: E402
 import verify as vfy  # noqa: E402
 from _land_fixture import build_repo, isolate, main_side, run_cli, work  # noqa: E402
 from test_verify import _begin_doing, _verify_sess, make_plan, write_closeout  # noqa: E402
 
+
 FAKE_CIRUN = f"""#!{sys.executable}
 import json, os, sys
 d = os.path.dirname(os.path.abspath(__file__))
 cfg = json.load(open(os.path.join(d, "cfg.json")))
+if sys.argv[1:2] == ["status"]:                    # the cost answer the gate asks for before it uses AWS
+    open(os.path.join(d, "status.log"), "a").write(json.dumps(sys.argv[1:]) + "\\n")
+    sys.exit(0)
+open(os.path.join(d, "kind.log"), "a").write(json.dumps(os.environ.get("CIRUN_RUN_KIND")) + "\\n")
 open(os.path.join(d, "cirun.log"), "a").write(json.dumps(sys.argv[1:]) + "\\n")
 open(os.path.join(d, "cirun.env"), "w").write(json.dumps(sorted(os.environ)))
 n = sum(1 for _ in open(os.path.join(d, "cirun.log")))
@@ -71,6 +78,7 @@ def fakes(tmp_path, monkeypatch, cirun, *, gitleaks=True, keep_path=False, home=
           programs=("cirun", "govrun"), **cfg):
     """Put fake cirun and govrun first on PATH, or with `home` only in a temporary ~/.claude/scripts.
     Returns the bin dir; `calls(bin)` / `govruns(bin)` read the logs."""
+    monkeypatch.delenv("GOVRUN_CORES", raising=False)      # a test run that has its place must not change the cases here
     b = tmp_path / ("home/.claude/scripts" if home else "bin")
     b.mkdir(parents=True, exist_ok=True)
     (b / "cfg.json").write_text(json.dumps({"cirun": cirun, **cfg}))
@@ -78,16 +86,22 @@ def fakes(tmp_path, monkeypatch, cirun, *, gitleaks=True, keep_path=False, home=
         if name in programs:
             (b / name).write_text(body)
             (b / name).chmod(0o755)
-    leaks = tmp_path / "leaks"   # gitleaks, on PATH in both modes: a gate never pushes without it
+    tools = tmp_path / "tools"
+    tools.mkdir(exist_ok=True)
     if gitleaks:
-        leaks.mkdir(exist_ok=True)
-        (leaks / "gitleaks").write_text("#!/bin/sh\nexit 0\n")
-        (leaks / "gitleaks").chmod(0o755)
+        (tools / "gitleaks").write_text("#!/bin/sh\nexit 0\n")
+        (tools / "gitleaks").chmod(0o755)
+        path = str(tools) + os.pathsep + (os.environ["PATH"] if keep_path and not home else "/usr/bin:/bin")
+    else:
+        git = shutil.which("git")
+        assert git
+        (tools / "git").symlink_to(git)
+        path = str(tools)
     if home:
         monkeypatch.setenv("HOME", str(tmp_path / "home"))
-        monkeypatch.setenv("PATH", f"{leaks}{os.pathsep}/usr/bin:/bin")
-        return b
-    monkeypatch.setenv("PATH", f"{b}{os.pathsep}{leaks}{os.pathsep}" + (os.environ["PATH"] if keep_path else "/usr/bin:/bin"))
+    else:
+        path = str(b) + os.pathsep + path
+    monkeypatch.setenv("PATH", path)
     return b
 
 
@@ -238,7 +252,7 @@ def test_fallback_runs_with_ci_class(tmp_path, monkeypatch):
     b = fakes(tmp_path, monkeypatch, [[75, "network"]])
     execute(tmp_path, gate(tmp_path / "m.txt"))
     argv = govruns(b)[0]["argv"]
-    assert argv[:2] == ["--class", "ci"] and argv[2:4] == ["--max-run", "120"] and argv[4] == "--"
+    assert argv[:2] == ["--class", "ci"] and argv[2:4] == ["--max-run", "200"] and argv[4] == "--"
 
 
 def test_fallback_omits_max_run_when_govrun_does_not_list_it(tmp_path, monkeypatch):
@@ -402,7 +416,7 @@ def test_every_remote_gate_of_this_repository_pins_its_target():
     gates = json.loads((root / ".claude" / "eval-gates.json").read_text())
     targets = json.loads(TARGETS.read_text())["targets"]
     remote = {k: g for k, g in gates.items() if isinstance(g, dict) and g.get("remote")}
-    assert set(remote) == {"code-review-gate", "ci-check", "land-tests"}
+    assert set(remote) == {"code-review-gate", "ci-check", "land-tests", "repo-health-tests", "quality-tests"}
     for name, g in remote.items():
         t = targets[g["remote"]]
         assert g["remote_pin"] == {"argv": t["argv"], "cwd": t["cwd"]} and g["remote_timeout"] == t["timeout"], name
@@ -452,7 +466,7 @@ def test_programs_resolve_from_claude_scripts_when_not_on_path(tmp_path, monkeyp
     marker = tmp_path / "m.txt"
     res, _ = execute(tmp_path, gate(marker))
     assert ssio.argv_outcome(res) == "pass" and len(calls(b)) == 1 and n(marker) == 1, res
-    assert [g["argv"][:4] for g in govruns(b)] == [["--class", "ci", "--max-run", "120"]]   # --help asked the same program
+    assert [g["argv"][:4] for g in govruns(b)] == [["--class", "ci", "--max-run", "200"]]   # --help asked the same program
     on_path = fakes(tmp_path, monkeypatch, [[0, "passed"]])                                 # PATH wins over ~/.claude/scripts
     execute(tmp_path, gate(marker))
     assert len(calls(on_path)) == 1 and len(calls(b)) == 1
@@ -677,3 +691,109 @@ def test_an_untracked_helper_outside_the_test_folder_alone_is_enough(tmp_path, m
     plan_dir, b, marker = session(tmp_path, monkeypatch, [[0, "passed"]], untracked=("helpers/util.py",), gitleaks=False)
     vfy.verify_run_argv(plan_dir, "s01", "gate:gx")
     assert not calls(b) and events(plan_dir)[0]["reason"] == "scanner_missing"
+
+
+def test_a_local_gate_run_never_goes_to_aws_by_itself(tmp_path):
+    """2026-12-25: the gate for Mac-only tests would have gone to AWS, which skips every one of them and exits 0."""
+    g = {"name": "g", "argv": ["sh", "-c", "echo local=$GOVRUN_LOCAL x=$X"]}
+    res = rg.execute(g, str(tmp_path), 30, {"X": "1"}, str(tmp_path), "land", "s01")
+    assert res["stdout"] == "local=1 x=1\n"
+
+
+# ---- mac_part: the tests that AWS skips run here first, and the gate needs both parts ----
+def mac_gate(tmp_path, code=0, **extra):
+    """(gate, marker of the full command, marker of the Mac part)."""
+    mac = tmp_path / "mac.txt"
+    return (gate(tmp_path / "m.txt", mac_part={"argv": ["sh", "-c", f"echo ran >> '{mac}'; echo '1 test here'; exit {code}"],
+                                               "timeout": 30}, **extra), tmp_path / "m.txt", mac)
+
+
+@pytest.mark.parametrize("name,code,aws,outcome,lane,ran", [      # ran: AWS calls, Mac part, full command
+    ("red Mac part", 1, [0, "passed"], "fail", "mac-part", (0, 1, 0)),
+    ("red AWS part", 0, [1, "tests_failed", ["tests/a.py::t"]], "fail", "remote", (1, 1, 0)),
+    ("both green", 0, [0, "passed"], "pass", "remote", (1, 1, 0)),
+    ("AWS not available", 0, [75, "network"], "pass", "local-fallback", (1, 1, 1)),
+    ("undecided Mac part", 75, [0, "passed"], "indeterminate", "mac-part", (0, 1, 0))])
+def test_a_gate_with_a_mac_part_passes_only_when_both_parts_pass(tmp_path, monkeypatch, name, code, aws, outcome, lane, ran):
+    b = fakes(tmp_path, monkeypatch, [aws])
+    g, full, mac = mac_gate(tmp_path, code)
+    res, _ = execute(tmp_path, g)
+    print(f"{name}: gate {ssio.argv_outcome(res)}, lane {res['lane']}, parts {json.dumps(res['parts'])}\n{res['stdout']}")
+    assert (ssio.argv_outcome(res), res["lane"]) == (outcome, lane), res
+    assert (len(calls(b)), n(mac), n(full)) == ran
+    assert len(govruns(b)) == 1 + ran[2]                                       # each part on this Mac took its place
+    assert [p["part"] for p in res["parts"]] == ["Mac part", *["AWS part"] * (ran[0] - ran[2]),
+                                                 *["full command on the Mac"] * ran[2]]
+    assert {type(p["run_seconds"]) for p in res["parts"]} == {float}
+    assert events(tmp_path)[0]["parts"] == res["parts"]
+    assert ("parts: Mac part" in res["stdout"]) is (lane != "local-fallback")
+    assert [a["attempt_kind"] for a in res["attempts"]] == ["mac-part", *["first"] * ran[0], *["local-fallback"] * ran[2]]
+
+
+@pytest.mark.parametrize("code,indeterminate", [(2, 2), (1, 1), (5, 75)])
+def test_the_exit_code_of_the_mac_part_is_never_the_gates_could_not_decide(tmp_path, monkeypatch, code, indeterminate):
+    b = fakes(tmp_path, monkeypatch, [[0, "passed"]])
+    res, _ = execute(tmp_path, mac_gate(tmp_path, code, indeterminate_exit=indeterminate)[0])
+    assert ssio.argv_outcome(res, indeterminate) == "fail" and not calls(b), res
+
+
+@pytest.mark.parametrize("bad", [
+    {"mac_part": None}, {"mac_part": {}}, {"mac_part": ["pytest"]}, {"mac_part": {"argv": [], "timeout": 5}},
+    {"mac_part": {"argv": "pytest", "timeout": 5}}, {"mac_part": {"argv": ["pytest"]}}, {"mac_part": {"argv": ["a/b"], "timeout": 5}},
+    {"mac_part": {"argv": ["true"], "timeout": True}}, {"mac_part": {"argv": ["true"], "timeout": 0}},
+    {"mac_part": {"argv": ["true"], "timeout": 5, "expect": "x"}}, {"queue": "yes"}, {"whole_suite": 1}, {"queue": None}])
+def test_a_field_that_cannot_be_read_is_no_verdict_and_reaches_the_runner(tmp_path, monkeypatch, bad):
+    b = fakes(tmp_path, monkeypatch, [[0, "passed"]])
+    marker = tmp_path / "m.txt"
+    g = gate(marker, **bad)
+    res, _ = execute(tmp_path, shp.gate_descriptor("gx", g, lambda: "."))
+    assert ssio.argv_outcome(res) == "indeterminate" and "no verdict" in res["stdout"], res
+    assert not calls(b) and not govruns(b) and not n(marker)
+    assert lgt._gate_set_digest([("ci", g)]) != lgt._gate_set_digest([("ci", gate(marker))])    # no cached pass is reused
+
+
+@pytest.mark.parametrize("remote", [None, ""])
+def test_a_mac_part_without_remote_is_refused_and_never_dropped(tmp_path, monkeypatch, remote):
+    b = fakes(tmp_path, monkeypatch, [[0, "passed"]])
+    g, full, mac = mac_gate(tmp_path)
+    res, _ = execute(tmp_path, shp.gate_descriptor("gx", {**g, "remote": remote}, lambda: "."))
+    assert ssio.argv_outcome(res) == "indeterminate" and "`mac_part` needs `remote`" in res["stdout"], res
+    assert not calls(b) and not n(full) and not n(mac)
+    with pytest.raises(shp.StepResolveError, match="mac_part"):
+        shp.gate_descriptor("gx", {"kind": "skill", "skill": "x", "mac_part": g["mac_part"]}, lambda: ".")
+
+
+def test_the_digest_reads_the_mac_part_and_the_queue_field():
+    d = lambda **kw: lgt._gate_set_digest([("ci", {"kind": "argv", "argv": ["x"], "remote": "u", **kw})])  # noqa: E731
+    one, two = ({"argv": ["true"], "timeout": t} for t in (5, 6))
+    assert len({d(), d(mac_part=one), d(mac_part=two), d(queue=True), d(whole_suite=True), d(remote_rerun_local=True)}) == 6
+
+
+def test_a_red_mac_part_gets_no_targeted_re_run_because_aws_never_ran(tmp_path):
+    import land_load
+    rec = {"gate_id": "g", "outcome": "fail", "lane": "mac-part", "excerpt": "FAILED tests/a.py::t\n1 failed in 1s", "cwd": str(tmp_path)}
+    g = {"rerun_tests": {"argv": [sys.executable, "-c", "print('1 passed in 1s')"]}}
+    got = land_load.retry({"plan_dir": str(tmp_path), "slug": "p"}, {}, "g", g, rec, lease=False)
+    assert got["outcome"] == "fail" and "the AWS part never ran" in got["excerpt"] and "rerun_alone" not in got
+
+
+def test_a_rerun_of_the_failed_aws_tests_is_not_called_a_full_run(tmp_path, monkeypatch):
+    fakes(tmp_path, monkeypatch, [[1, "tests_failed", ["tests/a.py::t"]]])
+    g, _, _ = mac_gate(tmp_path, remote_rerun_local=True, rerun_tests={"argv": ["true"]})
+    res, _ = execute(tmp_path, g)
+    assert [(p["part"], p["outcome"]) for p in res["parts"]] == [
+        ("Mac part", "pass"), ("AWS part", "fail"), ("failed AWS tests again on the Mac", "pass")], res
+
+
+def test_a_govrun_queue_timeout_is_no_verdict(tmp_path, monkeypatch):
+    fakes(tmp_path, monkeypatch, [[75, "network"]], govrun_exit=75)
+    res, _ = execute(tmp_path, gate(tmp_path / "m.txt"))
+    assert (ssio.argv_outcome(res), res["stop"]) == ("indeterminate", "queue-wait"), res
+
+
+def test_a_job_that_has_its_place_records_the_limit_it_applied(tmp_path, monkeypatch):
+    fakes(tmp_path, monkeypatch, [[75, "network"]])
+    monkeypatch.setenv("GOVRUN_CORES", "2")
+    g, _, _ = mac_gate(tmp_path, timeout=900)
+    res, _ = execute(tmp_path, g)
+    assert res["attempts"][-1]["run_limit"] == 900, res

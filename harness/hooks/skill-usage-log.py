@@ -9,11 +9,12 @@ skills that are popular or are undertriggering compared to our expectations",
 claude.com blog "How we use skills"). This hook is the gearbox
 version: one ndjson line per Skill call, queried ad hoc with jq/grep.
 
-It is an OBSERVER, never a gate: it always allows, and any failure inside it is
+It is an OBSERVER, never a gate: it prints no permission decision, so the normal
+permission flow stays in charge (an "allow" would skip it), and any failure inside it is
 swallowed. A broken usage log must never block a skill invocation.
 
 Same conventions as hooks/dispatch-audit.py (the house observer pattern):
-  - allow decision emitted and flushed FIRST, so nothing below can block;
+  - no output and exit 0, so nothing below can block or approve;
   - pure python, no shell wrapper (a quoting bug once broke that, silently);
   - log lives under ~/.gearbox-state, OUTSIDE both versioned trees — `gearbox deploy`
     is fail-closed on unclassified paths, and `args` is task-derived text that
@@ -27,13 +28,6 @@ import datetime
 import json
 import os
 import sys
-
-ALLOW = {
-    "hookSpecificOutput": {
-        "hookEventName": "PreToolUse",
-        "permissionDecision": "allow",
-    }
-}
 
 DEFAULT_LOG = os.path.join(os.path.expanduser("~"), ".gearbox-state", "skills", "usage.ndjson")
 
@@ -60,10 +54,6 @@ def build_record(ev):
 
 
 def main():
-    # Emit the allow decision FIRST and flush it, so nothing below can prevent
-    # the invocation — not an exception, not a full disk, not a bad payload.
-    sys.stdout.write(json.dumps(ALLOW) + "\n")
-    sys.stdout.flush()
     try:
         ev = json.loads(sys.stdin.read() or "{}")
         if not isinstance(ev, dict):
@@ -75,7 +65,7 @@ def main():
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
-    except Exception:  # noqa: BLE001 — hook must fail open: allow decision already emitted, logging is best effort
+    except Exception:  # noqa: BLE001 — hook must fail open: exit 0 with no decision, logging is best effort
         pass  # an observer never fails the invocation it observes
 
 

@@ -16,9 +16,11 @@ from gitleaks_run import SCANNER_BUSY, run_gitleaks  # noqa: F401
 import tempfile
 from pathlib import Path
 
+import egress_rules
 import safe_json as sj
 
-from ssot_policy import _content_allowlist, _egress_opt_in
+from env_template_exempt import is_exempt_env_template, owner_for_subdir
+from ssot_policy import _content_allowlist, _egress_opt_in, _google_egress_opt_in
 
 
 # --------------------------------------------------------------------------
@@ -91,15 +93,16 @@ def _egress_root():
     return Path(os.environ.get(_EGRESS_ROOT_ENV) or Path.cwd())
 
 
-def _egress_verdict(ssot_text, root):
+def _egress_verdict(ssot_text, root, reuse=None):
     """`{root, restricted_hit, opted_in}` for one tree — the ONE egress scan, shared
     by `begin`'s refusal/verifier stamps and `plan --harness codex`'s turn-one
     disclosure (D4d). `opted_in` is only consulted when there IS a hit."""
-    hit = _find_restricted(root, _content_allowlist(ssot_text))
+    hit = _find_restricted(root, _content_allowlist(ssot_text), reuse)
     return {
         "root": str(root),
         "restricted_hit": hit,
         "opted_in": _egress_opt_in(ssot_text, root) if hit else False,
+        "google_opted_in": _google_egress_opt_in(ssot_text, root) if hit else False,
     }
 
 
@@ -113,25 +116,11 @@ def _under(path, root):
 
 
 def _walk_tree(real_root):
-    """ONE traversal, two products: `(env_hit, extra_roots)`.
-
-    `env_hit` is the first `.env*` path found — matched on the entry name AND on
-    any symlink's resolved target, over the FULL tree including git-ignored files,
-    traversing directory symlinks (cycle-guarded). `extra_roots` are the resolved
-    targets of directory symlinks that land OUTSIDE the tree: gitleaks does NOT
-    descend into symlinked directories (measured, v8.30), so without a separate
-    pass a `vendored -> ~/private` link would be a content blind spot this walk
-    can already see through.
-
-    os.scandir rather than os.walk, and an (st_dev, st_ino) cycle guard rather
-    than a per-directory realpath: 2.2 s instead of 4.8 s over the 103k-file repo
-    measured above, because realpath lstat()s every path component of every
-    directory. The identity pair is also the stronger guard — it catches a cycle
-    through a bind mount, which realpath does not."""
+    """First `.env*` hit (excluding tracked templates) and out-of-tree dirs."""
     real_root = str(real_root)
-    extra_roots, seen, stack = [], set(), [real_root]
+    extra_roots, seen, stack = [], set(), [(real_root, real_root, {})]
     while stack:
-        d = stack.pop()
+        d, owner_root, owner_cache = stack.pop()
         try:
             st = os.stat(d)
         except OSError:
@@ -145,7 +134,7 @@ def _walk_tree(real_root):
         except OSError:
             continue
         for e in entries:
-            if _is_env_name(e.name):
+            if _is_env_name(e.name) and not is_exempt_env_template(e, owner_root, owner_cache):
                 return f"{e.path} (.env* filename rule)", []
             try:
                 is_link = e.is_symlink()
@@ -159,7 +148,8 @@ def _walk_tree(real_root):
                 if is_dir and not _under(target, real_root):
                     extra_roots.append(target)
             if is_dir:
-                stack.append(e.path)
+                c_root, c_cache = owner_for_subdir(e.path, is_link, owner_root, owner_cache)
+                stack.append((e.path, c_root, c_cache))
     return None, sorted(set(extra_roots))
 
 
@@ -203,7 +193,7 @@ def _scoped_link_tree(real_root, stack):
     if rels is None:
         return None
     link_root = stack.enter_context(tempfile.TemporaryDirectory(prefix="plan-egress-scan-"))
-    expected, submodules = 0, []
+    expected, submodules, seen_inodes = 0, [], set()
     for rel in sorted(rels):
         if _SCAN_SKIP_RE.search(rel):
             continue
@@ -220,6 +210,12 @@ def _scoped_link_tree(real_root, stack):
             continue
         if not statmod.S_ISREG(st.st_mode):
             continue                       # fifo/socket/device — nothing to scan
+        # Deduplicate by inode so an in-tree symlink to another tracked file is
+        # scanned once instead of double-spending `.gitleaksignore` pin budgets.
+        ident = (st.st_dev, st.st_ino)
+        if ident in seen_inodes:
+            continue
+        seen_inodes.add(ident)
         dst = os.path.join(link_root, rel)
         try:
             os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -287,7 +283,7 @@ def _gitleaks_pin_budget(real_root):
 
 
 def _gitleaks_pass(exe, target, ignore_root, expected_bytes, link_root, allow,
-                   pinned=None):
+                   pinned=None, rules=None):
     """One `gitleaks dir` process. Returns a display string for the first
     non-allowlisted finding (or for any degraded outcome — see `_content_scan`),
     or None when the target is clean."""
@@ -301,7 +297,9 @@ def _gitleaks_pass(exe, target, ignore_root, expected_bytes, link_root, allow,
         # cwd, which gitleaks defaults to) — same false-positive workflow the
         # pre-commit hook documents. The SSOT allowlist below is the auditable,
         # EXPIRING key; this one is the in-repo, permanent one.
-        "--gitleaks-ignore-path", str(ignore_root),
+        # `rules` (egress_rules.rules_dir): both files come from the default branch instead.
+        "--gitleaks-ignore-path", str(rules or ignore_root),
+        *(["--config", str(rules / ".gitleaks.toml")] if rules else []),
         "--exit-code", str(_GITLEAKS_LEAK_EXIT),
     ]
     proc, err = run_gitleaks(cmd, target, _GITLEAKS_TIMEOUT_S)
@@ -349,8 +347,11 @@ def _gitleaks_pass(exe, target, ignore_root, expected_bytes, link_root, allow,
             continue
         if pinned and _spends_pin(pinned, ignore_root, f, path):
             continue
-        return (f"{path} (gitleaks rule {f.get('RuleID', '?')}, "
-                f"line {f.get('StartLine', '?')})")
+        real_p = os.path.realpath(path)
+        rel = os.path.relpath(real_p, str(ignore_root)) if _under(real_p, str(ignore_root)) else path
+        note = " [under tests/ — check if synthetic test fixture string]" \
+            if "tests" in Path(rel.replace("\\", "/")).parts[:-1] else ""
+        return f"{path} (gitleaks rule {f.get('RuleID', '?')}, line {f.get('StartLine', '?')}){note}"
     return None
 
 
@@ -426,7 +427,7 @@ def _config_extends(real_root):
     return None
 
 
-def _content_scan(real_root, extra_roots, allow):
+def _content_scan(real_root, extra_roots, allow, reuse=None):
     """First non-allowlisted gitleaks finding on the REVIEWED SURFACE of
     `real_root` (and under any out-of-tree symlinked directory), as a display
     string naming the offending path; None if the content is clean.
@@ -445,13 +446,15 @@ def _content_scan(real_root, extra_roots, allow):
     Findings are `--redact`ed: the refusal names the file, rule and line, never
     the secret itself (the message lands in run.ndjson and the orchestrator's
     transcript)."""
-    extends = _config_extends(real_root)
-    if extends:
-        return extends
     exe = shutil.which("gitleaks")
     if exe is None:
         return _NO_GITLEAKS
     with contextlib.ExitStack() as stack:
+        rules = egress_rules.rules_dir(real_root, stack)
+        if extends := _config_extends(rules):
+            return extends
+        if reuse and not egress_rules.absolute_pin([real_root]) and reuse.seen(exe, real_root, rules, extra_roots, allow):
+            return None
         scoped = _scoped_link_tree(real_root, stack)
         if scoped is None:
             # (target, expected_bytes, link_root) — no ignore data, scan it all.
@@ -461,18 +464,21 @@ def _content_scan(real_root, extra_roots, allow):
             passes = [(link_root, expected, link_root)]
             extra_roots = list(extra_roots) + submodules
         passes += [(t, None, None) for t in extra_roots]
+        if bad := egress_rules.absolute_pin([real_root, *extra_roots]):
+            return bad
         # ONE budget across every pass — N pins forgive N findings for the whole
         # tree, not N per symlinked root.
-        pinned = _gitleaks_pin_budget(real_root)
+        pinned = _gitleaks_pin_budget(rules)
         for target, expected, link_root in passes:
             hit = _gitleaks_pass(exe, target, real_root, expected, link_root, allow,
-                                 pinned)
+                                 pinned, None if rules == real_root else rules)
             if hit:
                 return hit
+        reuse and reuse.clean()
     return None
 
 
-def _find_restricted(root, allow=frozenset()):
+def _find_restricted(root, allow=frozenset(), reuse=None):
     """First restricted path under `root`, or None — the filename rule first
     (it rides the full-tree walk that also finds out-of-tree symlinked
     directories), then the content scan over the git-scoped surface. `allow` is
@@ -490,4 +496,4 @@ def _find_restricted(root, allow=frozenset()):
     stale-cache false PASS in a DO-NOT-SEND gate costs more than a second."""
     real_root = Path(os.path.realpath(root))
     env_hit, extra_roots = _walk_tree(real_root)
-    return env_hit or _content_scan(real_root, extra_roots, allow)
+    return env_hit or _content_scan(real_root, extra_roots, allow, reuse)

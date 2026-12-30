@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import atexit
 import os
+import re
 import shutil
 import stat
 import tempfile
@@ -60,17 +61,23 @@ def _copy_one(src, out):
         fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW)
     except OSError:
         return False                      # gone, unreadable, or a final-component link
+    try:
+        opened = os.fstat(fd)
+    except OSError:
+        os.close(fd)
+        return False
+    if not stat.S_ISREG(opened.st_mode):
+        os.close(fd)
+        return False                      # directory (e.g. gitlink/submodule) or special file
     with os.fdopen(fd, "rb") as fh:
-        opened = os.fstat(fh.fileno())
         try:
             here = os.stat(src, follow_symlinks=False)
         except OSError:
             return False
-        if os.path.realpath(src) != src or not stat.S_ISREG(opened.st_mode) \
-                or (here.st_dev, here.st_ino) != (opened.st_dev, opened.st_ino):
+        if os.path.realpath(src) != src or (here.st_dev, here.st_ino) != (opened.st_dev, opened.st_ino):
             return False
         os.makedirs(os.path.dirname(out), exist_ok=True)
-        with open(out, "wb") as dst_fh:
+        with open(out, "wb") as dst_fh:  # single-writer: fresh mkdtemp copy owned by this process
             shutil.copyfileobj(fh, dst_fh)
     return True
 
@@ -124,7 +131,7 @@ def retry_when_idle(reason):
     from egress import SCANNER_BUSY
     if not str(reason).startswith(SCANNER_BUSY):
         return None
-    print(f"[llm-review-gate] secret scan timed out (machine busy); NOT a finding. Retry when the machine is idle. {reason}")
+    print(f"[llm-review-gate] secret scan timed out (machine busy); NOT a finding. Run the gate again. {reason}")
     return 2
 
 
@@ -155,7 +162,13 @@ def egress_reason(cwd):
                 f"(tree {origin})")
     eg = _egress_verdict(ssot, Path(cwd))
     if eg["restricted_hit"] and not _egress_opt_in(ssot, Path(origin or cwd)):
-        return f"{eg['restricted_hit']} (tree {eg['root']})"
+        hit = eg["restricted_hit"]
+        if origin:
+            for pfx in (os.path.realpath(str(eg["root"])) + os.sep, str(eg["root"]) + os.sep):
+                if hit.startswith(pfx):
+                    hit = hit[len(pfx):]
+                    break
+        return f"{hit} (tree {origin or eg['root']})"
     return None
 
 
@@ -212,7 +225,79 @@ def _git_out(root, *args):
     return p.stdout if p.returncode == 0 else None
 
 
-def text_egress_reason(cwd, texts):
+def _diff_sections(diff):
+    """[(repo path or None, text)] per file. None when the path is not plain and the
+    same on both sides (rename, quoted name, `..`): no path rule may forgive that text."""
+    out = []
+    for part in re.split(r"(?m)^(?=diff )", diff):
+        names = part.partition("\n")[0].removeprefix("diff --git ")
+        half = len(names) // 2
+        old, new = names[:half], names[half + 1:]
+        same = part.startswith("diff --git a/") and new[:2] == "b/" and old[2:] == new[2:]
+        path = new[2:] if same else None
+        if path and (path.startswith(("/", ".gitleaks")) or ".." in path.split("/")):
+            path = None
+        if part:
+            out.append((path, part))
+    return out
+
+
+#: The default rules without the one that guesses. Every provider-specific rule stays.
+_PROVIDER_RULES = """[extend]
+useDefault = true
+[[allowlists]]
+targetRules = ["generic-api-key"]
+paths = ['''.''']
+"""
+
+
+def _diff_hit(diff, cwd, base):
+    """First gitleaks finding in DIFF, or None. Two passes, and both must be clean.
+
+    1. No file path, provider rules only: gitleaks skips some paths by default
+       (`package-lock.json`, `node_modules/`), and no path may hide a provider's key.
+    2. Each file's part at its own path, under the repo's own rules: only the
+       `generic-api-key` guess can be forgiven here.
+    """
+    rules = _git_out(cwd, "show", f"{base}:./.gitleaks.toml") if base else None
+    return _scan_sections([(None, diff)], _PROVIDER_RULES) or _scan_sections(_diff_sections(diff), rules)
+
+
+def _scan_sections(sections, rules):
+    """One gitleaks pass over [(repo path or None, text)], each at its own path.
+
+    The tree scan honours the repo's `.gitleaks.toml`, whose rules go by path. A diff
+    scanned as one nameless file met none of them, so made-up test text that the tree
+    scan accepts stopped the review and asked the owner.
+
+    Stricter than the tree scan in two ways: the rules come from the review BASE, so
+    neither the reviewed change nor an uncommitted rule file can loosen them; and
+    `.gitleaksignore` pins do not count, because a pin covers N findings in a whole file
+    and a diff shows only some of its lines, so a pin could cover the wrong key."""
+    import egress
+    from safe_json import resolve_inside
+
+    exe = shutil.which("gitleaks")
+    if exe is None:
+        return egress._NO_GITLEAKS
+    with tempfile.TemporaryDirectory() as d:
+        d, size = os.path.realpath(d), 0
+        try:
+            for i, (path, text) in enumerate(sections):
+                f = resolve_inside(Path(d, str(i)), path or "review diff")  # one folder each: no clash
+                f.parent.mkdir(parents=True)
+                size += f.write_bytes(  # path-contained: resolve_inside above
+                    text.encode("utf-8"))  # single-writer: throwaway scan folder
+            if rules:
+                size += Path(d, ".gitleaks.toml").write_bytes(rules.encode("utf-8"))  # single-writer: same folder
+        except (OSError, ValueError) as e:
+            return f"the diff could not be prepared for the secret scan ({type(e).__name__})"
+        hit = egress._config_extends(d) or egress._gitleaks_pass(
+            exe, d, d, size, None, frozenset())
+    return re.sub(re.escape(d + os.sep) + r"(\d+/)?", "", hit) if hit else None
+
+
+def text_egress_reason(cwd, texts, base=None):
     """The guard's reason to keep TEXT from outside the tree off Codex, or None.
 
     The tree scan reads the tree as it is NOW. What codex is handed also holds
@@ -229,7 +314,8 @@ def text_egress_reason(cwd, texts):
     if _egress_opt_in(_load_routing()[1], Path(cwd)):
         return None
     for name, text in texts.items():
-        hit = _text_hit(text, name) if text else None
+        scan = (lambda t, _n: _diff_hit(t, cwd, base)) if name == "review diff" else _text_hit
+        hit = scan(text, name) if text else None
         if hit:
             return f"restricted content in the {name} this review would send: {hit}"
     return None
@@ -237,6 +323,6 @@ def text_egress_reason(cwd, texts):
 
 def _read(path):
     try:
-        return Path(path).read_text(encoding="utf-8", errors="replace") if path else ""
+        return Path(path).read_bytes().decode("utf-8", errors="replace") if path else ""
     except OSError:
         return ""      # codex cannot read it either, so nothing of it is sent

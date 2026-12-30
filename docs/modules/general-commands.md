@@ -27,8 +27,12 @@ mkdir -p ~/.claude/commands ~/.claude/references ~/.claude/skills ~/.claude/scri
 cp harness/commands/{review,research,wait-what,nextsession,pr}.md ~/.claude/commands/
 cp -R harness/references/improve ~/.claude/references/
 cp -R harness/skills/improve ~/.claude/skills/
-cp harness/scripts/improve_{ask_classes,ask_picks,digest,ledger}.py ~/.claude/scripts/
-cp harness/scripts/harvest_hold.py harness/scripts/merge_when_green.py harness/scripts/_workflow_yaml.py harness/scripts/_merge_{attempts,publish_pr,publish_queue,publish_window}.py ~/.claude/scripts/
+cp harness/scripts/improve_{ask_classes,ask_picks,digest,ledger,evidence,focus,focus_evidence}.py ~/.claude/scripts/
+cp harness/scripts/_improve_evidence_store.py harness/scripts/session_scan.py harness/scripts/tool_error_clusters.py ~/.claude/scripts/
+mkdir -p ~/.claude/skills/plan-execute/scripts ~/.claude/skills/mods/scripts
+cp harness/skills/plan-execute/scripts/{safe_json,shipping_adapter}.py ~/.claude/skills/plan-execute/scripts/
+cp harness/skills/mods/scripts/mod_signals.py ~/.claude/skills/mods/scripts/
+cp harness/scripts/harvest_hold.py harness/scripts/merge_when_green.py harness/scripts/_workflow_yaml.py harness/scripts/_merge_{attempts,overlap,plan,publish_pr,publish_queue,publish_window}.py ~/.claude/scripts/
 ```
 
 For Codex, install the Claude files above first. Then copy the Codex version only if its destination is free.
@@ -45,18 +49,23 @@ The GLM bridge is optional. Review which files the prompt can refer to before yo
 cp -R harness/skills/glm-bridge ~/.claude/skills/
 ```
 
-Optional: the `/improve` nudge. `harness/hooks/improve-nudge.py` tells Claude
-to offer `/improve` at three moments: at your third pushback prompt in a
-session, at session start when the last run is old, and once after a session
-pushes, merges or deploys. At that last moment it writes a short digest of the
-session (`harness/scripts/improve_digest.py`) and asks Claude to have a Sonnet
-subagent read it with `references/improve/triage-prompt.md`, then show the
-hints. It never runs `/improve` by itself. State goes to
-`~/.gearbox-state/improve/`; set `IMPROVE_NUDGE=off` to silence it.
+`session_scan.py` lists the failed, slowest and largest tool calls of the current
+session. `/improve` runs it, because after a compaction Claude sees only the end
+of a long session.
+
+Optional: the `/improve` nudge. `harness/hooks/improve-nudge.py` offers
+`/improve full` at session start when the last full run is more than 30 days
+old. When you correct Claude, and when a session pushes, merges or deploys, the
+hook writes one small signal file and prints nothing.
+`harness/scripts/improve_focus.py` reads those signals at the close of a task. It
+only counts them until you run `improve_evidence.py activate` yourself; after
+that it can start a short check of the current task. State goes to
+`~/.gearbox-state/improve/`. Set `IMPROVE_NUDGE=off`, or make the file
+`~/.gearbox-state/improve/DISABLED`, to turn it off.
 
 ```bash optional
 mkdir -p ~/.claude/hooks
-cp harness/hooks/improve-nudge.py ~/.claude/hooks/
+cp harness/hooks/improve-nudge.py harness/hooks/improve_cmd_parse.py harness/hooks/shared_file.py ~/.claude/hooks/
 ```
 
 ```json optional
@@ -88,11 +97,12 @@ no tool runs. In a repo with no pull request, `/pr status` prints
 ```bash
 rm ~/.claude/commands/{review,research,wait-what,nextsession,pr}.md
 rm -r ~/.claude/references/improve ~/.claude/skills/improve
-rm ~/.claude/scripts/improve_{ask_classes,ask_picks,digest,ledger}.py
-rm -f ~/.claude/hooks/improve-nudge.py   # if installed
+rm ~/.claude/scripts/improve_{ask_classes,ask_picks,digest,ledger,evidence,focus,focus_evidence}.py
+rm ~/.claude/scripts/_improve_evidence_store.py ~/.claude/scripts/session_scan.py ~/.claude/scripts/tool_error_clusters.py
+rm -f ~/.claude/hooks/improve-nudge.py ~/.claude/hooks/improve_cmd_parse.py   # if installed
 ```
 
-Keep the merge helpers if other commands use them. Remove the optional GLM and Codex skills only if you installed them here.
+Keep the merge helpers, and the files under `skills/plan-execute` and `skills/mods`, if other modules use them. Remove the optional GLM and Codex skills only if you installed them here.
 
 `./install-module --remove general-commands` also takes the nudge's three
 entries out of `settings.json`.

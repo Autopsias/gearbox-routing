@@ -48,7 +48,7 @@ Parse the arguments for mode flags:
 - `--auto` IMPLIES `--force-model` (no `AskUserQuestion` prompts; gates are fail-closed → quarantine on exhaustion) AND `--yolo` (no "Confirm Next" pause). Treat both as present everywhere downstream.
 - Self-drive STEP 4's story/phase loop to completion. Each phase is already a fresh subagent (that is what keeps the run lean — no per-iteration process restart needed).
 - Halt ONLY on: epic complete; a quarantined / `STORY_BLOCKED` story (keep going with siblings, surface blocked ones at the end); an infra/UAT story that needs manual work; or an unrecoverable error (save state + surface).
-- Endurance: if the orchestrator's own context grows large over a long epic, use `ScheduleWakeup` to re-enter `/epic-dev {epic} [--full] --auto --resume` — it resumes from `sprint-status.yaml` on disk. For a machine-closed run, schedule a cloud Routine (`/schedule`) invoking the same. See `auto-mode.md`.
+- Endurance: if the orchestrator's own context grows large over a long epic, use `ScheduleWakeup` to re-enter `/epic-dev {epic} [--full] --auto --resume` — it resumes from `sprint-status.yaml` on disk. For a machine-closed run, schedule a cloud Routine (`/schedule`) invoking the same. See `auto-mode.md`. **Only in Claude Code: this restart without a person.** In Codex and Antigravity, stop with the state saved and give the owner the same command with `--resume`.
 
 If `--auto` is NOT present, continue to STEP 2 (attended / interactive).
 

@@ -104,6 +104,7 @@ import harden_block as hb  # noqa: E402
 import safe_json as sj  # noqa: E402
 import session_fields as sess_help  # noqa: E402
 import structural_gate as sg  # noqa: E402
+from retire_policy import _refuse_review_cascade, _retire_dependency_ops, _retire_preconditions  # noqa: E402
 from status_pairs import log_status_change  # noqa: E402
 # Re-exported: callers and tests reach these as `pm.<name>`, and nothing
 # monkeypatches them. plan_journal never imports this file back.
@@ -316,8 +317,9 @@ def render_html_for(spec, plan_dir, prior_html, status_ops=(), *, validate_js=Fa
 def builder_drift(spec_before, plan_dir, prior_html):
     """Lines the CURRENT builder would change on this page with NO mutation.
 
-    Non-empty means the plan was built by an older plan-builder (or moved), so a
-    re-render would carry a version upgrade along with the mutation. The operator
+    Non-empty means the plan was built by an older plan-builder, so a
+    re-render would carry a version upgrade along with the mutation. The line that
+    names the folder is left out: it differs on every moved or copied plan. The operator
     is shown it and must opt in — a mutation command must never silently rewrite
     a page the operator did not ask it to touch.
     """
@@ -332,6 +334,7 @@ def builder_drift(spec_before, plan_dir, prior_html):
             prior.splitlines(), rendered.splitlines(), lineterm="", n=0
         )
         if line[:1] in "+-" and line[:3] not in ("---", "+++")
+        and not line[1:].startswith("     PLAN_LOCATION: ")
     ]
 
 
@@ -805,7 +808,8 @@ def _new_session(*, sid, title, model, item_ids, prompt, reasoning, human_summar
 def add_session(plan_dir, *, sid, title, items=(), new_items=(), depends_on=(),
                 model=None, reasoning=None, gates=(), require_evidence=False,
                 prompt=None, human_summary=None, parallel_group=None,
-                infographic_group=None, allow_builder_drift=False, task_class=None, post_session=None):
+                infographic_group=None, allow_builder_drift=False, task_class=None, post_session=None,
+                blocking_rule=None):
     spec = load_spec(plan_dir)
     after = json.loads(json.dumps(spec))
     if any(s["id"] == sid for s in after["sessions"]):
@@ -826,6 +830,7 @@ def add_session(plan_dir, *, sid, title, items=(), new_items=(), depends_on=(),
 
     try:
         sess_help.apply_post_session(session, after, post_session, bp)
+        sess_help.set_blocking_rule(session, blocking_rule)
     except ValueError as e:
         raise MutationError(f"add-session {sid}: {e}") from e
 
@@ -856,7 +861,7 @@ def add_session(plan_dir, *, sid, title, items=(), new_items=(), depends_on=(),
 # amend-session
 # --------------------------------------------------------------------------
 def amend_session(plan_dir, sid, *, depends_on=None, prompt=None, model=None,
-                  reasoning=None, allow_builder_drift=False):
+                  reasoning=None, allow_builder_drift=False, blocking_rule=None):
     spec = load_spec(plan_dir)
     after = json.loads(json.dumps(spec))
     by_id = {s["id"]: s for s in after["sessions"]}
@@ -871,9 +876,9 @@ def amend_session(plan_dir, sid, *, depends_on=None, prompt=None, model=None,
             "was dispatched against the old text, so an amendment would silently "
             "rewrite history. Use `redispatch` to re-run it, or `retire-session` to drop it."
         )
-    if depends_on is None and prompt is None and model is None and reasoning is None:
+    if all(v is None for v in (depends_on, prompt, model, reasoning, blocking_rule)):
         raise MutationError(
-            "nothing to amend: pass at least one of --depends-on / --prompt / --model / --reasoning"
+            "nothing to amend: pass at least one of --depends-on / --prompt / --model / --reasoning / --blocking-rule"
         )
 
     s = by_id[sid]
@@ -885,15 +890,11 @@ def amend_session(plan_dir, sid, *, depends_on=None, prompt=None, model=None,
                 raise MutationError(f"--depends-on {d!r} is not a session in this plan")
         s.setdefault("dispatch", {})["depends_on"] = list(depends_on)
         changed.append(f"depends_on -> [{', '.join(depends_on) or '(none)'}]")
-    if prompt is not None:
-        s["prompt"] = prompt
-        changed.append("prompt rewritten")
-    if model is not None:
-        s["model"] = model
-        changed.append(f"model -> {model}")
-    if reasoning is not None:
-        s["reasoning"] = reasoning
-        changed.append(f"reasoning -> {reasoning}")
+    try:
+        changed += sess_help.amend_fields(s, prompt=prompt, model=model, reasoning=reasoning,
+                                          blocking_rule=blocking_rule)
+    except ValueError as e:
+        raise MutationError(f"amend-session {sid}: {e}") from e
 
     return _run(
         plan_dir, spec, after,
@@ -914,32 +915,6 @@ _DEP_DROPPED_NOTE = (
     "Do not wait for it; if its input was load-bearing here, close BLOCKED "
     "saying so rather than inventing the missing input.\n"
 )
-
-
-def _retire_dependency_ops(cascade, direct, drop_dependency, live_all, sid, transitive_only):
-    """Status ops for the sessions that depended on the one being retired."""
-    if live_all and not (cascade or drop_dependency):
-        raise MutationError(
-            f"refusing to retire {sid}: {len(live_all)} live session(s) still depend on "
-            f"it — direct: {direct or '(none)'}; transitive: {transitive_only or '(none)'}. "
-            "WONTFIX counts as done to the dispatcher, so they would run WITHOUT the "
-            "input they were written to consume. Choose one and re-run:\n"
-            f"  --cascade           retire them too (same reason)\n"
-            f"  --drop-dependency   keep them, drop {sid} from their depends_on and warn "
-            "them in their prompt (same transaction)"
-        )
-
-
-def _retire_preconditions(cascade, drop_dependency, reason):
-    """What must hold before a session can be retired WONTFIX."""
-    if not (reason or "").strip():
-        raise MutationError(
-            "refusing to retire without --reason: WONTFIX is a terminal state that "
-            "silently satisfies every dependent's dependency, and the plan's history is "
-            "the only place the WHY can live. State it in one line."
-        )
-    if cascade and drop_dependency:
-        raise MutationError("--cascade and --drop-dependency are alternatives; pick one")
 
 
 def retire_session(plan_dir, sid, *, reason, cascade=False, drop_dependency=False,
@@ -981,6 +956,7 @@ def retire_session(plan_dir, sid, *, reason, cascade=False, drop_dependency=Fals
                 f"refusing to cascade: dependent(s) {not_retireable} are not in a "
                 f"retireable state ({'/'.join(sorted(RETIREABLE))}). Resolve them first."
             )
+        _refuse_review_cascade(by_id, live_all)
         retire_ids += live_all
 
     if drop_dependency and direct:

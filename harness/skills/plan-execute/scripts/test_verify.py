@@ -281,7 +281,9 @@ def test_first_fix_round_of_a_security_sensitive_class_finding_runs_adversarial_
     # Pass 1 hears every reviewer (verify_hold): the medium failure is held while the
     # adversarial gate runs; recording it closes the pass as ONE rework.
     assert vfy.verify_run_argv(plan_dir, "s01", "gate:llm-review-medium")["action"] != "rework"
-    assert vfy.verify_record(plan_dir, "s01", "gate:adversarial-review", "done")["action"] == "rework"
+    adv_ok = plan_dir / "_adv_approve.md"
+    adv_ok.write_text("## DUAL-MODEL ADVERSARIAL REVIEW\n\n### Verdict: APPROVE\n\n### Consensus Findings\nNone.\n")
+    assert vfy.verify_record(plan_dir, "s01", "gate:adversarial-review", "done", result_file=str(adv_ok))["action"] == "rework"
     write_closeout(plan_dir, "s01")
     vfy.verify_begin(plan_dir, "s01")
     st = json.loads((plan_dir / "_verify_state" / "s01.json").read_text())

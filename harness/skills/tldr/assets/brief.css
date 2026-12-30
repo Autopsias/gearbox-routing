@@ -1,0 +1,56 @@
+/* tldr brief stylesheet. Inline it verbatim into brief.html's <style>; add brand
+ * tokens (and any @font-face) AFTER it, never edit the rules below per run.
+ * Why it exists (2026-11-08 ui-craft review of 4 real briefs): each run wrote its
+ * own CSS. Every one had body margin 0 on screen (words at x=0, ~190-character
+ * lines), A4 page headers showing mid-screen, white 12px text on your-workspace orange
+ * (3.1:1), and one brief set its tables at 8.3pt (357 elements under 12px).
+ *
+ * Markup contract:
+ *   <header class="hd">…</header>          first page header (logo, label, classification)
+ *   <section class="pb"> <header class="hd print-only">…</header> …   each later A4 page
+ *   <p class="ask"><b>The ask.</b> …</p>    the decision line, the heaviest block on the page
+ *   <p class="src">Sources: …</p>
+ *   <p class="fulldoc"><b>Read the full document:</b> <title> (<File_vNN.pdf>, N pages), <where it is>.</p>  last line
+ * Brand: set --accent (headings, rules) and --accent-ink (accent used as small text)
+ * after this file, e.g. your-workspace: --accent:#FF5A00; --accent-ink:#B83F00; --font:PingL,Verdana,sans-serif.
+ */
+:root{
+  --ink:#2B2A2C; --muted:#5F5C55; --rule:#CFCABE; --band:#F7F4ED; --head:#F1ECE2;
+  --accent:#2B2A2C; --accent-ink:#2B2A2C; --font:Verdana,Arial,sans-serif;
+}
+@page{size:A4;margin:18mm 18mm 20mm}
+body{font-family:var(--font);color:var(--ink);font-size:10.5pt;line-height:1.45;margin:0;background:#fff}
+.hd{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:3px solid var(--accent);padding-bottom:6px;margin-bottom:12px;font-size:9pt;color:var(--muted)}
+.hd svg,.hd img{height:22px;width:auto}
+h1{color:var(--accent);font-size:18pt;line-height:1.15;margin:4px 0 10px}
+h2{color:var(--accent-ink);font-size:12.5pt;margin:12px 0 5px}   /* 12.5pt is not large text: needs 4.5:1 */
+p{margin:0 0 7px}
+ol{margin:0 0 7px;padding-left:1.6em} li{margin-bottom:4px}
+table{border-collapse:collapse;width:100%;margin:3px 0 8px;font-size:9.5pt}
+/* header: dark text on a light band, the accent as a rule. White on a mid orange is 3.1:1. */
+th{background:var(--head);color:var(--ink);text-align:left;padding:5px 7px;font-weight:700;border-bottom:2px solid var(--accent)}
+td{border-bottom:1px solid var(--rule);padding:5px 7px;vertical-align:top}
+tr:nth-child(even) td{background:var(--band)}
+.num{color:var(--accent-ink);font-weight:700}   /* a figure set in the accent at body size */
+.ask{background:var(--head);border-left:4px solid var(--accent);padding:8px 12px;border-radius:8px;margin:8px 0}
+.src{font-size:9pt;color:var(--muted);border-top:1px solid var(--rule);padding-top:6px;margin-top:12px}
+.pb{break-before:page}
+
+/* screen and phone: a reading column with a gutter; print-only page headers hidden */
+@media screen{
+  body{max-width:820px;margin:0 auto;padding:24px 16px 40px;font-size:16px}
+  .print-only{display:none}
+  .pb{margin-top:28px;padding-top:4px}
+  h1{font-size:26px} h2{font-size:19px}
+  p,li{max-width:72ch}
+  table{font-size:14px}
+}
+@media screen and (max-width:600px){
+  body{padding:16px 16px 32px}
+  h1{font-size:22px}
+  table{display:block;overflow-x:auto}   /* a wide appendix table scrolls, it is never cut */
+}
+
+/* the pointer to the full document: last line of the brief, visible, never a footnote */
+.fulldoc{margin-top:10px;padding:7px 10px;border:1.5px solid var(--accent);border-radius:6px;font-size:10pt;break-inside:avoid}
+.fulldoc b{color:var(--accent-ink)}

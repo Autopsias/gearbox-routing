@@ -189,3 +189,33 @@ def test_rail2_settings_touch_parks_and_control_allows(tmp_path):
     verdict, why = _auto(plan, s)
     assert verdict == "park" and any("rail 2" in r for r in why), why
     assert _auto(plan, copy.deepcopy(spec))[0] == "allow"
+
+
+def test_standalone_import_resolves_safe_json():
+    scripts_dir = str(Path(__file__).resolve().parent)
+    code = f"import sys; sys.path.insert(0, {scripts_dir!r}); import rebuild_drift_guard; print(callable(rebuild_drift_guard.auto_edit_allowed))"
+    res = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True)
+    assert res.stdout.strip() == "True"
+
+
+def test_checkpoint_or_state_change_resolves_roots_once_across_sessions(tmp_path, monkeypatch):
+    """Multi-session manifest+spec comparison must resolve git worktree roots once, not per session."""
+    import rebuild_drift_guard as rdg
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plan-execute" / "scripts"))
+    import auto_policy_paths as app
+
+    spec, plan = _built(tmp_path)
+    manifest = json.loads((plan / "manifest.json").read_text())
+    calls = 0
+    orig = app.resolve_main_checkout_root
+
+    def counting_resolve(p):
+        nonlocal calls
+        calls += 1
+        return orig(p)
+
+    monkeypatch.setattr(app, "resolve_main_checkout_root", counting_resolve)
+    reasons = rdg.checkpoint_or_state_change(manifest, manifest, set(), plan, spec, spec)
+    assert reasons == []
+    assert calls == 1

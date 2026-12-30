@@ -53,10 +53,11 @@ def registry_problem(g):
     return None
 
 
-def probe_govrun(env):
+def probe_govrun(env, govrun=None):
     """(two clocks?, the `--help` text the argv must reuse or None, why govrun gave no answer or None).
-    Two clocks: it lists `acquired-file`, or it is not executable (the argv then writes the marker itself)."""
-    govrun = os.path.join(env.get("HOME") or os.path.expanduser("~"), ".claude", "scripts", "govrun")
+    Two clocks: it lists `acquired-file`, or it is not executable (the argv then writes the marker itself).
+    `govrun`: the program that the caller itself put in front of the argv; without it, the one that a registry argv calls."""
+    govrun = govrun or os.path.join(env.get("HOME") or os.path.expanduser("~"), ".claude", "scripts", "govrun")
     if not os.access(govrun, os.X_OK):
         return True, None, None
     try:
@@ -166,12 +167,12 @@ def _result(rc, stdout, stderr, cause, **facts):
     return res
 
 
-def _ask(env_allowlist, env_extra):
+def _ask(env_allowlist, env_extra, govrun=None):
     """`probe_govrun` in the gate's environment, as (two clocks?, env for the argv, why it failed).
     Its one answer serves runner and argv: two probes could disagree."""
     two, text, failed = probe_govrun({**ssio.build_allowlisted_env([*(env_allowlist or []), *GOVRUN_ENV]),
-                                      **(env_extra or {})})
-    return two, {} if text is None else {PROBE_ENV: text}, failed
+                                      **(env_extra or {})}, govrun)
+    return two, {} if text is None or govrun else {PROBE_ENV: text}, failed
 
 
 def _unstarted(why, cause, timeout):
@@ -179,7 +180,7 @@ def _unstarted(why, cause, timeout):
                    admitted=False, queued_seconds=0.0, run_seconds=0.0, run_limit=timeout)
 
 
-def run(argv, *, cwd, timeout, queue_wait_max=None, env_allowlist=None, env_extra=None):
+def run(argv, *, cwd, timeout, queue_wait_max=None, env_allowlist=None, env_extra=None, govrun=None):
     """`run_deploy_argv` with a process-group kill and, with `queue_wait_max`, the two clocks.
     Without it (or on an old govrun) one clock of `timeout` seconds runs from the start."""
     bad = ssio.argv_problem(argv)
@@ -190,7 +191,7 @@ def run(argv, *, cwd, timeout, queue_wait_max=None, env_allowlist=None, env_extr
         return _unstarted(f"{cut_cause}: no time left, not started", cut_cause, timeout)
     env = ssio.build_allowlisted_env(env_allowlist)
     env.update({k: v for k, v in (env_extra or {}).items() if v})
-    two, probe_env, failed = _ask(env_allowlist, env_extra) if queue_wait_max else (False, {}, None)
+    two, probe_env, failed = _ask(env_allowlist, env_extra, govrun) if queue_wait_max else (False, {}, None)
     if failed:
         return _unstarted(f"govrun --help failed ({failed}), nothing ran", "probe-failed", timeout)
     env.update(probe_env)
@@ -241,10 +242,10 @@ def attempt(res, kind, lane, **more):
     return rec
 
 
-def run_gate(g, argv, *, cwd, env_allowlist, env_extra, kind="first", lane="local"):
+def run_gate(g, argv, *, cwd, env_allowlist, env_extra, kind="first", lane="local", govrun=None):
     """`run` for a registry gate (its own `timeout`, cut only by a named deadline), with its attempt."""
     res = run(argv, cwd=cwd, timeout=int(g.get("timeout") or 1200), queue_wait_max=g["queue_wait_max"],
-              env_allowlist=env_allowlist, env_extra=env_extra)
+              env_allowlist=env_allowlist, env_extra=env_extra, govrun=govrun)
     return {**res, "attempts": [attempt(res, kind, lane)]}
 
 
@@ -265,8 +266,8 @@ def ship_undecided(plan_dir, session_id, state, step, res, persist):
     rsi.log_event(plan_dir, "post_session_gate_undecided", session_ids=[session_id], step=step,
                   cause=cause, resumable=True)
     rsi.set_halt(plan_dir, f"{session_id}: shipping stopped at {step} ({cause}), not a test result",
-                 session_id, detail=f"{excerpt}\nNothing was shipped. When the machine is free, clear "
-                                    f"the halt and run:\n\n  run.py ship-begin {plan_dir} --session "
+                 session_id, detail=f"{excerpt}\nNothing was shipped. Clear the halt "
+                                    f"and run:\n\n  run.py ship-begin {plan_dir} --session "
                                     f"{session_id} --resume\n")
     return {"action": "failed", "session": session_id, "reason": cause, "failed_step": step,
             "stderr_excerpt": excerpt, "resumable": True}
@@ -287,5 +288,5 @@ def park_brief(results, plan_dir):
     lines = "\n".join(f"  {g}: {c}" for g, c in found)
     return found[0][1], (
         "LAND PARKED — the re-gate stopped before it could decide:\n" + lines + "\n\nThis is not a "
-        "test result. Nothing was pushed. When the machine is free, run:\n\n"
+        "test result. Nothing was pushed. Run:\n\n"
         f"  run.py land {plan_dir}\n\n")

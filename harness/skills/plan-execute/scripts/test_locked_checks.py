@@ -340,9 +340,31 @@ def test_the_protected_set_is_a_class(rel):
 
 
 @pytest.mark.parametrize("rel", ["tests/test_x.py", "entry_points.txt",
+                                 "src/pkg.egg-info/entry_points.txt", "pkg.egg-info/PKG-INFO",
                                  "__pycache__/conftest.cpython-314.pyc", "sitecustomize_x.py"])
 def test_ordinary_files_are_not_protected(rel):
     assert not lc.protected(rel)
+
+
+def test_egg_info_artifact_passes_while_real_config_edits_fail_closed(tmp_path):
+    """Editable/test installs write src/pkg.egg-info/entry_points.txt; that must not trip
+    LOCKED_CHECK_EDITED, while real pyproject.toml or conftest.py edits still fail closed."""
+    plan_dir, root, marker = _plan(tmp_path)
+    (root / "pyproject.toml").write_text("[tool.pytest.ini_options]\naddopts = '-q'\n")
+    lc.begin(plan_dir, mio.load_manifest(plan_dir), ["s01"])
+
+    egg = root / "src" / "pkg.egg-info"
+    egg.mkdir(parents=True)
+    (egg / "entry_points.txt").write_text("[console_scripts]\npkg = pkg:main\n")
+    assert lc.check(plan_dir, "s01") == []
+    assert _verify(plan_dir)["action"] == "run-argv"
+    assert vfy.verify_run_argv(plan_dir, "s01", "gate:mark")["action"] == "passed"
+    assert marker.exists()
+
+    (root / "pyproject.toml").write_text("[tool.pytest.ini_options]\naddopts = '-k nope'\n")
+    assert any(p == "pyproject.toml" for p, _, _ in lc.check(plan_dir, "s01"))
+    (root / "conftest.py").write_text("def pytest_collection_modifyitems(items): items.clear()\n")
+    assert any(p == "conftest.py" for p, _, _ in lc.check(plan_dir, "s01"))
 
 
 # --------------------------------------------------------------------------
@@ -696,6 +718,26 @@ def test_uv_preamble_note_points_only_at_worker(tmp_path, monkeypatch, root_name
     assert "uv venv" in note and ".venv" in note
 
 
+def test_applied_uv_env_sets_and_restores_os_environ(tmp_path, monkeypatch):
+    """commit_member wraps git commit with applied_uv_env so pre-commit `uv run`
+    targets the external venv and leaves os.environ restored afterward."""
+    import os
+    import uv_envs
+
+    plan_dir, root, _ = _plan(tmp_path)
+    monkeypatch.setenv(lc.UV_ROOT_ENV, str(tmp_path / "uv-venvs"))
+    monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
+    monkeypatch.setenv("UV_CACHE_DIR", "orig-cache")
+    with uv_envs.applied_uv_env(plan_dir, "s01", root) as env:
+        assert os.environ["UV_PROJECT_ENVIRONMENT"] == env["UV_PROJECT_ENVIRONMENT"]
+        assert os.environ["UV_CACHE_DIR"] == env["UV_CACHE_DIR"]
+        assert env["UV_PROJECT_ENVIRONMENT"] == str(
+            lc.uv_venv_path(plan_dir, "s01", cwd=root, role="gate")
+        )
+    assert "UV_PROJECT_ENVIRONMENT" not in os.environ
+    assert os.environ["UV_CACHE_DIR"] == "orig-cache"
+
+
 
 
 def _gate_env(plan_dir, sid="s01", cwd=None):
@@ -707,3 +749,33 @@ def _gate_env(plan_dir, sid="s01", cwd=None):
 def _phash(plan_dir):
     """12 hex of the resolved plan folder, computed here from the contract's words."""
     return hashlib.sha256(str(Path(plan_dir).resolve()).encode()).hexdigest()[:12]
+
+
+def test_declared_touched_pyproject_allows_dependency_bump_but_catches_pytest_edit(tmp_path):
+    """A session whose items[].touches explicitly names pyproject.toml may bump
+    dependencies without triggering LOCKED_CHECK_EDITED; editing [tool.pytest*]
+    or an undeclared pyproject.toml still fails closed."""
+    plan_dir, root, _ = _plan(tmp_path)
+    pyp = root / "pyproject.toml"
+    pyp.write_text('[project]\ndependencies = ["pkg==1.0"]\n\n[tool.pytest.ini_options]\naddopts = "-q"\n')
+    sub = root / "sub" / "pyproject.toml"
+    sub.parent.mkdir(parents=True)
+    sub.write_text('[project]\ndependencies = ["other==1.0"]\n')
+    subprocess.run(["git", "-C", str(root), "add", "pyproject.toml", "sub/pyproject.toml"], check=True)
+
+    manifest = mio.load_manifest(plan_dir)
+    manifest["items"][0]["touches"] = "pyproject.toml"
+    lc.begin(plan_dir, manifest, ["s01"])
+
+    # Allowed: dependency bump in declared pyproject.toml
+    pyp.write_text('[project]\ndependencies = ["pkg==2.0"]\n\n[tool.pytest.ini_options]\naddopts = "-q"\n')
+    assert lc.check(plan_dir, "s01") == []
+
+    # Blocked: tampering with [tool.pytest.ini_options] in declared pyproject.toml
+    pyp.write_text('[project]\ndependencies = ["pkg==2.0"]\n\n[tool.pytest.ini_options]\naddopts = "-k none"\n')
+    assert ("pyproject.toml", "changed", "test-configuration file") in lc.check(plan_dir, "s01")
+    pyp.write_text('[project]\ndependencies = ["pkg==2.0"]\n\n[tool.pytest.ini_options]\naddopts = "-q"\n')
+
+    # Blocked: undeclared sub/pyproject.toml still hashes full file
+    sub.write_text('[project]\ndependencies = ["other==2.0"]\n')
+    assert ("sub/pyproject.toml", "changed", "test-configuration file") in lc.check(plan_dir, "s01")

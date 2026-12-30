@@ -552,7 +552,8 @@ _TIER_LINE = re.compile(r"^(\s+)(cheap_fast|workhorse|frontier_reasoner|apex_mod
 _TOKEN_PROFILES = {"anthropic": 4, "zai": 3}   # tier lines expected per profile (fail closed)
 _HARNESS_POLICY_NOTE = ("# HARNESS COPY of claude/model-routing.yaml, written by scripts/sync-from-claude.py:\n"
                         "# the anthropic and zai model ids are Claude Code Task tokens (haiku/sonnet/opus/fable),\n"
-                        "# the names plan-execute dispatches by. Edit claude/model-routing.yaml, not this file.\n")
+                        "# the names plan-execute dispatches by; the gemini profile is called `google`.\n"
+                        "# Edit claude/model-routing.yaml, not this file.\n")
 
 
 def _task_token(provider: str, model_id: str) -> str | None:
@@ -587,6 +588,21 @@ def to_task_tokens(text: str) -> str:
     return _HARNESS_POLICY_NOTE + "".join(out)
 
 
+def to_agy_profile(text: str) -> str:
+    """The harness copy of the Gemini profile, as plan-execute passes it to Antigravity's `agy`.
+
+    The runner names that provider `google`. `agy` offers no Flash-Lite model and no `minimal`
+    effort, so the cheap tier takes the workhorse's model and effort map.
+    """
+    m = re.search(r"\n  gemini:\n(?:(?:    [^\n]*)?\n)+", text)
+    if m is None:
+        raise fatal("harness policy: no gemini profile to write as google")
+    block, n = re.subn(r"(\n +)cheap_fast:( +)[^\n]*(\n +workhorse: +([^\n]*))", r"\1cheap_fast:\2\4\3", m.group(0))
+    if n != 2:
+        raise fatal(f"harness policy: expected a model and an effort line for gemini cheap_fast, found {n}")
+    return text[:m.start()] + block.replace("\n  gemini:\n", "\n  google:\n", 1) + text[m.end():]
+
+
 def to_deployed_consumer_paths(text: str) -> str:
     """`consumers:` keys name repo-only claude/ paths; the harness tree is rooted one level in."""
     head, sep, block = text.partition("\nconsumers:\n")
@@ -605,8 +621,8 @@ def mirror_public_files(repo_dir: Path, harness_dir: Path) -> list[str]:
             raise fatal(f"harness layout copy: {src_rel} is missing from the export repo")
         dst = harness_dir / dst_rel
         dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_text(to_deployed_consumer_paths(to_task_tokens(src.read_text(encoding="utf-8"))),
-                       encoding="utf-8")
+        text = to_agy_profile(to_task_tokens(src.read_text(encoding="utf-8")))
+        dst.write_text(to_deployed_consumer_paths(text), encoding="utf-8")
         out.append(dst_rel)
     return out
 

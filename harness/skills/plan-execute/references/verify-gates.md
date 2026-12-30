@@ -48,10 +48,10 @@ block runs exactly as before.
 - **`on_fail`** — `rework` (default) or `halt`.
 - **`max_rework`** — int 0–5 (ceiling raised 5 → 6, 6 → 7, 7 → 8, then lowered 8 → 5 when SSOT v39 withdrew the automatic fable rungs — it always equals the longest escalation ladder, `sonnet@low` → `opus@xhigh`; default 2 since 2026-08-20, was 1). The bound on the rework loop.
 - **`require_evidence`** (Vista ③, default `false`) — when `true`, the session's
-  closeout MUST carry an `evidence` array (see closeout-contract.md); at
-  `verify-finalize` every listed path must exist and be non-empty or `DONE` is
-  refused. The check runs LAST — after every gate passes — and a miss reworks /
-  halts exactly like a failed gate (synthetic gate name `evidence`). This makes
+  closeout MUST carry an `evidence` array (see closeout-contract.md); every
+  listed path must exist and be non-empty or `DONE` is refused. The check runs
+  at `verify-begin`, before any gate, and again at `verify-finalize`; a miss
+  reworks / halts exactly like a failed gate (synthetic gate name `evidence`). This makes
   the project's "verify mechanism engagement" rule structural: no proof artifact
   on disk ⇒ no `DONE`. `verify-simulate` (CI smoke) skips the evidence check.
 
@@ -181,11 +181,40 @@ not `"/usr/bin/env"`. Get it wrong and the gate says so by name.
 
 An argv gate may carry `"remote": "<target>"` (a target in the repo's `.claude/cirun-targets.json`). Land and session verify then run `cirun --repo <cwd> --target <t> --key <sha1(toplevel, session, target)[:12]> --json --timeout <gate timeout>` (land session id: `land:<slug>`).
 Exit codes: 0 pass; 1 fail (failed node ids in the excerpt); 124, 2, 70 fail, never a fallback; 3 re-runs once with the same key, then indeterminate; 130 indeterminate; 75 runs the gate's own argv locally, through `govrun --class ci` unless the argv calls govrun itself. The target file's argv is never run locally.
-Gate result and `run.ndjson` (`gate_remote`) record `lane` (`remote`, `local-fallback`, `local-rerun`), run url, duration and reason; every `remote*` field is in the gate-set digest. Session verify with untracked files uses `--include-untracked` when gitleaks is installed, else `local-fallback`, reason `scanner_missing`.
+Gate result and `run.ndjson` (`gate_remote`) record `lane` (`remote`, `local-fallback`, `local-rerun`, `mac-part`), run url, duration and reason; every `remote*` field is in the gate-set digest. Session verify with untracked files uses `--include-untracked` when gitleaks is installed, else `local-fallback`, reason `scanner_missing`.
 Optional fields: `remote_timeout` (passed as `--timeout`, else the gate timeout); `remote_pin` `{argv, cwd}` (the tree's target must equal it, else local, reason `target_modified`); `remote_args` (a local command whose last line is a JSON list of extra target args, exit 3 plus a reason word refuses the lane; it needs gitleaks); `remote_rerun_local` (after exit 1 the local argv runs once and decides).
 Never declare `expect` with `remote`: cirun returns no test output and no test count, so a remote exit 0 is then no verdict (`expect_needs_output`), never a pass. A local run still judges `expect` on its real output.
 `cirun` and `govrun` resolve on PATH first, then in `~/.claude/scripts`; a missing one is no verdict and is named. A target argv never calls govrun. Only cirun gets the GitHub credentials.
 Code: `scripts/remote_gate.py`.
+
+### `mac_part` and `queue` — no test is lost, and each test run waits for its place
+
+**`mac_part`** is an optional field of a gate with `remote`. It names the tests that AWS skips, or a check that must stay on this Mac. Example:
+
+```json
+"ci-check": {
+  "kind": "argv", "argv": ["make", "ci-check"], "timeout": 3000, "remote": "ci-check",
+  "mac_part": {"argv": ["sh", "scripts/pytest-m", "-q", "hooks/test_mac_only.py"], "timeout": 300}
+}
+```
+
+The Mac part runs first, in the test queue. When it is red, the gate is red and nothing goes to AWS (lane `mac-part`). When it exits 75 or passes its time limit, there is no verdict and nothing goes to AWS. When it is green, the AWS part starts, and the gate passes only when both parts pass. When AWS is not available (exit 75), the gate's own full `argv` runs on the Mac, and that covers both parts. The result has `parts`: the name, outcome, run seconds and queue seconds of each part.
+
+**The queue rule.** A local gate that runs tests starts through `govrun --class ci`, as the AWS fallback does. `timeout` counts from the moment the gate has its place, so no gate fails because it waited.
+
+| Registry entry | Waits for a place |
+|---|---|
+| its command starts pytest, also inside `bash -c` | yes |
+| `"whole_suite": true` | yes |
+| `"queue": true`, for a script that starts tests inside | yes |
+| a `mac_part` | yes |
+| its command calls `govrun` itself | in its own call, never twice; the wait is not run time |
+| each other gate, also one that only prints or searches the word pytest | no |
+
+The longest wait is 3600 s. After it the gate has no verdict (cause `queue-wait`). A gate inside a job that already has a place, or on a machine with no `govrun`, starts at once. A `pre_deploy` shipping step does not follow this rule: write `govrun` in its argv.
+A `mac_part`, `queue` or `whole_suite` value that cannot be read is no verdict, never a pass. The same holds for a `mac_part` without `remote`. All three are in the gate-set digest.
+
+**A session never waits for a low load before a gate or a test.** It starts the gate, and the queue decides when it runs.
 
 ### `queue_wait_max` — the run limit starts when the job gets its slot (QUEUE-01)
 
@@ -211,7 +240,7 @@ The argv reads that answer. A build that lists `max-run` gets the new wait and `
 
 **Worst-case land hold of the `ci-check` path: 12940 s (about 3 h 36 min).** It is the sum of the AWS attempt (cirun's queue clocks, about 2400 s, plus the 1200 s test clock), the local fallback (3600 + 3000 + 20) and the targeted re-run (1800 + 900 + 20). The registry's `path_bound` sets it as one deadline from the start of the `ci-check` gate, shared by all three. Past it the land parks with cause `ci-check-path-bound` and the re-run command, never `fail`. The land phase-2 deadline (240 s) does not cap this sum: a gate set whose limits pass 240 s stays in phase 1. A run that a phase-2 window does cut is `skipped` with cause `phase2-deadline`. The bound covers the `ci-check` path only. The whole land lease (other gates, push, cleanup) is measured from paired `lease_acquired` / `lease_released` events, not bounded. A `queue-wait`, `marker-write` or `ci-check-path-bound` stop at land parks with its cause and `run.py land <plan_dir>` in the brief.
 
-Each attempt of such a gate writes one `gate_run` event: `attempt_kind` (`first`, `local-fallback`, `targeted-rerun`), `lane`, `exit_code`, `govrun_exit`, `cirun_exit` and `reason` (AWS attempts), `admitted`, `queued_seconds`, `run_seconds`, `run_limit`, `cause`, `outcome`.
+Each attempt of such a gate writes one `gate_run` event: `attempt_kind` (`first`, `mac-part`, `local-fallback`, `targeted-rerun`), `lane`, `exit_code`, `govrun_exit`, `cirun_exit` and `reason` (AWS attempts), `admitted`, `queued_seconds`, `run_seconds`, `run_limit`, `cause`, `outcome`.
 
 #### After-landing queries (criterion 7)
 
@@ -400,6 +429,27 @@ orchestrator then drives the verify sub-loop (`verify-begin` → `verify-record`
 Verify never runs for a `PARTIAL`/`BLOCKED` closeout — only a claimed-complete
 session is gated. **Precedence: human checkpoint ▸ verify ▸ shipping.**
 
+**Failing tests outside the change (`rework_notes.py`).** After a failed test gate, the rework brief lists each failing test the plan did not change,
+when main has a newer commit on that test file or another plan failed on the same test (repo file and whole id) in 14 days. A parametrized test,
+or a file git cannot place, gets no note; so does a failure that names a file of the plan. A note gives facts only: it changes no verdict, count,
+limit or exit code. The rework result carries `outside_test` (test, commit, in_tree). Events: `test_failures`, `rework_note`, `rework_note_error`.
+Limits: 50 tests of a gate, 10 test files, 20 s of git and log reads, 20 s for the secret check, 4,000 characters of facts. What is past a limit gets no note; the brief stays whole.
+A local test path must be a repo path as written, so a gate that runs in a subfolder gets no note.
+
+## Covered gates — `land_covered_by` inside a session
+
+A session's own gate list may hold gate X with `land_covered_by: Y` and also
+hold Y. Then X does not run in that session. The reading is the land's
+([finish-contract.md](finish-contract.md)): Y is flagged `at_land` and X is not;
+both are argv gates with the same `cwd`; the entries come from the registry the
+session gates resolve from. Verify runs Y first. When X's turn comes and Y has
+passed on the code as it is now (HEAD and work tree unchanged since Y started),
+the verify state records X as `covered`, never `passed`, with the covering gate
+and the reason, and `run.ndjson` gets `verify_gate_covered`. In every other case
+X runs: Y failed or was indeterminate, is not in the list, the code changed, or
+it could not be read. `verify-finalize` accepts `covered` only while Y stays
+passed. The session note names each gate that did not run.
+
 ## Review gates (the "vetted" lever — P5)
 
 A review gate is a gate pointing at a reviewer that returns a structured verdict.
@@ -485,22 +535,41 @@ text run the reviewer with no intent block (legacy behavior — emit
 
 ## LLM review gates — `llm-review-low|medium|high` (bound 2026-08-12)
 
-Three bundled **argv** gates run a headless reviewer over the session's
-**working-tree** diff and turn its findings block into an exit code:
+Use one portable gate per review level. The gate reads the latest
+`dispatch_families` entry for the session in `run.ndjson`. A new dispatch
+replaces the previous choice. The current provider setting does not change
+who wrote the code. Older plans use the recorded harness.
 
-```
-claude -p "<prose review instruction over a scoped diff file>" --output-format json
-```
+| Executor | Default reviewer | Quota fallback |
+| --- | --- | --- |
+| Claude (anthropic) | Codex (openai) | None |
+| Gemini (google) | Codex (openai) | None |
+| GLM (zai) | Codex (openai) | None |
+| Codex (openai) | Claude (anthropic), with approval | Gemini (google) |
 
-wrapped by `scripts/llm_review_gate.py`. The instruction is **prose that reviews
-the diff in that one session**. It is deliberately NOT `claude -p "/code-review
-<level>"` (that shape queues forever on CLI 2.1.232) and deliberately NOT the
-`code-review` skill (it fans agents over the repo root and never opens the diff
-— see the warning under "Review gates" above). `--level` reaches the reviewer as
-`llm_review_surface.depth_line`; the ladder below is what each level buys. Both registries carry all three ids
-(the skill-bundled `eval-gates.default.json` **and** this repo's
-`.claude/eval-gates.json`) — a gate id is a closed vocabulary, so a plan naming
-one that resolves in neither fails at **build** time.
+In `model-routing.yaml`, each inline list under
+`executor_policy.verification.review_routes` starts with the default reviewer.
+For Gemini first, use `openai: [google, anthropic]`. Use a single entry to
+disable fallback. Only an explicit quota or rate limit error permits a switch.
+The fallback uses the remaining attempt and must pass its own data checks.
+An access refusal, an unreadable response or a finding never triggers a switch.
+
+Set `PLAN_EXECUTE_REVIEWER=google`, `anthropic` or `openai` for the verify
+command to pin a reviewer. The gate's `--reviewer` option takes precedence.
+Both settings disable fallback. A pin cannot authorize data transfer or
+select an executor as its own reviewer. At land the gate excludes the
+families that wrote the merged changes. Without an allowed route the
+gate requests human review.
+
+Gemini runs through `agy` in sandboxed plan mode. Its private directory
+contains a read-only file with the prepared patch, new source files and
+review instructions. The bundle limit is 250,000 bytes. The gate checks
+the tree and the outgoing text. Only `google_egress_opt_ins` can authorize
+restricted content for Google. Codex uses its clean copy and `egress_opt_ins`.
+A `client_model_approvals` line clears a client name only, so it is no key past
+either scan.
+Both reviewers must list the paths they read in the structured answer.
+Missing paths or an invalid Gemini response give exit 2.
 
 ### The reviewed surface is the diff **plus every new file**
 
@@ -539,7 +608,8 @@ falls in; see "Sizing" below for why that number is the one to watch.
 **A session that ships through merged PRs names its own base.** The
 runner folds every default-branch commit merged in since dispatch out of the
 base (`net_of_default_merges`), so main's already-reviewed code is not reviewed
-again. A session that works in its own worktree and merges through GitHub PRs
+again. After a merge with conflicts, the surface keeps the session's resolution of
+each conflict and any main change it dropped. A session that works in its own worktree and merges through GitHub PRs
 gets its work into the plan worktree ONLY as default-branch commits, so the fold
 removes all of it and the surface is 0 files (kuzushi-belt-lock s02: three
 identical empty runs, then a halt blamed on the transport). Setting
@@ -755,9 +825,8 @@ and seconds. This works in every repo with no gate-list change. To see the times
 
     python3 ~/.claude/skills/plan-execute/scripts/gate_durations.py <repo> [<repo> ...] --since <date>
 
-It prints runs, median, longest and total minutes per repo and gate. It exists to
-decide, on measured times, whether test gates in all repos should queue behind
-`govrun` (the machine limiter) instead of running at the same time.
+It prints runs, median, longest and total minutes per repo and gate. Test gates
+wait for their place in `govrun` since 2026-12-28 (see `mac_part` and `queue`).
 
 ### At plan close: the whole-plan code review runs at land
 
@@ -774,6 +843,24 @@ is the only kind of red gate it becomes ONE land-repair round together with any 
 test gate of the same land. A red `adversarial-review` is a skill verdict, which land
 never repairs: the land parks, the park lists every gate's result, and the one fix
 round you add with `add-session` takes the findings of both reviews.
+
+**Three specialists and a refuter join that review (2026-12-25, owner decision).** With
+`--specialists` in the gate's argv, `llm-review-high` at land also runs `scripts/specialist_review.py`:
+the change is cut into parts of about 40 KB, code first; three reviewers with one subject each
+(input and parsing, state and ordering, checks that pass wrongly) read each part; a refuter drops what
+it can disprove. What stays joins the general review's array, so the same blocking rule, ledger and
+one land-repair round apply. A HIGH finding stops the land like any other.
+
+- They run only at land and only in the first round of a land ledger. Later rounds verify their
+  findings as open priors and never sample the code again.
+- They only add findings. When they cannot run, the general review decides alone and the gate prints
+  `[specialists] DID NOT RUN`, `INCOMPLETE` or `NOT COVERED` with the reason.
+- Each run writes one `specialist_review` event to the plan's `run.ndjson` (parts, candidates, kept,
+  high, errors, seconds, list-price dollars). Their findings carry `category: specialist` in the ledger.
+- Measured before the switch: on 16 defects that earlier reviews had missed they found 6 in one-file
+  samples and 4 to 5 inside one 193 KB change; one general reviewer found 2. The 193 KB change took
+  170 s and $2.53 at list price.
+- To turn them off, remove `--specialists` from `llm-review-high` in the gate list.
 
 This replaces the old recommendation to run `claude ultrareview` at plan close
 (operator decision): it billed $5–25 per run, and nobody ran it.
@@ -869,6 +956,8 @@ answers `review-exit-pending` for that session until the plan's change log
 gains an entry. The halt reason shows the new findings per round from the
 first halt on, so the trend is visible before the third clear.
 
+**A rule that asks for a record.** When `blocking_rule` names a record, a log or evidence, the gate adds the first and last characters of the closeout's `evidence` files to the review prompt (`llm_review_payload.records_block`). The reviewer otherwise cannot see them, because `_evidence/` is not in the diff. Only files in the plan's `_evidence/` are added, never `.env*` or `.git*` files. The secret scan reads each complete file first; a file with a finding is named and not quoted. A changed record is a new review question: the gate then runs a full review although no file in the diff changed.
+
 **Land gates.** The land re-gate is not a session, so it reads the plan's top-level `land_blocking_rule` from `manifest.json` (`review_context.land_rule`), never a session's `verify.blocking_rule`. A plan with no `land_blocking_rule` runs its land review gates with no rule, as before.
 
 ### The blocking rule: the plan author agrees what may fail a session review
@@ -881,6 +970,14 @@ optional string, a numbered list of conditions:
 "verify": {"gates": ["llm-review-medium"], "blocking_rule": "1. a blocking finding can pass the gate\n2. a finding is lost from the ledger"}
 ```
 
+**Default for later rounds.** "After round 1, a later review blocks only when the plan's stated result for the session fails, or when other behaviour changes. All other faults go to a follow-up list that the owner sees." (owner decision D2).
+
+**The tool holds this.** Two fix rounds, then from the third review a NEW high finding in the
+fix code goes to the follow-up list (`policy: followup`) when its `impact` is `normal-use` or `edge`. A
+leak, data loss, an attack, a critical rating, a missing `impact`, an open earlier finding and a finding in
+the original work still block. The land review is not limited. Record each line under `[review-policy]` as
+a follow-up. Before this date a blocking rule switched the limit off.
+
 **How it is applied (argv gates: `llm-review-*`, `cross-family-review-*`).**
 `review_context.gate_env` hands the text to the gate as
 `PLAN_EXECUTE_BLOCKING_RULE` (allow-listed like `PLAN_EXECUTE_INTENT_FILE`;
@@ -889,7 +986,10 @@ UNTRUSTED-DATA markers and asks the reviewer to give EVERY finding a `"rule"`
 field: the number of the condition it meets, or `"none"`. The verdict reads
 that field, never the rule text:
 
-- a finding with a rule number blocks, at any severity;
+- a finding with a rule number blocks when it is HIGH or CRITICAL and can really happen
+  (owner decision; before that, any severity blocked). Medium and lower ratings,
+  and `"impact": "edge"` (a hand-damaged file, a state the product never writes, several
+  unlikely faults at once), are recorded as `noted`. A missing `impact` blocks;
 - a finding with `"rule": "none"` is written to the ledger as `noted` and
   printed under `not blocking:`. It never starts a new round and is never
   dropped;
@@ -904,8 +1004,15 @@ severity floor and the output are exactly as before.
 orchestrator pastes the same numbered list into the review brief, as for the
 land review, and asks the reviewer to tag each finding with a rule number or
 `none`. It records a finding tagged `none` as noted in the follow-up list
-(`_decisions/`) and treats every other finding, and any finding with no tag, as
-blocking.
+(`_decisions/`) and treats every other HIGH or CRITICAL finding that can really happen, and
+any finding with no tag, as blocking.
+
+**One list, one fix, one check.** Wait for every reviewer of the round and send the worker ONE
+list. Brief the next review on the fix only: are the open findings closed, and did the changed
+lines break normal use, leak data or lose data? It does not search the rest again.
+
+**Compare with main before a repair.** When a check fails outside the session's own files, read
+the same file on the main branch first: main can already hold the fix.
 
 **A base defect is not a verdict change (every review gate, session or land).** A blocking
 finding that the orchestrator reproduces on the base (the session's base commit,
@@ -957,12 +1064,8 @@ Re-count, in this order, from the worktree root: `python3 evals/review/count_rea
 
 ## Cross-family review — `cross-family-review-low|medium|high` (added)
 
-Same three levels, same argv wrapper (`scripts/llm_review_gate.py`), same
-findings-block contract as `llm-review-*` above — the one difference is
-`--reviewer codex`, which routes the review to a **Codex CLI process**
-(`codex exec`, headless, JSON) instead of the on-box Claude reviewer. The
-premise: a model most often **misses** the bug categories it most often
-**produces**, so the family that did not write the code reviews it.
+These names are aliases for the portable review gates above. They retain
+separate findings records so a plan that requests both still runs both.
 
 **The direction evidence is CONTESTED, not settled.** Two 2026 sources
 disagree on the Claude-authored side: a LiveCodeBench study of this exact
@@ -978,7 +1081,7 @@ downstream of this gate lets the reviewing family touch the diff.
 
 **Stdout contract, verifier identity, and exit codes are identical to
 `llm-review-*`** — the reviewer identity line, then `VERIFIER:` /
-`DEGRADED_FROM:` / `REVIEWED_FILES:` as PREFIXED lines within the first 10,
+`DEGRADED_FROM:` / `REVIEWED_FILES:` as prefixed lines,
 scanned by prefix; exit 0 = empty findings block, exit 1 = ≥1 finding, exit 2
 = INDETERMINATE (see "Three outcomes" above — never treat 2 as a pass).
 
@@ -1007,6 +1110,10 @@ harness-side park, session s05):**
   before any review: a person reviews it, never Codex. Edits to any `.gitleaks*`
   file (pins or the repo's scan config) are refused the same way, and the scan
   ignores inline `gitleaks:allow` comments.
+  The review diff is scanned per file at its own path, under the
+  `.gitleaks.toml` of the review base: made-up test text that the tree scan
+  accepts no longer parks a session. Pins do not count there. A first pass with the
+  provider rules and no path means that a real provider key parks it in any file.
   **Known limit, accepted by the operator 2026-10-11:** a plan worktree lives
   inside the main checkout (`<repo>/.plan-worktrees/<plan>`), so the main
   checkout's real `.env` sits a few folders above it and passes no check here.
@@ -1047,10 +1154,9 @@ harness-side park, session s05):**
 
 ### Under the Codex harness — the mirror direction (added, session s05)
 
-`llm-review-*` and `cross-family-review-*` both run under `--harness codex`
-too (a Codex-built session). There the family that did **not** write the
-code is **Claude**, so its verifier would be `claude -p` — sending a Codex
-operator's code to Anthropic, which they may specifically not want.
+When Claude reviews OpenAI work, the following approval rules apply.
+A matching `claude_verifier_repo_git_dir` grants access only to the scoped
+source bundle for that repository. Gemini follows its own Google policy.
 
 - **Opt-in key:** `verification.claude_verifier_under_codex_harness` in
   `model-routing.yaml` (the routing SSOT). Read by
@@ -1256,7 +1362,7 @@ whole-file revert is the wrong move:
 - `skills/plan-execute/scripts/llm_review_gate.py` + `llm_review_surface.py` —
   the ledger key's third component. `main` splits `args.family` (who reviews)
   from `args.reviewer` (what the registry argv asked for) so the two gate ids
-  cannot collide once `reviewer_for` maps both to claude; reverting means
+  cannot collide when both select Claude; reverting means
   collapsing them back onto one name.
 - `skills/plan-execute/scripts/test_llm_review_ledger.py` — drop the appended
   "the ledger KEY" section (`_one_gate_tree`, `_claude_stub`, and

@@ -16,7 +16,7 @@ time; never report numbers from this file or from memory.
 
 ## Checklist
 
-- [ ] 1. Run the script for the window asked (default 14 days)
+- [ ] 1. Run the three measures for the window asked (default 14 days)
 - [ ] 2. Compare against the saved baseline
 - [ ] 3. Name the lever that moved, with its setting
 - [ ] 4. Ship one page + one decision card
@@ -45,6 +45,23 @@ claude -p "reply ok" --model haiku --output-format json | python3 -c "import jso
 
 `ephemeral_1h_input_tokens` > 0 means the one-hour cache is in effect.
 
+Two more measures, run each time:
+
+```bash
+python3 ~/.claude/skills/cost-audit/scripts/skill_run_cost.py 14     # about one minute
+cd ~/your-private-harness && claude -p "/context" --model opus --output-format json | python3 -c "import json,sys;print(json.load(sys.stdin)['result'][:900])"
+```
+
+The first prints cost, minutes, actions and starting context for each skill. A run ends at the
+owner's next message, so it includes work that is not the skill's own; use it to choose what to
+look at, not as a bill. A skill with a high `start ctx` pays to re-read the conversation it
+started in: a new session is the lever, not a shorter skill file (2026-12-27: re-reading our
+skill texts cost $23 in 30 days, the conversations around them $504).
+
+The second prints what every session loads before the first word, by category. Compare it with
+the start size in the baseline note. Growth in `Skills` can be an owner choice: he set the skill
+list budget to show every description in full.
+
 ## 2. Compare
 
 The baseline lives in your own baseline file: the first audit's numbers, saved as a dated note
@@ -70,7 +87,7 @@ Routing SSOT values come from `~/.claude/model-routing.yaml`; do not restate the
 
 ## 4. Report
 
-One rendered page (Artifact) with the four blocks as tables and the baseline delta, then a
+One rendered page (Artifact) with the four blocks, the skill table and the start size as tables and the baseline delta, then a
 decision card of at most three options; the house shape is in
 `~/.claude/references/shared/decision-card-html.md`. Save any adopted change back into
 the baseline memory note with the date.

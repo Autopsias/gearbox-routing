@@ -150,6 +150,7 @@ def test_rework_parses_the_exact_convergence_line_the_gate_prints():
 def _plan_and_tree(tmp_path):
     plan = tmp_path / "plan"
     (plan / "_verify_state").mkdir(parents=True)
+    (plan / "manifest.json").write_text(json.dumps({"sessions": [{"id": "s01"}]}))
     # A real plan dir always has its journal. Without it the gate now REFUSES
     # rather than silently reviewing `git diff HEAD`, which for a session that
     # committed is not its work at all (llm_review_surface).
@@ -535,32 +536,13 @@ def _claude_stub(tmp_path, monkeypatch):
 
 
 def test_the_OPT_IN_does_not_collapse_the_two_GATES_onto_one_ledger(tmp_path, monkeypatch):
-    """WIRE-07 finding 2. `vpk.reviewer_for` is MANY-TO-ONE: under the CODEX
-    harness with `claude_verifier_under_codex_harness: true` it maps BOTH
-    `--reviewer claude` and `--reviewer codex` to claude, because the family that
-    did not write Codex-built code is Claude either way.
-
-    Keyed on the family that RUNS, `llm-review-<lvl>` and
-    `cross-family-review-<lvl>` therefore landed on the SAME ledger key the moment
-    the opt-in was switched on — and at `land`, which re-runs the union of every
-    session's gates under the single session id `land`, the second of the two
-    reads the first's surface record, finds nothing changed since it, and exits
-    INDETERMINATE having reviewed nothing. That is exactly the collision the
-    reviewer axis was added to prevent, restored by the setting that is supposed
-    to make cross-family review possible at all.
-
-    `test_the_two_REVIEWERS_do_not_share_a_ledger` (test_codex_review_backend.py)
-    cannot see this: it runs under the CLAUDE harness, where `reviewer_for` is a
-    no-op and the two declared values survive unchanged.
-    """
+    """The two gate names retain separate ledgers even when both run Claude."""
     import verifier_park as vpk
 
     ssot = tmp_path / "model-routing.yaml"
     ssot.write_text("verification:\n  claude_verifier_under_codex_harness: true\n")
     monkeypatch.setenv("PLAN_EXECUTE_ROUTING_SSOT", str(ssot))
-    # THE PREMISE, ASSERTED. Without this line the test could pass because the
-    # opt-in never took effect and no flip ever happened.
-    assert vpk.reviewer_for("codex", "codex") == vpk.reviewer_for("codex", "claude") == "claude"
+    assert vpk.claude_verifier_opted_in()
 
     tree, plan = _one_gate_tree(tmp_path)
     _claude_stub(tmp_path, monkeypatch)
@@ -568,7 +550,7 @@ def test_the_OPT_IN_does_not_collapse_the_two_GATES_onto_one_ledger(tmp_path, mo
             "--session", "s01", "--harness", "codex", "--timeout", "30"]
     # `llm-review-medium`'s argv (no --reviewer), then `cross-family-review-medium`'s.
     assert g.main(base) == g.PASS
-    assert g.main([*base, "--reviewer", "codex"]) == g.PASS, (
+    assert g.main([*base, "--cross-family-alias"]) == g.PASS, (
         "the second gate exited non-PASS — it inherited the first's surface record "
         "and skipped its own review")
 
@@ -767,8 +749,10 @@ def _rule_rec(**kw):
             "summary": "s", "status": "open", "rule": "1", **kw}
 
 
-def test_a_rule_blocked_low_finding_stays_a_prior_on_retry():
-    assert [p["fid"] for p in L.open_priors([_rule_rec()])] == ["a1"]
+def test_a_rule_blocked_finding_stays_a_prior_on_retry():
+    """A rated low one is a follow-up (owner decision); one with no readable rating blocks."""
+    assert [p["fid"] for p in L.open_priors([_rule_rec(severity="")])] == ["a1"]
+    assert not L.open_priors([_rule_rec()])
     # control: noted by rule "none", or no rule at all, is still floored out
     assert not L.open_priors([_rule_rec(rule="none")]) and not L.open_priors([{k: v for k, v in _rule_rec().items() if k != "rule"}])
 
@@ -776,13 +760,13 @@ def test_a_rule_blocked_low_finding_stays_a_prior_on_retry():
 def test_a_known_rule_blocked_finding_re_raised_stays_blocking(tmp_path):
     ctx = _ctx(tmp_path)
     ctx.records = [_rule_rec(status="fixed")]
-    fail, _, recs = L.judge(ctx, [{"prior_id": "a1", "severity": "low", "rule": "1", "summary": "s", "file": "x.py"}], rule_on=True)
+    fail, _, recs = L.judge(ctx, [{"prior_id": "a1", "severity": "high", "rule": "1", "summary": "s", "file": "x.py"}], rule_on=True)
     assert fail is True and recs[0]["status"] != "noted"
 
 
 def test_an_open_prior_takes_the_reviewers_current_rule_tag(tmp_path):
     ctx = _ctx(tmp_path, files=("x.py",))
-    ctx.priors = [_rule_rec()]
+    ctx.priors = [_rule_rec(severity="high")]
     still = {"prior_id": "a1", "prior": "open", "summary": "still there", "file": "x.py", "relation": "same"}
     fail, _, recs = L.judge(ctx, [{**still, "rule": "none"}], rule_on=True)
     assert fail is False and recs[0]["rule"] == "none" and recs[0]["status"] == "noted"
@@ -792,7 +776,7 @@ def test_an_open_prior_takes_the_reviewers_current_rule_tag(tmp_path):
     fail, _, recs = L.judge(ctx, [still], rule_on=True)
     assert fail is True and recs[0]["rule"] is None
     # a rule-blocked prior naming no surface file is not "outside the surface": omitted, it stays open
-    ctx.priors = [_rule_rec(file="")]
+    ctx.priors = [_rule_rec(file="", severity="")]
     fail, _, recs = L.judge(ctx, [], rule_on=True)
     assert fail is True and recs[0]["status"] == "open"
     # control (I3): the same prior with no rule is unverifiable, as before

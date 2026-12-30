@@ -19,6 +19,7 @@ The Aurora edition introduces **dual-layer authoring**: each item and session ca
   - [LLM review level by task class](#llm-review-level-by-task-class-s10-rv-02--steering-never-silent-auto-fill)
   - [Closing acceptance review](#closing-acceptance-review-acceptance_review-optional--the-plan-level-gate)
   - [Changelog — relation to ADR-027](#changelog--relation-to-adr-027)
+  - [Review sizing](#review-sizing)
   - [Parallel groups](#parallel-groups--the-frozen-contract-and-what-the-builder-does-about-it)
   - [Session / item IDs, Statuses, Authoring guidance, Infographics](#session--item-ids-validated-p10)
 
@@ -142,6 +143,7 @@ The Aurora edition introduces **dual-layer authoring**: each item and session ca
 - **`title`** (string, required) — Plan title in the page header `<h1>` and `<title>`.
 - **`subtitle`** (string, optional) — Short tagline shown in the header meta line.
 - **`owner_request`** (string, optional; no `plan_schema_version` bump) — Verbatim opening request from the owner. Capture explicitly during the interview when approved owner text exists; omit when no approved owner text exists. When present (alongside `infographic.narrative` / top-level `narrative` or `out_of_scope`), `build_plan.py` prepends `## Plan goal & owner words (verbatim)` to every `sessions/<sid>.context.md` (scrubbing closeout/fence markers without marking owner text untrusted, preserving up to 4000 chars, noting that later owner-approved plan decisions take precedence on conflict, and pointing to `../spec.json` whenever truncated or scrubbed). After editing top-level `owner_request`, `infographic.narrative`, or `out_of_scope`, run `build_plan.py --rebuild` (with `--preserve-state` on already-executed plans) to regenerate `sessions/*.context.md`.
+- **`prototypes`** (array of objects; 2026-12-30) — what was tried before the build. Keys, statuses and the method: `~/.claude/references/prototyping.md` → "The record". The first build of a new plan at `plan_schema_version` 9 is refused when the list is empty, or when an item changes a screen (`mockup`, or a `touches` path that ends in `.tsx`, `.jsx`, `.vue`, `.svelte`, `.css`, `.scss` or `.html`) and no record has kind `screen`; a `skipped` record with its reason answers both. A rebuild or a change of a running plan only warns. A malformed record is a validation error in every build. The builder shows the list in PLAN.html and in every `sessions/<sid>.context.md`. A session saves its finished record as `_evidence/prototypes/<id>.json`, which wins over the entry here. Check: `scripts/prototypes.py check <plan-dir>`.
 - **`meta`** (string, optional) — Custom meta line. Defaults to `"N sessions · M items"`.
 - **`categories`** (array, required) — At least one category. Items must reference one.
 - **`items`** (array, required) — Action items. Unique IDs. Categories must exist.
@@ -151,7 +153,8 @@ The Aurora edition introduces **dual-layer authoring**: each item and session ca
 - **`out_of_scope`** (array of strings, optional; 2026-08-01, wayfinder-derived) — work consciously ruled beyond this plan. Rendered as a static "Out of scope" dashboard section and carried into `manifest.json`. The rule that gives it teeth: an entry here **never graduates into a session** — it returns only as a fresh plan if the goal is redrawn. The closing acceptance review reads it to check nothing ruled out got built anyway, and accumulated closeout `deviations` are judged against it.
 - **`open_questions`** (array of strings, optional; 2026-08-01) — the fog register: decisions the interview surfaced but could not state sharply enough to resolve or assign to a decision session. Each entry should name the question plus what would sharpen it (e.g. "Which auth provider? — sharpens after the s02 spike"). Rendered as a static "Open decisions" dashboard section and carried into `manifest.json`, where plan-harden's `decision-debt` lint cross-checks it against session prompts. Prefer an explicit decision session over an entry here whenever the question can already be stated precisely — this list is for what genuinely can't be sharpened yet, not a parking lot for avoidable ambiguity.
 - **`land_blocking_rule`** (string, optional; 2026-12-09) — the numbered conditions that may fail the **land** review gates (`llm-review-*`, `cross-family-review-*` in the land re-gate). Land is not a session, so a session's `verify.blocking_rule` never reaches it, and without this key any HIGH finding fails the land. Carried into `manifest.json`; `review_context.land_rule` hands it to the land gates as `PLAN_EXECUTE_BLOCKING_RULE`. Default wording: `1. a fault this plan's change introduces breaks the plan's goal or an owner invariant`. Measured cost without it: fail-closed-guards-2026-12-08, 4 land rounds, more than 10 hours.
-- **`serial_reason`** (string, optional; 2026-08-12, PL-03) — why this plan is a **chain** rather than a fan-out. Its only effect: it silences the pure-chain warning `validate_spec()` raises when every dependency layer is one session wide (see "Parallel groups" below). Non-empty or omitted — a blank string is refused, because it would silence the warning without answering it. Carried into `manifest.json`, so plan-harden's parallelization lint reads the author's stated reason instead of re-flagging a chain that was already justified. Good reasons: one hand on one interface, a migration that must land in order, a spike whose result reshapes the next session. Not a reason: "it was easier to write".
+- **`plan_size_reason`** (string, optional; 2026-12-23) — why a NEW plan with more than 12 work sessions must be delivered in one piece. Without it the build refuses such a plan: nothing reaches main before the last session is done, so build one plan per group and link them with `depends_on_plans`. Integration sessions do not count. A rebuild of an existing plan is not checked. Carried into `manifest.json`.
+- **`serial_reason`** (string, optional; 2026-08-12, PL-03) — a general note on why this plan is a **chain**. It silences the pure-chain warning (see "Parallel groups" below), but on the first build of a schema v9 plan it does not answer a link: `dispatch.depends_why` does. Non-empty or omitted (a blank string is refused). Carried into `manifest.json` for plan-harden's parallelization lint.
 - **`plan_schema_version`** (integer, optional; **a NEW spec should declare `plan_schema_version: 9`** (9 = 8 plus a required `decision_brief.owner_call` on a BLOCKED closeout), which also requires `task_class` on every session and `touches` on every item — see "Schema v8" below) — the spec's own opt-in. Build-time requirements key off it, each deliberately unenforced when it is absent so that specs written before the feature existed (and the live plans `plan_mutate` re-validates on every add/amend/retire) keep validating exactly as they did: the mandatory per-item **prior-art decision** at `>= 4` (`PRIOR_ART_MIN_SCHEMA`), the **parallel-group contract** at `>= 3` (`PARALLEL_CONTRACT_MIN_SCHEMA`), and the "Schema v8" rules at `8`. It also picks the stamp `gen_manifest` writes on the OUTPUT manifest: a fresh build stamps the declared version when the spec declares 8 or 9, and any other spec stamps 7. `--preserve-state` keeps the prior manifest's stamp and refuses a rebuild across the v8 boundary. A spec above 9 is refused.
 - **`spec_ref`** (object, optional; 2026-11-20) — `{"path": "<SPEC.md, relative to the repository root>", "plan": "P<n>"}`: which plan line of an endeavour's SPEC.md this plan is. With it, the build warns (never refuses) on a requirement of that plan line that no item covers, an item `covers` id that SPEC.md does not define or marks WITHDRAWN, a linked epic id (`E01-FR-1`) missing either its `SPEC.md` registration (with canonical link and `[L<n>]` citation) or its linked `prd-epic-*.md` definition, and a missing file or an unlisted plan. Without it no coverage check runs. A malformed value is a validation error. Carried into `manifest.json` when present. Contract: `skills/spec-builder/references/contract.md` section 7.
 - **`research_env`** (object, **written by the builder — never authored by hand**; RS-06) — the build-time research-environment record. `build_plan.build()` stamps it onto `spec.json` (and `gen_manifest` copies it into `manifest.json`) whenever *any* item carries a `research_status`, so the machine's own account of the environment sits beside the author's prose instead of the skip record being purely hand-written. Shape: `{available, signals[], sources[], method, probed_at}` — `signals` names each capability found (`mcp:exa`, `builtin:WebSearch`), `sources` names each config file actually read, `method` restates the probe's limits verbatim. Absent from a spec that makes no skip claim, which is every plan built before 2026-08-13 — that is what keeps `plan_mutate`'s "manifest.json == `gen_manifest(spec.json)`" check passing on existing plans. `gen_manifest` READS it off the spec and never re-probes, so regenerating a manifest on another machine reproduces the same bytes.
@@ -170,7 +173,7 @@ The Aurora edition introduces **dual-layer authoring**: each item and session ca
   - **`verify_outcome`** (string, optional) — e.g. `"approved@r2"`, `"converged@r2"`, `"deadlock@r3"`.
   - **`spec_sha256`** (64-char hex string, optional) — canonical SHA-256 of `spec.json` excluding `"hardening"`. When `spec.json` is edited after hardening, the mismatch flips the banner from `ready` (green) to `stale` (amber).
   - *Fallback:* When `spec.json` omits `hardening`, `build_plan.py` checks for a sibling `PLAN-HARDEN-SUMMARY.md` and parses its `Hand-off envelope` (`blockers_remaining` + `recommend_exit_now`) so older hardened plans still render their status on `--rebuild`. If neither exists, the banner renders `unhardened` ("Not yet hardened").
-- **`target_repos`** (array of strings, optional; 2026-11-30) — Additional repositories this plan touches beyond its home repository. Non-empty list of non-empty trimmed repo-reference strings (no duplicates, no `/` or surrounding whitespace); emitted independently into `manifest.json` only when declared so existing manifests stay byte-identical. Repository references use the shared canonical repo-identity rule: case-insensitive basename of the canonical primary repository root plus the optional `aliases` map in `~/.gearbox-state/plan-board/config.json`. The scheduler resolves each entry against all discovered repositories and blocks scheduling with an explicit diagnostic (`unknown_target_repo` or `ambiguous_target_repo`) if a name matches zero or multiple repositories. Editing `target_repos` changes `hardening.spec_sha256`, so an already-hardened plan turns stale until re-stamped (`build_plan.py --rebuild --stamp-hardening`) or re-hardened (`/plan-harden`).
+- **`target_repos`** (array of strings, optional; 2026-11-30) — Additional repositories this plan touches beyond its home repository. Non-empty list of non-empty trimmed repo-reference strings (no duplicates, no `/` or surrounding whitespace); emitted independently into `manifest.json` only when declared so existing manifests stay byte-identical. Repository references use the shared canonical repo-identity rule: case-insensitive basename of the canonical primary repository root plus the optional `aliases` map in `~/.gearbox-state/plan-board/config.json`. The scheduler blocks an unknown target. If a target name matches multiple checkouts, a ready plan needs one explicit checkout. The approved specification and manifest must agree on the session, exact writable root and file. The scheduler retains conflicts against all matching checkouts. Otherwise it reports `ambiguous_target_repo`. Editing `target_repos` changes `hardening.spec_sha256`, so an already-hardened plan turns stale until re-stamped (`build_plan.py --rebuild --stamp-hardening`) or re-hardened (`/plan-harden`).
 - **`depends_on_plans`** (array of strings, optional; 2026-11-30) — Plans that must reach `CLOSED` before this plan can be scheduled. Non-empty list of non-empty trimmed identifiers (no duplicates, no surrounding whitespace, no empty components or extra `/` separators) in either bare `<slug>` form (resolved uniquely across discovered plans, preferring the same canonical primary repository root) or repo-qualified `<repo>/<slug>` form; emitted independently into `manifest.json` only when declared. For a qualified `<repo>/<slug>` entry, the scheduler resolves `<repo>` (via case-insensitive basename + `~/.gearbox-state/plan-board/config.json` aliases) to **EXACTLY ONE** discovered repository *before* slug lookup, and blocks with an ambiguity or missing-dependency diagnostic on unresolved or ambiguous repo names even if only one repository contains `<slug>`. `build_plan.py` (with optional `--roots` matching `plan-board`) rejects bare self-references and qualified `<repo>/<slug>` self-references when `<repo>` resolves uniquely to the output's canonical primary repository root (leaving unresolved or ambiguous repo references for the scheduler's diagnostic). Editing `depends_on_plans` changes `hardening.spec_sha256`, requiring `--stamp-hardening` or re-hardening if the plan was already hardened.
 
 ### Items — the dual-layer surface
@@ -198,7 +201,7 @@ The Aurora edition introduces **dual-layer authoring**: each item and session ca
   - String otherwise: rendered as ASCII / plaintext mockup in a `<pre>`.
   - Object: `{svg|img|ascii, caption, alt}`.
 - **`code`** (string OR object, optional) — Code excerpt (different from schema). Same form as `schema`.
-- **`touches`** (string, optional; **required at `plan_schema_version` 8**) — Files / areas affected. Surfaced inside agent-spec when other agent fields are present, otherwise visible in the meta-row. At v8 every item declares it: the files it writes, comma-separated, or `[]` for an item that writes nothing.
+- **`touches`** lists the files the item writes. Every item requires it from schema version 8 onward. Input accepts an array of paths or a comma-separated string. Validation stores nonempty arrays as comma-separated strings. Use `[]` for an item that writes nothing. It stays an empty array. The dashboard shows the paths in the agent specification or, when there are no other agent fields, in the metadata row.
 
 **Decision hotspots (optional, item-level):**
 - **`tweak_likelihood`** (`"high"` | `"medium"` | `"low"`, optional) — Flags an item as a judgment call likely to be revisited (a schema choice, an ambiguous tradeoff). Any item carrying this field is pulled into a static "Decision hotspots" section rendered above the Session Plan, sorted high→low, so the reader sees the plan's riskiest calls before the execution order. Omit entirely for routine items — the section itself disappears from the build when no item uses the field.
@@ -310,15 +313,16 @@ picks the model and effort for it. Authority:
   the check.
 - **No fork sessions.** `dispatch.subagent_type: "fork"` is refused: a fork always runs the
   orchestrator's model, so no resolved or authored model can reach it. Below v8 it stays a warning.
-- **`verify.locked`** (below) is accepted only at v8.
-- **Every item carries `touches`** — a path list, or `[]`.
+- **`verify.locked`** (below) is available from v8 onward.
+- **Every item carries `touches`**. Compare validated paths when checking a saved plan. See the input and output formats under [Items](#items--the-dual-layer-surface).
 - The auto-emitted integration session keeps `agentic_build` and carries no model.
 - The card shows a task-class chip, then the override's model chip or
   "model: chosen at dispatch". The manifest carries `model: ""` when none is authored,
   plus `why_model` when an override has one.
-- **Stamp.** A fresh build stamps 8 only when the spec declares 8; every other spec stamps 7.
-  `--preserve-state` keeps the prior stamp, but refuses a rebuild across the v8 boundary in
-  either direction. A spec above 8 is refused, naming both numbers.
+- **Manifest version.** A fresh build keeps the declared version from v8 onward.
+  Earlier specs and specs without a version get v7. The builder rejects versions above
+  `SUPPORTED_MAX_SCHEMA` in `route_at_dispatch_build.py` and reports both numbers.
+  `--preserve-state` keeps the previous version and rejects a rebuild across the v8 boundary in either direction.
 
 ```json
 {"id": "s02", "title": "Cut over", "task_class": "linchpin",
@@ -340,7 +344,11 @@ picks the model and effort for it. Authority:
 > disagree, the SSOT wins; update this table to match (`verify-routing.sh --full`
 > check (c) enforces the version stamp above stays in lockstep with the SSOT).
 >
-> **2026-09-22 (routing v27): the `Opus` token now serves Claude Opus 5.5** — $4/$20 per MTok,
+> **2026-12-23 (routing v50): the `Opus` token now serves Claude Opus 5.6 and `Sonnet` serves Sonnet 5.6**, at
+> the prices of 5.5. No pin moved, and no 5.6 measurement decides a row here: numbers keep the model they were
+> measured on. Source: `evals/routing/results/2026-12-23/ROUTING-v50-FINAL-CHANGESET.md`.
+>
+> **2026-09-22 (routing v27): the `Opus` token served Claude Opus 5.5** — $4/$20 per MTok,
 > default effort `medium`, thinking always on, cyber + bio safety classifiers. Every `Opus` measurement
 > in this file was taken on **Opus 5** and is kept as history. No pin moved: Anthropic reports Opus 5.5
 > at `medium` ≥ Opus 5 at `high`, DeepSWE has no Opus 5.5 row yet, and our own sweep has not run on it.
@@ -351,15 +359,15 @@ Don't default every session to Sonnet / medium. Match the tier to the work. The 
 | Session kind | `model` | `reasoning` | `effort` | Why |
 |---|---|---|---|---|
 | Mechanical (rename sweep, formatting, codemod, doc edits) | `Haiku` | `low` | S | Well-specified, no judgement — fast + cheap wins. Haiku 5.5 takes the dial; `low` is the measured pick. Not for build work: on real tasks it passes as many as Sonnet but takes ~3x the time. |
-| Standard build (CRUD, wiring, templated features, test scaffolds) | `Sonnet` | `low` | M | **Sonnet is the broad workhorse** (Sonnet 5.5 since 2026-09-28; Sonnet 5 from 2026-06-30) — near-Opus on coding/agentic at half the Opus price. `low` since SSOT v38: the Sonnet-climb canary measured Sonnet 5.5 · `low` at first-attempt 0.90 and 1.10 attempts per success over 10 real plan sessions, against 0.78 and 1.38 at `medium` (N=156); a failure climbs to `medium`, then `high`. |
-| Integration / multi-file refactor / non-obvious debugging | `Sonnet` | `low` | M–L | `Sonnet`·`low` since SSOT v40: the Sonnet-climb agentic canary finished 10 of 10 real plan sessions at 1.40 attempts each, against `Opus`·`high` at 90.5% finished and 1.91 attempts (N=347), and cost about half per finished session ($6.43 vs $11.29, re-priced from transcripts, n=9 vs 14). A failure climbs `low`→`medium`→`high`→`Opus`·`high`, so `agentic_build` defaults to `max_rework: 4`. The older calibration run (`Opus 5`·`high` dominating `Sonnet 5`·`high`, single attempt, no climb) is superseded for this class. A session you KNOW is hard from the start belongs in the linchpin row, or pin `Opus`·`high` with the reason. |
+| Standard build (CRUD, wiring, templated features, test scaffolds) | `Sonnet` | `low` | M | **Sonnet is the broad workhorse** (Sonnet 5.6 since 2026-12-21; 5.5 from 2026-09-28; Sonnet 5 from 2026-06-30) — near-Opus on coding/agentic at half the Opus price. `low` since SSOT v38: the Sonnet-climb canary measured Sonnet 5.5 · `low` at first-attempt 0.90 and 1.10 attempts per success over 10 real plan sessions, against 0.78 and 1.38 at `medium` (N=156); a failure climbs to `medium`, then `high`. |
+| Integration / multi-file refactor / non-obvious debugging | `Sonnet` | `medium` | M–L | `Sonnet`·`medium` since SSOT v45: at `low` the first-try pass fell from 0.68 to 0.61 on review findings (N=207). History, v40 at `low`: the Sonnet-climb agentic canary finished 10 of 10 real plan sessions at 1.40 attempts each, against `Opus`·`high` at 90.5% finished and 1.91 attempts (N=347), and cost about half per finished session ($6.43 vs $11.29, re-priced from transcripts, n=9 vs 14). A failure climbs `medium`→`high`→`Opus`·`high`; `agentic_build` keeps `max_rework: 4`. The older calibration run (`Opus 5`·`high` dominating `Sonnet 5`·`high`, single attempt, no climb) is superseded for this class. A session you KNOW is hard from the start belongs in the linchpin row, or pin `Opus`·`high` with the reason. |
 | Architecture, ambiguous tradeoffs, security-sensitive design, hard root-cause | `Opus` | `medium` | L–XL | On our own calibration run, **`Opus 5`·`medium` dominates the old `Fable`·`low` pin on both axes** — Opus 5 (GA 2026-07-24, same $5/$25 as 4.8) inverts the earlier dominance direction. Escalate `medium`→`high` on the two named triggers. **Do not pair Opus with `xhigh`/`max`** — `high`→`xhigh` is a DEAD RUNG (no measurable gain for materially higher cost) and `max` weak (marginal at best); `max` is operator-elected only. |
 | Hard/frontier work — the plan's linchpin session (cross-cutting architecture spanning domains, one-shot irreversible adjudication, synthesis the rest of the plan rests on) | `Opus` | `high` | L–XL | On our own calibration run, `Opus 5`·`high` is the sweet-spot rung (`Fable`·`xhigh` is dominated). **Fable is escalation-apex only now** — since SSOT v39 the automatic rework climb stops at `Opus`·`xhigh` and never enters Fable, so reach Fable by AUTHORING the session on it (operator-elected) when the two named triggers persist (unsolved in prior rounds; whole-codebase/large-context synthesis where 1M context matters); it still draws usage credits (the `fable` alias resolves to `claude-fable-5-2` since 2026-11-09; the old "intermittently paywalled" note is stale — re-check `prices.fable`, never assume it), and a failed Fable dispatch **auto-degrades to Opus @ `high`** (plan-execute, per-target degrade). |
 | Spike / research (throwaway prototype to learn) | `Sonnet` | `medium` / `high` | S–M | Value is in the thinking, not the polish. |
 
-**Plan / execute by session KIND — Anthropic's own `opusplan` pattern.** Claude Code ships an `opusplan` alias that *"uses `opus` during plan mode, then switches to `sonnet` for execution."* Apply the same split here: **design / architecture / adjudication / synthesis sessions → Opus · `medium` (deep-reasoning default; `high` for linchpin/one-shot-irreversible); standard build / wiring sessions → Sonnet 5.5 · `low`; hard multi-file/agentic build → Opus 5.5 · `high`.** Route by what the session *does*, not by how hard the overall plan feels. **Fable 5 is the escalation apex, not a standing pick** — Opus 5 dominates it at every rung on our own calibration run; reach Fable only when the two named triggers persist past Opus·`high`.
+**Plan / execute by session KIND — Anthropic's own `opusplan` pattern.** Claude Code ships an `opusplan` alias that *"uses `opus` during plan mode, then switches to `sonnet` for execution."* Apply the same split here: **design / architecture / adjudication / synthesis sessions → Opus · `medium` (deep-reasoning default; `high` for linchpin/one-shot-irreversible); standard build / wiring sessions → Sonnet 5.6 · `low`; hard multi-file/agentic build → Opus 5.6 · `high`.** Route by what the session *does*, not by how hard the overall plan feels. **Fable 5 is the escalation apex, not a standing pick** — Opus 5 dominates it at every rung on our own calibration run; reach Fable only when the two named triggers persist past Opus·`high`.
 
-**Two dials, two directions — tune `effort` before switching `model`, but know when a switch wins both.** `reasoning`/effort applies to *all* the tokens a session emits — text, tool calls, and thinking — and every one is billed at the **output** rate, so effort is a real cost multiplier, not a free quality knob. **Raise `reasoning` before upgrading `model` — but only up to each model's live ceiling**: Sonnet stops at `high` (`high`→`xhigh` was a dead rung for Sonnet 5 on our own calibration run — a small accuracy gain for materially higher cost; unmeasured on Sonnet 5.5, stop kept as policy) and **Opus 5 stops at `high` too** (`high`→`xhigh` is a dead rung — no measurable gain for materially higher cost — and `max` weak, marginal at best). **But the economics run both ways.** Because effort multiplies output-rate tokens, on a genuinely hard task a **stronger model at *lower* effort** can be both better and cheaper than a weaker model cranked hot — the canonical example from our own calibration run: `Opus 5`·`medium` beats `Sonnet`·`high` AND the old `Fable`·`low` pin on both axes. **Never pair Opus with `max` as a routine rung** (operator-elected only, for exceptional one-shots), and treat **Fable as the escalation apex, not a standing pick** — Opus 5 dominates every Fable rung on our own calibration run; Fable stays credit-metered/paywalled, and a failed Fable dispatch auto-degrades to **Opus @ `high`** (plan-execute). Keep `effort` about wall-clock and `reasoning` about depth: a session can be `effort: XL` / `reasoning: low` (lots of mechanical edits) or `effort: S` / `reasoning: high` (one hard decision). *(Pricing 2026-09-05, /claude-api-verified: Sonnet $2/$10 per MTok (Sonnet 5.5, the `Sonnet` token since 2026-09-28, kept Sonnet 5's price) — that is the STANDARD price since 2026-09-01, the scheduled rise to $3/$15 was cancelled, not deferred; Opus 5.5 $4/$20 — the `Opus` token since 2026-09-22 (Opus 5, GA 2026-07-24 at $5/$25, is still available); Fable 5.1 $10/$50 + usage credits, a normal reachable model — the old "paywalled" note was stale and had been quoted back at the operator as fact, so never assume it. On typical sessions the model gaps compress, which is why the Haiku/Sonnet rows optimise for cost.)*
+**Two dials, two directions — tune `effort` before switching `model`, but know when a switch wins both.** `reasoning`/effort applies to *all* the tokens a session emits — text, tool calls, and thinking — and every one is billed at the **output** rate, so effort is a real cost multiplier, not a free quality knob. **Raise `reasoning` before upgrading `model` — but only up to each model's live ceiling**: Sonnet stops at `high` (`high`→`xhigh` was a dead rung for Sonnet 5 on our own calibration run — a small accuracy gain for materially higher cost; unmeasured on Sonnet 5.5 and 5.6, stop kept as policy) and **Opus 5 stops at `high` too** (`high`→`xhigh` is a dead rung — no measurable gain for materially higher cost — and `max` weak, marginal at best). **But the economics run both ways.** Because effort multiplies output-rate tokens, on a genuinely hard task a **stronger model at *lower* effort** can be both better and cheaper than a weaker model cranked hot — the canonical example from our own calibration run: `Opus 5`·`medium` beats `Sonnet`·`high` AND the old `Fable`·`low` pin on both axes. **Never pair Opus with `max` as a routine rung** (operator-elected only, for exceptional one-shots), and treat **Fable as the escalation apex, not a standing pick** — Opus 5 dominates every Fable rung on our own calibration run; Fable stays credit-metered/paywalled, and a failed Fable dispatch auto-degrades to **Opus @ `high`** (plan-execute). Keep `effort` about wall-clock and `reasoning` about depth: a session can be `effort: XL` / `reasoning: low` (lots of mechanical edits) or `effort: S` / `reasoning: high` (one hard decision). *(Pricing 2026-09-05, /claude-api-verified: Sonnet $2/$10 per MTok (Sonnet 5.6, the `Sonnet` token since 2026-12-21, and 5.5 before it kept Sonnet 5's price) — that is the STANDARD price since 2026-09-01, the scheduled rise to $3/$15 was cancelled, not deferred; Opus 5.5 $4/$20 — the `Opus` token since 2026-09-22 (Opus 5, GA 2026-07-24 at $5/$25, is still available); Fable 5.1 $10/$50 + usage credits, a normal reachable model — the old "paywalled" note was stale and had been quoted back at the operator as fact, so never assume it. On typical sessions the model gaps compress, which is why the Haiku/Sonnet rows optimise for cost.)*
 
 #### Codex rubric — the `gpt-5.6-*` lane (dual-harness; 5.6-ONLY since 2026-08-13)
 
@@ -376,7 +384,7 @@ the Cowork picker. Evidence: DeepSWE 2026-07-27
 |---|---|---|---|
 | Mechanical (rename sweep, formatting, codemod, doc edits) | `gpt-5.6-luna` | `max` | $0.61, 67% DeepSWE — luna's ONLY usable rung; see the collapse warning below. |
 | Standard build (CRUD, wiring, templated features) | `gpt-5.6-luna` | `max` | $0.61, 67% DeepSWE — moved off terra at v1.14 (operator-elected on price: 3 points for 6.5×). `gpt-5.6-terra`/`max` ($3.96, 70%) is the escalation, not the default. |
-| Integration / multi-file refactor / non-obvious debugging (agentic build) | `gpt-6.2-sol` | `xhigh` | No DeepSWE row yet (gpt-5.6-sol read 71% at $4.70 on this rung) — sol's proven escalation rung (matches `adversarial-review`'s own on-disk default). |
+| Integration / multi-file refactor / non-obvious debugging (agentic build) | `gpt-6.2-sol` | `xhigh` | No DeepSWE row yet (gpt-5.6-sol read 71% at $4.70 on this rung) — sol's proven escalation rung. |
 | Architecture, ambiguous tradeoffs, hard root-cause (deep reasoning) | `gpt-6.2-sol` | `xhigh` | Same cell as agentic build — the lane has no cheaper dedicated deep-reasoning rung. |
 | Linchpin (one-shot irreversible, plan-foundational) | `gpt-6.2-sol` | `max` | No DeepSWE row yet (gpt-5.6-sol read 73% at $8.39 on this rung) — sol's ceiling; reserve for the rung that earns it. |
 
@@ -439,7 +447,7 @@ output budgets bounded on max-rung sessions.
   - each move names its **most likely failure**, what that failure signals, and the **counter-move**;
   - every fork carries a **trigger** — "if you observe X, take route B" — never "use judgment";
   - any assumption planning could not settle is marked **RECON NEEDED** with the exact check that settles it;
-  - the prompt ends with **abort conditions**: the states where the executor stops and flags via closeout instead of improvising.
+  - the prompt ends with **abort conditions**: the states where the executor stops and flags via closeout instead of improvising. Write one only for a state the OWNER must decide: a secret or a security risk, data loss, an action that cannot be undone or that leaves the checkout, a cut in scope, or a rule that must become weaker. Start it with `HARD STOP:`. For every other state (a test regresses, a count is over its limit, one more caller turns up) write a fork with its counter-move instead. Why: a plan stopped for its owner because 14 comments used a hyphen in place of a dash, and most of its later sessions held a stop of that size.
 
   The grade: could a mid-tier model run this session end to end without asking a single question? If not, the plan is banking the wrong things. (End-state verification still belongs in `verify.gates`/`deliverable`; this contract makes each *step* self-checking on the way there.)
 - **`agent_instructions`** (array OR string, optional) — Extra agent-only notes. Rendered in the agent-spec and included in the generated context bundle.
@@ -480,8 +488,9 @@ Three warnings, printed by `build_plan.py` at build time and folded into every
 and every sibling prompt that named the old scope is now describing work that moved. Re-read
 the warning rather than dismissing it — that is exactly the defect it was measured on.
 
-- **`integrates_group`** (string, optional; contract §3) — this session is the named group's **integration session**: it depends on every member, re-runs the union of their gates on the merged tree, and owns the group's single git action. Declared, never derived. For a **worktree-isolated** group you do not write it — `build_plan.py` emits it (see "Parallel groups" below) — but an author-written one is left untouched.
+- **`integrates_group`** (string, optional; contract §3) — this session is the named group's **integration session**: it depends on every member, declares the union of their gates (plan-execute re-runs them on the merged tree after the session closes; the session itself runs the members' focused tests, never a whole-suite gate), and owns the group's single git action. Declared, never derived. For a **worktree-isolated** group you do not write it — `build_plan.py` emits it (see "Parallel groups" below) — but an author-written one is left untouched.
 - **`depends_on`** (array of session ids) — These sessions must be DONE/terminal before this one is dispatched. No cycles, no dangling refs (validated).
+- **`depends_why`** (object, optional; spec only, not in the manifest) — for a session id in `depends_on`, the result this session needs from it, e.g. `{"s01": "scripts/table.py: the table that s01 writes"}`. The text must name a path in the `touches` of that session, or one of its item ids; an id that is not in `depends_on` is refused. Checked on the first build only (see "Parallel groups").
 - **`requires_human_checkpoint`** (bool) — If true, the loop sets this session to `AWAITS_REVIEW` and halts before dispatching it; the human continues with `/plan-execute … --resume`. **Requires the `checkpoint` decision brief below — build error without it.**
 - **`checkpoint`** (object — **required when `requires_human_checkpoint` is true**, forbidden keys otherwise validated) — the decision brief `/plan-execute` presents when the gate parks the plan. Fields: **`reason`** (string, required) — why a human must look: what is irreversible or judgment-laden here, written in plain language for a reader with no context; **`decision`** (string, required) — the specific question the human answers; **`options`** (array of strings, optional) — the 2-4 concrete answers. If no real decision exists (the answer would always be "proceed"), don't declare the gate: use a `verify` gate or `checkpoint_policy: "notify-and-continue"`. Carried verbatim into `manifest.json`; `/plan-execute`'s `checkpoint` action and `PYBP checkpoint` output surface it as `checkpoint_brief`. `/plan-execute` records the owner's answer with `plan --resume --answer-file`, so a session prompt needs no step that writes the answer to a file.
 - **`max_retries`** (int 0–5) — Reserved for transient-error retry (v1.5). Semantic failures never retry.
@@ -493,7 +502,7 @@ the warning rather than dismissing it — that is exactly the defect it was meas
   - **`sandbox`** (`"workspace-write"` default | `"danger-full-access"`) — `danger-full-access` is the ONLY thing that grants **nested agent dispatch** (a session shelling out to `codex exec` / `claude -p` / another vendor CLI), and it hands that session an **unsandboxed** shell. Two build-time rules: it **forbids** `writable_roots`/`network` beside it (already granted; the command must have one reading), and it is legal ONLY on a session a human already gates — `dispatch.guards_irreversible`, `requires_human_checkpoint`, `task_class: linchpin`, or `peer_triggers: [irreversible_change]`. `build_plan.py` refuses an ungated one and `run.py` refuses again at dispatch (`UngatedFullAccessSession` → `BLOCKED` + halt): the gate protecting an unsandboxed agent must not be enforced only by the tool that wrote the manifest.
 
   Absent/empty ⇒ the emitted command is byte-identical to the pre-2026-07-29 form, so existing plans are unaffected. The grant is disclosed in the `begin` translation receipt (`shell` line), each member's `codex_shell_grant`, and the `codex_dispatch` ndjson event. Full contract, probe by probe: `../plan-execute/references/dual-harness-contract.md` § 4.5.
-- **`model_fallbacks`** (array of model-name strings, optional) — machine-readable degrade ladder the runner applies **before dispatch** if the primary `model` is unavailable (e.g. `["Opus"]` for a `Fable` session that must degrade to **Opus** (Opus 5.5 since 2026-09-22) if the Fable dispatch is refused — access/entitlement/quota, *not* a paywall: the 2026-07 suspension note is retired, see `model-effort-guidance.md` and the SSOT `prices.fable`). Beats prompt-text "degrade to X" prose, which is never read if allocation fails before the prompt runs.
+- **`model_fallbacks`** (array of model-name strings, optional) — machine-readable degrade ladder the runner applies **before dispatch** if the primary `model` is unavailable (e.g. `["Opus"]` for a `Fable` session that must degrade to **Opus** (Opus 5.6 since 2026-12-21) if the Fable dispatch is refused — access/entitlement/quota, *not* a paywall: the 2026-07 suspension note is retired, see `model-effort-guidance.md` and the SSOT `prices.fable`). Beats prompt-text "degrade to X" prose, which is never read if allocation fails before the prompt runs.
 - **`reasoning_fallbacks`** (array of reasoning-tier strings, optional) — the reasoning tier to pair with each `model_fallbacks` entry — pair it with the SSOT `degrade.effort_on_degrade` landing, which is `high` for BOTH Opus and Sonnet (e.g. `["high"]`). Never `xhigh`: it is a dead rung on Sonnet and escalation-only on Opus since v1.20, so no degrade may land there.
 
 If `dispatch` is omitted, defaults apply: `subagent_type=null`, `parallel_group=null`, `depends_on=[]`, `depends_on_policy="all"`, `requires_human_checkpoint=false`, `max_retries=0`, `model_fallbacks=[]`, `reasoning_fallbacks=[]`.
@@ -625,6 +634,10 @@ shipping; absent → today's behaviour (DONE is taken at face value).
     naming out-of-scope adversarial inputs (e.g., local stdlib shadowing, dynamic aliasing,
     type-annotation side effects) before the first build so review gates converge instead of
     probing unbounded edge cases.
+  - **One-line threat-model scope:** Include a 1-line threat-model scope
+    (e.g. `Threat model: local single-user host` vs `Threat model: untrusted external input`)
+    so reviewers grade against the real trust boundary instead of inventing kernel-level
+    concurrent-fd or multi-tenant requirements on single-user helpers.
 
 - **`locked`** (array of strings, optional; `plan_schema_version` 8+) — repo-relative
   paths of check files the session must not edit (tests, fixtures, gate scripts). No
@@ -757,6 +770,8 @@ choices:
 **Build-time guard against diff-only LLM review gates.** `build_plan.build()`, `_print_shipping_dry_run()`, and `validate_spec.py` refuse any `acceptance_review: true` session that resolves an `llm-review-*` or `cross-family-review-*` gate (including `*-canary`) when the session is read-only (no repo-relative non-evidence `touches`, or its `prompt`/`agent_instructions` forbid repo code edits). `_has_code_touches()` is the primary structural signal; `_prompt_forbids_code_edits()` is deliberately a bounded canonical-phrase heuristic (not general English NLU) that catches explicit read-only / no-code-edit bans while ignoring scoped exceptions and edit redirects. Rely on `verify.checks`, `verify.locked`, and `land`'s whole-branch review (`llm-review-high`) instead — including `spec_ref` acceptance sessions that only append to `SPEC.md`. If a diff-only gate is inherited from a `phase`, move the acceptance session out of that phase, move the gate onto writer sessions, or set an allowed non-empty `verify.gates` override (e.g. `["code-review-gate"]`, since `verify.gates: []` is invalid). If the session also sets `dispatch.integrates_group`, split `integrates_group` onto its own integration session (`parallel-group-contract.md` §3) rather than combining it with a read-only `acceptance_review`. In `plan_mutate`, pre-existing `(session_id, gate)` violations downgrade to warnings via per-pair baseline tracking, while any newly introduced violation raises `MutationError`.
 
 **Optional verdict gate.** Add `"acceptance-closeout"` to this session's `verify.gates` to refuse a `DONE` over a failing criterion.
+When the session selects or inherits this gate, the builder checks the prompt with the executor's parser.
+Use the heading `Acceptance criteria:` on its own line. Number the criteria from `1.` without gaps.
 Report and criteria-list format: `../../plan-execute/references/land-and-finish.md` § "The `acceptance-closeout` gate (opt-in)".
 
 **The verdict drives the checkpoint, conditionally.** Tell the session in its `prompt`:
@@ -779,13 +794,14 @@ body should tell it to:
    `DEFERRED`/`WONTFIX` item. When the manifest carries `out_of_scope`, also check the
    scope boundary both ways: nothing ruled out got built anyway, and no accumulated
    deviation quietly descoped work the criteria depend on.
+1a. **AI user check first.** The builder writes this step into the session's context file (`prototypes.CLOSING_CHECK`), so the prompt does not repeat it: a fresh agent uses the finished result with the owner's words only, and a fault that defeats those words is a `GAP`. It runs before step 1, because a reviewer who read the closeouts first cannot see the result as a user does.
 2. **Verify each criterion against the repository/system itself**, not against the
    closeouts' claims. A closeout is a report; the criterion is about reality. Quote
    `file:line`, a command's output, or a test result per criterion.
 3. Return a verdict per criterion (`ACHIEVED` / `GAP` / `NEVER CHECKED`, with the evidence) plus one
    overall verdict, and write it to the report path named in `verify.checks`.
 3a. **Three results.** `ACHIEVED`: a check ran against the criterion or requirement and passed. `GAP`: a check ran and failed or shows it part met. `NEVER CHECKED`: no check ran against it; a check that exists and did not run counts as never checked. It is not a pass and not a gap; the evidence says why none ran. Keep every other rule of this review.
-3b. **Write-back.** When the plan folder's `spec.json` has a `spec_ref`, append one line per requirement id of that plan line of SPEC.md into the `## Results` section of the file `spec_ref.path` names, in exactly this form (contract `skills/spec-builder/references/contract.md` section 8): `- <ID>: <ACHIEVED | GAP | NEVER CHECKED> — <YYYY-MM-DD> — <plan folder> — evidence: <path, command or the reason>`; regex `^- ([A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)*-?\d+): (ACHIEVED|GAP|NEVER CHECKED) — (\d{4}-\d{2}-\d{2}) — (\S+) — evidence: .+$` (matching both `R1` and multi-hyphen epic IDs such as `E01-FR-1`). Lines are appended, never edited, so a re-run adds a second line for an id and the newest line counts; change only `## Results` and the `updated` date.
+3b. **Write-back.** When the plan folder's `spec.json` has a `spec_ref`, append one line per requirement id of that plan line of SPEC.md into the `## Results` section of the file `spec_ref.path` names, in exactly this form (contract `skills/spec-builder/references/contract.md` section 8): `- <ID>: <ACHIEVED | GAP | NEVER CHECKED> — <YYYY-MM-DD> — <plan folder> — evidence: <path, command or the reason>`; regex `^- ([A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)*-?\d+): (ACHIEVED|GAP|NEVER CHECKED) — (\d{4}-\d{2}-\d{2}) — (\S+) — evidence: .+$` (matching both `R1` and multi-hyphen epic IDs such as `E01-FR-1`). Lines are appended, never edited, so a re-run adds a second line for an id and the newest line counts; set the status of that plan's own line in `## Plans` to `done` (also with a `GAP`: the result line keeps it open for the next plan); change only `## Results`, that status and the `updated` date.
 4. Ship it in the eval-deliverable shape `/plan-execute` § PS-02 requires — one
    rendered one-pager with the data inline, plus a decision card of **at most three**
    options. Never a narration wall, never a multi-page HTML maze.
@@ -801,11 +817,12 @@ body should tell it to:
   "effort": "~45m", "task_class": "deep_reasoning", "acceptance_review": true,
   "items": [],
   "human_summary": "Independent check that the plan actually delivered what it promised — not that each session said it was done.",
-  "deliverable": "A one-page acceptance report scoring all 5 plan criteria ACHIEVED, GAP or NEVER CHECKED, each with evidence, plus a decision card if any gap remains.",
+  "deliverable": "A one-page acceptance report with a verdict and evidence for each criterion, plus a decision card for any gap.",
   "why_model": "Cross-session synthesis over ambiguous evidence (deep_reasoning -> Opus/medium); a fresh agent so it doesn't inherit the orchestrator's optimism.",
-  "prompt": "Validate this plan against its acceptance criteria. ...\n\nCriteria:\n1. ...\n2. ...",
+  "prompt": "Check the plan and write the verdicts to _evidence/acceptance-review.md. End with a CLOSEOUT line and one C<n> line per criterion.\n\nAcceptance criteria:\n1. The old plans still open.\n2. After-landing measurement. Check the first scheduled run.",
   "dispatch": {"subagent_type": null, "depends_on": ["s09", "s10", "s11"], "requires_human_checkpoint": false},
   "verify": {
+    "gates": ["acceptance-closeout"],
     "require_evidence": true,
     "checks": [{"name": "acceptance-report", "evidence_path": "_evidence/acceptance-review.md",
                 "assert": "one verdict line per criterion, each citing file:line, a command output, or a test result"}]
@@ -819,7 +836,7 @@ Declares what `/plan-execute` does AFTER a session's closeout is applied — com
 
 ```json
 "post_session": {
-  "git": "none | commit | commit-push | commit-push-pr",
+  "git": "none | owner | commit | commit-push | commit-push-pr",
   "deploy": "none | <target-name>",
   "deploy_argv": ["explicit", "argv", "vector"],
   "pre_deploy_gates": ["eval-smoke-baseline"],
@@ -831,7 +848,7 @@ Declares what `/plan-execute` does AFTER a session's closeout is applied — com
 }
 ```
 
-- **`git`** — `none` (default) / `commit` (`/commit-orchestrate`) / `commit-push` (+ `--push-after`) / `commit-push-pr` (+ `/pr create`). Each value expands to ordered, resumable sub-steps (commit → push → pr).
+- **`git`** — `none` (default) / `owner` (the owner commits: no shipping step, the plan tool never commits the session's `touches` files and names them as left for the owner; refused on `parallel_group` members) / `commit` (`/commit-orchestrate`) / `commit-push` (+ `--push-after`) / `commit-push-pr` (+ `/pr create`). Each value expands to ordered, resumable sub-steps (commit → push → pr).
 - **`deploy`** — `none` (default) or an **opaque target name** resolved through the project-local registry `.claude/deploy-targets.json` (see `plan-execute/references/shipping-registries.md`). The schema is project-agnostic: example-project's `example-project-ec2` / `example-project-aws` live in example-project's repo, not here. An unknown target → **build-time error**.
 - **`deploy_argv`** — escape hatch for non-registry deploys: an explicit argv vector run `shell=False`, with an **allow-listed env** (never inherited `os.environ`). NEVER a shell string. Relative-path executables are rejected.
 - **`pre_deploy_gates`** — gate ids resolved through `.claude/eval-gates.json` (or the skill-bundled `eval-smoke-baseline` default). Each gate has a defined pass/fail contract; a gate failure halts before any deploy.
@@ -855,6 +872,31 @@ A `phase_closer` is a `post_session` shape plus `require_human_checkpoint` (a ph
 ### Changelog — relation to ADR-027
 
 This `post_session` shape **extends** the per-session pattern ADR-027 introduced (example-project). Additions over ADR-027: the `deploy:` enum with a project-detection guard, the `deploy_argv` escape hatch with `command_failure_mode`, first-class `pre_deploy_gates`, `skip_if_partial`, and phase-level `phase_closer` inheritance. Schema evolution is **additive** — ADR-027-shaped manifests remain valid input. Do not author a competing ADR; cite ADR-027.
+
+### Review sizing
+
+The builder checks the distinct paths from each session and all members of its integration group.
+The December 2026 audit found one integration with three declared paths that sent 49 files for review.
+The preview reports estimates. The runner checks actual paths before review.
+Python tests named `test_*.py` or `*_test.py` count toward the total file limit even beside the source.
+They do not count toward the production limit. All review gates still apply.
+For work in another repository, use the paths under its existing `dispatch.codex_shell.writable_roots`.
+The preview only reads declarations. It cannot grant access.
+
+- [ ] Run `python3 ~/.claude/skills/plan-builder/scripts/session_size_lint.py <spec.json>`. Check missing paths and repeated reviews.
+- [ ] A session that freezes a design record or contract and also runs a long proof is two sessions. The first writes the record and passes its review gate; the proof session depends on it. The build refuses the mix in a new session unless `review_size_reason` says why.
+- [ ] For an oversized session, separate independent changes. Keep each suggested batch in dependency order.
+- [ ] Give each batch a distinct group and integration. Depend on the previous integration before starting the next batch.
+- [ ] Keep all required member checks. Keep the original combined tests, evidence and owner checkpoints at the final integration.
+- [ ] For an existing combined review, set `review_from` on the final integration to the first integration session ID. Keep `review_scope` empty. The runner uses that earlier recorded base for every final review gate. It refuses to merge if the base is missing or outside the current history. Keep a `review_size_reason` for a required wide final check. Never claim a smaller review by dropping earlier batches.
+- [ ] Compare the new dependencies, scope, limits and checks with the original. Repeat hardening after the graph changes.
+
+The builder requires a split for new oversized sessions unless the session has a nonempty `review_size_reason`.
+Explain why the changes must stay together and how to verify them. For an automatic integration, declare it explicitly to add this reason.
+This technical decision needs no owner approval within the approved scope and limits. It never removes a check.
+Existing session IDs retain their previous build behavior. Do not rewrite an active plan.
+When a rebuild with `--preserve-state` adds sessions for the same items, the builder retains the original action and time limits.
+It records the earlier session count in `auto_overrides.budget_session_count` and keeps any smaller limit.
 
 ### Parallel groups — the frozen contract, and what the builder does about it
 
@@ -898,7 +940,7 @@ author-written integrator (`synthesize_integration_sessions`, idempotent under `
 `post_session.git: "commit"`, `model: Opus` / `reasoning: high` / `task_class: agentic_build`, and
 a prompt carrying the §3 merge protocol — baseline `HEAD` + dirty state first, containment check
 (it is advisory, so it must be *checked*), confirm the base ref, merge producer-first, halt loudly
-on conflict, re-run the gates on the merged tree, then ship. A **shared-tree** group is NOT
+on conflict, run the members' focused tests (plan-execute re-runs the gates after close), then ship. A **shared-tree** group is NOT
 auto-emitted: §3 makes its integrator optional (a plan that never commits is legitimate) and the
 missing one is already a warning; auto-committing on behalf of an author who chose not to ship
 would be the worse default.
@@ -906,11 +948,21 @@ would be the worse default.
 **The pure-chain warning** (opted-in specs only, same threshold) — `validate_spec()` computes each session's dependency layer, reports
 the max layer width and the serialization ratio (sessions ÷ critical-path length; `1.0` = a pure
 chain), and when every layer is one session wide it warns, **naming the file-disjoint session
-pairs that could have shared a group**. `serial_reason` (top-level) silences it. Pair detection
+pairs that could have shared a group**. `serial_reason` (top-level) silences it, and so does a `depends_why` on every link between
+file-disjoint sessions. Pair detection
 reads `touches` as **paths**: a session whose `touches` is prose, or which owns an item with none,
 is treated as conflicting with everything — a false conflict costs one missed suggestion, a false
 disjointness costs two agents writing the same file. `python3 scripts/validate_spec.py <spec>`
 prints the report on every run.
+
+**The refusal** (`scripts/chain_rule.py`, schema v9+, first build only: the command line into a folder that holds no plan yet, with or without
+`--rebuild`; not a `build()` call, not `--dry-run-shipping`, not `plan_mutate`) — in a pure chain, each `depends_on` link between two
+file-disjoint sessions needs a `dispatch.depends_why` entry, or the sessions share a
+`parallel_group`. The closing acceptance review and integration sessions are exempt. A session
+with no paths in `touches` counts as in conflict with all others and is named. A plan with a group
+gets a warning that names the file-disjoint sessions that could join it. The code checks that the
+named result exists, not that it is needed; the load of the Mac is not a result, because full test
+runs go to AWS.
 
 ### Session / item IDs (validated, P10)
 

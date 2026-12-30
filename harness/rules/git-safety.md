@@ -4,19 +4,19 @@ Invariants only; worked patterns, recovery procedures, and incident history live
 
 ## Core principle
 
-**Git operations in automated agents must be VISIBLE and RECOVERABLE.** Hidden state (`git stash`) cannot be verified, survives across sessions, and makes work look lost.
+**Git operations in automated agents must be VISIBLE and RECOVERABLE.**
 
 - **NEVER `git stash` without a cleanup path for EVERY exit** (including crash/timeout). Prefer a temp branch (`temp/agent-<id>`, committed, deleted on success and failure).
 - **NEVER hand a stash across a process/agent boundary** (stash is a shared stack).
 - **NEVER use stash for baseline preservation.** To test against old code, copy your file aside, run `git show origin/main:<path> > <path>`, test, then restore your copy.
 - If stash is unavoidable: name it identifiably, drop it by ref before returning, and report the outcome.
-- **Verify clean state before returning** — no orphaned `agent-*` stashes or `temp/agent-*` branches — and report `git_state` in output.
+- **Verify clean state before returning** — no orphaned `agent-*` stashes, `temp/agent-*` branches or merged worktrees you made — and report `git_state` in output.
 
 ## Destructive deletion of pre-existing files
 
 - **NEVER delete or `rm -rf` a pre-existing file/directory you did not create without explicit confirmation naming the target.** A one-letter pick (e.g. "b") or terse "yes" to a multi-part question is not authorization. A delete made reversible FIRST (saved patch or verified move to a kept folder; state where the copy is) needs only a normal pick.
 - **NEVER bundle `rm -rf` with `git rm` in one command.** Use `git rm` alone so tracked deletions remain recoverable and untracked files are not destroyed.
-- **Look before you delete.** Inspect the target first; surface contradictions instead of proceeding. Check the exact set the command acts on (`git ls-files --exclude-standard` hides ignored files that `mv`/`rm -r` still take).
+- **Look before you delete.** Inspect the target first; surface contradictions instead of proceeding. Check the exact set the command acts on (`git ls-files --exclude-standard` hides ignored files that `mv`/`rm -r`/`git worktree remove` still take; save the ones you keep first).
 - Prefer reversible paths (`git rm` or move-to-quarantine) over `rm -rf`.
 
 ## A local `main` is not the remote

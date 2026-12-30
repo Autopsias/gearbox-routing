@@ -34,16 +34,18 @@ from govrun_errors import Refused
 # over from another suite: a worker COUNT is not a RAM budget across suites, so
 # the ceiling has to be the MACHINE's, not one class's. And a busy laptop may
 # have no headroom to lend: it can sit deep in swap at IDLE with no suite running.
-# So the machine-wide ceiling is 4 workers TOTAL, and with only 4 to hand out
-# there is nothing left to reserve per class.
+# So the machine-wide ceiling was 4 workers TOTAL, in one slot.
 #
-# ACCEPTED CONSEQUENCE, stated plainly: one slot means no reservation, so an
-# interactive job launched while a CI shard holds the slot now reaches its 120 s
-# `--max-wait` and exits 75 with "queue timeout, not a test failure". That is the
-# intended trade — a legible refusal beats an OOM kill, and the caller can re-run
-# or pass `--max-wait 0` and launch in the BACKGROUND.
+# SINCE 2026-12-26 there is a SECOND slot of 4, and it opens only when govrun_room
+# measures free memory for the job (and a free CPU, for the first 5 minutes of its
+# wait). The 2026-08-06 death was memory, and nothing measured memory then; a fixed
+# count of 4 also let one check at 0.1 cores block three jobs for 50 minutes. The
+# rules are in govrun_room.py. A job in either slot still gets 4 workers, no more.
+# Back to one slot, with no deploy: {"slots": [<the first line below>]} in
+# ~/.machine-governor/config.json.
 DEFAULT_SLOTS: list[dict] = [
     {"name": "shared", "workers": 4, "classes": ["ci", "interactive"]},
+    {"name": "second", "workers": 4, "classes": ["ci", "interactive"]},
 ]
 DEFAULT_CLASS = "interactive"
 

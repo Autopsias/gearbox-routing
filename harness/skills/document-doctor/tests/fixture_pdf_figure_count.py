@@ -21,7 +21,7 @@ pdfplumber is unavailable. This regression pins BOTH failure modes:
   B. a text-only PDF => counts.figures == 0, no page flagged has_image.
 
 Pure regression: it imports the real document_map and asserts on its output.
-Skips cleanly (exit 0, SKIP line) if reportlab/PIL are unavailable.
+Skips cleanly (exit 0, SKIP line) if reportlab/PIL/pypdf are unavailable.
 """
 import io
 import os
@@ -85,8 +85,9 @@ def main():
     try:
         import reportlab  # noqa: F401
         from PIL import Image  # noqa: F401
+        import pypdf  # noqa: F401 — without it the mapper reads no pages; CI does not pin it
     except Exception as exc:  # pragma: no cover
-        print("SKIP fixture_pdf_figure_count — reportlab/PIL unavailable (%s)" % exc)
+        print("SKIP fixture_pdf_figure_count — reportlab/PIL/pypdf unavailable (%s)" % exc)
         return 0
 
     tmp = tempfile.mkdtemp(prefix="pdf_fig_")

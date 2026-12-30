@@ -24,6 +24,7 @@ sys.path.insert(0, str(_HARNESS / "scripts"))
 import model_prices  # noqa: E402
 
 BASE = model_prices.load(str(_HARNESS / "model-routing.yaml"))
+ESTIMATED = {}  # served id with no row -> the row whose price it borrows (2026-12-23: 2/3 of the spend was left out)
 UNPRICED = Counter()  # served id -> requests skipped because model_prices: has no row
 WRITE_MULT = {"main": 2.0, "sub": 1.25}  # 1-hour TTL on the main conversation, 5-minute on subagents
 AVOIDABLE_CAUSES = frozenset({"model_switch", "effort_change", "unexplained_under_5m"})
@@ -84,8 +85,12 @@ def load(path):
             after_err = pending_err.pop(ckey, False)
             rate = model_prices.rates(BASE, m.get("model"))
             if rate is None:
-                UNPRICED[m.get("model") or "?"] += 1
-                continue
+                near = model_prices.newest_in_family(BASE, m.get("model"))
+                if near is None:
+                    UNPRICED[m.get("model") or "?"] += 1
+                    continue
+                rate = BASE[m["model"]] = BASE[near]  # _req_costs looks the id up again
+                ESTIMATED[m["model"]] = near
             row = {"kind": "req", "u": u, "ts": ts(d.get("timestamp", "")), "model": m["model"],
                    "rate": rate, "effort": d.get("effort"), "chain": "sub" if is_sub else "main",
                    "after_error": after_err}
@@ -115,6 +120,9 @@ def classify(prev, cur, between, gap):
 
 def print_unpriced():
     """Name the served ids skipped for lack of a model_prices: row — never drop them silently."""
+    if ESTIMATED:
+        print("  ESTIMATED (no model_prices: row — run /routing-update): "
+              + ", ".join(f"{k} at the {v} price" for k, v in ESTIMATED.items()))
     if UNPRICED:
         print("  NOT PRICED (no model_prices: row — add one to model-routing.yaml): "
               + ", ".join(f"{k} x{n}" for k, n in UNPRICED.most_common()))
@@ -181,11 +189,16 @@ def main(days):
     cost = defaultdict(lambda: defaultdict(float))
     breaks, rewritten, effort = Counter(), Counter(), Counter()
     regret = {"rewrite_n": 0, "rewrite_usd": 0.0, "error_n": 0, "error_usd": 0.0, "combined_usd": 0.0}
-    compactions = 0
+    compactions = gone = 0
     for path in glob.glob(ROOT + "/**/*.jsonl", recursive=True):
-        if os.path.getmtime(path) < cutoff:
+        try:
+            if os.path.getmtime(path) < cutoff:
+                continue
+            rows = load(path)
+        except FileNotFoundError:  # another session deleted it during the scan
+            gone += 1
             continue
-        compactions += _accumulate_rows(load(path), cost, breaks, rewritten, effort, regret)
+        compactions += _accumulate_rows(rows, cost, breaks, rewritten, effort, regret)
     print(f"window={days}d\n\n== spend (API-equivalent $) by chain+model ==")
     total = 0.0
     for (chain, model), c in sorted(cost.items(), key=lambda kv: -sum(kv[1][k] for k in ("read", "write", "out", "in"))):
@@ -195,6 +208,8 @@ def main(days):
               f"avg_ctx={c['tok'] / c['n'] / 1e3:4.0f}k read=${c['read']:6.0f} write=${c['write']:6.0f} out=${c['out']:5.0f} total=${t:6.0f}")
     print(f"  TOTAL ${total:,.0f}  (${total / days:,.0f}/day)")
     print_unpriced()
+    if gone:
+        print(f"  SKIPPED: {gone} transcript(s) deleted during the scan")
     print(f"\n== main-chain cache rewrites by cause (events, tokens rewritten); compactions={compactions} ==")
     for cat, n in breaks.most_common():
         print(f"  {cat:24} n={n:4}  rewritten={rewritten[cat] / 1e6:5.1f}M")

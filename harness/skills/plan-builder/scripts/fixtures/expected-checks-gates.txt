@@ -16,7 +16,7 @@ build: prior_art and research-skipped both render in the agent-spec
 build: decision hotspots pull in build-despite-alternatives items (no tweak_likelihood needed)
 build: a build decision with no note (no alternative found) stays OUT of decision hotspots
 shaping[chained-disjoint]: PLANT — pure chain of file-disjoint sessions
-shaping[chained-justified]: ALLOW — same chain, `serial_reason` declared
+shaping[chained-justified]: ALLOW — same chain, `depends_why` on each link
 shaping[worktree-group]: ALLOW — isolated group auto-emits its integration session
 shaping[member-ships]: PLANT — group member declares commit-push
 shaping[worktree-group-as-shipped]: CONTROL — the same isolated spec against the executor's REAL readiness flag

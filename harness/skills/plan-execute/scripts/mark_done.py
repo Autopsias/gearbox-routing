@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 
 import article_block as ab
+import auto_rework as arw
 import done_commit as dc
 import llm_review_accept as lra
 import manifest_io as mio
@@ -160,6 +161,8 @@ def mark_done(plan_dir, session_id, sha, note=None, status="DONE", force=False, 
     if current != "DOING":
         ab.apply_mutation(html, session_id, status="DOING", note=f"hand-run by the orchestrator; commit {sha}")
     ab.apply_mutation(html, session_id, status=status, note=final_note)
+    arw.pause_clock(plan_dir, session_id)
+    rsi.release_lock_if_batch_settled(plan_dir, ab.read_all_statuses(html.read_text()))
     settled = rework.settle_empty_surface(plan_dir, session_id, reason) if force else False
     return {"marked": True, "session": session_id, "status": status, "from": current,
             "commit": sha, "forced_past": forced_past, "note": final_note,

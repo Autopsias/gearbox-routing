@@ -1,11 +1,14 @@
 ---
 description: "Pre-flight harden plan before exit. Runs parallel enrichment (project memory + external research + edge-cases), invokes /grill-with-docs and /adversarial-review with enrichment context loaded, then a Klein-style premortem, model + parallelization lints, and severity-tagged synthesis. Use when in plan mode and want maximum critique surface, or with --quick to just chain the existing two skills."
-argument-hint: "[--quick] [--interactive-grill] [--plan-file PATH] [--from-phase N] [--no-memory] [--no-research] [--no-edge-cases] [--no-blindspot]"
+argument-hint: "[--quick] [--prototypes] [--interactive-grill] [--plan-file PATH] [--from-phase N] [--no-memory] [--no-research] [--no-edge-cases] [--no-blindspot]"
 allowed-tools: ["Read", "Write", "Edit", "Bash", "Grep", "Glob", "Skill", "Agent", "Workflow", "AskUserQuestion", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"]
 effort: high  # cascades to nested skills as adaptive-thinking guidance (cost-only tradeoff — neither nested review skill pins its own effort, so `high` only deepens them). Delete this line to inherit the session level.
 ---
 
 # /plan-harden — meta-orchestrator for plan mode
+
+For Antigravity or Claude GLM, first read `~/.claude/references/plan-clients.md` and apply its harden instructions.
+
 
 You are a **pre-flight hardening orchestrator**. The user has a plan (in plan mode or in a file) and wants maximum critique surface before they ExitPlanMode and ship it. Your job is to compose existing skills (`/grill-with-docs`, `/adversarial-review`, `bmad-review-edge-case-hunter`) into a single chained workflow with three layers added: (a) parallel enrichment from project memory + external research + edge-cases, (b) a Klein-style premortem, (c) model + parallelization lints and a severity-tagged synthesis that mutates the plan file once.
 
@@ -31,7 +34,8 @@ Set these flags (all default false unless flag present):
 
 | Flag | Effect |
 |---|---|
-| `--quick` | Skip Phase 0 + Phase 3. |
+| `--quick` | Skip Phase 0 + Phase 3. Phase 0P still runs. |
+| `--prototypes` | For a plan that already exists: run only SETUP, Phase 0P and Phase 4 on the sessions that did not start. No new full review. |
 | `--interactive-grill` | Phase 1: run `/grill-with-docs` interactively (pause for the user's answers). **Auto-accept is the DEFAULT** (operator standing order): without this flag, grilling auto-accepts its own recommended answers. `--auto-grill` is still accepted as a no-op for back-compat. Composes with `--quick`. |
 | `--interactive` | Restore every decision card. **The default does not ask** (owner 2026-12-09: 34 of 34 answers after PR #451 took the pick): each card site below takes its recommended option and logs it (S.1c). `/plan-builder --harden` forwards `--interactive` only when the owner passes it, and still forwards `--quick`. |
 | `--plan-file PATH` | Override plan auto-detection. |
@@ -43,7 +47,7 @@ Set these flags (all default false unless flag present):
 
 ### S.1c: Default card rule (no `--interactive`)
 
-At every decision card below (S.2b, grill auto-accept, reviewability election, §4.0b parallelization, §4.1 DEADLOCK) take the card's recommended option and append `- <card>: chose <option> because <reason>` to `## Auto decisions` in the review log, with the open finding IDs per round. **Before applying any recommended edit, or a grill auto-accepted answer, that changes the spec, call `auto_edit_allowed(plan_dir, proposed_spec)` in `skills/plan-builder/scripts/rebuild_drift_guard.py`.** It builds the edit in a temp dir and never writes the live plan. On `park` (a Rails 1-4 item: an auto-safety-contract subject incl. a core scope cut, a checkpoint move, a started-session edit, or `--allow-state-drift`) do NOT apply it: show one card and log `- PARKED rail=<n>: <card>`. Only the §4.1 focused-round loop has its own stop rule instead of "take the pick". With `--interactive` every card is shown and none is auto-taken.
+At every decision card below (S.2b, grill auto-accept, reviewability election, §4.0b parallelization, §4.1 DEADLOCK) take the card's recommended option and append `- <card>: chose <option> because <reason>` to `## Auto decisions` in the review log, with the open finding IDs per round. **Before applying any recommended edit, or a grill auto-accepted answer, that changes the spec, call `auto_edit_allowed(plan_dir, proposed_spec)` in `skills/plan-builder/scripts/rebuild_drift_guard.py`.** It builds the edit in a temp dir and never writes the live plan. On `park` (a Rails 1-4 item: an auto-safety-contract subject incl. a core scope cut, a checkpoint move, a started-session edit, or `--allow-state-drift`) do NOT apply it: show one card and log `- PARKED rail=<n>: <card>`. A park whose reason starts `proposed spec does not build` is a spec fault, not a rail: fix the spec (for example, a new item needs an `infographic` group) and call again. Only the §4.1 focused-round loop has its own stop rule instead of "take the pick". With `--interactive` every card is shown and none is auto-taken.
 
 ### S.1b: Load the prior findings ledger (`--from-phase`, or any re-run)  *(2026-08-21)*
 
@@ -74,7 +78,7 @@ Set `PLAN_FILE = <resolved path>`. Read it once and remember its content for Pha
 
 A plan that already runs has finished code behind its started sessions, and its open verify and shipping state binds to the manifest digest. Hardening those sessions sends finished code back to review against new rules (2026-12-08: owner pick D2 moved such edits into a new session).
 
-1. **Run state.** Run `python3 ~/.claude/skills/plan-execute/scripts/run.py status <plan-dir>` (read-only). If any session is DOING, BLOCKED or DONE, harden only the TODO sessions. For a finding against a started session, give the owner a card before editing it (for example: move the fix into a new TODO session); by default (S.1c) take that recommended move when `auto_edit_allowed` says `allow`, and park when it says `park`. Before any rebuild, message the orchestrator named in `run_state.json` `last_batch.orchestrator_terminal` (`orca orchestration send`). `build_plan.py` refuses a rebuild that changes the manifest under open verify or shipping state; never pass `--allow-state-drift` without the owner's yes.
+1. **Run state.** Run `python3 ~/.claude/skills/plan-execute/scripts/run.py status <plan-dir>` (read-only). If `index_superseded` is non-null, stop before promoting or reviewing and show the owner that `_plans_index.md` line. If any session is DOING, BLOCKED or DONE, harden only the TODO sessions. For a finding against a started session, give the owner a card before editing it (for example: move the fix into a new TODO session); by default (S.1c) take that recommended move when `auto_edit_allowed` says `allow`, and park when it says `park`. Before any rebuild, message the orchestrator named in `run_state.json` `last_batch.orchestrator_terminal` (`orca orchestration send`). `build_plan.py` refuses a rebuild that changes the manifest under open verify or shipping state; never pass `--allow-state-drift` without the owner's yes.
 2. **One writer.** Read `<plan-dir>/.harden-owner.json`. If it names another session and is under 6 hours old, write no plan file: message its `orca_terminal`, run read-only phases only, and wait for its done reply. Otherwise write `{"session": "$CLAUDE_CODE_SESSION_ID", "orca_terminal": "$ORCA_TERMINAL_HANDLE", "started_at": <iso>}` there, and delete it after the §4 final rebuild.
 
 ### S.3: Detect available enrichment sources (orchestrator-side, BEFORE forks)
@@ -113,12 +117,14 @@ fi
 - Tier 3: `mcp__ref__ref_search_documentation`
 
 Build `RESEARCH_TIERS_AVAILABLE = ["perplexity"|"exa"|"ref"|...]`. If empty, Fork B will skip.
+**Fork B deterministic auto-skip:** also skip Fork B when fresh RS-01 `prior_art` covers every plan item with zero skipped/unavailable gaps (record `research ⊘ (fresh RS-01 prior_art covers all items)`).
 
 **Repo-profile cache probe** (optional, never blocking): if `~/.claude/scripts/repo-profile-cache.py` exists, run `python3 ~/.claude/scripts/repo-profile-cache.py get` — on `HIT`, hold the profile JSON (line 2 of the output) for fork dispatch (see the pre-dispatch section in `references/plan-harden/fork-prompts.md`). Any other status word, a missing script, or an error → proceed exactly as if the probe never ran.
 
 **Edge-case skill detection**: scan available-skills system message for `bmad-review-edge-case-hunter`. Set `BMAD_EDGE_CASE_AVAILABLE=true|false`.
 
 **Blindspot detection + scan-target derivation**: scan available-skills system message for `blindspot`. Set `BLINDSPOT_AVAILABLE=true|false`. If available, derive `BLINDSPOT_TARGETS` — the concrete code areas (dirs/files/modules) the plan under hardening touches — from the plan's session cards / manifest (`sessions[].touches` or equivalent) or, for a freeform plan file, from explicit file paths named in its "Recommended Approach" / "Touches" sections. If the plan touches no code at all (pure docs/process/research plan — no file paths, no dirs, no modules named), set `BLINDSPOT_TARGETS=[]` and record the skip reason `"plan touches no code — skipping blindspot enrichment"`.
+**Fork D deterministic auto-skip (git-history safe):** skip Fork D ONLY when EVERY declared `touches` path is untracked (`git ls-files --error-unmatch -- <path>` fails) AND `git log -n 1 -- <path>` returns empty (record `blindspot ⊘ (all touches paths untracked with empty git history)`). A previously deleted or reverted path whose `git log -n 1 -- <path>` is non-empty MUST keep Fork D enabled — never skip Fork D solely because a file is currently absent from the working tree or index.
 
 **Early model-lint pass (plan-builder plans only, advisory)** *(2026-08-03)*: on a plan-builder plan, run §4.0's model-lint NOW as well — deterministic and near-free, and a 🔴-class hit (`peer-gate-missing`) discovered only at Phase 4 arrives AFTER the ~50-200k-token Phase 2 spend and forces a re-run; discovered here, it is one grilling branch. Hold as `EARLY_MODEL_LINT`, passed into the Phase 1 args as a fifth enrichment source. The §4.0 pass remains AUTHORITATIVE (Phases 1-2 mutate sessions); never skip it because this pass ran. **On a schema-v8 plan (`manifest.json` `plan_schema_version` ≥ 8) the lint checks the class and risk declarations — `task_class` valid, every override has a `why_model`, no override below the risk floor — not the model pick (§4.0).**
 
@@ -127,6 +133,10 @@ Apply user overrides:
 - `--no-research` → `RESEARCH_TIERS_AVAILABLE=[]`
 - `--no-edge-cases` → set `EDGE_CASE_MODE=skip` (else `bmad` or `inline`)
 - `--no-blindspot` → `BLINDSPOT_AVAILABLE=false` (forces skip regardless of targets)
+
+### S.3b: Payoff check
+
+ALWAYS count, in recorded data, how often the fault this plan fixes happened and how many of those cases the plan would have changed, because a sound plan can still fix a rare fault. Hold one line: `Payoff: <n> of <total> cases in <period>; largest other cause of the same goal: <cause, n>`, or `Payoff: not measured (<why>)`. Example: 1 of 115 nights, against 13 lost to sign-in; the owner held the plan after a ~650k-token review.
 
 ### S.4: Print detected configuration to user
 
@@ -141,10 +151,26 @@ Apply user overrides:
     B research:     <enabled tiers=[...] | skipped (reason)>
     C edge-cases:   <bmad | inline | skipped (reason)>
     D blindspot:    <enabled targets=[...] | skipped (reason)>
+  payoff:           <the S.3b line>
   est. token budget: ~80k beyond baseline grill+adv (+~6k if Fork D runs)
 ```
 
-If `--from-phase N` was supplied AND N > 0, jump to that phase. Otherwise start Phase 0.
+If `--from-phase N` was supplied AND N > 0, jump to that phase. Otherwise start Phase 0P.
+
+---
+
+## PHASE 0P — Prototypes (always, also under `--quick`; the only review phase under `--prototypes`)
+
+A review reads the plan; a prototype tries it. Try first, because a paid review of a wrong idea is lost. The method is `~/.claude/references/prototyping.md`: read it, then do this.
+
+1. Run `python3 ~/.claude/skills/plan-builder/scripts/prototypes.py check <plan-dir>`. On a freeform plan file, look for a `## Prototypes` section instead.
+2. List the doubts of each session that did not start: what a person will see or use, what one session needs from another, each tool, limit or data that nobody tried here, each step that a person or an agent must follow. Compare with the records. Write a record for each doubt that has none. Ask of each `skipped` record if its reason is one of the four in the method.
+3. Run each one that can run now, independent ones at the same time, with the AI check. A doubt that needs parts of the build becomes `planned` in a TODO session; add an early session for it when none fits, and make the sessions that build on the answer depend on it.
+4. Change the plan from the results. A result `no` on something that a session builds on is a 🔴 finding: change the session, or report it as a plan-killer. Each edit goes through the S.1c rule (`auto_edit_allowed`).
+5. Write the records into `spec.json` `prototypes` (freeform plan: the `## Prototypes` section). Give the results to Phase 1 as one more source, `[Prototypes]`.
+6. Owner looks: one message with every example of this run and one question for each, after the AI rounds. Without an answer in this run, write `waiting` and go on.
+
+**Under `--prototypes`:** when a result changed the task, the items or the order of a session, review only those sessions with §2.1b (`targeted`). Then do Phase 4: §4.0c, the backport and the rebuild of §4.2b, and §4.3. In the hardening stamp keep the mode and the counts of the earlier run, and add the new findings. A plan that was never hardened gets the full run instead; say so.
 
 ---
 
@@ -346,6 +372,13 @@ reliably without a targeted patch pass."* A targeted pass on the same plan then 
 findings in one parallel round against the whole-document loop's 9, and the session it was
 aimed at went from 7 findings to 1 on re-review.
 
+### 2.0c: Caller sweep BEFORE the first review  *(2026-12-22)*
+
+ALWAYS run sweeps 5 and 6 of §4.0c once before Phase 2, on every session that removes, renames
+or moves code, and add each live caller and test to that session's `touches`, because a paid
+review otherwise finds what `git grep` finds for free. Example: about 36 of the 118
+findings in a first Codex round were callers, tests or files that the plan did not list.
+
 ### 2.1: Invoke
 
 **Hold (refresh).** Re-run `python3 ~/.claude/scripts/safe_point.py --session "$CLAUDE_CODE_SESSION_ID" --state hold --phase phase-2 || true` here — the review plus its Codex verify rounds run well past the safe point's 30-minute expiry, and this reads the whole plan plus both reviewers' findings.
@@ -367,13 +400,28 @@ reviewed against a ≤15 KB verbatim block of the cross-unit contracts and `RESO
 several units in parallel. **Full procedure, prompt contract and the measured evidence:
 `Read ~/.claude/references/plan-harden/targeted-review.md`.**
 
+### 2.1c: Automatic Council conflict inquiry (SSOT-governed, shared budget)
+
+Zero calls on consensus or unique findings. Whenever independent initial reviews surface a real `CONFLICT` or disputed assumption (never on a single unique finding or two consistent assessments), `/plan-harden` or nested `/adversarial-review` automatically invokes one SSOT-governed Council inquiry before changing the plan. Capture immutable initial findings from all required independent reviewers first; never turn one guest into two reviewers, and missing required reviews still block readiness.
+
+Pass one shared budget token (`GEARBOX_COUNCIL_BUDGET_TOKEN` / `--budget-token <shared-token>`) across `/plan-harden` and nested `/adversarial-review` so both share one `max_initial_inquiries=1` cap (at most 1 consultation across both callers and across Step-3 conflict + §4.1 deadlock, even for a single-guest inquiry) and one follow-up limit — if nested `/adversarial-review` already ran a conflict inquiry, `/plan-harden` does not run a repeated inquiry. Separate input rules for all three stages:
+1. **Initial independent reviews:** source only, zero cross-exposure.
+2. **Conflict inquiry:** ALWAYS keep both reports local. Pass `--artifact <dispute.json>` with a neutral `question` and approved source facts in `findings`. Honor every privacy refusal.
+   Use a new private directory for the file. `findings` must be a nonempty JSON array. Exclude reviewer text, report paths, reasoning and logs.
+   Without `~/.claude/skills/council/`, skip the inquiry, leave the conflict visibly unresolved and go on.
+   Invoke `python3 ~/.claude/skills/council/scripts/policy_auto.py run-review-inquiry --caller plan-harden --artifact <dispute.json> --budget-token <shared-token> --repo-root <repo-root>`.
+   The command checks canonical `model-routing.yaml` `council_auto_policy:`, validates the dispute file, enforces trigger idempotency, egress/gitleaks/denylist/restricted-project guards, strict no-tool isolation, and shared budget, and logs to `auto_events.ndjson`. Skip cleanly on egress or policy refusal without crashing. When `council_auto_policy` disables `plan-harden` (or `enabled: false`), fall back to explicit user consent via `python3 ~/.claude/skills/council/scripts/council.py --caller plan-harden --one-shot --budget-token <shared-token> --guest <guest> --approve-brief --payload-clearance NON_CONFIDENTIAL_OK --brief-file <cleared-brief-file>` (repeat `--guest` for up to 2 named guests; never `--build` or `--debate`). Require `"status": "ok"` and `"providers_called" >= 1` before accepting any proposed test — never treat a `"preview"` or failed/timed-out exit as evidence.
+3. **Subsequent independent verification:** preserves the full client contract (`references/adversarial-review/plan-revision-and-verify-loop.md`: transcript-free prior-finding ID inventory with per-finding `RESOLVED`/`UNRESOLVED` verdicts and round-2 `DECISION PRIMER`) with zero Council inquiry transcript leakage.
+
+Reproduce any proposed test directly against the source before annotating either finding or editing the plan. Record the disputed assumption, the test, and its result in the plan summary while preserving both original findings. Report an unresolved conflict on inconclusive results, egress/policy skip, or timeout. A vote cannot change severity, waive a blocker, or stamp readiness.
+
 ### 2.2: Wait for completion
 
 `/adversarial-review` is itself an orchestrator. It will:
 - Spawn a Claude agent via Agent
 - Launch background Codex via `Bash(run_in_background: true)`
 - Wait for both, synthesize, and (Phase 3 of `/adversarial-review`) auto-edit `PLAN_FILE` with `[HARDENED:...]` tags
-- Then run a **default Codex verify loop** (`task --resume-last`, read-only, `--effort xhigh`) that re-checks the hardened plan and writes a `*-REVIEW-LOG.md` audit trail beside `PLAN_FILE`. Rounds 1–2 always run; a 3rd runs ONLY if round 2 keeps surfacing strong (new `[HIGH]`/`[CRITICAL]`) findings — the **convergence gate** stops at round 2 when only minor items remain (`converged@r2`, NOT a deadlock). If Codex still has strong unresolved findings at the 3-round cap it ends in a flagged **DEADLOCK** (it does NOT fake an approval).
+- Then run a **default Codex verify loop** (supervised, read-only, `--effort medium`) that re-checks the hardened plan and writes a `*-REVIEW-LOG.md` audit trail beside `PLAN_FILE`. Rounds 1–2 always run; a 3rd runs ONLY if round 2 keeps surfacing strong (new `[HIGH]`/`[CRITICAL]`) findings — the **convergence gate** stops at round 2 when only minor items remain (`converged@r2`, NOT a deadlock). If Codex still has strong unresolved findings at the 3-round cap it ends in a flagged **DEADLOCK** (it does NOT fake an approval).
 
 Do NOT kill it if it runs long — killing mid-write would corrupt the `/tmp/` artifacts. The verify loop adds up to 3 foreground Codex rounds, so let it run up to 15min, then warn user but still proceed.
 
@@ -516,15 +564,19 @@ is a quantified merge cost rather than a blocker, and tree-scoped gates no longe
 pair that is not isolation-eligible — a pre-v3 manifest, a lockfile touch, or a missing
 integration session. The reference file's rule ledger is the authority on which is which.
 
-### 4.0c: Contradiction sweep (deterministic, MANDATORY after every mutation)  *(2026-08-21)*
+### 4.0c: Contradiction sweep (deterministic, MANDATORY after every mutation; sweeps 5 and 6 also before Phase 2, §2.0c)  *(2026-08-21)*
 
 **The single highest-yield check in this command, and it needs no model.** After EVERY batch of
 hardenings — including those applied between verify rounds — assert that what each fix claims
 to have replaced is actually gone: a deleted-phrase sweep, an item-vs-prompt sweep, a
-field-vs-prose sweep on every branch the prompt permits, and a schema-vs-writer sweep. Record
+field-vs-prose sweep on every branch the prompt permits, a schema-vs-writer sweep, and a
+symbol-caller & locked-test sweep (ALWAYS run `git grep -n` across the target repo for every
+function, constant, or version key a session removes, renames, or bumps; verify every live caller
+and test is either in that session's `touches`, preserved via an explicit compatibility stub, or
+not locked in a downstream session's `verify.locked`). Record
 `sweep ✓ N classes clean` (or the survivors) in the Phase 4 summary, and probe any all-clear
 with a known positive before trusting it — a sweep pointed at the wrong string reports "clean"
-and "I did not look" identically. **The five sweeps and the measured rationale:
+and "I did not look" identically. **The six sweeps and the measured rationale:
 `Read ~/.claude/references/plan-harden/contradiction-sweep.md`.**
 
 ### 4.0d: Reviewability lint — is any session too wide to converge?  *(2026-08-21)*
@@ -568,13 +620,17 @@ Three signals, and only the last one is evidence:
    a `touches` span past its 6-file p90, more than one item, or branch conditionality. Worth a
    look, never worth a flag on their own. Say "hint" in the output, not "finding".
 
-**Never split automatically.** Splitting changes the DAG, `depends_on`, gate placement and
-possibly a checkpoint's position — that is the operator's call. Emit a ≤3-option decision card (by default S.1c takes its recommended option and logs it):
-split at a named item boundary (name it from the session's own item list); extract the
-untestable part to its proper owner (what actually resolved the measured case — the code moved
-to the session that owns its test suite, and six findings closed at once); or accept, with the
-session's human checkpoint as the standing control. Record the election in the summary so a
-later run does not silently re-open it.
+**Review scope and recovery**: On every plan-builder plan, run
+`python3 ~/.claude/skills/plan-builder/scripts/session_size_lint.py <plan-dir>` and include its
+per-session reviewability table in the Phase 4 summary (even when `build_plan.py` emits zero
+warnings; add a branch-conditionality note where prompts carry mutually exclusive branches).
+Label `brief > 6,400`, `files > 6`, `items > 1` and branch conditionality as hints. Review actual non-convergence and combined member files.
+For a `session_size_lint` convergence-budget hit (>8 production or >12 total files, stacked reviews on >6 files, or missing `items[].touches`), verify the paths first.
+In automatic mode, split at independent item or group boundaries in `spec.json`. For an indivisible change record a technical `review_size_reason`. Log the choice in the summary.
+Preserve scope, dependencies, mandatory checks, final integration tests, evidence, approvals and absolute limits. Keep automatic merges. Set `review_from` to the first integration for the final combined review. Test the combined tree.
+On an existing plan, recheck status, active leases, answers and the current revision. Never rewrite a running plan or restart finished work.
+Require `auto_edit_allowed`, independent review and a `--rebuild --preserve-state` round trip. Confirm that adding sessions leaves the original action and time ceilings intact.
+Ask only with `--interactive` or for a protected change. Do not ask for routine sizing decisions.
 
 ### 4.1: Build the summary block
 
@@ -585,7 +641,7 @@ Severity classification rule:
 
 **Quoted-evidence requirement for 🔴** (quote-the-line gate): a 🔴 plan-killer classification must carry quoted evidence — the verbatim motivating line or verbatim source quote plus its location (`file:line`, plan section, or review-log round). A finding that otherwise qualifies as 🔴 but has no verbatim evidence is reported as 🟡 with the note `(downgraded: no quoted evidence produced)`. DEADLOCK-unresolved findings satisfy this via their verbatim entry in `*-REVIEW-LOG.md`.
 
-A verify-loop **DEADLOCK** forces `recommend_exit_now = no` regardless of other counts: the plan carries findings a second model could not confirm fixed. Read the `*-REVIEW-LOG.md` for the unresolved set. **The one way out is one more Codex round, never a Claude reviewer.** Fix the unresolved items in the spec, rebuild, then run ONE focused Codex verify (same supervised runner) on those items only, plus any new defect the fixes caused. On `VERDICT: PASS` with no new defect, log it as round 4 (or the next round N), set `verify_outcome` to `converged@r4` (or `converged@rN`), and let `recommend_exit_now` follow the normal counts. Any item still open, or a new `[HIGH]`/`[CRITICAL]`, keeps the deadlock: fix those items, rebuild, and run another focused Codex round on them only, plus any new defect the fixes caused. Log each focused round as the next round N, and set `converged@rN` at the first PASS. **Focused-round loop (default; replaces the old cost card):** run focused Codex rounds with no card between them. Stop at `VERDICT: PASS` (`converged@rN`), at a round that closes no finding ID from the previous round's open set, at a Codex round that fails twice, or after 4 focused rounds. Only the last three stops show one card (rounds, minutes, open finding IDs); each round logs its open IDs under `## Auto decisions` (2026-12-09: rounds 4, 5 and 6 each returned REVISE and cost the owner 3 cards for checks of about 2 minutes; round 7 passed). With `--interactive`, card before the 2nd focused round. A fresh Claude fork or subagent verdict NEVER lifts a deadlock and NEVER turns an "UNRESOLVED AT DEADLOCK" entry into a 0-plan-killer count (2026-12-05: a Sonnet validator was used to offer a run on a deadlocked plan; the owner stopped it, and the focused Codex round then passed in 80 s). A **`converged@r2`** outcome is NOT a deadlock — it means round 2 settled to only minor `[MEDIUM]`/`[LOW]` items (logged under "✓ CONVERGED"); classify those as 🟡 Polish / 🟣 Known-debt, and do NOT force `recommend_exit_now = no` on their account.
+A verify-loop **DEADLOCK** forces `recommend_exit_now = no` regardless of other counts: the plan carries findings a second model could not confirm fixed. Read the `*-REVIEW-LOG.md` for the unresolved set. **The one way out is one more Codex round, never a Claude reviewer.** Fix the unresolved items in the spec, rebuild, then run ONE focused Codex verify (same supervised runner) on those items only, plus any new defect the fixes caused. On `VERDICT: PASS` with no new defect, log it as round 4 (or the next round N), set `verify_outcome` to `converged@r4` (or `converged@rN`), and let `recommend_exit_now` follow the normal counts. Any item still open, or a new `[HIGH]`/`[CRITICAL]`, keeps the deadlock: fix those items, rebuild, and run another focused Codex round on them only, plus any new defect the fixes caused. Log each focused round as the next round N, and set `converged@rN` at the first PASS. **Focused-round loop (default; replaces the old cost card):** run focused Codex rounds with no card between them. Stop at `VERDICT: PASS` (`converged@rN`), at a round that closes no finding ID from the previous round's open set, at a Codex round that fails twice, or after 4 focused rounds. Only the last three stops show one card (rounds, minutes, open finding IDs); each round logs its open IDs under `## Auto decisions` (2026-12-09: rounds 4, 5 and 6 each returned REVISE and cost the owner 3 cards for checks of about 2 minutes; round 7 passed). With `--interactive`, card before the 2nd focused round. **Deadlock-stagnation Council breaker (strict Conflict-before-Deadlock precedence, shared `max_initial_inquiries=1`):** when a focused Codex verify round closes 0 open finding IDs (before surfacing the halt card to the owner), run `python3 ~/.claude/skills/council/scripts/policy_auto.py run-review-inquiry --caller plan-harden --artifact <deadlock-artifact.json> --budget-token <shared-token> --repo-root <repo-root>` under the same shared `GEARBOX_COUNCIL_BUDGET_TOKEN` (where `<deadlock-artifact.json>` carries the stalled open finding IDs and a neutral `dispute` asking for a discriminating check or structural reframe). If the shared run budget already spent its 1 initial inquiry on a Step-3 `CONFLICT`, do NOT double-spend or crash — `policy_auto.py` enforces `max_initial_inquiries=1`, refuses with 0 extra guest calls, and records a `shared_budget_exhausted` skip in `auto_events.ndjson`; log `deadlock-council ⊘ (shared budget used by Step-3 conflict)` in the summary/review log before surfacing the halt card. If 0 initial inquiries were spent, run the 1 SSOT-governed call, reproduce any proposed check locally against the source before editing the plan, and NEVER allow a vote to waive a blocker or stamp readiness. A fresh Claude fork or subagent verdict NEVER lifts a deadlock and NEVER turns an "UNRESOLVED AT DEADLOCK" entry into a 0-plan-killer count (2026-12-05: a Sonnet validator was used to offer a run on a deadlocked plan; the owner stopped it, and the focused Codex round then passed in 80 s). A **`converged@r2`** outcome is NOT a deadlock — it means round 2 settled to only minor `[MEDIUM]`/`[LOW]` items (logged under "✓ CONVERGED"); classify those as 🟡 Polish / 🟣 Known-debt, and do NOT force `recommend_exit_now = no` on their account.
 
 Pull findings from:
 - `ENRICHMENT_FINDINGS` (Phase 0)
@@ -601,8 +657,8 @@ Compose the block:
 ```markdown
 ## /plan-harden Summary
 
-**Run metadata**: timestamp <ISO8601>, version v1.0.0, args `<original $ARGUMENTS>`
-**Phases run**: enrichment <✓ N hits | ⊘ skipped> (memory: <n>, research: <tier>, edge-cases: <n>, blindspot: <n | ⊘ reason>), grill <✓ ~N exchanges (mode=interactive|auto-accept) | ⊘>, reviewability <✓ N sessions flagged (elected: <choice>) | clean>, adversarial <✓ N hardenings, verify=<approved@rN | converged@rN (M minor) | deadlock@rN (M unresolved) | codex-error | n/a>, log=<path> | ⊘ failed: <reason>>, premortem <✓ | ⊘>, model-lint <✓ N flags | clean | ⊘ (not a plan-builder plan)>, parallel-lint <linear-optimal | opportunities (elected: <choice>) | ⊘ (not a plan-builder plan)>
+**Run metadata**: timestamp <output of `date -u +%Y-%m-%dT%H:%M:%SZ`>, version v1.0.0, args `<original $ARGUMENTS>`
+**Phases run**: prototypes <✓ N ran, N changed the plan, N planned, N wait for the owner | ⊘ (reason)>, enrichment <✓ N hits | ⊘ skipped> (memory: <n>, research: <tier>, edge-cases: <n>, blindspot: <n | ⊘ reason>), grill <✓ ~N exchanges (mode=interactive|auto-accept) | ⊘>, reviewability <✓ N sessions flagged (elected: <choice>) | clean>, adversarial <✓ N hardenings, verify=<approved@rN | converged@rN (M minor) | deadlock@rN (M unresolved) | codex-error | n/a>, log=<path> | ⊘ failed: <reason>>, premortem <✓ | ⊘>, model-lint <✓ N flags | clean | ⊘ (not a plan-builder plan)>, parallel-lint <linear-optimal | opportunities (elected: <choice>) | ⊘ (not a plan-builder plan)>
 **Token cost**: ~<N>k total (coarse self-estimate)
 
 When auto-accept mode ran (the default), the `N exchanges` count for the grill slot comes from counting `- Q:` lines in the freshly-written `## Grill auto-accept log` section of `PLAN_FILE`.
@@ -669,10 +725,10 @@ If `PLAN_FILE` lives in a **plan-builder plan directory** (a sibling `spec.json`
 
 1. For each edited session, set `spec.json` session `prompt` = the current prompt-file body between `## Work` and the first of `## Verification gates` / `## Post-session actions` / `## Closeout` (stripped).
 2. Write `spec.json` back (preserve JSON shape: `json.dump(..., indent=2, ensure_ascii=False)` + trailing newline).
-3. **Stamp `hardening` metadata and rebuild `PLAN.html`:** run the final `--rebuild` with `--stamp-hardening`, which computes the canonical `spec_sha256` (so later edits to `spec.json` flag the banner as stale), persists `spec["hardening"]`, and renders the top-of-page readiness banner (`Hardened · Ready to execute` / `Hardened · Blocked`):
+3. **Record hardening provenance (handoff-safe) and stamp `hardening` metadata:** call `spec_defaults.record_plan_defaults(plan_dir, harden_source='explicit_flag', harden_mode=<'quick'|'full'>, preserve_existing_source=True)` so an originating `harden_source` already written by `plan-builder` (`'explicit_flag'` from `plan-builder --harden` or `'default'` from default chaining) is ALWAYS preserved across the handoff, while standalone `/plan-harden` records `'explicit_flag'`. Then run the final `--rebuild` with `--stamp-hardening`, which computes the canonical `spec_sha256` (so later edits to `spec.json` flag the banner as stale), persists `spec["hardening"]`, and renders the top-of-page readiness banner (`Hardened · Ready to execute` / `Hardened · Blocked`):
    ```bash
    python3 ~/.claude/skills/plan-builder/scripts/build_plan.py <plan-dir>/spec.json <plan-dir> --rebuild \
-     --stamp-hardening '{"timestamp":"<ISO8601>","mode":"<full|quick>","hardenings_applied":<n>,"blockers_remaining":<n>,"verify_outcome":"<approved@rN|converged@rN|deadlock@rN|n/a>","recommend_exit_now":<true|false>}'
+     --stamp-hardening '{"mode":"<full|quick>","hardenings_applied":<n>,"blockers_remaining":<n>,"verify_outcome":"<approved@rN|converged@rN|deadlock@rN|n/a>","recommend_exit_now":<true|false>}'
    ```
    (Add `--preserve-state` if the plan already has non-TODO sessions.)
 4. **Verify the round-trip with one command:**
@@ -698,6 +754,7 @@ Print to user:
 ✓ /plan-harden complete
 
 Summary section written to: <PLAN_FILE>
+Payoff: <the S.3b line>
 Plan-killers: <n> (recommend_exit_now: <yes|no>)
 Parallelization: <linear-optimal | N opportunities — decision card below | ⊘>
 Total token cost: ~<N>k (coarse self-estimate)
@@ -708,15 +765,17 @@ Next steps:
   (idempotent — will replace the summary, not duplicate it).
 ```
 
+When the payoff is small beside another cause of the same goal, recommend a hold, not the build, whatever `recommend_exit_now` says.
+
 On `opportunities`, follow this block with the §4.0b decision card; `linear-optimal` gets its one line and NO card.
 
-For a plan-builder plan, when `orca status --json` reports `result.app.running: true`, check `orca tab list --worktree path:<cwd> --json` FIRST (and `--worktree path:<repo root>` when the plan repository's workspace differs): if a tab for `file://<abs PLAN.html>` is already open, reuse it via `orca tab switch --page <id> --worktree path:<cwd> --json` instead of opening a duplicate tab; call `orca tab create --url file://<abs PLAN.html> --worktree path:<cwd> --json` only when absent. Then confirm with `orca tab list --worktree path:<cwd> --json` and say the tab is open only when it lists the plan URL as loaded (an `ok: true` answer from `tab create` is not proof) and name the tab in the output; otherwise give the path only.
+For a plan-builder plan, when Orca is running, ALWAYS run `python3 ~/.claude/skills/plan-builder/scripts/open_plan_orca.py "<absolute path to PLAN.html>"` before you report, because the owner reads the plan there. The rules are under “Open the plan in Orca” in `~/.claude/skills/plan-builder/references/build-and-architecture.md`.
 
 ---
 
 ## --quick mode
 
-Behavior: skip Phase 0 + Phase 1.3 (Ontology Sync) + Phase 3. Phase 1 runs WITHOUT the enrichment-context print and WITHOUT Ontology Sync (just invokes `/grill-with-docs` directly). Phase 2 runs as normal. Phase 4 runs and notes the skipped phases as ⊘.
+Behavior: run Phase 0P, then skip Phase 0 + Phase 1.3 (Ontology Sync) + Phase 3. Phase 1 runs WITHOUT the enrichment-context print and WITHOUT Ontology Sync (just invokes `/grill-with-docs` directly). Phase 2 runs as normal. Phase 4 runs and notes the skipped phases as ⊘.
 
 This is a thin wrapper around the user's existing manual chain (`/grill-with-docs` → `/adversarial-review`), eliminating only the ExitPlanMode-and-reenter friction. Token cost should be ≤ baseline × 1.2.
 

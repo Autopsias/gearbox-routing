@@ -76,28 +76,36 @@ def _positive_minutes_type(raw: str) -> float:
 
 
 def add_auto_flags(sp, *, include_auto=True):
-    """Autonomous-mode flags (`--auto`, `--no-auto`, `--no-auto-land`, budgets)."""
+    """Autonomous-mode flags (`--auto`, `--no-auto`, `--interactive`, `--no-auto-land`, budgets)."""
     if include_auto:
-        sp.add_argument("--auto", action="store_true", help="Enable autonomous mode for this command.")
-    sp.add_argument("--no-auto", action="store_true", dest="no_auto", help="Force autonomous mode OFF for this command.")
+        sp.add_argument("--auto", action="store_true", default=None, help="Enable autonomous mode for this command.")
+    sp.add_argument("--no-auto", "--interactive", action="store_true", dest="no_auto",
+                    help="Force autonomous mode OFF for this command.")
     sp.add_argument("--no-auto-land", action="store_true", dest="no_auto_land", help="Disable auto-land in autonomous mode.")
     sp.add_argument("--auto-max-rework", type=_auto_max_rework_type, default=None, dest="auto_max_rework",
-                    help="Override --auto max rework rounds (default 4, ceiling 5).")
+                    help="Override --auto max rework rounds (default 2, ceiling 5).")
     sp.add_argument("--auto-session-budget-min", type=_positive_minutes_type, default=None, dest="auto_session_budget_min",
                     help="Override --auto active wall-clock budget per session in minutes (default 45; a notice, not a halt).")
     sp.add_argument("--auto-plan-budget-min", type=_positive_minutes_type, default=None, dest="auto_plan_budget_min",
-                    help="Override --auto active wall-clock budget per plan in minutes (default 600; the plan ceiling still halts).")
+                    help="Override --auto active wall-clock budget per plan in minutes (default: max(600, 90 per session); warns at M and goes on, stops at 2*M).")
 
 
 def _add_plan_parser(sub):
     """`plan` -- moved out of run.py's `_add_core_parsers` for the size ratchet."""
+    s = sub.add_parser("start-check", help="what AWS would miss, every planned owner question, and each yes that the merge will need")
+    add_dir(s)
+    s.add_argument("--answer", default=None, metavar="ID", help="save an early answer for this session (sNN), or for the merge (its `answer_id`)")
+    s.add_argument("--answer-file", default=None, help="with --answer: the owner's words, verbatim")
     s = sub.add_parser("plan")
     add_dir(s)
+    s.add_argument("--take-over", action="store_true",
+                   help="run although the tab that owns the running batch is open")
     s.add_argument("--resume", action="store_true")
     s.add_argument("--session", default=None)
     s.add_argument(
         "--auto",
         action="store_true",
+        default=None,
         help="Autonomous mode: the orchestrator self-drives through verify-rework "
         "loops and `dispatch_next:false` hints, halting only on human checkpoints, "
         "hard blockers, and stale-deploy confirms. Echoed in the action so the "
@@ -126,6 +134,8 @@ def _add_begin_parser(sub):
     """`begin` — moved out of run.py's `_add_core_parsers` for the size ratchet."""
     s = sub.add_parser("begin")
     add_dir(s)
+    s.add_argument("--take-over", action="store_true",
+                   help="run although the tab that owns the running batch is open")
     s.add_argument("--sessions", nargs="+", required=True)
     s.add_argument(
         "--resume",
@@ -323,7 +333,7 @@ def _add_land_parsers(sub):
             sp.add_argument("--cost-report", default=None,
                             help="Required to re-run after the gates were red twice on one plan "
                                  "head: '<elapsed, passes so far, what changed, the cut>'.")
-            sp.add_argument("--auto", action="store_true",
+            sp.add_argument("--auto", action="store_true", default=None,
                             help="two-lane land (contract §19.4): merge the pull request, or publish "
                                  "the Local Lane merge, once every gate is green. Without it a PR "
                                  "Lane land stops at `pr-ready`. The old path ignores it.")
@@ -334,12 +344,19 @@ def _add_land_parsers(sub):
                             help="opt out of two-lane land to the legacy local path "
                                  "(same as PLAN_EXECUTE_TWO_LANE=0).")
             add_auto_flags(sp, include_auto=False)
+    s = sub.add_parser("land-waive", help="record the owner's acceptance of one failed acceptance "
+                       "criterion for the acceptance-closeout gate at land")
+    add_dir(s)
+    s.add_argument("--criterion", type=int, required=True, help="the criterion number")
+    s.add_argument("--words-file", required=True, help="file holding the owner's words, kept verbatim")
     s = sub.add_parser("finish", help="the last step of every plan: commit its leftover "
                        "record, report leftovers, fast-forward the checkout when safe, "
                        "report CI (references/finish-contract.md)")
     add_dir(s)
     s.add_argument("--no-wait", action="store_true",
                    help="look at CI once instead of polling for up to 540 s")
+    s.add_argument("--no-auto", action="store_true",
+                   help="accepted so the flag works on every stage; finish has no auto mode")
     s.add_argument("--apply", action="store_true",
                    help="run a plan that finished in report-only mode for real")
     s = sub.add_parser("land-ack", help="record the human land decision (contract §5.1)")

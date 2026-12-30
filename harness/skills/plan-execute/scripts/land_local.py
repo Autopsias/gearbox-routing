@@ -1,17 +1,10 @@
 #!/usr/bin/env python3
 """land_local.py <plan_dir> [--auto] — the Local Lane of a plan land (plan-isolation-contract.md §19.7).
 
-For a repo with no writable remote, or none whose pull request workflows run for this diff.
-In order: pin the default commit, merge `plan/<slug>` into a temporary detached worktree at that
-commit (`--no-ff`), commit the plan record there, run every local gate on the merged tree, and
-only then publish: a fast-forward push leased on the pinned commit, or with no writable remote a
-move of the local default branch that holds only while it still is the pinned commit. Then
-`refs/plan-lands/<slug>`, the cleanup and `finished_at`.
-
-Without `--auto`, or after a human checkpoint or an on-box review, nothing is published
-(§19.8 item 5): the park names the command a person runs, and the next land finishes it.
-The gate and repair machinery is the PR Lane's (`land_pr`, `land_pr_repair`). Only the per-plan
-run lock is taken; the compare-and-swap is what keeps two landers apart.
+For a repo with no writable remote, or none whose PR workflows run for this diff: pin default,
+merge `plan/<slug>` into a detached worktree (`--no-ff`), commit the plan record, run local gates,
+then publish via leased fast-forward push or guarded local ref update. Without `--auto` (or when
+held), nothing publishes until a person runs the command or `run.py land-ack`.
 """
 from __future__ import annotations
 
@@ -36,6 +29,7 @@ import land_pr_repair as lpr
 import land_state as lst
 import plan_record as prc
 import plan_teardown as pt
+import publish_auth as pa
 import safe_json as sj
 import worktree as wt
 from land_pr import Stop
@@ -49,8 +43,7 @@ _now, _sleep, _mpw = time.time, time.sleep, llpub._mpw
 
 
 def _push_target(ctx):
-    """The one writable remote by the lane rule (any `DISABLED://` push URL disables it), or None,
-    and its push URLs plus canonical lowercase `github_repo` and original-case `mutex_repo`."""
+    """Writable remote by lane rule (or None), push URLs, lowercase `github_repo`, original `mutex_repo`."""
     try:
         remotes = ll._remotes(ctx["root"], ll.run_git)
     except ll.LaneError as e:
@@ -65,8 +58,7 @@ def _push_target(ctx):
 
 
 def _unchanged(plan_dir, ctx, deadline=None, guard=llpub.WINDOW_GUARD_S):
-    """The gates run for a long time: park if the push target or the default branch's name is no
-    longer what it was when they started."""
+    """Park if push target or default branch changed while gates ran."""
     import land  # noqa: PLC0415 — as in `_land`
     eff = None if deadline is None else float(deadline) - float(guard)
     orig_ll_git, orig_land_git = ll.run_git, land.git
@@ -115,8 +107,7 @@ def _ancestry(root, sha, ref):
 
 
 def _published(ctx, sha):
-    """Is `sha` on the default branch? True when every destination holds `sha`, False when every
-    destination was read cleanly and lacks it, or raises Stop('publish-uncertain') if unreadable."""
+    """True when every destination holds `sha`, False when cleanly absent, else Stop('publish-uncertain')."""
     urls = ctx["push_urls"] if ctx["remote"] else []
     if len(urls) > 1:
         return _all_destinations(ctx, urls, sha)
@@ -147,8 +138,7 @@ def _holds(ctx, url, sha):
 
 
 def _all_destinations(ctx, urls, sha):
-    """With several push addresses: True when each holds `sha`, False when all were read cleanly and none does,
-    Stop('partial-push') when only some hold it, Stop('publish-uncertain') when any is unreadable."""
+    """True if all push URLs hold `sha`, False if none do; Stop('partial-push'|'publish-uncertain') otherwise."""
     states = [(url, _holds(ctx, url, sha)) for url in urls]
     has = [u for u, s in states if s is True]
     unreadable = [u for u, s in states if s is None]
@@ -167,7 +157,6 @@ def _all_destinations(ctx, urls, sha):
 
 
 # --- the merged tree ----------------------------------------------------------------------
-
 def _drop_tree(plan_dir, ctx, st):
     """Remove the temporary worktree an earlier step or run of this lane left."""
     path = sj.get_str(st, "land_path", "")
@@ -228,7 +217,6 @@ def _sync_for_repair(ctx, base):
 
 
 # --- publish ------------------------------------------------------------------------------
-
 def _moved(ctx, base, now):
     return Stop("default-moved", f"{ctx['default']} was {base[:12]} when the gates started and is "
                 f"{(now or 'gone')[:12]} now. Nothing was published. Land again.")
@@ -274,8 +262,7 @@ def _publish(plan_dir, ctx, base, merged, st=None, deadline=None, auto=False):
 
 
 def _command(ctx, base, merged):
-    """The shell line a person runs. The push is leased on `base` (a remote that moved or was
-    rewound rejects it); `update-ref` guards on `base`, and a checkout only while on `base`."""
+    """Leased shell command a person runs to publish `merged` onto `base`."""
     root, ref = ctx["root"], f"refs/heads/{ctx['default']}"
 
     def line(where, *argv):
@@ -288,8 +275,6 @@ def _command(ctx, base, merged):
     # `update-ref` must not move a branch that a checkout has taken since (§4.2).
     held = f"{line(root, 'worktree', 'list', '--porcelain')} | grep -qxF {shlex.quote('branch ' + ref)}"
     return f"! {held} && {line(root, 'update-ref', ref, merged, base)}"
-
-
 def _wait_for_person(ctx, base, merged, why):
     """Keep the gated merge and say how to publish it. Never returns."""
     root = ctx["root"]
@@ -303,8 +288,7 @@ def _wait_for_person(ctx, base, merged, why):
 
 
 def _finalize(plan_dir, ctx, st):
-    """The durable ref, the event, the cleanup, the checkout, and `finished_at` LAST so a killed
-    run redoes them all. Each step is safe to repeat."""
+    """Write durable ref, telemetry, cleanup, checkout fast-forward, and `finished_at` last (idempotent)."""
     sha = st["landed_sha"]
     lpm._restore_saved(ctx)
     ref = f"{lst.PLAN_LANDS_REF}/{ctx['slug']}"
@@ -336,7 +320,7 @@ def _finalize(plan_dir, ctx, st):
 def _landed(plan_dir, ctx, st, sha):
     st.pop("park", None)
     st.update(state="landed", landed_sha=sha, landed_on=ctx["default"])
-    lst.save(plan_dir, ctx, st)
+    pa.record_published(plan_dir, ctx, st, lane="local", merge_sha=sha)
     return _finalize(plan_dir, ctx, st)
 
 
@@ -351,10 +335,7 @@ def _resume(plan_dir, ctx, st):
     if sha and _published(ctx, sha):
         return _landed(plan_dir, ctx, st, sha)
     return None
-
-
 # --- the entry point ----------------------------------------------------------------------
-
 def _is_forward_move(ctx, base):
     """True when the default branch moved strictly forward from `base` (never retry a rewind)."""
     ref = f"refs/remotes/{ctx['remote']}/{ctx['default']}" if ctx["remote"] else f"refs/heads/{ctx['default']}"
@@ -362,10 +343,39 @@ def _is_forward_move(ctx, base):
     return bool(tip and tip != base and git(["merge-base", "--is-ancestor", base, tip], ctx["root"])[0] == 0)
 
 
+def _check_open_repair(plan_dir, st):
+    if repairing := lpr.open_repair(plan_dir, st):
+        raise Stop("repair-in-progress", f"repair session {repairing} is still open. Finish it, or retire "
+                   f"it with `run.py retire-session {plan_dir} --session {repairing} --reason 'not needed'`, "
+                   "then land again.")
+def _publish_and_land(plan_dir, ctx, st, auto, base, head, tree, merged, auth_src):
+    _check_open_repair(plan_dir, st)
+    moved = "head-moved" if _plan_head(ctx) != head else ("ready-ref-moved" if auth_src == "land_ack" and lst.rev(ctx["root"], f"{READY_REF}/{ctx['slug']}") != merged else None)
+    if moved:
+        if auth_src == "land_ack" and "ack" in st:
+            st["invalidated_from"] = st.pop("ack")
+            lst.save(plan_dir, ctx, st)
+        raise Stop(moved, f"{ctx['branch'] if moved == 'head-moved' else READY_REF} changed before publish. Land again.")
+    st.update(publishing=merged, base_sha=base, plan_head=head, reviewed_sha=merged)
+    pa.stamp_pre_publish_auth(plan_dir, ctx, st, auth_src)
+    al.enforce_pre_publish(plan_dir, ctx, st, base, merged, tree)
+    rem_s = al.enforce_plan_clock(plan_dir)
+    _publish(plan_dir, ctx, base, merged, st=st, deadline=_now() + rem_s if rem_s is not None else None, auto=auto)
+    return _landed(plan_dir, ctx, st, merged)
+
+
 def _step_once(plan_dir, ctx, st, auto, inv, restarts):
     again = restarts["total"]
     head = _plan_head(ctx, plan_dir, auto)
     base = al.run_with_transient_retry(plan_dir, ctx, st, auto, lambda: _tip(ctx))
+    if st.get("state") == "acked" and (st.get("ack") or {}).get("merge_sha"):
+        ready = lst.rev(ctx["root"], f"{READY_REF}/{ctx['slug']}")
+        cand = {"plan_head": head, "main_head": base, "gate_digest": st.get("gate_digest"), "merge_sha": ready}
+        if pa.publish_authorization_source(plan_dir, st, lane="local", cand=cand) == "land_ack" and not lp._held(plan_dir, st):
+            ack_tree = st.get("land_worktree") if st.get("land_worktree") and Path(st["land_worktree"]).is_dir() else ctx["plan_tree"]
+            return _publish_and_land(plan_dir, ctx, st, auto, base, head, ack_tree, ready, "land_ack")
+        st["invalidated_from"] = st.pop("ack")
+        lst.save(plan_dir, ctx, st)
     st["head_moved"] = bool(st.get("plan_head")) and head != st["plan_head"]
     tree, merged = _merge_tree(plan_dir, ctx, st, base, head)
     lane = ll.classify_range(tree, base, ctx["slug"], target=ctx["default"])
@@ -386,7 +396,7 @@ def _step_once(plan_dir, ctx, st, auto, inv, restarts):
     st.pop("publishing", None)
     lst.save(plan_dir, ctx, st)
     directive = al.run_with_transient_retry(
-        plan_dir, ctx, st, auto, lambda: lp._gates(plan_dir, ctx, st, base, tree, cover=True, restarts=restarts))
+        plan_dir, ctx, st, auto, lambda: lp._gates(plan_dir, ctx, st, base, tree, restarts=restarts))
     if directive:
         if directive["action"] == "land-repair":
             _sync_for_repair(ctx, base)
@@ -400,20 +410,23 @@ def _finish_step(plan_dir, ctx, st, auto, base, head, tree, merged):
     held = lp._held(plan_dir, st)
     if auto and not held and (flaky := lp.flake_hold(plan_dir, ctx, st, tree)):
         return flaky                              # LND-12, before the publish
-    if repairing := lpr.open_repair(plan_dir, st):
-        raise Stop("repair-in-progress", f"repair session {repairing} is still open. Finish it, or retire "
-                   f"it with `run.py retire-session {plan_dir} --session {repairing} --reason 'not needed'`, "
-                   "then land again.")
-    st["publishing"] = merged                     # saved BEFORE the publish: a killed run asks git
-    lst.save(plan_dir, ctx, st)
-    if held or not auto:
-        _unchanged(plan_dir, ctx)                 # the command names the remote and the branch
-        _wait_for_person(ctx, base, merged, f"a person merges: {held}" if held else "no --auto")
-    al.enforce_pre_publish(plan_dir, ctx, st, base, merged, tree)
-    rem_s = al.enforce_plan_clock(plan_dir)
-    pub_dl = _now() + rem_s if rem_s is not None else None
-    _publish(plan_dir, ctx, base, merged, st=st, deadline=pub_dl, auto=auto)
-    return _landed(plan_dir, ctx, st, merged)
+    _check_open_repair(plan_dir, st)
+    cand = {"plan_head": head, "main_head": base, "gate_digest": st.get("gate_digest"), "merge_sha": merged}
+    auth_src = pa.publish_authorization_source(plan_dir, st, lane="local", cand=cand)
+    implicit_blocked = (not held) and auth_src is None and pa.is_implicit_default_commit_only(plan_dir, st)
+    if held or not auto or implicit_blocked:
+        st["publishing"] = merged
+        lst.save(plan_dir, ctx, st)
+        _unchanged(plan_dir, ctx)
+        if implicit_blocked:
+            rc, _, err = git(["update-ref", f"{READY_REF}/{ctx['slug']}", merged], ctx["root"])
+            if rc:
+                raise Stop("ready-ref-failed", f"could not keep {merged[:12]}: {err}")
+            return pa.park_for_publish_ack(plan_dir, ctx, st, lane="local", cand=cand,
+                                           extra={"merged_sha": merged, "command": _command(ctx, base, merged)})
+        note = f"\n{st['at_land_warning']}" if st.get("at_land_warning") else ""
+        _wait_for_person(ctx, base, merged, (f"a person merges: {held}" if held else "no --auto") + note)
+    return _publish_and_land(plan_dir, ctx, st, auto, base, head, tree, merged, auth_src or "explicit_auto")
 
 
 def _steps(plan_dir, ctx, st, auto, inv):
@@ -477,17 +490,11 @@ def _land(plan_dir, auto):
 def land_local(plan_dir, auto=False):
     """Run (or resume) the Local Lane under the per-plan run lock. Safe to run again."""
     return la.run_locked(plan_dir, lambda p: _land(p, auto))
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Land a plan by a local merge (Local Lane).")
-    ap.add_argument("plan_dir")
-    ap.add_argument("--auto", action="store_true", help="publish when every local gate is green")
-    a = ap.parse_args(argv)
-    out = land_local(a.plan_dir, a.auto)
+    ap.add_argument("plan_dir"); ap.add_argument("--auto", action="store_true", help="publish when every local gate is green")  # noqa: E702
+    a = ap.parse_args(argv); out = land_local(a.plan_dir, a.auto)  # noqa: E702
     print(json.dumps(out, indent=2, ensure_ascii=False))
     return 1 if out.get("action") == "error" else 0
-
-
 if __name__ == "__main__":  # pragma: no cover — operator entry point
     sys.exit(main())

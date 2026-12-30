@@ -202,13 +202,16 @@ def cmd_overrides(a, pairs):
 
 
 def cmd_retro_due(a, pairs):
-    rs = [cells(ln) for _, ln in rows(a.ledger)]
-    # shortcut: a row judged on the retro's own day counts as before it; files keep no time of day
-    last = max([c["date"] for c in rs if c["source"].lower().startswith("retro")] or [""])
-    after = [c for c in rs if c["date"] > last]
+    rs = [(os.path.basename(p), cells(ln)) for p, ln in pairs]
+    # shortcut: files keep no time of day, so warn on non-retro rows sharing the retro's own date
+    last = max([c["date"] for _, c in rs if c["source"].lower().startswith("retro")] or [""])
+    after = [c for _, c in rs if c["date"] > last]
+    same_day = [name for name, c in rs if last and c["date"] == last and not c["source"].lower().startswith("retro")]
     since = len(after)
     live = sum(1 for _, ln in override_lines(a.ledger) if "absorbed" not in ln)
     print("rows after the last retro: %d (bar 8) · overrides not absorbed: %d (bar 3)" % (since, live))
+    if same_day:
+        print("same-day rows on %s (check order vs retro): %s" % (last, ", ".join(same_day)))
     if getattr(a, "list", False):  # the retro works on these rows only; find cannot anchor on a date
         emit(["%s | %s | %s | decision: %s" % (c["date"], short(c["source"], 80), short(c["verdicts"], 300),
                                                short(c["decision"], 100))
@@ -217,7 +220,7 @@ def cmd_retro_due(a, pairs):
         print("Enough outcomes for a retro: `/worth-adopting retro`.")
 
 
-BIG_PICTURE = ("## Above the target", "## Drop challenge", "## Principles")
+BIG_PICTURE = ("## Above the target", "## At full size", "## Drop challenge", "## Principles")
 # backticks optional: 2026-11-20, 0 of 3 example-project rows and 12 of 74 gearbox rows had none, so the check never ran
 REPORT_PATH = re.compile(r"`?(docs/worth-adopting/[^`\s|]+\.md)`?")
 
@@ -240,6 +243,10 @@ def check_big_picture(row, ledger_path):
         if not any(ln.startswith("- ") and not ln.startswith(("- <", "- **<")) for ln in body):
             raise SystemExit("ledger: '%s' in %s is empty or still the template; write a find, "
                              "or '- none: <the reason>'" % (head, found.group(1)))
+        for ln in body:  # 2026-12-27: an idea was dropped on a test of a smaller question; the owner took it back
+            if re.search(r"same question: no\b.*\b(DROP|PARK)", ln):
+                raise SystemExit("ledger: '%s' drops an idea that was not tested itself; test it, or give TRIAL: %s"
+                                 % (head, ln[:120]))
     check_read_coverage(row, text, found.group(1))
 
 

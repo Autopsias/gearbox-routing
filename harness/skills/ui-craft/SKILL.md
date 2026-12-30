@@ -23,6 +23,7 @@ Codex reads the same paths: its skill mirror copies `scripts/` and `references/`
 | Build or change a real page, app screen, HTML report or artifact | BUILD, then REVIEW |
 | Judge an existing page, a deployed site or screenshots | REVIEW |
 | Is this the right structure: the first review of an app, after a big feature, the owner says a page feels busy or wrong, a structural finding, or about once a quarter | DIRECTION, then BUILD and REVIEW |
+| A screen prototype for a specification or a plan (kind `screen`, `~/.claude/references/prototyping.md`) | DIRECTION on the key screen; REVIEW each direction before the owner sees it; BUILD the pick as a page that works, REVIEW, then the AI user of the method; the owner last |
 | A slide deck (Marp, PDF or PowerPoint) | REVIEW, read through the "Slide decks" section of `real-pages.md` |
 | A product mock-up, demo frame, faux UI, hero or loop animation | DEMO |
 | "Stageshow has an update", or the Monday notification | UPSTREAM |
@@ -59,8 +60,9 @@ allowed CDNs); this skill owns the craft and the review.
 
 1. `node $K/scripts/shoot.mjs --stage "$W" <url|file> --out <dir> --name <page> [--init seed.js]`.
    It writes `<page>-<width>.png` (full page) and `<page>-<width>-top.png` (first screen), and
-   prints screens, words, horizontal overflow and fixed parts per width (also in
-   `<dir>/shots.json`). For a whole app, `--crawl` follows every same-origin link from the start
+   prints screens, words, horizontal overflow, fixed parts and `SPLIT WORDS` per width (also in
+   `<dir>/shots.json`). A split word is a word that breaks in the middle ("Correc tions"): make its
+   column wider. `layout.mjs` does not see it. For a whole app, `--crawl` follows every same-origin link from the start
    page and shoots each screen (`--list` prints them first); `--pages "#a,#b"` names them. Menus,
    pop-ups and toggles need the in-app browser: serve the build with `preview_start` (it cannot
    open `file://`), on `127.0.0.1` when `localhost` holds someone's saved state. A page with stored

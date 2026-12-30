@@ -29,6 +29,7 @@ import fnmatch
 import json
 import os
 import sys
+from collections import deque
 from pathlib import Path
 
 EXC_FILE = ".function-length-exceptions"
@@ -163,7 +164,13 @@ def functions_in_source(source: str, filename: str = "<source>") -> list[tuple[i
         return []
 
     results = []
-    for node in ast.walk(tree):
+    # Keep ast.walk's breadth-first order, skipping expressions that cannot contain a def.
+    pending: deque[ast.AST] = deque([tree])
+    while pending:
+        node = pending.popleft()
+        for field in node._fields:
+            if field in ("body", "handlers", "orelse", "finalbody", "cases"):
+                pending.extend(getattr(node, field))
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             if hasattr(node, "end_lineno"):
                 length = node.end_lineno - node.lineno + 1

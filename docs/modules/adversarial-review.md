@@ -72,3 +72,5 @@ Keep the two scripts if you use the [plan pipeline](plan-pipeline.md) or
 - For a plan, it edits the plan file (it marks each change `[HARDENED]`) and
   adds a `*-REVIEW-LOG.md` file next to it, without asking first.
 - If Codex fails, it reports Claude's findings alone and says so.
+- The command can also ask the `council` skill, which is not in this repo. It
+  skips that step.

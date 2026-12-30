@@ -53,6 +53,11 @@ type: reference
 - Page navigation and interaction (`navigate_page`, `click`, `fill`)
 - Always run `chrome-devtools-mcp` with `--isolated --no-usage-statistics --no-performance-crux`: Google Clearcut telemetry and CrUX trace-URL uploads are enabled by default otherwise, and an unisolated profile conflicts with the owner's Chrome.
 
+**Browser and desktop work on the owner's Mac**
+- Work in the background: a headless browser or the shell first. No new window over his work and no focus change (he complained 3 times).
+- A Claude-in-Chrome call that makes a new tab group opens a window (`tabs_context_mcp` with `createIfEmpty`, or `navigate` without a tab). Ask before it.
+- Give a short progress message in long runs. Ask for one action at a time, and only when no other way exists.
+
 ## Standard Flow
 
 1. Simple question → **Perplexity**

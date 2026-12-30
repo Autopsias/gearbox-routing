@@ -11,12 +11,9 @@
 # BOTH sessions/s02.prompt.md and spec.json, (4) the rebuild-to-temp-dir diff
 # is byte-identical, (5) the whole transcript audits clean of Claude model ids.
 #
-# Model/effort: tries the recommended production rung (gpt-6.2-sol/xhigh)
-# first, then falls back once to gpt-5.6-luna/medium with a tighter review
-# scope — the same one-shot-fallback discipline run.py's session dispatch
-# already uses (dual-harness-contract.md § 3.3). `gpt-6.2-sol` returned
-# "Selected model is at capacity" on this box at build time; the fallback
-# path is exercised routinely here, not a theoretical branch.
+# Use the production reviewer. A refusal must fail the smoke test.
+# This is the runnable form of the committed evidence file
+# _plans/example-harness-plan-2026-07-28/_evidence/s05/harden-run.txt.
 set -euo pipefail
 HERE=${0:A:h}                                          # skills/plan-harden/codex/fixtures
 ROOT=${HERE:h:h:h:h}                                    # harness root (holds skills/, scripts/, model-routing.yaml)
@@ -59,7 +56,7 @@ dispatch_review() {
   print -r -- "\$ codex exec ... -m $model -c model_reasoning_effort=$effort -o $FINDINGS -"
   codex exec --sandbox read-only \
     -c project_doc_max_bytes=262144 \
-    -m $model -c model_reasoning_effort=$effort \
+    --ignore-user-config --ignore-rules -m $model -c model_reasoning_effort=$effort \
     -o $FINDINGS - > $STDERR 2>&1 <<EOF
 Use \$adversarial-review to stress-test the plan at $PLAN/PLAN.html
 (spec of record: $PLAN/spec.json). This is a plan-builder execution plan:
@@ -72,17 +69,10 @@ EOF
   [[ $rc == 0 ]] && grep -q "^## Findings" "$FINDINGS"
 }
 
-if ! dispatch_review gpt-6.2-sol xhigh ""; then
-  print -r -- "  primary rung produced no output (see $STDERR tail below) — one fallback retry, tighter scope"
-  tail -5 $STDERR
-  FINDINGS=$PLAN/_codex/adversarial-review.fallback.last-message.txt
-  STDERR=$PLAN/_codex/adversarial-review.fallback.stderr.txt
-  dispatch_review gpt-5.6-luna medium \
-    "SCOPE: read PLAN.html and spec.json only; do not run scripts or explore the wider repository — this is a small, self-contained fixture plan."
-fi
+dispatch_review gpt-6.3-astra medium ""
 
 if [[ ! -s $FINDINGS ]]; then
-  print -r -- "BOTH rungs failed to produce output — NO-CODEX for this run. See $STDERR."
+  print -r -- "The reviewer failed to produce output — NO-CODEX for this run. See $STDERR."
   exit 1
 fi
 
@@ -116,7 +106,7 @@ for s in spec['sessions']:
         print('spec.json contains the hardening tag')
 "
 
-step "PLAN-HARDEN.md sidecar — written by this port, survives a rebuild"
+step "PLAN-HARDEN-SUMMARY.md sidecar — written by this port, survives a rebuild"
 python3 - "$PLAN" "$LINT_JSON" <<'PY'
 import json, sys, datetime
 plan_dir, lint_file = sys.argv[1], sys.argv[2]
@@ -141,14 +131,14 @@ plan-harden:
   premortem_class: n/a
   recommend_exit_now: n/a (fixture smoke test, not a real plan)
 """
-open(f"{plan_dir}/PLAN-HARDEN.md", "w").write(sidecar)
-print(f"wrote {plan_dir}/PLAN-HARDEN.md ({len(sidecar)} bytes)")
+open(f"{plan_dir}/PLAN-HARDEN-SUMMARY.md", "w").write(sidecar)
+print(f"wrote {plan_dir}/PLAN-HARDEN-SUMMARY.md ({len(sidecar)} bytes)")
 PY
-cat $PLAN/PLAN-HARDEN.md
+cat $PLAN/PLAN-HARDEN-SUMMARY.md
 
-step "TRANSCRIPT MODEL-ID AUDIT — must show only openai/gpt-5.6-* models, zero Claude ids"
+step "TRANSCRIPT MODEL-ID AUDIT — must show only OpenAI models, zero Claude ids"
 if grep -inE 'claude-(opus|sonnet|haiku)|claude-[0-9]|anthropic/|us\.anthropic\.' \
-    $LINT_JSON $PLAN/sessions/s02.prompt.md $PLAN/spec.json $PLAN/PLAN-HARDEN.md $FINDINGS; then
+    $LINT_JSON $PLAN/sessions/s02.prompt.md $PLAN/spec.json $PLAN/PLAN-HARDEN-SUMMARY.md $FINDINGS; then
   print -r -- "FOUND — FAIL"
   exit 1
 else

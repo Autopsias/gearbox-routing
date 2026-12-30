@@ -5,6 +5,8 @@ description: From a GLM (z.ai) session, sends one prompt to a real Anthropic mod
 
 # GLM bridge
 
+**Only in Claude Code on GLM.** In Claude Code, ask the model itself or a subagent. In Codex and Antigravity, use `council` to ask Claude.
+
 A session started with the `glm` alias sends every request to z.ai, and z.ai answers
 Claude model names with GLM models. This skill runs a separate native Claude Code
 process for one prompt. That process uses the user's own Claude plan login, and its

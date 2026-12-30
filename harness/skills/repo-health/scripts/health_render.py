@@ -26,7 +26,7 @@ SHORT = {
     "sec.secrets-history": "history scan", "sec.dep-vulns": "dep vulns",
     "sec.sast": "SAST", "sec.dep-update-config": "dep updates",
     "sec.vendor-pins": "vendor pins", "sec.diff-review": "diff review",
-    "sec.supply-chain": "supply chain", "ci.server-side-gate": "server-side gate",
+    "sec.supply-chain": "supply chain", "ci.server-side-gate": "workflow files",
     "cq.lint": "lint", "cq.complexity": "complexity", "cq.file-size": "file size",
     "cq.function-length": "function length",
     "test.suite": "suite green", "test.runtime": "runtime",
@@ -303,9 +303,9 @@ def render(repo):
         entry["stale"] = stale
     # The last COMPLETED secrets scan rides the history line; a pending scan
     # leaves the old marker (read before load_history dropped a same-run entry).
-    marker = card.get("secrets_scanned") or last_marker(repo)
+    marker = card.get("history_scan_commit") or last_marker(repo)
     if marker:
-        entry["secrets_scanned"] = marker
+        entry["history_scan_commit"] = marker
     lines = [json.dumps(h) for h in history] + [json.dumps(entry)]
     (health_dir(repo) / "history.jsonl").write_text("\n".join(lines) + "\n")
     counts = (f"{len(bf)} blocking · {len(af)} advisory fails · {len(warns)} warnings · "

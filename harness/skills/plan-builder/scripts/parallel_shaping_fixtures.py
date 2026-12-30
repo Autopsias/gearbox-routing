@@ -13,7 +13,7 @@ Two plants and two allows, because a plant-only suite cannot tell a firing gate
 from one that fires on everything:
 
   1. PLANT  chained-disjoint  — a file-disjoint chain WARNS, naming the pairs.
-  2. ALLOW  chained-justified — the same spec with `serial_reason` is quiet.
+  2. ALLOW  chained-justified — the same chain with `depends_why` on each link is quiet.
   3. ALLOW  worktree-group    — an isolated group EMITS its integration session.
   4. PLANT  member-ships      — a member declaring commit/push is REFUSED (M1).
 
@@ -30,6 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_plan  # noqa: E402
+import chain_rule  # noqa: E402
 
 # ---------------------------------------------------------------- the specs
 
@@ -73,11 +74,14 @@ def chained_disjoint():
 
 
 def chained_justified():
-    """ALLOW — the identical chain, with the author's reason declared."""
-    return _base(serial_reason=(
-        "Each session rewrites the same public interface the next one consumes; "
-        "splitting them would freeze a contract nobody has agreed yet."
-    ))
+    """ALLOW — the identical chain, each link naming the result it needs (schema v9)."""
+    spec = _base(plan_schema_version=9)
+    for s in spec["sessions"]:
+        s["task_class"] = "standard_build"
+        del s["model"]  # v8+: the class picks the model
+    spec["sessions"][1]["dispatch"]["depends_why"] = {"s01": "src/alpha.py: the interface s02 calls"}
+    spec["sessions"][2]["dispatch"]["depends_why"] = {"s02": "w-02: the module the readme documents"}
+    return spec
 
 
 _GATES = {"s02": "code-review-gate", "s03": "llm-review-low"}
@@ -148,6 +152,10 @@ def run_case(spec, *, isolated=False, build=False):
                         prompt = (out / integ["prompt_file"]).read_text()
             else:
                 build_plan.validate_spec(spec)
+                chain_rule.check(  # the first-build path of main()
+                    spec, build_plan.parallelism_report(spec),
+                    build_plan._session_layers(spec["sessions"]), build_plan._pcon,
+                )
         except ValueError as e:
             err = str(e)
     return {"error": err, "stderr": buf.getvalue(), "manifest": manifest, "prompt": prompt}
@@ -158,7 +166,7 @@ CASES = [
     ("chained-disjoint", "PLANT — pure chain of file-disjoint sessions",
      chained_disjoint, False, False,
      {"error": None, "stderr_has": ["PURE CHAIN", "s01+s02", "s02+s03", "serial_reason"]}),
-    ("chained-justified", "ALLOW — same chain, `serial_reason` declared",
+    ("chained-justified", "ALLOW — same chain, `depends_why` on each link",
      chained_justified, False, False,
      {"error": None, "stderr_lacks": ["PURE CHAIN"]}),
     ("worktree-group", "ALLOW — isolated group auto-emits its integration session",

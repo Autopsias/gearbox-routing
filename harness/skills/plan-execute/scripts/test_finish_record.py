@@ -268,6 +268,13 @@ def test_finish_and_plan_builder_write_the_same_gitignore_bytes(tmp_path, old):
     assert bp.amend_gitignore(a) is None and fr._gitignore(b) is False   # idempotent
 
 
+@pytest.mark.parametrize("old", [b"_plans/\n", b"node_modules/\n/_plans\n"])
+def test_gitignore_gets_no_lines_when_the_plans_folder_is_ignored(tmp_path, old):
+    (tmp_path / ".gitignore").write_bytes(old)
+    assert fr._build_plan().amend_gitignore(tmp_path) is None and fr._gitignore(tmp_path) is False
+    assert (tmp_path / ".gitignore").read_bytes() == old
+
+
 def test_each_refusal_names_its_cause_and_its_path(tmp_path):
     (tmp_path / "d").mkdir()
     (tmp_path / "f").write_text("x")

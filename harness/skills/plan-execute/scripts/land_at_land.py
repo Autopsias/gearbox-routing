@@ -212,25 +212,42 @@ _CHANGE = {"added": "origin has no such gate; the re-gate ran the plan's copy.",
            "removed": "origin runs it before the push; this re-gate did not."}
 
 
+def _plan_edits(land_path, rev):
+    """[(gate id, plain line, origin has this id)] per ``at_land`` gate the plan touched, or
+    ``Unreadable``/``ValueError`` when origin's registry cannot be read."""
+    cand, orig = registry(land_path), _origin_registry(land_path, rev)
+    edits = []
+    for gid in sorted(set(cand) | set(orig)):
+        c, o = cand.get(gid), orig.get(gid)
+        if c != o and (_flagged(c) or _flagged(o)):
+            change = "added" if not _flagged(o) else "removed" if not _flagged(c) else "changed"
+            edits.append((gid, f"NOTE: this plan {change} the at_land gate {gid!r} in the gate "
+                               f"registry; {_CHANGE[change]}", gid in orig))
+    return edits
+
+
 def plan_changes(land_path, rev):
     """One plain line per ``at_land`` gate the PLAN side added, changed or removed.
     The candidate is origin's ``rev`` plus this plan, so any entry that differs
     between the two registries is the plan's doing — and the plan then wrote the
     definition of the gate that grades it. A human reads it before the ack."""
-    cand = registry(land_path)
+    registry(land_path)                      # the candidate's own fault parks, as before
     try:
-        orig = _origin_registry(land_path, rev)
+        return [line for _, line, _ in _plan_edits(land_path, rev)]
     except (Unreadable, ValueError) as e:
         return [f"WARNING: could not read origin's gate registry, so cannot tell whether "
                 f"this plan changed an at_land gate: {e}"]
-    lines = []
-    for gid in sorted(set(cand) | set(orig)):
-        c, o = cand.get(gid), orig.get(gid)
-        if c != o and (_flagged(c) or _flagged(o)):
-            change = "added" if not _flagged(o) else "removed" if not _flagged(c) else "changed"
-            lines.append(f"NOTE: this plan {change} the at_land gate {gid!r} in the gate "
-                         f"registry; {_CHANGE[change]}")
-    return lines
+
+
+def rewritten_gates(land_path, rev, known):
+    """The ``plan_changes`` lines that put the plan's text in place of a gate that was there
+    before it: on origin, or in ``known`` (the registry the plan's own gates resolve from).
+    ``--auto`` has no human to read the note, so it refuses on these. A gate id that nobody
+    had only adds a check. A registry that cannot be read counts as rewritten."""
+    try:
+        return [line for gid, line, had in _plan_edits(land_path, rev) if had or gid in known]
+    except (Unreadable, ValueError) as e:
+        return [f"could not compare the gate registries: {e}"]
 
 
 def brief_note(land_path, rev, flagged):

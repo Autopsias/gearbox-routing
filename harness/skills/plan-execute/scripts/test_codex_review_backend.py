@@ -46,9 +46,7 @@ raise SystemExit(int(os.environ.get("CODEX_SHIM_RC", "0")))
 
 @pytest.fixture(autouse=True)
 def fast_poll(monkeypatch):
-    """The supervisor polls output growth every 10s. Real runs take minutes, so
-    that is right there and wrong here: it would add 10s of dead wait to every
-    test below."""
+    """Avoid real idle waits in shim tests."""
     monkeypatch.setattr(crb._supervisor(), "POLL_S", 0.02)
 
 
@@ -95,7 +93,7 @@ def no_egress_block(monkeypatch):
     scanner is a machine dependency, and a suite that silently degraded to
     on_box_human on a box without it would report green while testing nothing."""
     monkeypatch.setattr(crb, "egress_reason", lambda cwd: None)
-    monkeypatch.setattr(crb, "text_egress_reason", lambda cwd, texts: None)
+    monkeypatch.setattr(crb, "text_egress_reason", lambda cwd, texts, base=None: None)
 
 
 @pytest.fixture
@@ -182,13 +180,10 @@ def test_a_planted_defect_fails_the_gate_and_names_the_file(tmp_path, monkeypatc
     assert "--output-schema" in argv and "--skip-git-repo-check" in argv, argv
     # The reviewed tree must not configure its own reviewer (see `crb.flags`).
     assert "--ignore-user-config" in argv and "--ignore-rules" in argv, argv
-    assert crb.MODEL in argv and 'service_tier="fast"' in argv, argv
-    # level medium -> effort high (a review reads harder than the work it reviews)
-    assert f"model_reasoning_effort={crb.EFFORT['medium']}" in argv, argv
+    assert crb.MODEL in argv and not any("service_tier" in a for a in argv), argv
+    assert "model_reasoning_effort=medium" in argv, argv
     schema = json.loads(open(argv[argv.index("--output-schema") + 1]).read())
     assert schema["properties"]["verdict"]["enum"] == ["PASS", "FINDINGS"]
-    # Printed so the evidence artifact carries the RECORDED argv, not a retyped
-    # one -- `pytest -s` is how the gate's command line leaves this suite.
     print("RECORDED CODEX ARGV: codex " + " ".join(argv))
 
 
@@ -584,6 +579,7 @@ def _rework(tmp_path, monkeypatch, second):
     -> (rc1, rc2, ledger records).
     """
     tree, plan = _tree(tmp_path), _plan(tmp_path)
+    (plan / "manifest.json").write_text(json.dumps({"sessions": [{"id": "s01"}]}))
     monkeypatch.setenv("CODEX_SHIM_OUT", _answer(_DEFECT))
     rc1 = _gate(tree, plan)
     (tree / "a.py").write_text("# the fix adds a guard,\n# two lines of it,\nx = 1\n")
@@ -782,9 +778,13 @@ def test_the_claude_path_is_unchanged_by_the_flag(tmp_path, monkeypatch):
     assert "family=claude" in crb.identity("claude", "low")
 
 
-def test_the_effort_ladder_is_the_SSOT_one():
-    assert crb.EFFORT == {"low": "medium", "medium": "high", "high": "xhigh"}
-    assert crb.MODEL == "gpt-6.2-sol" and "ultra" not in crb.EFFORT.values()
+def test_all_review_levels_use_standard_astra():
+    for level in ("low", "medium", "high", "unknown"):
+        flags = crb.flags(level, "out")
+        assert flags[flags.index("-m") + 1] == "gpt-6.3-astra"
+        assert "model_reasoning_effort=medium" in flags
+        assert "--ignore-user-config" in flags
+        assert not any("service_tier" in arg for arg in flags)
 
 
 def test_the_prompt_carries_the_prepared_paths_verbatim():

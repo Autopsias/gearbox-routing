@@ -42,6 +42,7 @@ import json
 import os
 import re
 from pathlib import Path
+import shipping_adapter as sa
 
 import safe_json as sj
 from latest_by_key import latest_then_filter
@@ -156,9 +157,9 @@ def blocks(severity, floor=None):
 
 
 def rule_blocks(r):
-    """A recorded finding the blocking rule tied to a rule number (or left unreadable):
-    the severity floor never lowers it. Only a record written under a rule has the key."""
-    return "rule" in r and str(r["rule"] or "").strip().lower() != "none"
+    """A recorded finding the blocking rule stops a step for (see rule_noted), or left
+    unreadable. Only a record written under a rule has the key."""
+    return "rule" in r and not rule_noted(r)
 
 
 def left_surface(p, inside, before):
@@ -199,7 +200,6 @@ def _latest_findings(records, keep=None):
 def review_focus(ctx):
     """The paths to hand the reviewer, or None for "the whole surface".
 
-    None on attempt 1 (there is no delta yet) and whenever the ledger is off.
     An EMPTY set is not None and not "everything": it means the re-dispatch
     changed no file in the surface, which the gate must refuse rather than
     review nothing and call it green.
@@ -212,7 +212,8 @@ def review_focus(ctx):
     `unverifiable`, does not block, so an unfixed HIGH finding would clear
     itself the moment the agent stopped touching its file.
     """
-    # A changed blocking rule is a new question: the saved pass answered the old one.
+    if getattr(ctx, "full_review", False):
+        return None
     if ctx is None or ctx.attempt < 2 or ctx.rule != last_rule(ctx.records):
         return None
     delta = set(ctx.delta)
@@ -335,10 +336,10 @@ def _open_or_accepted(ctx, p, counts):
 
 
 def rule_noted(f):
-    """True only for an explicit `"rule": "none"`. A number, garbage, null or a missing
-    field is False, so under a blocking rule the finding blocks (fails closed)."""
-    v = f.get("rule")
-    return isinstance(v, str) and v.strip().lower() == "none"
+    """True for `"rule": "none"`, or a rule number on a pm.follow_up_only finding. Garbage,
+    null or a missing field is False: under a blocking rule the finding blocks (fails closed)."""
+    v = "" if isinstance(f.get("rule"), bool) else str(f.get("rule") or "").strip().lower()
+    return v == "none" or (v[:1].isdigit() and pm.follow_up_only(f))
 
 
 def not_blocking_block(parsed):
@@ -369,13 +370,13 @@ def judge(ctx, parsed, floor=None, rule_on=False):
         if p and not split:   # an open or accepted prior is judged on the words and severity reported NOW
             seen.add(p["fid"])
             recs.append({**pm.rereport(ctx, p, f, counts, lambda s: rule_on or blocks(s, floor),
-                                       rule_on and rule_noted(f)), **({"rule": f.get("rule")} if rule_on else {})})
+                                       rule_on and rule_noted({**f, "reported_severity": pm.effective_severity(p)})), **({"rule": f.get("rule"), "impact": f.get("impact")} if rule_on else {})})
             continue
         if k and not p and not (blocks(k.get("severity"), floor) or blocks(f.get("severity") or k.get("severity"), floor)
                                 or rule_blocks(k) or (rule_on and not rule_noted(f))):
             counts["noted"] += 1
             recs.append({**k, "kind": "finding", "attempt": a, "status": "noted", "reported_severity": f.get("severity"),
-                         **({"rule": f.get("rule")} if rule_on else {}), "evidence": f.get("summary")})
+                         **({"rule": f.get("rule"), "impact": f.get("impact")} if rule_on else {}), **pm.noted_meta(f)})
             continue
         f = {**f, "file": f.get("file") or p.get("file")} if split else f
         path = _norm(f.get("file", ""))
@@ -404,7 +405,8 @@ def judge(ctx, parsed, floor=None, rule_on=False):
         recs.append({"kind": "finding", "attempt": a, "fid": pm.split_fid(p, f) if split else fingerprint(f),
                      "file": f.get("file"), "line": f.get("line"), "severity": f.get("severity"),
                      "summary": f.get("summary"), "status": status, "new_in": new_in,
-                     **({"rule": f.get("rule")} if rule_on else {}),
+                     **{k: f[k] for k in ("evidence", "category", "tags") if f.get(k)},
+                     **({"rule": f.get("rule"), "impact": f.get("impact")} if rule_on else {}),
                      **{k: v for k, v in g.items() if k != "file"}, **(pm.accept_fields(hit) if hit else {})})
     surface = {_norm(x) for x in (ctx.hashes or ())}
     before = {_norm(x) for x in last_surface(getattr(ctx, "records", []) or [])}
@@ -431,17 +433,22 @@ def judge(ctx, parsed, floor=None, rule_on=False):
     counts["accept_note"] = getattr(ctx, "accept_note", "")
     # One id, one verdict per round: two findings with the same file and words share a fid, and the
     # later record wins on read, so a `noted` twin would hide the open one. The open one stays.
-    recs = pm.one_row_per_id(recs)   # and two open rows keep the highest severity (r-02)
+    recs = sa.redact_and_dedup_rows(recs, pm.one_row_per_id)   # and two open rows keep the highest severity (r-02)
     return any(r["status"] == "open" for r in recs), counts, recs
 
 
 def record(ctx, recs):
+    rows = [sa.redact_ledger_row(r) for r in recs]
+    rows_sha = hashlib.sha256(
+        json.dumps(rows, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
     (p := ledger_path(ctx.plan_dir, ctx.session)).parent.mkdir(parents=True, exist_ok=True)
     sj.close_torn_line(p)  # a row torn by a full disk must not swallow this attempt's first row
     with open(p, "a", encoding="utf-8") as fh:
-        for r in recs:
+        for r in rows:
             fh.write(json.dumps(r) + "\n")
         fh.write(json.dumps({"kind": "surface", "attempt": ctx.attempt, "hashes": ctx.hashes,
+                             "finding_count": len(rows), "rows_sha256": rows_sha, "review_context": getattr(ctx, "review_context", None),
                              **({"rule": ctx.rule} if ctx.rule else {})}) + "\n")
 
 

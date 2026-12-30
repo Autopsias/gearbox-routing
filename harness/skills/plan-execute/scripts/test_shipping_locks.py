@@ -311,8 +311,10 @@ def test_fresh_dead_pid_run_lock_is_not_stale(tmp_path):
     (plan_dir / ".lock").write_text(json.dumps(fresh_dead))
     assert rsi.lock_stale(fresh_dead) is False
     assert rsi.lock_holder(plan_dir) is not None
-    with pytest.raises(rsi.LockError):
+    with pytest.raises(rsi.LockError) as e:
         rsi.acquire_lock(plan_dir)
+    assert "no longer running on this host" in str(e.value)
+    assert "run.py release" in str(e.value)
 
 
 

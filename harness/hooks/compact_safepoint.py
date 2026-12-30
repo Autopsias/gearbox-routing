@@ -42,9 +42,23 @@ def parse(argv):
     parser.add_argument("--session", help="session id (default: the current session)")
     parser.add_argument("--plan-dir", help="plan directory the safe point belongs to")
     parser.add_argument("--phase", help="phase label recorded with the safe point")
+    parser.add_argument("--type", dest="policy_type", choices=("planning", "orchestrator"),
+                        help="sticky session type to upgrade provisional default policies to")
     parser.add_argument("--note", help="free-text reason recorded with the safe point")
     parser.add_argument("--ttl-minutes", type=float, default=SAFE_POINT_TTL_MINUTES, help="minutes the safe point stays valid")
     return parser.parse_args(argv)
+
+
+def _upgrade_kind(args):
+    """Deterministic sticky-type upgrade for provisional default policies."""
+    if args.policy_type:
+        return args.policy_type
+    phase = args.phase or ""
+    if args.plan_dir and phase.startswith("batch-"):
+        return "orchestrator"
+    if phase.startswith("phase-"):
+        return "planning"
+    return None
 
 
 def cmd_safe_point(argv, new_policy):
@@ -69,12 +83,20 @@ def cmd_safe_point(argv, new_policy):
             )
             return 0  # never guess a session id — a worker's is a guess too
 
+    upgrade_kind = _upgrade_kind(args)
+
     def mutate(policy):
         # Read-modify-write INSIDE the lock: this command routinely runs while
         # the session's own UserPromptSubmit hook is writing the same file, and
         # a whole-file replace computed from an earlier read drops one side's
         # fields — silently discarding the hold a skill just asked for.
-        policy = policy or new_policy()
+        if policy is None:
+            policy = new_policy(upgrade_kind) if upgrade_kind else new_policy()
+        elif upgrade_kind and not policy.get("sticky") and policy.get("type") == new_policy()["type"]:
+            upgraded = new_policy(upgrade_kind)
+            policy["type"] = upgraded["type"]
+            policy["ceiling_fraction"] = upgraded["ceiling_fraction"]
+            policy["sticky"] = upgraded["sticky"]
         if args.phase is not None:
             policy["current_phase"] = args.phase
         if args.state:

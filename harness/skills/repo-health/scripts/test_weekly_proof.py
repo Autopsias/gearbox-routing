@@ -362,4 +362,4 @@ def test_commit_after_collect_does_not_write_new_commit_secrets_to_card(tmp_path
     assert out2["status"] == "pass"
     assert _row(repo, "sec.secrets-history")["status"] == "pass"
     card = json.loads((repo / ".claude" / "health" / "scorecard.json").read_text())
-    assert card.get("secrets_scanned") == card_sha
+    assert card.get("history_scan_commit") == card_sha

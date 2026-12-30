@@ -78,6 +78,8 @@ def _scan_land_on_box_hold(plan_dir: Path) -> dict[str, Any] | None:
         st = (lst.load(str(plan_dir), ctx) or {}) if ctx else {}
     except Exception:  # noqa: BLE001 — optional when not isolated
         return None
+    if st.get("state") == "landed":
+        return None
     holds = st.get("on_box_hold") or []
     if holds:
         return {"kind": "on_box_hold", "rail": ap.RAIL_SECURITY_EGRESS_WAIVER, "session": None, "reason": f"land on_box_hold active: {', '.join(str(g) for g in holds)}"}
@@ -113,8 +115,8 @@ def active_plan_wide_stop(
         return {"kind": "corrupt_state", "rail": ap.RAIL_UNKNOWN_FAIL_CLOSED, "session": None, "reason": f"corrupt auto policy state: {exc}"}
     if counts["plan_auto_actions"] >= cfg.max_plan_auto_actions:
         return {"kind": "budget_exhausted", "rail": ap.RAIL_CIRCUIT_BREAKER, "session": None, "reason": f"plan auto-action budget exhausted ({counts['plan_auto_actions']}/{cfg.max_plan_auto_actions})"}
-    if elapsed["plan_active_elapsed_s"] >= cfg.plan_wall_min * 60.0:
-        return {"kind": "wall_clock_expired", "rail": ap.RAIL_CIRCUIT_BREAKER, "session": None, "reason": f"plan active wall-clock cap reached ({elapsed['plan_active_elapsed_s']:.0f}s/{cfg.plan_wall_min * 60:.0f}s)"}
+    if stop := cfg.plan_stop_reason(elapsed["plan_active_elapsed_s"]):
+        return {"kind": "wall_clock_expired", "rail": ap.RAIL_CIRCUIT_BREAKER, "session": None, "reason": stop}
     return None
 
 

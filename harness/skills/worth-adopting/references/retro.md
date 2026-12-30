@@ -9,7 +9,9 @@ Read the whole ledger, `<target>/docs/worth-adopting/ledger/`: the row files, an
 overrides in `ledger/overrides/` (`wa_ledger.py overrides --all`). Work only on rows and overrides dated after the last row whose source is `retro`.
 `wa_ledger.py retro-due --list` prints those rows, one short line each.
 
-First run `git -C ~/your-private-harness status --short docs/worth-adopting`, and work in a worktree on
+First run `git -C <folder> status --short docs/worth-adopting` for `~/your-private-harness` and each
+`~/your-private-harness/.plan-worktrees/wa-*` folder (2026-12-28: two finished runs sat there uncommitted,
+one for 13 days, and no search found them), and work in a worktree on
 `origin/main`, never with a pull in the edit clone. The clone can hold another run's lines that
 nobody committed: count them as a row, and name them in the reply (2026-11-18: a pull refused
 on one such row, and the pushed ledger had one row less than the clone).
@@ -45,8 +47,8 @@ belongs in memory as feedback, not in this skill. Propose that in place of a ski
 
 ## 4. Apply what the owner approves
 
-Edit the skill in its source repo (`~/your-private-harness/skills/worth-adopting/`), never in the
-deployed copy under `~/.claude`. Walk the skill-quality rubric
+Edit the skill in the Step 1 worktree (`<target>/skills/worth-adopting/`), never in the
+edit clone or the deployed copy under `~/.claude`. Walk the skill-quality rubric
 (`skills/write-a-skill/references/skill-quality-rubric.md`) over the changed file. Run
 `uv run -q --with pytest --with pyyaml python -m pytest scripts/test_skill_frontmatter.py -q`. Do not commit; the owner decides that.
 

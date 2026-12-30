@@ -232,7 +232,33 @@ def test_two_calls_pass_same_fixed_key_and_cap(tmp_path, monkeypatch):
     calls = [json.loads(ln) for ln in log_file.read_text().splitlines()]
     keys = [c[c.index("--key") + 1] for c in calls]
     assert len(keys) == 2 and keys[0] == keys[1] == "repo-health-example-project-full"
+    assert ["--fresh" in c for c in calls] == [True, True]
     assert o1["cap_s"] == 4800 and o2["cap_s"] == 4800
+
+
+def test_moved_head_does_not_repeat_a_saved_pass_of_the_old_commit(tmp_path, monkeypatch):
+    """2026-12-29: a merge after `collect` made the next run test the old, passed commit again."""
+    repo, old = _setup_ready(tmp_path, monkeypatch, config={"suite_cirun_target": "full"})
+    log_file = tmp_path / "calls.jsonl"
+    cmd, _ = _fake_cirun(tmp_path, {
+        "exit": 0, "reason": "passed", "sha": old, "passed": 5,
+        "duration_s": 10.0, "duration_source": "runner", "failed": [], "no_report": [], "excerpt": "",
+    }, log_path=log_file)
+
+    def calls():
+        return len(log_file.read_text().splitlines())
+
+    suite_remote.record(repo, None, cirun_cmd=cmd)
+    (repo / "app.py").write_text("x = 2\n")
+    _git(repo, "commit", "-qam", "second")
+    out = suite_remote.record(repo, None, cirun_cmd=cmd)
+    assert calls() == 1
+    assert out["status"] == "pending" and old[:8] in out["detail"] and "collect" in out["detail"]
+    # A named commit still runs, and so does the new commit after a new collect.
+    assert suite_remote.record(repo, None, commit=old, cirun_cmd=cmd)["suite"]["status"] == "pass"
+    health.collect(repo)
+    assert suite_remote.record(repo, None, cirun_cmd=cmd)["commit"] == _head(repo)
+    assert calls() == 3
 
 
 def test_no_target_configured_returns_na_without_running_cirun(tmp_path, monkeypatch):

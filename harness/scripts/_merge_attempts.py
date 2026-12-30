@@ -1,6 +1,7 @@
 """Report GitHub workflow retries without using diagnostics to decide a merge."""
 import json
 import subprocess
+from urllib.parse import quote
 
 
 def _api(path):
@@ -10,6 +11,15 @@ def _api(path):
         return json.loads(proc.stdout)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
+
+
+def switch_hint(repo, checkout, branch, default):
+    """The step that leaves a merged branch: a fetch moves the ref and no file (249 commits behind)."""
+    head = quote(f"{repo.split('/')[0]}:{branch}", safe="")
+    pulls = _api(f"repos/{repo}/pulls?state=closed&head={head}&per_page=20")
+    if not isinstance(pulls, list) or not any(isinstance(p, dict) and p.get("merged_at") for p in pulls):
+        return ""
+    return f" && git -C {checkout} switch {default}; the pull request of {branch} is merged, so leave that branch"
 
 
 def previous_reason(repo, run_id, attempt):

@@ -32,7 +32,7 @@ def test_skill_review_medium_findings_and_never_zero_on_failed_gate(tmp_path: Pa
         {"file": "b.py", "line": 20, "severity": "medium", "summary": "med issue 2"},
         {"file": "c.py", "line": 30, "severity": "medium", "summary": "med issue 3"},
     ]) + "\n```"
-    p_med = _review_plan(tmp_path / "med3", max_rework=1)
+    p_med = _review_plan(tmp_path / "med3", max_rework=1, rounds=4)
     ap.set_auto_mode(p_med, True)
     vfy.verify_begin(p_med, "s01")
     assert _run_skill_fail(p_med, tmp_path, "m1", med_3)["action"] == "rework"
@@ -81,7 +81,7 @@ def test_sibling_clock_reopens_on_plan_resume_and_verify_steps(
 
     # Plan-wide --resume (no session_id): reopens in-flight s02, does NOT reopen parked s03
     arw.on_resume(plan_dir)
-    monkeypatch.setattr(time, "time", lambda: t0 + 60.0 + 36_100.0)
+    monkeypatch.setattr(time, "time", lambda: t0 + 60.0 + 72_100.0)
     el2 = ap.clock_elapsed(plan_dir, "s02")
     assert el2["paused"] is False and el2["session_active_elapsed_s"] > 36_000.0
     assert ap.clock_elapsed(plan_dir, "s03")["session_active_elapsed_s"] == 0.0
@@ -176,8 +176,8 @@ def test_clear_halt_plain_plan_no_verify_sibling_halts_on_wall_clock(
     assert rsi.is_halted(plan_dir) is False
     assert ap.clock_elapsed(plan_dir, "s02")["paused"] is False
 
-    # +11h: no-verify sibling s02 finishes -> on_apply_before_done HALTS on active wall-clock expiry
-    monkeypatch.setattr(time, "time", lambda: t0 + 60.0 + 11.0 * 3600.0)
+    # +21h: no-verify sibling s02 finishes -> on_apply_before_done HALTS on active wall-clock expiry
+    monkeypatch.setattr(time, "time", lambda: t0 + 60.0 + 21.0 * 3600.0)
     halt = arw.on_apply_before_done(plan_dir, "s02", "DONE", verify_pending=False)
     assert halt is not None and halt["action"] == "halted" and "wall-clock cap reached" in halt["reason"]
 

@@ -11,6 +11,9 @@ in the source worktree `~/your-private-harness`, then deploy (`gearbox-deploy` o
 
 ## Process
 
+When a request describes what a skill should do on future runs, write that behavior into the skill.
+Use fixtures to test it. Run the described task now only if the user also asks for it.
+
 1. **Gather requirements** - ask user about:
    - What task/domain does the skill cover?
    - What specific use cases should it handle?

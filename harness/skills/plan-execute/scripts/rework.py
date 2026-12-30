@@ -20,17 +20,18 @@ import escalation as esca
 import halt_clears
 import manifest_io as mio
 import outcomes as outc
+import rework_notes as rwn
 import route_at_dispatch as rad
 import run_state_io as rsi
 import safe_json as sj
+import session_recovery as recovery
+import stuck_council as sc
 import stuck_protocol as sp
 import untrusted_block as ub
+import verify_hold as vh
 from verify_pass import GATE_ACCEPTED, GATE_PASSED
 from verify_paths import (GATE_FAILED, _feedback_path, _html, _save_state,
                           verify_state_path)
-
-
-
 
 # --------------------------------------------------------------------------
 # Fail → rework or halt
@@ -75,7 +76,9 @@ def _escalation_descriptor(plan_dir, session_id, steps=None):
         except _run.UnroutableCodexSession:
             return None
     else:
-        model = _run._normalize_model(session.get("model"))
+        esc_provider = rad.escalation_provider(plan_dir, manifest, session_id, lane)
+        raw_model = (session.get("model") or "").strip() or None
+        model = raw_model if esc_provider == "google" else _run._normalize_model(raw_model)
         reasoning = _run._reasoning_tier(session.get("reasoning"))
     return _run._escalation_descriptor(
         plan_dir, manifest, session, model, reasoning, steps=steps, lane=lane,
@@ -238,12 +241,7 @@ def _root_cause_first(excerpt):
 
 
 def _gate_failed(plan_dir, session_id, state, gate, excerpt, *, gates=None, args=None, telemetry_recorded=False):
-    """Record a failed gate, then take exactly one of two branches.
-
-    Split into _reworked / _halted when this function moved out of verify.py:
-    a new file gets no grandfathering, so the 114-line original had to become
-    what it always was — a prelude and two mutually exclusive outcomes.
-    """
+    """Record a failed gate, then route to accept_open, consolidate, rework, or halt."""
     if not telemetry_recorded:
         arw.record_gate_telemetry(plan_dir, session_id, state, gate, excerpt, 1, passed=False)
     state["gate_status"][gate] = GATE_FAILED
@@ -251,24 +249,14 @@ def _gate_failed(plan_dir, session_id, state, gate, excerpt, *, gates=None, args
     fb = _feedback_path(plan_dir, session_id)
     fb.parent.mkdir(parents=True, exist_ok=True)
     attempt = state["rework_count"] + 1
-
-    # RS-03 — the stuck protocol's TRIGGER, recorded rather than asserted. Every
-    # failure here reduces to a normalised root-cause signature kept in run_state;
-    # the SECOND consecutive failure with the same signature arms the protocol and
-    # the research pass goes into the feedback the re-dispatch actually reads. A
-    # different error next time is progress and resets the counter — which is why
-    # this counts signatures, not attempts.
     stuck = sp.record_failure(plan_dir, session_id, excerpt)
-    # CLEAN-BRIEF CONTRACT (ESC-02): what an escalated re-dispatch reads is exactly
-    # this — the ORIGINAL session prompt plus this redacted, bounded file. Never a
-    # prior attempt's transcript. Keeping the rung note in THIS file (rather than
-    # anywhere upstream) makes that guarantee mechanical: there is one file, and it
-    # is the only thing the re-dispatch gains.
     root_first = _root_cause_first(excerpt)
-    fb.write_text(
+    fb.write_text(  # single-writer: per-session verify feedback file
         f"# Verification feedback — {session_id} (attempt {attempt})\n\n"
         f"Gate `{gate}` FAILED. Fix the cause, then this session re-runs and "
-        f"re-verifies.\n\n## Gate output (redacted, tail)\n\n{ub.gate_block(excerpt)}\n"
+        f"re-verifies. Patch only the named findings in-place; avoid speculative "
+        f"refactors or extracting new helper modules unless a quality ratchet fails.\n\n"
+        f"## Gate output (redacted, tail)\n\n{ub.gate_block(excerpt)}\n"
         + root_first
         + (sp.research_prompt(stuck) if stuck["triggered"] else "")
     )
@@ -278,22 +266,27 @@ def _gate_failed(plan_dir, session_id, state, gate, excerpt, *, gates=None, args
                       consecutive=stuck["consecutive"])
 
     auto_res = arw.evaluate_auto_failure(
-        plan_dir, session_id, state, gate, excerpt, fb, gates=gates, args=args,
+        plan_dir, session_id, state, gate, excerpt, fb, gates=gates, args=args, stuck=stuck,
     )
     if auto_res is not None:
         action, info = auto_res
         if action == "halt":
             return _halted(plan_dir, session_id, state, gate, excerpt, fb, stuck,
-                           reason_override=info["reason"])
+                           stop_info=info)
         if action == "accept_open":   # rn-02: mark accepted; the NEXT gate of this pass runs
             import verify as _vfy  # noqa: PLC0415 -- lazy: verify.py imports this module
             state["gate_status"].update(dict.fromkeys(info["gates"], GATE_ACCEPTED))
             _save_state(plan_dir, session_id, state)
             return {**_vfy._advance(plan_dir, session_id, gates, state, dry_run=False, args=args), "accepted_open": info}
+        if action != "consolidate" and stuck["triggered"] and stuck.get("class") != "review-findings" and not info.get("council_diagnosis"):
+            sc.run_host_diagnosis(plan_dir, session_id, stuck, excerpt, fb)
         return _reworked(plan_dir, session_id, state, gate, fb, stuck,
                          max_rework_override=info["max_rework"],
                          consolidation=(action == "consolidate"))
     if state.get("on_fail", "rework") == "rework" and state["rework_count"] < state["max_rework"]:
+        if stuck["triggered"] and stuck.get("class") != "review-findings":
+            if vh.unsafe_verdict(state) is None and arw.classify_gate_safety(gate, excerpt, 1, passed=False).get("allowed_auto") is True:
+                sc.run_host_diagnosis(plan_dir, session_id, stuck, excerpt, fb)
         return _reworked(plan_dir, session_id, state, gate, fb, stuck)
     return _halted(plan_dir, session_id, state, gate, excerpt, fb, stuck)
 
@@ -302,6 +295,7 @@ def _reworked(plan_dir, session_id, state, gate, fb, stuck, *, max_rework_overri
     """Budget remains: spend one rework, and tell the re-dispatch what changed."""
     state["rework_count"] += 1
     state["outcome"] = "rework"
+    note = rwn.append(plan_dir, session_id, state, gate, fb)
     _save_state(plan_dir, session_id, state)
     max_rw = max_rework_override if max_rework_override is not None else state["max_rework"]
     ab.apply_mutation(_html(plan_dir), session_id, status="PARTIAL",
@@ -349,18 +343,16 @@ def _reworked(plan_dir, session_id, state, gate, fb, stuck, *, max_rework_overri
         ))
     return {"action": "rework", "session": session_id, "gate": gate,
             "attempt": state["rework_count"], "max_rework": max_rw,
-            "feedback_file": str(fb),
+            "feedback_file": str(fb), **arw.finding_progress(state, gate), **note,
             **({"consolidation": True} if consolidation else {}),
             **({"escalation_next": nxt} if nxt else {}),
             **({"stuck_protocol": stuck} if stuck["triggered"] else {})}
 
-
-
-def _halted(plan_dir, session_id, state, gate, excerpt, fb, stuck, *, reason_override=None):
+def _halted(plan_dir, session_id, state, gate, excerpt, fb, stuck, *, stop_info=None):
     """No budget left (or on_fail: halt): stop and say where the climb stopped."""
     state["outcome"] = "halted"
     _save_state(plan_dir, session_id, state)
-    reason = reason_override or (
+    reason = (stop_info or {}).get("reason") or (
         f"verify gate {gate} failed; on_fail={state.get('on_fail')}, "
         f"rework {state['rework_count']}/{state['max_rework']} exhausted"
     )
@@ -391,10 +383,14 @@ def _halted(plan_dir, session_id, state, gate, excerpt, fb, stuck, *, reason_ove
     if ladder:
         reason += f". {ladder}"
     ab.apply_mutation(_html(plan_dir), session_id, status="BLOCKED", note=reason)
-    rsi.set_halt(plan_dir, f"{session_id}: {reason}", session_id)
+    directive = recovery.verification_stop(plan_dir, session_id, stop_info)
+    local = directive.get("next") == "continue_independent"
+    if not local:
+        kind = "verification_limit" if directive.get("next") == "report_blocker" else None
+        rsi.set_halt(plan_dir, f"{session_id}: {reason}", session_id, kind=kind)
     rsi.release_lock(plan_dir)
     rsi.log_event(plan_dir, "verify_failed", session_ids=[session_id], gate=gate,
-                  excerpt=excerpt[:200])
+                  excerpt=excerpt[:200], recovery=directive)
     # TEL-01 — rework exhausted (or on_fail: halt fired on the first failure);
     # either way there is no result enum value beyond "exhausted" for a verify
     # halt, so both causes record the same result — the halt reason string
@@ -403,7 +399,8 @@ def _halted(plan_dir, session_id, state, gate, excerpt, fb, stuck, *, reason_ove
               verified=False, attempt=state["rework_count"] + 1, rework_count=state["rework_count"],
               gates_failed=sorted(state.get("failures") or {})[:3],
               stuck_armed=stuck["triggered"])
-    return {"action": "halted", "session": session_id, "gate": gate, "reason": reason,
+    return {"action": "blocked" if local else "halted", "session": session_id, "gate": gate, "reason": reason,
+            **({"recovery": directive} if directive else {}),
             "feedback_file": str(fb),
             **({"stuck_protocol": stuck} if stuck["triggered"] else {})}
 

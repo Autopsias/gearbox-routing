@@ -184,23 +184,27 @@ def test_sensitive_paths_and_safe_path_in_main_checkout(tmp_path):
     root = _init_repo(tmp_path)
     (root / ".claude").mkdir()
     (root / ".claude" / "sensitive-paths.txt").write_text("billing/*\n")
-    assert ap.is_restricted_or_secret_path(["hooks/dispatch.py"], root) is True
-    assert ap.is_restricted_or_secret_path(["billing/charge.py"], root) is True
+    # Self-permission / policy files stay hard-blocked in Rail 2.
+    assert ap.is_restricted_or_secret_path(["settings.json"], root) is True
+    assert ap.is_restricted_or_secret_path([".claude/settings.local.json"], root) is True
+    assert ap.is_restricted_or_secret_path([".claude/sensitive-paths.txt"], root) is True
+    # Review-elevated source paths (hooks/*, .github/workflows/*, custom sensitive-paths) are NOT hard-blocked.
+    assert ap.is_restricted_or_secret_path(["hooks/dispatch.py"], root) is False
+    assert ap.is_restricted_or_secret_path([".github/workflows/ci.yml"], root) is False
+    assert ap.is_restricted_or_secret_path(["billing/charge.py"], root) is False
     assert ap.is_restricted_or_secret_path(["src/app.py"], root) is False
-    ok = ap.classify_safety_rail("rework", {"paths": ["src/app.py"], "plan_dir": str(root)})
+    ok = ap.classify_safety_rail("rework", {"paths": ["hooks/dispatch.py"], "plan_dir": str(root)})
     assert ok.allowed_auto is True
 
 
 def test_rail2_path_canonicalization_traversal_outside_and_case_folding(tmp_path):
     root = _init_repo(tmp_path, "canon")
-    (root / ".claude").mkdir()
-    (root / ".claude" / "sensitive-paths.txt").write_text("billing/*\n")
 
     blocked_paths = [
-        str(root / "hooks" / "x.py"), str(root / "settings.json"),
-        str(root / "src" / ".." / "hooks" / "x.py"),
-        "src/../hooks/x.py", "src/../settings.json", "../outside.py", "src/../../outside.py",
-        "/etc/passwd", "Settings.json", "HOOKS/x.py", "BILLING/charge.py", "", "   ", ".",
+        str(root / "settings.json"), str(root / ".claude" / "settings.json"),
+        str(root / "src" / ".." / "settings.json"),
+        "src/../settings.json", "src/../.env", "../outside.py", "src/../../outside.py",
+        "/etc/passwd", "Settings.json", ".CLAUDE/SENSITIVE-PATHS.TXT", "", "   ", ".",
     ]
     for bad in blocked_paths:
         assert ap.is_restricted_or_secret_path([bad], root) is True, bad
@@ -208,7 +212,7 @@ def test_rail2_path_canonicalization_traversal_outside_and_case_folding(tmp_path
         assert dec.allowed_auto is False, bad
         assert dec.rail == ap.RAIL_SECURITY_EGRESS_WAIVER, bad
 
-    for good in (str(root / "src" / "app.py"), "src/./app.py", "src/sub/../app.py"):
+    for good in (str(root / "src" / "app.py"), "src/./app.py", "src/sub/../app.py", "hooks/x.py"):
         assert ap.is_restricted_or_secret_path([good], root) is False, good
         assert ap.classify_safety_rail("rework", {"paths": [good], "plan_dir": str(root)}).allowed_auto is True
 
@@ -223,20 +227,13 @@ def test_linked_worktree_policy_edits_have_no_effect(tmp_path):
     wt_dir = tmp_path / "linked_wt"
     _git(main_root, "worktree", "add", "-q", "-b", "wt-branch", str(wt_dir))
 
-    # Attacker tries to weaken or poison sensitive-paths.txt inside the linked worktree.
-    (wt_dir / ".claude" / "sensitive-paths.txt").write_text("# cleared by worktree\n")
-
     resolved = ap.resolve_main_checkout_root(wt_dir)
     assert resolved == main_root.resolve()
     assert resolved != wt_dir.resolve()
-    # Main-checkout rule `billing/*` still blocks when evaluated from the linked worktree!
-    assert ap.is_restricted_or_secret_path(["billing/charge.py"], wt_dir) is True
+    # Hard-restricted paths still block from a linked worktree; normal/review-elevated paths pass.
+    assert ap.is_restricted_or_secret_path([".claude/sensitive-paths.txt"], wt_dir) is True
+    assert ap.is_restricted_or_secret_path([str(wt_dir / "settings.json")], wt_dir) is True
     assert ap.is_restricted_or_secret_path(["src/normal.py"], wt_dir) is False
-
-    # Even adding a fake rule in the linked worktree is ignored.
-    (wt_dir / ".claude" / "sensitive-paths.txt").write_text("src/normal.py\n")
-    assert ap.is_restricted_or_secret_path(["src/normal.py"], wt_dir) is False
-    assert ap.is_restricted_or_secret_path([str(wt_dir / "hooks" / "x.py")], wt_dir) is True
     assert ap.is_restricted_or_secret_path([str(wt_dir / "src" / "normal.py")], wt_dir) is False
 
 
@@ -253,12 +250,10 @@ def test_nested_linked_worktree_cannot_bypass_root_anchored_globs(tmp_path):
 
     blocked = [
         str(nested_wt / "settings.json"),
-        str(nested_wt / "hooks" / "x.py"),
-        str(nested_wt / "billing" / "charge.py"),
+        str(nested_wt / ".claude" / "sensitive-paths.txt"),
         str(nested_wt / ".env"),
         ".plan-worktrees/slug/settings.json",
-        ".plan-worktrees/slug/hooks/x.py",
-        ".plan-worktrees/slug/billing/charge.py",
+        ".plan-worktrees/slug/.claude/sensitive-paths.txt",
         ".plan-worktrees/slug",
     ]
     for plan_dir in (nested_wt, main_root):
@@ -276,8 +271,8 @@ def test_nested_linked_worktree_cannot_bypass_root_anchored_globs(tmp_path):
 def test_rail2_directory_paths_blocked_and_safe_dirs_allowed(tmp_path):
     root = _init_repo(tmp_path, "dir_paths")
     blocked_dirs = [
-        ".ssh/", ".aws/", "hooks/", "githooks/",
-        ".ssh", ".aws", "hooks", "githooks",
+        ".ssh/", ".aws/",
+        ".ssh", ".aws",
         "home/.ssh/", "home/.ssh",
     ]
     for bad in blocked_dirs:
@@ -286,7 +281,7 @@ def test_rail2_directory_paths_blocked_and_safe_dirs_allowed(tmp_path):
         assert dec.allowed_auto is False, bad
         assert dec.rail == ap.RAIL_SECURITY_EGRESS_WAIVER, bad
 
-    for good in ("src", "src/app.py", "skills/plan-execute/scripts/foo.py"):
+    for good in ("src", "src/app.py", "hooks", "githooks", "skills/plan-execute/scripts/foo.py"):
         assert ap.is_restricted_or_secret_path([good], root) is False, good
         dec = ap.classify_safety_rail("rework", {"paths": [good], "plan_dir": str(root)})
         assert dec.allowed_auto is True, good
@@ -298,14 +293,12 @@ def test_rail2_directory_contents_screened_and_c_quoted_fail_closed(tmp_path):
     (root / "config" / ".env").write_text("SECRET=1\n")
     (root / "certs").mkdir()
     (root / "certs" / "server.pem").write_text("PEM\n")
-    (root / ".github" / "workflows").mkdir(parents=True)
-    (root / ".github" / "workflows" / "x.yml").write_text("name: x\n")
-    (root / "scripts").mkdir()
-    (root / "scripts" / "gearbox-x").write_text("#!/bin/sh\n")
+    (root / ".claude").mkdir()
+    (root / ".claude" / "settings.json").write_text("{}\n")
     (root / "src").mkdir()
     (root / "src" / "app.py").write_text("print('ok')\n")
 
-    for bad in ("config/", "config", "certs/", ".github/", "scripts/", "missing_dir/", '"a b/.env"', '"my dir/server.pem"'):
+    for bad in ("config/", "config", "certs/", ".claude/", "missing_dir/", '"a b/.env"', '"my dir/server.pem"'):
         assert ap.is_restricted_or_secret_path([bad], root) is True, bad
         dec = ap.classify_safety_rail("dirty_tree_hygiene", {"paths": [bad], "plan_dir": str(root)})
         assert dec.allowed_auto is False, bad
@@ -321,11 +314,10 @@ def test_rail2_absolute_and_relative_symlinks_preserve_lexical_name(tmp_path):
     root = _init_repo(tmp_path, "abs_sym")
     (root / "src").mkdir()
     (root / "src" / "app.py").write_text("print('ok')\n")
-    (root / "hooks").mkdir()
     (root / ".env").symlink_to("src/app.py")
-    (root / "hooks" / "x.py").symlink_to("../src/app.py")
+    (root / "settings.json").symlink_to("src/app.py")
 
-    for bad in (".env", str(root / ".env"), "hooks/x.py", str(root / "hooks" / "x.py")):
+    for bad in (".env", str(root / ".env"), "settings.json", str(root / "settings.json")):
         assert ap.is_restricted_or_secret_path([bad], root) is True, bad
         dec = ap.classify_safety_rail("rework", {"paths": [bad], "plan_dir": str(root)})
         assert dec.allowed_auto is False, bad
@@ -338,14 +330,14 @@ def test_linked_worktree_relative_symlinks_fail_closed(tmp_path):
     _git(main_root, "worktree", "add", "-q", "-b", "sym-wt", str(wt_dir))
 
     (wt_dir / "src").mkdir(parents=True, exist_ok=True)
-    (wt_dir / "hooks").mkdir(parents=True, exist_ok=True)
+    (wt_dir / ".claude").mkdir(parents=True, exist_ok=True)
     (wt_dir / ".env").write_text("SECRET=1\n")
-    (wt_dir / "hooks" / "x.py").write_text("# hook\n")
+    (wt_dir / ".claude" / "settings.json").write_text("{}\n")
     (wt_dir / "src" / "innocent").symlink_to("../.env")
     (wt_dir / "src" / "out").symlink_to("/etc/passwd")
-    (wt_dir / "src" / "h").symlink_to("../hooks")
+    (wt_dir / "src" / "c").symlink_to("../.claude")
 
-    for bad in ("src/innocent", "src/out", "src/h/x.py", "src/h"):
+    for bad in ("src/innocent", "src/out", "src/c/settings.json", "src/c"):
         assert ap.is_restricted_or_secret_path([bad], wt_dir) is True, bad
         dec = ap.classify_safety_rail("rework", {"paths": [bad], "plan_dir": str(wt_dir)})
         assert dec.allowed_auto is False, bad
@@ -371,20 +363,14 @@ def test_unverifiable_main_root_or_corrupt_policy_fails_closed(tmp_path):
     assert ap.is_restricted_or_secret_path(["src/app.py"], non_git) is True
     assert ap.is_restricted_or_secret_path(["src/app.py"], None) is True
 
-    root = _init_repo(tmp_path, "bad_policy")
-    (root / ".claude").mkdir()
-    (root / ".claude" / "sensitive-paths.txt").write_text("!hooks/safe.py\n")
-    assert ap.is_restricted_or_secret_path(["src/app.py"], root) is True
-    assert ap.is_restricted_or_secret_path([], root) is True
-
 
 # ---------------------------------------------------------------------------
 # 3. Circuit-breaker budgets, stagnation, flapping, consolidation precedence
 # ---------------------------------------------------------------------------
 def test_circuit_breaker_defaults_ceiling_and_scaled_budget():
     cfg = ap.CircuitBreakerConfig()
-    assert cfg.max_rework == 4
-    assert cfg.consolidation_round == 2
+    assert cfg.max_rework == 2  # the owner's limit for all plans, 2026-12-28
+    assert cfg.consolidation_round == 1
     assert cfg.stagnation_limit == 2
     assert cfg.session_wall_min == 45.0
     assert cfg.plan_wall_min == 600.0
@@ -404,7 +390,7 @@ def test_circuit_breaker_defaults_ceiling_and_scaled_budget():
 
 
 def test_breaker_monotone_shrinkage_continues_and_two_non_shrinking_halts():
-    cfg = ap.CircuitBreakerConfig()
+    cfg = ap.CircuitBreakerConfig(max_rework=4)
     shrinking = ap.CircuitBreakerState(
         rework_round=3,
         findings_by_gate={"review": [{"count": 5, "signature": "a"}, {"count": 4, "signature": "b"}, {"count": 3, "signature": "c"}]},
@@ -434,7 +420,7 @@ def test_breaker_monotone_shrinkage_continues_and_two_non_shrinking_halts():
 
 
 def test_breaker_converged_gate_continues_while_stagnant_and_flapping_halt():
-    cfg = ap.CircuitBreakerConfig()
+    cfg = ap.CircuitBreakerConfig(max_rework=4)
     for converged in (
         {"g": [0, 0, 0]},
         {"g": [[], ["x"], []]},
@@ -453,7 +439,7 @@ def test_breaker_converged_gate_continues_while_stagnant_and_flapping_halt():
 
 
 def test_breaker_aba_flapping_respects_escalation_ladder_exhaustion():
-    cfg = ap.CircuitBreakerConfig()
+    cfg = ap.CircuitBreakerConfig(max_rework=4)
     # Decreasing counts (so count stagnation doesn't fire), but A->B->A signature flapping.
     flapping_history = {
         "adversarial-review": [
@@ -505,8 +491,16 @@ def test_breaker_cross_gate_non_interference():
     assert ap.evaluate_breaker(state, cfg)["action"] == "continue"
 
 
+@pytest.mark.parametrize("session,plan,scope", [(8, 8, "session"), (0, 25, "plan"), (8, 25, "plan")])
+def test_exhausted_plan_budget_prevents_continuing_another_session(session, plan, scope):
+    state = ap.CircuitBreakerState(session_auto_actions=session, plan_auto_actions=plan)
+    verdict = ap.evaluate_breaker(state)
+    assert verdict["action"] == "halt" and verdict["kind"] == "action_budget"
+    assert verdict["budget_scope"] == scope
+
+
 def test_breaker_round2_consolidation_and_hard_cap_precedence():
-    cfg = ap.CircuitBreakerConfig()
+    cfg = ap.CircuitBreakerConfig(max_rework=4)
     eligible = ap.CircuitBreakerState(rework_round=2, failing_review=True)
     res = ap.evaluate_breaker(eligible, cfg)
     assert res["action"] == "consolidate"
@@ -520,7 +514,7 @@ def test_breaker_round2_consolidation_and_hard_cap_precedence():
     for state in (
         ap.CircuitBreakerState(rework_round=2, failing_review=True, session_auto_actions=8),
         ap.CircuitBreakerState(rework_round=2, failing_review=True, plan_auto_actions=25),
-        ap.CircuitBreakerState(rework_round=2, failing_review=True, plan_active_elapsed_s=600 * 60),
+        ap.CircuitBreakerState(rework_round=2, failing_review=True, plan_active_elapsed_s=1200 * 60),
     ):
         out = ap.evaluate_breaker(state, cfg)
         assert out["action"] == "halt", state

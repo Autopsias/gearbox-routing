@@ -26,6 +26,7 @@ from external_results import (
     common_git_dir,
     parallel_safety,
     publish,
+    read,
     repo_lock,
     resolve_card_commit,
     resolve_commit,
@@ -83,6 +84,18 @@ def _resolve_target_commit(repo, commit):
         if sha:
             return sha
     return resolve_commit(repo, "HEAD", allow_head=True)
+
+
+def _repeat_reason(repo, target_commit):
+    """Why a run without --commit would only repeat a saved pass of an old commit, else ""."""
+    head = resolve_commit(repo, "HEAD", allow_head=True)
+    if head == target_commit:
+        return ""
+    rec, _ = read(repo, "test.suite", target_commit)
+    if rec is None or rec["status"] != "pass":
+        return ""
+    return (f"not run: the scorecard is for {target_commit[:8]}, which passed already, and HEAD is "
+            f"{head[:8]}. Run `health.py collect` first, then this again (or name a commit with --commit)")
 
 
 def _read_target_spec(repo, commit, target):
@@ -276,6 +289,10 @@ def record(repo, set_result, *, commit=None, wait_lock=False, target=None,
         out = {"status": "pending", "detail": f"invalid or unresolvable commit: {commit!r}"}
         print(json.dumps(out))
         return out
+    if commit is None and (why := _repeat_reason(repo, target_commit)):
+        out = {"status": "pending", "detail": why}
+        print(json.dumps(out))
+        return out
     spec = _read_target_spec(repo, target_commit, target_name)
     cap = target_cap_seconds(spec)
     guard = has_no_test_guard(spec)
@@ -286,7 +303,8 @@ def record(repo, set_result, *, commit=None, wait_lock=False, target=None,
         with repo_lock(repo, "suite", wait=wait_lock, deadline_s=cap, holder="suite-remote"):
             try:
                 with clean_head_worktree(repo, "suite", commit=target_commit, create=create_worktree) as wt:
-                    cmd = [*_cirun_argv(cirun_cmd), "--repo", str(wt), "--target", target_name, "--key", key, "--json"]
+                    # --fresh: this measures run time and test order, so an earlier pass is no answer
+                    cmd = [*_cirun_argv(cirun_cmd), "--repo", str(wt), "--target", target_name, "--key", key, "--json", "--fresh"]
                     rc, stdout, _err = _execute_cirun(cmd, wt, cap)
                     data = _parse_cirun_json(stdout) if rc is not None else None
                     tree_ok = _snapshot_matches_commit(wt, repo, data.get("sha"), target_commit) if data else False

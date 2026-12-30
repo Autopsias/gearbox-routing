@@ -314,7 +314,8 @@ def _warm_worktree_state(plan_dir, manifest, root):
         return None
     branch, path = plan_branch(slug), plan_worktree_path(root, slug)
     state = load_state(plan_dir) or {}
-    if not state or state.get("branch") != branch or not state.get("base_ref") or not state.get("branch_created"):
+    if (not state or state.get("retired") or state.get("branch") != branch
+            or not state.get("base_ref") or not state.get("branch_created")):
         return None
     claim = read_claim(root, slug)
     if not claim or claim.get("branch") != branch or claim.get("path") != str(path):
@@ -365,6 +366,8 @@ def _ensure_under_lease(plan_dir, manifest, root, hook_body):
     state = load_state(plan_dir) or {}
     # §4.1a step 2 — classify ownership BEFORE anything is written.
     _check_namespace(root, branch, path, state)
+    if state.pop("retired", None):  # started again after `retire-plan`: open for the registry and the clean-up
+        _save(plan_dir, state)
     exists = git(["rev-parse", "--verify", "--quiet",
                   f"refs/heads/{branch}"], root)[0] == 0
     if state.get("branch_created") and not exists:

@@ -33,7 +33,7 @@ Before any Codex process exists, `begin` refuses any working tree that trips:
 Fail-closed rules:
 - Missing `gitleaks` on `PATH` refuses and names the missing dependency (no fallback scanner).
 - A scan whose scanned-byte count overshoots its selected surface fails closed.
-- Two SSOT keys clear a hit, both requiring an `expiry`: `content_scan_allowlist` (one reviewed file) and `egress_opt_ins` (whole repo).
+- Two SSOT keys clear a hit, both requiring an `expiry`: `content_scan_allowlist` (one reviewed file) and `egress_opt_ins` (whole repo). A `client_model_approvals` line (client names only, no end date) clears neither rule.
 - Filename substrings (`corpus`/`creds`/`credential`/`secret`) were dropped 2026-07-28.
 
 ### Provider-symmetric verification stamp
@@ -115,11 +115,22 @@ When `begin` reports `active_provider: zai` (`~/.claude-glm` or `PLAN_EXECUTE_RO
   3. `PYBP record-receipt <dir> --session sNN --agent-id <id> --route task --attempt-id <the original id>` BEFORE `apply`, then `apply` its closeout as usual.
   4. If the Task dispatch also returns no final message, stop the loop and report the session id with this Task-only recovery, in order: (1) `python "$HOME/.claude/skills/plan-execute/scripts/run.py" release <plan-dir>` (this orchestrator holds the lock; release it only when no other batch of this plan is in flight); (2) `PLAN_EXECUTE_CLOSEOUT_SCHEMA=off python "$HOME/.claude/skills/plan-execute/scripts/run.py" begin <plan-dir> --sessions sNN [--isolate|--no-isolate]`, passing the same isolation flag the original `begin` used, if any, so the retry keeps the same working checkout; (3) dispatch the returned member on the Task path (with the switch off, a 1-member batch takes the Task path); (4) record the receipt with `--route task` and `apply` as usual. Do NOT run `plan` before this `begin`: for a session with a pre-dispatch checkpoint, `plan --session sNN` re-parks it at AWAITS_REVIEW, while `begin` accepts a DOING session. Run it only while no plan halt is set; if one is set, handle the halt first.
   The cohort counts that attempt as NO RESULT; the Task recovery is not an attempt.
+- **Silent worker (`limit_cmd` says `SILENT`):** follow the four steps above. A test or command that still runs, an ended turn, a Workflow member that still works and time with no internet are never silence (`scripts/agent_silence.py`). Uncommitted work stays in the same worktree: tell the second worker "this work exists; verify it, do not build it again".
 - **Long commands:** a Workflow member is not woken by a `run_in_background` completion notice; the harness forces StructuredOutput when the member ends its turn. For a single-member Workflow dispatch the rule in `rules/llm-review-and-agent-efficiency.md` applies: wait inside the turn with `Monitor` and an until-loop, never `sleep N` then a check.
+- **Tests (every worker):** if a gate, merge check or CI of the plan runs the full suite, a worker runs only the test files of the code it changed. Without such a run it runs the full suite once. It runs the quick commit checks (format, lint, secrets). It never waits for a low load average before a test or gate: it starts it, and the test queue decides.
 - **FALLBACK (the payload has no `closeout_schema`; the operator set `PLAN_EXECUTE_CLOSEOUT_SCHEMA=off`):** the pre-change route. A 1-member claude batch goes on the Task path with no schema. A batch of ≥ 2 claude members uses Workflow with a schema you write by hand, mirroring `closeout-contract.md` (`session` pinned `const` to the member id, `result` enum `[DONE, PARTIAL, BLOCKED]`). A per-member `session: const` makes each sibling's schema differ, so siblings do not share a cache prefix.
 - Reactive degradation applies identically inside Workflow (`fallback_model` @ `fallback_reasoning`, setting `degraded_from`).
 - On Workflow unavailability or hard error, fall back to parallel `Task` calls in a single assistant message.
 - **Workflow seam rule:** human gates (`checkpoint`, `--resume`, shipping confirms) and all `run.py` calls (`begin`/`apply`/`release`/`ship-*`) stay in the main conversation. The H8 sandbox binds workflow agents identically.
+
+## A conflict with main (`main_conflict`)
+
+`begin` of a plan with its own worktree reports whether the plan branch's committed work conflicts with origin's default branch: `none`, `possible`, `conflict` or `unknown`. `possible`: a merge of main touches uncommitted work (git merges throwaway commits of what is staged and of what is on disk, built in a copy of the index; ignored files are not looked at). `uncommitted_overlap` holds the paths git names, which after a rename can be the old or the new name. Record files are left out: a `.md`, `.json`, `.ndjson`, `.jsonl` or `.html` file in `_plans/`, `_plans_index.md`, the `outcomes` files in `evals/routing/`, `projects/*/memory/` or `docs/worth-adopting/`. It is information only.
+
+- Do nothing for the batch that just started.
+- When this batch is final and no session is DOING, merge origin's default branch in the plan worktree before the next `begin`, or leave it to `land`.
+- Between a rework verdict and its `begin`, merge only when Git accepts it without a conflict beside the uncommitted work.
+- Never force a merge. `unknown` is not `none`, and `fetched: false` means the answer is as old as `main_date`.
 
 ## Checkpoint answer injection and Codex egress
 

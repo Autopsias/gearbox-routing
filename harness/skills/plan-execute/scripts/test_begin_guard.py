@@ -195,3 +195,17 @@ def test_a_session_finished_while_begin_waited_for_the_lock_is_refused(tmp_path,
         _begin(plan, ["s02"])
     assert "redispatch" in str(e.value) and _statuses(plan)["s02"] == "DONE"
     assert not (plan / ".lock").exists()
+
+
+def test_begin_refuses_on_an_almost_full_disk_and_nothing_moves(tmp_path, monkeypatch):
+    plan_dir = make_plan(tmp_path, _sessions())
+    before = (Path(plan_dir) / "PLAN.html").read_text()
+    monkeypatch.setenv("PLAN_EXECUTE_MIN_FREE_GB", "10000000")
+    with pytest.raises(SystemExit, match="GB free on the disk"):
+        run.cmd_begin(plan_dir, ["s01"])
+    assert (Path(plan_dir) / "PLAN.html").read_text() == before
+    monkeypatch.setenv("PLAN_EXECUTE_MIN_FREE_GB", "0")
+    assert bg.disk_refusal() is None
+    monkeypatch.setenv("PLAN_EXECUTE_MIN_FREE_GB", "thirty")   # a bad limit never means "no limit"
+    with pytest.raises(ValueError):
+        bg.disk_refusal()

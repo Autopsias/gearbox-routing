@@ -31,6 +31,7 @@ from `_begin_preflight`, which runs before this check.
 Read-only command line: ``python3 begin_guard.py <plan_dir>`` prints one line per
 session: id, status, `allow` or the refusal text. It writes nothing.
 """
+import os
 import sys
 from pathlib import Path
 
@@ -54,11 +55,28 @@ def _closeout_done(plan_dir, sid):
     return bool(co) and co.get("result") == "DONE"
 
 
+MIN_FREE_GB = 30   # one session can add 4-7 GB; a full disk stops swap, git and every other session
+
+
+def disk_refusal(path=None):
+    """Refusal text when the disk has less than MIN_FREE_GB free, or None. The variable
+    PLAN_EXECUTE_MIN_FREE_GB overrides the limit (0 turns the check off)."""
+    st = os.statvfs(path or Path.home())
+    free, need = st.f_bavail * st.f_frsize / 1e9, float(os.environ.get("PLAN_EXECUTE_MIN_FREE_GB") or MIN_FREE_GB)
+    if free >= need:
+        return None
+    return (f"refusing to begin: only {free:.0f} GB free on the disk, and a new session needs {need:.0f} GB. Nothing "
+            "was changed. Free space first (/mac-disk-audit), then run the same command again. To start "
+            "anyway, set PLAN_EXECUTE_MIN_FREE_GB to a lower number.")
+
+
 def anchor_preflight(by_id, html, sessions):
     """Every batch member's anchors, checked BEFORE any mutation (H7-lite).
 
     An unknown session or a missing anchor has to stop the batch while the
-    dashboard is still untouched."""
+    dashboard is still untouched. So does a disk that is almost full."""
+    if (why := disk_refusal()):
+        raise SystemExit(why)
     for sid in sessions:
         if sid not in by_id:
             raise SystemExit(f"unknown session {sid!r}")

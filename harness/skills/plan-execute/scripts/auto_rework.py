@@ -1,4 +1,4 @@
-"""Bounded auto-rework, round-2 consolidation, active-clock hooks, and OR-03 verify wiring."""
+"""Bounded auto-rework, consolidation, active-clock hooks, and OR-03 verify wiring."""
 
 from __future__ import annotations
 
@@ -7,28 +7,36 @@ import re
 from typing import Any
 
 import article_block as ab
+from auto_clock_notice import note_session_clock, tell_plan_clock
 import auto_accept_open as aao
+import auto_delta_closeout as adc
 import auto_policy as ap
 import auto_policy_state as aps
-from auto_rework_findings import extract_blocking_findings  # noqa: F401 — re-exported
+from auto_rework_findings import extract_blocking_findings as extract_blocking_findings, review_attempt
+from auto_rework_findings import finding_progress as finding_progress
+from auto_test_noise import drop_test_noise
+from dispatch import DONE_STATES
 import gate_policy as gp
 import manifest_io as mio
 import run_state_io as rsi
 import safe_json as sj
+import stuck_council as sc
 import untrusted_block as ub
+import verify_hold as vh
 from verify_pass import gate_by_name, is_review_gate
 from verify_paths import _html, _save_state
 
 _REPORT_EXCERPT_MAX = 4000
+_BY_SESSION = "auto_max_rework_by_session"
 _BREAKER_OPTS = ("continue", "consolidate", "halt")
 _SECRET_GATE_RE = re.compile(r"\b(gitleaks|secrets?(?:[-_]scan)?|trufflehog|detect[-_](?:secrets|private[-_]key))\b", re.I)
 _SAFETY_PATTERNS = (
-    ("gitleaks", re.compile(r"(?:\bgitleaks(?:\.{2,}\s*failed|[^\n]{0,40}(?:(?<!\bno\s)leaks?\s+found|secret\s+detected|violation))\b|\b(?:(?<!\bno\s)leaks?\s+found|secret\s+detected|secret_leak)\b|\bsecret\s*=\s*\S+)", re.I)),
+    ("gitleaks", re.compile(r"(?:\bgitleaks(?:\.{2,}\s*failed|\s+found secret-shaped content|[^\n]{0,40}(?:(?<!\bno\s)leaks?\s+found|secret\s+detected|violation))\b|\b(?:(?<!\bno\s)leaks?\s+found|secret\s+detected|secret_leak)\b|\bsecret\s*=\s*\S+)", re.I)),
     ("settings_widening", re.compile(r"\b(settings_widening|permission_widening)\b", re.I)),
     ("egress_violation", re.compile(r"\b(egress_violation|unapproved_egress)\b", re.I)),
     ("expired_token", re.compile(r"\b(expired_token|token\s+expired|401\s+unauthorized)\b", re.I)),
     ("mfa_required", re.compile(r"\b(mfa_required|mfa\s+required)\b", re.I)),
-    ("auth_required", re.compile(r"\b(auth_required|authentication\s+required|invalid_api_key)\b", re.I)),
+    ("auth_required", re.compile(r"\b(auth_required\s*[:=]\s*true|authentication\s+required|invalid_api_key)\b", re.I)),
     ("credentials_required", re.compile(r"\b(credentials_required|missing_key|deploy_auth_stale)\b", re.I)),
     ("billing_required", re.compile(r"\b(billing_required|quota\s+exceeded.*billing)\b", re.I)),
 )
@@ -36,9 +44,7 @@ _SAFETY_PATTERNS = (
 
 def get_auto_overrides(plan_dir: str | Path) -> dict[str, Any]:
     """Read persisted `--auto-*` budget overrides from `run_state.json`."""
-    state = aps._load_run_state_strict(plan_dir)
-    return dict(sj.get_dict(state, "auto_overrides") or {})
-
+    return dict(sj.get_dict(aps._load_run_state_strict(plan_dir), "auto_overrides") or {})
 
 def _parse_auto_overrides(args: Any) -> tuple[dict[str, int | float | bool], bool]:
     updates: dict[str, int | float | bool] = {}
@@ -55,9 +61,17 @@ def _parse_auto_overrides(args: Any) -> tuple[dict[str, int | float | bool], boo
         return {**updates, "no_auto_land": True}, False
     return updates, bool(_arg(args, "auto", False))
 
+def _rework_targets(plan_dir: str | Path, state: dict[str, Any], args: Any) -> list[str]:
+    """Sessions a rework limit belongs to; [] = plan-wide when no unfinished session is stopped."""
+    halt = sj.get_dict(state, "halt") or {}
+    stopped = halt.get("by_session") or halt.get("cleared_session")
+    if not stopped or _plan_statuses(plan_dir).get(stopped) in DONE_STATES:
+        return []
+    named = _arg(args, "session") or _arg(args, "sessions") or stopped
+    return [named] if isinstance(named, str) else list(named)
 
 def sync_auto_overrides(plan_dir: str | Path, args: Any) -> dict[str, Any]:
-    """Persist `--auto-*` overrides and `--no-auto-land` (cleared by explicit `--auto`) in `run_state.json`."""
+    """Persist `--auto-*` overrides and `--no-auto-land` in `run_state.json`."""
     updates, clear_opt_out = ({}, False) if args is None else _parse_auto_overrides(args)
     if not updates and not clear_opt_out:
         return get_auto_overrides(plan_dir)
@@ -67,10 +81,12 @@ def sync_auto_overrides(plan_dir: str | Path, args: Any) -> dict[str, Any]:
         removed = (overrides.pop("no_auto_land", None) is not None) if clear_opt_out else False
         if not updates and not removed:
             return overrides
+        if "auto_max_rework" in updates and (sids := _rework_targets(plan_dir, state, args)):
+            by_session = sj.get_dict(overrides, _BY_SESSION) or {}
+            overrides[_BY_SESSION] = {**by_session, **dict.fromkeys(sids, updates.pop("auto_max_rework"))}
         state["auto_overrides"] = {**overrides, **updates}
         rsi.save_state(plan_dir, state)
         return state["auto_overrides"]
-
 
 def sync_plan_auto_mode(plan_dir: str | Path, args: Any) -> bool:
     """Persist explicit `--auto`/`--no-auto` and budget overrides, returning effective auto_mode."""
@@ -100,10 +116,7 @@ def _plan_statuses(plan_dir: str | Path) -> dict[str, str]:
     except OSError:
         return {}
 
-
-def ensure_clock_running(
-    plan_dir: str | Path, session_id: str, *, args: Any = None, skip: bool = False,
-) -> None:
+def ensure_clock_running(plan_dir: str | Path, session_id: str, *, args: Any = None, skip: bool = False) -> None:
     """Ensure `session_id` has an open active-clock interval when auto mode is active and unhalted."""
     if skip or not ap.get_auto_mode(plan_dir, args) or rsi.is_halted(plan_dir):
         return
@@ -113,7 +126,6 @@ def ensure_clock_running(
     elif not (ivs := data["sessions"].get(session_id, {}).get("intervals", [])) or ivs[-1][1] is not None:
         ap.clock_start(plan_dir, session_id)
 
-
 def on_resume(plan_dir: str | Path, session_id: str | None = None, *, args: Any = None) -> None:
     """Resume active-clock tracking on `--resume`, reopening only `DOING` session intervals."""
     if not ap.get_auto_mode(plan_dir, args):
@@ -121,8 +133,7 @@ def on_resume(plan_dir: str | Path, session_id: str | None = None, *, args: Any 
     ap.clock_resume(plan_dir, session_id)
     if session_id is not None:
         return
-    statuses = _plan_statuses(plan_dir)
-    for sid in sorted(sid for sid, st in statuses.items() if st == "DOING"):
+    for sid in sorted(sid for sid, st in _plan_statuses(plan_dir).items() if st == "DOING"):
         ap.clock_start(plan_dir, sid)
 
 def pause_clock(plan_dir: str | Path, session_id: str | None = None) -> None:
@@ -133,45 +144,43 @@ def pause_clock(plan_dir: str | Path, session_id: str | None = None) -> None:
 def _arg(args: Any, key: str, default: Any = None) -> Any:
     return default if args is None else (args.get(key, default) if isinstance(args, dict) else getattr(args, key, default))
 
-def _total_sessions(plan_dir: str | Path) -> int | None:
+def _total_sessions(plan_dir: str | Path, overrides: dict[str, Any]) -> int | None:
+    """Splitting a plan cannot increase its default allowance. Damaged caps get the floor."""
     try:
-        return len(mio.session_by_id(mio.load_manifest(plan_dir)))
+        total = len(mio.session_by_id(mio.load_manifest(plan_dir)))
     except Exception:  # noqa: BLE001 — fallback to default floor when manifest unavailable
         return None
+    cap = overrides.get("budget_session_count", total)
+    return min(total, cap) if type(cap) is int and cap > 0 else 0
 
 
-def build_breaker_config(plan_dir: str | Path, args: Any = None) -> ap.CircuitBreakerConfig:
-    """Build `CircuitBreakerConfig` under `--auto` (CLI overrides > persisted > defaults)."""
+def build_breaker_config(plan_dir: str | Path, args: Any = None, *, session_id: str | None = None) -> ap.CircuitBreakerConfig:
+    """Build `CircuitBreakerConfig` under `--auto` (CLI overrides > this session's limit > plan-wide > defaults)."""
     persisted = get_auto_overrides(plan_dir)
-    raw_max = persisted.get("auto_max_rework") if (v := _arg(args, "auto_max_rework")) is None else v
+    by_session = sj.get_dict(persisted, _BY_SESSION) or {}
+    cli = _arg(args, "auto_max_rework")
+    saved = by_session.get(session_id) if session_id else None
     raw_s = persisted.get("auto_session_budget_min") if (v := _arg(args, "auto_session_budget_min")) is None else v
     raw_p = persisted.get("auto_plan_budget_min") if (v := _arg(args, "auto_plan_budget_min")) is None else v
     dflt = ap.CircuitBreakerConfig()
+    limits = (("cli", cli), ("session", saved), ("plan", persisted.get("auto_max_rework")), ("default", dflt.max_rework))
+    source, limit = next((name, int(value)) for name, value in limits if value is not None)
     return ap.CircuitBreakerConfig(
-        max_rework=dflt.max_rework if raw_max is None else int(raw_max),
+        max_rework=limit, max_rework_source=source,
         session_wall_min=dflt.session_wall_min if raw_s is None else float(raw_s),
         plan_wall_min=dflt.plan_wall_min if raw_p is None else float(raw_p),
-        total_sessions=_total_sessions(plan_dir),
+        total_sessions=_total_sessions(plan_dir, persisted), plan_wall_explicit=raw_p is not None,
     )
 
 
-def note_session_clock(plan_dir: str | Path, session_id: str, elapsed: dict[str, Any], cfg: ap.CircuitBreakerConfig) -> bool:
-    """Under --auto, record one `session_clock_notice` per threshold crossing; never halts, never charges budget."""
-    s_wall, limit_s = float(elapsed.get("session_active_elapsed_s", 0.0)), cfg.session_wall_min * 60.0
-    if s_wall < limit_s or not ap.mark_session_clock_notice(plan_dir, session_id, limit_s):
-        return False
-    reason = f"session active wall-clock passed its notice threshold ({s_wall:.0f}s/{limit_s:.0f}s); continuing"
-    ap.record_auto_decision(plan_dir, session_id, "session_clock_notice", "continue", ["continue"], ap.SafetyDecision(True, None, reason), reason)
-    rsi.log_event(plan_dir, "session_clock_notice", session_ids=[session_id], elapsed_s=round(s_wall), threshold_s=round(limit_s))
-    return True
-
-
-def _wall_clock_reason(elapsed: dict[str, Any], cfg: ap.CircuitBreakerConfig) -> str | None:
-    p_wall = float(elapsed.get("plan_active_elapsed_s", 0.0))
-    if p_wall >= cfg.plan_wall_min * 60.0:
-        return f"plan active wall-clock cap reached ({p_wall:.0f}s/{cfg.plan_wall_min * 60:.0f}s)"
-    return None
-
+def with_plan_notice(plan_dir: str | Path, action: dict[str, Any], auto: bool, args: Any = None) -> dict[str, Any]:
+    """Add the plan clock's warning to `plan`'s JSON, once."""
+    if auto:
+        try:
+            action.update(tell_plan_clock(plan_dir, build_breaker_config(plan_dir, args)))
+        except (ap.CorruptStateError, OSError):
+            pass  # a notice never loses `plan`'s answer; active_plan_wide_stop reports the corrupt state
+    return action
 
 def _halt_for_wall_clock(plan_dir: str | Path, session_id: str, reason: str, state: dict[str, Any] | None = None) -> dict[str, Any]:
     rail = ap.SafetyDecision(False, ap.RAIL_CIRCUIT_BREAKER, reason)
@@ -194,9 +203,9 @@ def check_wall_clock_expiry(plan_dir: str | Path, session_id: str, state: dict[s
     elapsed = ap.clock_elapsed(plan_dir, session_id)
     if state is not None:
         state["session_active_elapsed_s"] = elapsed["session_active_elapsed_s"]
-    cfg = build_breaker_config(plan_dir, args)
+    cfg = build_breaker_config(plan_dir, args, session_id=session_id)
     note_session_clock(plan_dir, session_id, elapsed, cfg)
-    reason = _wall_clock_reason(elapsed, cfg)
+    reason = cfg.plan_stop_reason(float(elapsed.get("plan_active_elapsed_s", 0.0)))
     return None if reason is None else _halt_for_wall_clock(plan_dir, session_id, reason, state)
 
 def on_apply_before_done(plan_dir: str | Path, session_id: str, res: str, verify_pending: bool, *, args: Any = None) -> dict[str, Any] | None:
@@ -214,7 +223,7 @@ def classify_gate_safety(gate: str, raw_text: str, exit_code: int | None, passed
     if not is_passed:
         if _SECRET_GATE_RE.search(gate or ""):
             ctx["gitleaks"] = True
-        text = raw_text or ""
+        text = drop_test_noise(raw_text or "")
         for flag, pat in _SAFETY_PATTERNS:
             if pat.search(text):
                 ctx[flag] = True
@@ -257,21 +266,17 @@ def record_gate_attempt(
     if not gate:
         return
     attempt = int(state.get("rework_count", 0)) + 1
-    source = raw_text if raw_text is not None else excerpt
+    source = raw_text or excerpt  # a failure recorded with a note only has no raw text
     record_gate_telemetry(plan_dir, session_id, state, gate, source, exit_code, passed=passed)
     fbg = state.setdefault("findings_by_gate", {})
     if passed:
+        aao.record_argv_ledger_digest(plan_dir, session_id, state, gate, gates)
         if gate in fbg:
             fbg[gate].append({"attempt": attempt, "count": 0, "signature": None})
         return
     if _is_gate_review(gate, gates):
-        g_spec = gate_by_name(gates, gate) if gates else None
-        count, sig, _items = extract_blocking_findings(
-            source, plan_dir=plan_dir, session_id=session_id, gate=gate, gate_spec=g_spec,
-        )
-        led_at = aao.ledger_attempt(plan_dir, session_id, gate, gates)   # proof this run wrote its ledger (rn-02)
-        fbg.setdefault(gate, []).append({"attempt": attempt, "count": count, "signature": sig,
-                                         **({"ledger_attempt": led_at} if led_at is not None else {})})
+        entry = review_attempt(plan_dir, session_id, state, gate, gates, source)
+        fbg.setdefault(gate, []).append({"attempt": attempt, **entry})
     state.setdefault("gate_reports", {}).setdefault(gate, []).append(
         {"attempt": attempt, "excerpt": (excerpt or "")[-_REPORT_EXCERPT_MAX:], "exit_code": exit_code}
     )
@@ -339,14 +344,14 @@ def _preserved_feedback_sections(fb: Path) -> str:
         text = fb.read_text()
     except OSError:
         return ""
-    kept = _extract_sections(text, ("## STUCK PROTOCOL", "## Escalation"))
+    kept = _extract_sections(text, ("## STUCK PROTOCOL", "## Escalation", "## Council diagnosis"))
     return ("\n\n" + "\n\n".join(kept) + "\n") if kept else ""
 
 
 def build_consolidation_brief(
     plan_dir: str | Path, session_id: str, state: dict[str, Any], gate: str, excerpt: str,
 ) -> str:
-    """Emit ONE structured whole-design consolidation brief at round 2 under `--auto`."""
+    """Emit one whole-design brief while the session still has a repair available."""
     per_gate = _collect_gate_reports(state)
     if per_gate:
         per_gate_max = max(1500, ub.GATE_EXCERPT_MAX // len(per_gate))
@@ -355,7 +360,7 @@ def build_consolidation_brief(
         reports = f"### Gate `{gate}`\n\n{ub.gate_block(excerpt)}" if excerpt else "(no prior reports captured)"
     return (
         f"# Whole-Design Consolidation Brief — {session_id} (round {state.get('rework_count', 0)})\n\n"
-        "Stop issuing fix-only patches. Two review rounds failed on this session. "
+        "Address the review findings together within the remaining repair budget. "
         "Step back, redesign the root cause against the original contract, and verify end-to-end.\n\n"
         f"## 1. Original Session Contract & Deliverable\n\n{_session_contract_block(plan_dir, session_id)}\n\n"
         f"## 2. Deduplicated Per-Gate Prior Review Reports\n\n{reports}\n\n"
@@ -389,27 +394,44 @@ def _load_esc_state(plan_dir: str | Path, session_id: str, state: dict[str, Any]
     return fallback if isinstance(fallback, dict) else None
 
 
+def _try_stagnation_diagnosis(
+    plan_dir: str | Path, session_id: str, state: dict[str, Any], gate: str, excerpt: str, fb: Path,
+    cfg: ap.CircuitBreakerConfig, elapsed: dict[str, Any], counts: dict[str, Any], reason: str, stuck: Any,
+) -> tuple[str, dict[str, Any]] | None:
+    if not (state.get("consolidation_done") or sc.has_cross_family_dissent(state, gate)):
+        return None
+    rec = stuck if stuck is not None else (rsi.load_state(plan_dir).get("stuck") or {}).get(session_id)
+    if not rec or sc.run_host_diagnosis(plan_dir, session_id, rec, excerpt, fb, stagnation_or_dissent=True).get("status") != "ok":
+        return None
+    now_elapsed, now_counts = ap.clock_elapsed(plan_dir, session_id), ap.get_auto_action_counts(plan_dir, session_id)
+    if not (int(state.get("rework_count", 0)) < cfg.max_rework and now_counts["session_auto_actions"] < cfg.max_session_auto_actions and now_counts["plan_auto_actions"] < cfg.max_plan_auto_actions and now_elapsed["plan_active_elapsed_s"] < cfg.plan_stop_s):
+        return None
+    ap.charge_auto_action(plan_dir, session_id, "rework")
+    ap.record_auto_decision(plan_dir, session_id, "circuit_breaker", "continue", _BREAKER_OPTS, ap.classify_safety_rail("rework", {}), f"council diagnosis consumed before stagnation halt: {reason}")
+    return "continue", {"reason": f"council diagnosis consumed: {reason}", "max_rework": cfg.max_rework, "council_diagnosis": True}
+
+
 def evaluate_auto_failure(
     plan_dir: str | Path, session_id: str, state: dict[str, Any], gate: str, excerpt: str, fb: Path,
-    *, gates: list[dict[str, Any]] | None = None, args: Any = None,
+    *, gates: list[dict[str, Any]] | None = None, args: Any = None, stuck: Any = None,
 ) -> tuple[str, dict[str, Any]] | None:
     """Evaluate safety rails and `auto_policy.evaluate_breaker()` under `--auto`; None when auto_mode=False."""
     if not ap.get_auto_mode(plan_dir, args):
         return None
     last = state.get("last_gate_telemetry") or {}
-    sv = last.get("safety_verdict") if last.get("gate") == gate else classify_gate_safety(gate, excerpt, 1, passed=False)
+    sv = vh.unsafe_verdict(state) or (last.get("safety_verdict") if last.get("gate") == gate else classify_gate_safety(gate, excerpt, 1, passed=False))
     if isinstance(sv, dict) and sv.get("allowed_auto") is False:
         rail = ap.SafetyDecision(False, sv.get("rail") or ap.RAIL_UNKNOWN_FAIL_CLOSED, sv.get("reason") or f"gate {gate} blocked")
         ap.record_auto_decision(plan_dir, session_id, "circuit_breaker", "halt", _BREAKER_OPTS, rail, rail.reason)
         ap.log_auto_halt(plan_dir, session_id, rail.rail, "safety_rail", rail.reason)
-        return "halt", {"reason": f"safety rail halted ({gate}, {rail.rail}): {rail.reason}", "max_rework": state.get("max_rework", 1)}
+        return "halt", {"kind": "safety_rail", "reason": f"safety rail halted ({gate}, {rail.rail}): {rail.reason}", "max_rework": state.get("max_rework", 1)}
     if state.get("on_fail", "rework") != "rework":
         reason = f"verify gate {gate} failed; on_fail={state.get('on_fail')}"
         rail = ap.SafetyDecision(False, ap.RAIL_CIRCUIT_BREAKER, reason)
         ap.record_auto_decision(plan_dir, session_id, "circuit_breaker", "halt", _BREAKER_OPTS, rail, reason)
         ap.log_auto_halt(plan_dir, session_id, rail.rail, "on_fail_halt", reason)
-        return "halt", {"reason": reason, "max_rework": state.get("max_rework", 1)}
-    cfg = build_breaker_config(plan_dir, args)
+        return "halt", {"kind": "on_fail_halt", "reason": reason, "max_rework": state.get("max_rework", 1)}
+    cfg = build_breaker_config(plan_dir, args, session_id=session_id)
     elapsed, counts = ap.clock_elapsed(plan_dir, session_id), ap.get_auto_action_counts(plan_dir, session_id)
     state["session_active_elapsed_s"] = elapsed["session_active_elapsed_s"]
     note_session_clock(plan_dir, session_id, elapsed, cfg)
@@ -422,16 +444,21 @@ def evaluate_auto_failure(
     ), cfg)
     action, reason = decision["action"], decision["reason"]
     if action == "halt" and decision.get("kind") in aao.ACCEPT_KINDS:
-        # rn-02: after the consolidation, a stalled review loop takes the owner's standing pick.
         accepted, why_not = aao.try_accept_open(plan_dir, session_id, state, gates, reason)
         if accepted is not None:
             return "accept_open", {**accepted, "reason": reason, "max_rework": cfg.max_rework}
-        reason = f"{reason}; not auto-accepted: {why_not}" if why_not else reason
+        reason = f"{reason}; not auto-accepted: {why_not}{aao.OBVIOUS_PICK}" if why_not else reason
+    if action == "halt" and decision.get("kind") == "rework_exhausted" and cfg.max_rework_source == "default":
+        if (delta := adc.try_delta_closeout(plan_dir, session_id, state, gates, cfg, fb, reason)) is not None:
+            return delta
+    if action == "halt" and decision.get("kind") == "stagnation_halt":
+        if (diag_res := _try_stagnation_diagnosis(plan_dir, session_id, state, gate, excerpt, fb, cfg, elapsed, counts, reason, stuck)) is not None:
+            return diag_res
     if action == "halt":
         rail = ap.SafetyDecision(False, decision.get("rail") or ap.RAIL_CIRCUIT_BREAKER, reason)
         ap.record_auto_decision(plan_dir, session_id, "circuit_breaker", "halt", _BREAKER_OPTS, rail, reason)
         ap.log_auto_halt(plan_dir, session_id, rail.rail, str(decision.get("kind") or "circuit_breaker"), reason)
-        return "halt", {"reason": f"circuit breaker halted ({gate}): {reason}", "max_rework": cfg.max_rework}
+        return "halt", {**decision, "reason": f"circuit breaker halted ({gate}): {reason}", "max_rework": cfg.max_rework}
     ap.charge_auto_action(plan_dir, session_id, "rework")
     rail = ap.classify_safety_rail("consolidate" if action == "consolidate" else "rework", {})
     ap.record_auto_decision(plan_dir, session_id, "circuit_breaker", action, _BREAKER_OPTS, rail, reason)
@@ -442,9 +469,7 @@ def evaluate_auto_failure(
     return action, {"reason": reason, "max_rework": cfg.max_rework}
 
 
-def resolve_verify_hc_auto_continue(
-    plan_dir: str | Path, session_id: str, hc: str | None, args: Any = None,
-) -> tuple[bool, bool]:
+def resolve_verify_hc_auto_continue(plan_dir: str | Path, session_id: str, hc: str | None, args: Any = None) -> tuple[bool, bool]:
     """OR-03 verify checkpoint resolution — fail closed on manifest/session error or None dispatch."""
     if not hc:
         return False, False
@@ -459,7 +484,6 @@ def resolve_verify_hc_auto_continue(
     except Exception:  # noqa: BLE001 — fail closed on corrupt run_state
         return False, False
     return gp.is_notify_and_continue("session_review_ack", sess["dispatch"], auto_mode=auto_mode, session=sess), auto_mode
-
 
 def record_or03_continue(plan_dir: str | Path, session_id: str, hc: str | None, auto_mode: bool) -> None:
     """Write atomic audit decision for OR-03 auto-continue when `--auto` is active."""

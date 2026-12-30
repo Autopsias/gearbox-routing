@@ -39,8 +39,8 @@ Complements `codex_watchdog.py`, which stays the right tool when the ORCHESTRATO
 the poll loop. This script is for when nothing is guaranteed to be watching.
 
 Usage:
-    codex_supervised.py --prompt-file P --out O [--effort xhigh] [--model M]
-        [--service-tier fast]
+    codex_supervised.py --prompt-file P --out O [--effort medium] [--model M]
+        [--service-tier TIER]
         [--cwd DIR] [--idle-timeout 600] [--max-attempts 3] [--total-deadline 5400]
         [--sandbox read-only] [--log L]
 
@@ -175,12 +175,14 @@ def build_flags(a, out):
     # codex-cli 0.176.0 refuses -c stream_idle_timeout_ms ("unknown configuration field") and
     # every call exited in 10 s; the key never fired on the hang path anyway (#31376), and the
     # idle kill in this script is the real guard.
+    if a.model == "gpt-6.3-astra":
+        flags += ["--ignore-user-config", "--ignore-rules"]
     if a.model:
         flags += ["-m", a.model]
     if a.effort:
         flags += ["-c", f"model_reasoning_effort={a.effort}"]
     # Codex drops a tier the account's plan does not offer, with one warning line (measured).
-    if getattr(a, "service_tier", None):
+    if a.model != "gpt-6.3-astra" and getattr(a, "service_tier", None):
         flags += ["-c", f'service_tier="{a.service_tier}"']
     return flags
 
@@ -190,8 +192,8 @@ def main() -> int:
     ap.add_argument("--prompt-file", required=True)
     ap.add_argument("--out", required=True, help="codex -o last-message file (success test)")
     ap.add_argument("--log", default=None, help="JSONL event log (default: <out>.jsonl)")
-    ap.add_argument("--model", default=None)
-    ap.add_argument("--effort", default="xhigh")
+    ap.add_argument("--model", default="gpt-6.3-astra")
+    ap.add_argument("--effort", default="medium")
     ap.add_argument("--service-tier", default=None, help="Codex speed tier, e.g. fast (default: none sent)")
     ap.add_argument("--cwd", default=os.getcwd())
     ap.add_argument("--sandbox", default="read-only")
@@ -201,7 +203,7 @@ def main() -> int:
     a = ap.parse_args()
 
     prompt_bytes = Path(a.prompt_file).read_bytes()
-    out = Path(a.out)
+    out = Path(a.out).resolve()  # codex runs in --cwd, where a relative path would land
     log = Path(a.log) if a.log else Path(str(out) + ".jsonl")
     if out.exists():
         out.unlink()

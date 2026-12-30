@@ -1,6 +1,6 @@
 ---
 name: routing-update
-description: Researches routing changes after a model release, price change or client update. Use for a proposed routing update.
+description: Researches routing changes after a model release, price change or client update. Check Claude, Claude GLM, Codex and Antigravity across all task classes and reasoning levels.
 ---
 
 # Routing Update in Codex

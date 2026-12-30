@@ -3,6 +3,8 @@
 
 Split out of build_plan.py to keep it under its size baseline.
 """
+import os
+import shlex
 from pathlib import Path
 
 
@@ -20,3 +22,12 @@ def clean_text(text):
 
 def write_clean_text(path, text):
     Path(path).write_text(clean_text(text))
+
+
+def open_hint(plan_html: Path) -> str:
+    """The command that opens the plan page, on its own line, when an Orca terminal runs the build.
+    Said here because sessions missed the same step in the reference file (7 sessions)."""
+    if not os.environ.get("ORCA_TERMINAL_HANDLE"):
+        return ""
+    opener = Path(__file__).resolve().with_name("open_plan_orca.py")
+    return f"\nWhen the plan is final, open it: python3 {shlex.quote(str(opener))} {shlex.quote(str(plan_html.resolve()))}"

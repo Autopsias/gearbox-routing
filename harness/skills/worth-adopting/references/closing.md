@@ -25,31 +25,44 @@ the extra run time. The report is a record for the next run, not an essay for th
 
 A row with no ADOPT and no TRIAL gets `none needed` as its decision and its result.
 
-**Close open outcomes.** A verdict teaches nothing until its outcome is on record. After the
-report, take at most three older rows, the oldest first, whose decision or result is `open`,
-or whose `due` date is past (`wa_ledger.py open` lists them). A due stated as "after the next N plans, scans or sessions" is
-past when the count is met or 14 days have gone by. For each, do only the cheap checks: does the path exist, is the
-part wired, did the measurement run (a log, a saved number, a scheduled job). Write what you
-find into the row, with the date (`wa_ledger.py note '<source title>' - <<'EOF'` (a date matches every row judged that day), or single quotes when the note has no apostrophe — never double quotes, because zsh executes backticks inside `"..."`). If a measurement needs real work, do not do it now. Owed
+**Close open outcomes.** After the report, read older rows from `wa_ledger.py open`, oldest first.
+Read each full result with `wa_ledger.py row '<source title>' --field result` before selecting up to three eligible rows.
+Skip an unchanged check already recorded today or explicitly due later. A skipped row uses no slot.
+Keep corrections, new evidence, due parts of a row and unresolved decisions eligible, even after another check today.
+A check due after N plans, scans or sessions is due when the count is met or 14 days pass.
+For each selected row, do only the cheap checks: does the path exist, is the
+part wired, did the measurement run (a log, a saved number, a scheduled job). Date the result.
+End it with `closed` only when all checks are complete. Otherwise use `still open` or `due YYYY-MM-DD`.
+Write the result into the row (`wa_ledger.py note '<source title>' - <<'EOF'` (a date matches every row judged that day), or single quotes when the note has no apostrophe — never double quotes, because zsh executes backticks inside `"..."`). If a measurement needs real work, do not do it now. Owed
 once, the chat reply names it; already marked owed, it becomes a decision-card option.
 
-Then reply in the chat, in plain words, in about 250 words when there is something to decide
-and in a few lines when there is not, in this order:
+Before the decision card, save a dated preview of the report in `~/Downloads/`.
+Use an unused filename and verify the copy against the report. Link the preview in the card reply.
+After the merge, link the final report at the merged commit. Check that the link targets the correct file.
+On 2026-12-18, cleanup of the temporary worktree broke the first link to the ambitious prompting report.
 
-1. One sentence with the result: how many proposals, how many worth action, and the largest one.
-2. Each ADOPT and TRIAL in two or three lines: what gets better, the smallest form, the carry cost.
-3. One line that counts the PARK and DROP verdicts, says what the drop challenge changed, and
-   gives the report path. Then the principles, one line each: the stand, with its number, and
-   the direction.
-4. A decision card, only if an ADOPT, a TRIAL or a twice-owed measurement exists. Use the
-   briefing format of `CLAUDE.md` (the template has its four parts): three options at most, and only
-   options that you checked are executable.
-5. One last line for each measurement owed for the first time ("Owed: the compaction re-measure
-   from 2026-09-19 has not run").
+Then `Read ~/.claude/references/shared/plain-decisions.md` and reply in the chat in its shape. The
+report is the details file. Use at most 350 words when there is something to decide (count them with
+`wc -w`, and shorten part 3 first), and a few lines when there is not, in this order:
 
-Do not paste the report into the chat. Write for a reader who did not see the source and does
-not know the file names: say the effect first ("sessions stop ending with work half done"),
-and give the mechanism only where it changes the decision.
+1. **Conclusion.** What the source really argues, in one sentence. Then whether the owner should
+   change anything because of it, and what.
+2. **What I would change.** One item per ADOPT and TRIAL. End the headline with "do it now" or
+   "try it first", never with the verdict word. For a try, "If you say yes" says what we measure,
+   until when, and which result makes us keep it.
+3. **Bigger ideas.** Each principle in one line: the idea, how the owner works today, and what to do
+   about it. "You already work this way" is a full answer.
+4. **Why not the rest.** One line: how many ideas I left out, the main reason in plain words, and the
+   link to the preview or the merged report. Name the drop challenge's result only when it changed
+   a verdict.
+5. One last line for each measurement owed for the first time, in plain words ("Still open from an
+   earlier run: we have not checked if sessions really got shorter").
+6. **The decision**, only if an ADOPT, a TRIAL or a twice-owed measurement exists. Use the briefing
+   format of `CLAUDE.md` (the template has its four parts): three options at most, and only options
+   that you checked are executable. Each option lists its tasks: what I do, what the owner does, and
+   how long it takes.
+
+Do not paste the report into the chat. Write for a reader who did not see the source.
 
 ## Learn from what the owner does next
 

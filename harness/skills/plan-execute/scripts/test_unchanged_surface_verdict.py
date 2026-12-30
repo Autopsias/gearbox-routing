@@ -35,17 +35,18 @@ SCRIPTS = Path(__file__).resolve().parent
 # never ask: the surface is unchanged, so the verdict is the ledger's, not a new
 # sample. The `calls` file proves that.
 _GATE = """
-import json, sys
-sys.path.insert(0, {scripts!r})
-import llm_review_gate as g
+import importlib, json, sys
+from pathlib import Path
+script = Path(sys.argv[1])
+sys.path.insert(0, str(script.parent))
+g = importlib.import_module(script.stem)
 calls = {calls!r}
 def stub(prompt, cwd, timeout):
     open(calls, "a").write("x")
     f = [{{"file": "work.py", "line": 1, "severity": "high", "summary": "unguarded read"}}]
     return {{"result": "REVIEWED_FILES: 1\\n```json\\n" + json.dumps(f) + "\\n```"}}, ""
 g.run_once = stub
-sys.exit(g.main(["--level", "medium", "--cwd", {repo!r}, "--base", "HEAD",
-                 "--plan-dir", {plan!r}, "--session", "s01"]))
+sys.exit(g.main(sys.argv[2:]))
 """
 
 
@@ -65,11 +66,12 @@ def test_an_unchanged_surface_after_a_failed_review_halts_and_can_be_retired(tmp
     repo = _git_repo(tmp_path / "repo")
     calls = tmp_path / "calls"
     plan_dir = tmp_path / "proj" / "_plans" / "fixture"     # where make_plan builds it
-    gate_src = _GATE.format(scripts=str(SCRIPTS), calls=str(calls), repo=str(repo),
-                            plan=str(plan_dir))
-    gates = {"rev": {"kind": "argv", "indeterminate_exit": 2,
-                     "argv": [sys.executable, "-c", gate_src]}}
-    assert make_plan(tmp_path, [_verify_sess(["rev"], max_rework=2)], gates=gates) == plan_dir
+    gate = "llm-review-medium"
+    argv = [sys.executable, "-c", _GATE.format(calls=str(calls)), str(SCRIPTS / "llm_review_gate.py"),
+            "--level", "medium", "--cwd", str(repo), "--base", "HEAD",
+            "--plan-dir", str(plan_dir), "--session", "s01"]
+    gates = {gate: {"kind": "argv", "indeterminate_exit": 2, "argv": argv}}
+    assert make_plan(tmp_path, [_verify_sess([gate], max_rework=2)], gates=gates) == plan_dir
 
     closeout = tmp_path / "closeout.txt"
     closeout.write_text(
@@ -83,7 +85,7 @@ def test_an_unchanged_surface_after_a_failed_review_halts_and_can_be_retired(tmp
         run.cmd_apply(str(plan_dir), "s01", str(closeout))
         capsys.readouterr()
         vfy.verify_begin(plan_dir, "s01")
-        outs.append(vfy.verify_run_argv(plan_dir, "s01", "gate:rev"))
+        outs.append(vfy.verify_run_argv(plan_dir, "s01", f"gate:{gate}"))
 
     assert [o["action"] for o in outs] == ["rework", "rework", "halted"], outs
     assert not outs[-1].get("transport"), "an unchanged surface is not a transport failure"
@@ -99,7 +101,7 @@ def test_an_unchanged_surface_after_a_failed_review_halts_and_can_be_retired(tmp
     st["halt_clears"] = {"s01": 2}
     rsi.save_state(plan_dir, st)
     rsi.clear_halt(plan_dir, cost_report="3 rounds", exit_="split")
-    assert vfy.verify_run_argv(plan_dir, "s01", "gate:rev")["action"] == "review-exit-pending"
+    assert vfy.verify_run_argv(plan_dir, "s01", f"gate:{gate}")["action"] == "review-exit-pending"
     assert calls.read_text() == "xx", "no review ran"
 
     # Step 4 of the incident: the operator's way out is accepted.
@@ -149,12 +151,22 @@ sys.exit(g.main(["--level", "low", "--cwd", {repo!r}, "--base", "HEAD",
 def _land_gate(tmp_path, result):
     repo = _git_repo(tmp_path / "repo")
     calls, plan = tmp_path / "calls", tmp_path / "plan"
+    plan.mkdir()
+    (plan / "manifest.json").write_text(json.dumps({"plan_schema_version": 7, "sessions": [{"id": "s01"}]}))
     calls.write_text("")
     src = _LAND_GATE.format(scripts=str(SCRIPTS), calls=str(calls), repo=str(repo),
                             plan=str(plan), result=result)
     def run_gate():
         return subprocess.run([sys.executable, "-c", src], capture_output=True, text=True)
     return repo, calls, plan, run_gate
+
+
+def test_missing_land_manifest_cannot_reuse_a_pass(tmp_path):
+    _, calls, plan, run_gate = _land_gate(tmp_path, "REVIEWED_FILES: 1\n```json\n[]\n```")
+    assert run_gate().returncode == 0
+    (plan / "manifest.json").unlink()
+    for expected in ("xx", "xxx"):
+        assert run_gate().returncode == 0 and calls.read_text() == expected
 
 
 def test_an_unchanged_surface_after_a_PASSED_review_keeps_its_pass(tmp_path):

@@ -20,7 +20,7 @@ Cmd+F) to look for a word.
 - **Hook** — Claude Code runs it on the event shown. It does nothing until
   you wire it in your own `~/.claude/settings.json`, as its card shows.
 
-Counts: 42 skills · 68 commands · 32 subagents · 14 hooks.
+Counts: 42 skills · 68 commands · 32 subagents · 13 hooks.
 
 ## By what you want to do
 
@@ -187,12 +187,11 @@ Counts: 42 skills · 68 commands · 32 subagents · 14 hooks.
 - `/research` — Marks a session as research, so automatic compaction waits much longer.
 - `/review` — [ROUTING ALIAS — demoted s08] /review now routes to a canonical reviewer.
 - `/wait-what` — Re-explain your last reply in plain words, because it did not land.
-- `improve-nudge.py` — Nudge the agent to offer /improve at the right moments (NUDGE-01). *(hook, runs on SessionStart (startup), UserPromptSubmit, PostToolUse (Bash))*
+- `improve-nudge.py` — Emit bounded untrusted task signals for focused /improve checks (LEARN-01). *(hook, runs on SessionStart (startup), UserPromptSubmit, PostToolUse (Bash))*
 
 ### Not in the module index
 
-- `claude-hook.cmd` (hook) —  *(hook, runs on Stop, SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStop, SessionEnd, StopFailure, SubagentStart, TeammateIdle, PostToolUseFailure, PermissionRequest, Elicitation, ElicitationResult, PostToolBatch)* · —
-- `claude-hook.sh` (hook) —  *(hook, runs on PostCompact)* · —
+- `claude-hook.sh` (hook) —  *(hook, runs on Stop, SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStop, SessionEnd, PostCompact, StopFailure, SubagentStart, TeammateIdle, PostToolUseFailure, PermissionRequest, Elicitation, ElicitationResult, PostToolBatch)* · —
 
 ## A to Z
 
@@ -232,7 +231,7 @@ Counts: 42 skills · 68 commands · 32 subagents · 14 hooks.
 | `plan-execute` | `/plan-execute`, or Claude starts it | The plan already exists — now run it. | [Plan pipeline](modules/plan-pipeline.md) |
 | `repo-health` | `/repo-health` only | The one front door for whole-repo reviews. | [Repo health](modules/repo-health.md) |
 | `routing-retro` | `/routing-retro`, or Claude starts it | Retrospective over recent session transcripts + the misroute ledger to judge whether model/effort routing is actually working — over-modeled, under-modeled, cost … | [Routing skills](modules/routing-skills.md) |
-| `routing-update` | `/routing-update`, or Claude starts it | Research a model-landscape change and regenerate every routing surface through one operator-approved changeset. | [Routing skills](modules/routing-skills.md) |
+| `routing-update` | `/routing-update`, or Claude starts it | Check and update model routing after a release, price change, deprecation, effort change or CLI update. | [Routing skills](modules/routing-skills.md) |
 | `setup-matt-pocock-skills` | `/setup-matt-pocock-skills` only | Sets up an `## Agent skills` block in AGENTS.md (legacy fallback: CLAUDE.md) and `docs/agents/` so the engineering skills know this repo's issue tracker (GitHub or local … | [Engineering skills](modules/engineering-skills.md) |
 | `state-machine-audit` | `/state-machine-audit`, or Claude starts it | Audits a repo for implicit state machines (a lifecycle that lives in scattered status strings, flags, exit codes, NULLs or timestamps instead of one named state type) … | [Investigation](modules/investigation.md) |
 | `tdd` | `/tdd`, or Claude starts it | Test-driven development with red-green-refactor loop. | [Engineering skills](modules/engineering-skills.md) |
@@ -339,20 +338,20 @@ Counts: 42 skills · 68 commands · 32 subagents · 14 hooks.
 | `linting-fixer` | A command, a skill or Claude dispatches it | Fixes Python lint/format issues with ruff, mypy, black and isort; use PROACTIVELY after code changes. | [Code quality](modules/code-quality.md) |
 | `safe-refactor` | A command, a skill or Claude dispatches it | Test-safe file refactoring: splits large files behind a facade with incremental migration and test gates. | [Code quality](modules/code-quality.md) |
 | `security-scanner` | A command, a skill or Claude dispatches it | Scans Python and TypeScript/React code for security vulnerabilities with bandit, semgrep and ESLint; use PROACTIVELY before commits. | [Support agents](modules/support-agents.md) |
-| `session-effort-worker` | A command, a skill or Claude dispatches it | plan-execute dispatch agent for a session whose declared model and effort pair has no tier agent (every max, sonnet xhigh). | [Plan pipeline](modules/plan-pipeline.md) |
-| `tier-fable-high` | A command, a skill or Claude dispatches it | plan-execute dispatch tier - fable at high effort, reached from Opus-high on the SSOT's standing escalation ladder when a session still needs more than Opus can give. | [Plan pipeline](modules/plan-pipeline.md) |
-| `tier-fable-medium` | A command, a skill or Claude dispatches it | plan-execute dispatch tier - fable at medium effort, reached from Opus-high on the SSOT's standing escalation ladder when a session still needs more than Opus can give. | [Plan pipeline](modules/plan-pipeline.md) |
-| `tier-fable-xhigh` | A command, a skill or Claude dispatches it | plan-execute dispatch tier - fable at xhigh effort, the RARE apex of the SSOT's standing escalation ladder - reached from Opus-high only when the session is one of the … | [Plan pipeline](modules/plan-pipeline.md) |
-| `tier-haiku` | A command, a skill or Claude dispatches it | plan-execute dispatch tier — haiku at low effort, for mechanical work — renames, formatting, codemods, doc edits. | [Plan pipeline](modules/plan-pipeline.md) |
-| `tier-opus-high` | A command, a skill or Claude dispatches it | plan-execute dispatch tier — opus at high effort, for linchpin work and agentic_build escalation — one-shot irreversible calls, hard multi-file integration, non-obvious … | [Plan pipeline](modules/plan-pipeline.md) |
-| `tier-opus-low` | A command, a skill or Claude dispatches it | plan-execute dispatch tier — opus at low effort, an EXPERIMENT tier for the deep_reasoning downgrade canary; no task class defaults here. | [Plan pipeline](modules/plan-pipeline.md) |
-| `tier-opus-max` | A command, a skill or Claude dispatches it | plan-execute dispatch tier (zai lane) — opus at max effort, the GLM frontier ceiling for hard work — agentic builds, deep reasoning, linchpin calls. | [Plan pipeline](modules/plan-pipeline.md) |
-| `tier-opus-medium` | A command, a skill or Claude dispatches it | plan-execute dispatch tier — opus at medium effort, for deep reasoning — architecture, security, ambiguous or hard root-cause work. | [Plan pipeline](modules/plan-pipeline.md) |
-| `tier-opus-xhigh` | A command, a skill or Claude dispatches it | plan-execute dispatch tier - opus at xhigh effort, an escalation-only rung (v1.20) reached from opus-high by the stuck protocol before the ladder crosses into Fable. | [Plan pipeline](modules/plan-pipeline.md) |
-| `tier-sonnet-high` | A command, a skill or Claude dispatches it | plan-execute dispatch tier — sonnet at high effort, the agentic_build escalation rung — multi-file changes, integration, non-obvious debugging. | [Plan pipeline](modules/plan-pipeline.md) |
-| `tier-sonnet-low` | A command, a skill or Claude dispatches it | plan-execute dispatch tier — sonnet at low effort. | [Plan pipeline](modules/plan-pipeline.md) |
-| `tier-sonnet-max` | A command, a skill or Claude dispatches it | plan-execute dispatch tier (zai lane) — sonnet at max effort, the GLM workhorse rung for normal build work. | [Plan pipeline](modules/plan-pipeline.md) |
-| `tier-sonnet-medium` | A command, a skill or Claude dispatches it | plan-execute dispatch tier — sonnet at medium effort, the agentic_build default — multi-file changes, integration, non-obvious debugging. | [Plan pipeline](modules/plan-pipeline.md) |
+| `session-effort-worker` | A command, a skill or Claude dispatches it | Only /plan-execute dispatches this agent, for a model and effort pair with no tier agent. | [Plan pipeline](modules/plan-pipeline.md) |
+| `tier-fable-high` | A command, a skill or Claude dispatches it | Only /plan-execute dispatches this agent (fable, high effort). | [Plan pipeline](modules/plan-pipeline.md) |
+| `tier-fable-medium` | A command, a skill or Claude dispatches it | Only /plan-execute dispatches this agent (fable, medium effort). | [Plan pipeline](modules/plan-pipeline.md) |
+| `tier-fable-xhigh` | A command, a skill or Claude dispatches it | Only /plan-execute dispatches this agent (fable, xhigh effort). | [Plan pipeline](modules/plan-pipeline.md) |
+| `tier-haiku` | A command, a skill or Claude dispatches it | Only /plan-execute dispatches this agent (haiku, low effort). | [Plan pipeline](modules/plan-pipeline.md) |
+| `tier-opus-high` | A command, a skill or Claude dispatches it | Only /plan-execute dispatches this agent (opus, high effort). | [Plan pipeline](modules/plan-pipeline.md) |
+| `tier-opus-low` | A command, a skill or Claude dispatches it | Only /plan-execute dispatches this agent (opus, low effort). | [Plan pipeline](modules/plan-pipeline.md) |
+| `tier-opus-max` | A command, a skill or Claude dispatches it | Only /plan-execute dispatches this agent (opus, max effort). | [Plan pipeline](modules/plan-pipeline.md) |
+| `tier-opus-medium` | A command, a skill or Claude dispatches it | Only /plan-execute dispatches this agent (opus, medium effort). | [Plan pipeline](modules/plan-pipeline.md) |
+| `tier-opus-xhigh` | A command, a skill or Claude dispatches it | Only /plan-execute dispatches this agent (opus, xhigh effort). | [Plan pipeline](modules/plan-pipeline.md) |
+| `tier-sonnet-high` | A command, a skill or Claude dispatches it | Only /plan-execute dispatches this agent (sonnet, high effort). | [Plan pipeline](modules/plan-pipeline.md) |
+| `tier-sonnet-low` | A command, a skill or Claude dispatches it | Only /plan-execute dispatches this agent (sonnet, low effort). | [Plan pipeline](modules/plan-pipeline.md) |
+| `tier-sonnet-max` | A command, a skill or Claude dispatches it | Only /plan-execute dispatches this agent (sonnet, max effort). | [Plan pipeline](modules/plan-pipeline.md) |
+| `tier-sonnet-medium` | A command, a skill or Claude dispatches it | Only /plan-execute dispatches this agent (sonnet, medium effort). | [Plan pipeline](modules/plan-pipeline.md) |
 | `ui-craft-reviewer` | A command, a skill or Claude dispatches it | Blind UI reviewer dispatched by ui-craft REVIEW step 4 and DIRECTION step 4 (class standard_build). | [UI design and review](modules/ui-craft.md) |
 
 ## Hooks
@@ -360,13 +359,12 @@ Counts: 42 skills · 68 commands · 32 subagents · 14 hooks.
 | Hook | Runs on | What it does | Module card |
 |---|---|---|---|
 | `agent-elapsed-nag.py` | Stop, PreToolUse, SubagentStop | Remind the orchestrator to report elapsed cost while a dispatch runs long. | [Small hooks](modules/small-hooks.md) |
-| `claude-hook.cmd` | Stop, SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStop, SessionEnd, StopFailure, SubagentStart, TeammateIdle, PostToolUseFailure, PermissionRequest, Elicitation, ElicitationResult, PostToolBatch |  | — |
-| `claude-hook.sh` | PostCompact |  | — |
+| `claude-hook.sh` | Stop, SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStop, SessionEnd, PostCompact, StopFailure, SubagentStart, TeammateIdle, PostToolUseFailure, PermissionRequest, Elicitation, ElicitationResult, PostToolBatch |  | — |
 | `compact-policy.py` | SessionStart (compact), UserPromptSubmit, PreCompact (auto), PostCompact | Compaction policy for Claude Code: classify the session, then decide whether an automatic compaction may proceed. | [Context compaction policy](modules/compaction.md) |
 | `dispatch-audit.py` | PreToolUse (Agent) | Record what model + effort every subagent dispatch actually asked for, so tier drift is VISIBLE instead of silent. | [Routing skills](modules/routing-skills.md) |
 | `git-tree-guard.py` | PreSkillShellCommand (Bash\|PowerShell), PreToolUse (Bash) | Refuse a tree-wide destructive git command while the working tree carries tracked modifications. | [Git safety guard](modules/git-safety.md) |
 | `governor-hook.py` | PreToolUse (Bash) | Refuse a heavy command that skipped govrun. | [Machine governor](modules/govrun.md) |
-| `improve-nudge.py` | SessionStart (startup), UserPromptSubmit, PostToolUse (Bash) | Nudge the agent to offer /improve at the right moments (NUDGE-01). | [General commands](modules/general-commands.md) |
+| `improve-nudge.py` | SessionStart (startup), UserPromptSubmit, PostToolUse (Bash) | Emit bounded untrusted task signals for focused /improve checks (LEARN-01). | [General commands](modules/general-commands.md) |
 | `instructions-inventory.py` | InstructionsLoaded | BD-01 — measure which instruction files actually load, per project. | [Small hooks](modules/small-hooks.md) |
 | `routing-cadence-check.py` | SessionStart | Nudge when routing outcomes have piled up unanalyzed. | [Small hooks](modules/small-hooks.md) |
 | `safe-refactor-advisory.sh` | PreToolUse (Write) | Safe Refactor Advisory Hook Detects potential file splitting/refactoring and blocks direct Write calls so the safe-refactor workflow is used. | [Safe refactor](modules/safe-refactor.md) |

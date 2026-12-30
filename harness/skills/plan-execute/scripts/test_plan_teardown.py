@@ -87,6 +87,15 @@ def test_a_landed_plan_loses_its_worktree_and_both_branches(fx):
     assert (rc, out["action"], out["cleanup"]["worktree"]) == (0, "landed", "removed"), out
 
 
+def test_cleanup_removes_a_plan_worktree_kept_under_a_second_checkout(fx):
+    iso = isolate(fx, "plan-a")
+    work(iso["tree"], "src/f.py", "F = 1\n")
+    elsewhere = fx["root"].parent / "second" / ".plan-worktrees" / iso["tree"].name
+    elsewhere.parent.mkdir(parents=True)
+    git(["worktree", "move", "-f", "-f", str(iso["tree"]), str(elsewhere)], fx["root"], check=True)
+    assert pt._tree_path(fx["root"], iso["tree"].name, iso["branch"]).resolve() == elsewhere.resolve()
+
+
 def test_a_failed_state_save_after_the_branch_delete_is_finished_by_the_next_cleanup(fx, monkeypatch):
     """C-04 row 9: the local branch is deleted, then the state save raises. The next
     cleanup finds the branch absent and records the answer; it never reports a half state."""
@@ -169,6 +178,20 @@ def test_retire_plan_drops_a_clean_worktree_and_always_keeps_the_branch(fx):
     # Idempotent — retiring an already-retired plan just re-reports, no error.
     rc, out = run_cli("retire-plan", iso["plan_dir"])
     assert rc == 0 and out["status"] in ("recovered", "noop")
+
+
+def test_a_retired_plan_is_complete_and_is_never_sent_to_land_again(fx):
+    """2026-12-29: 32 of 33 plans that the owner closed by hand still got the next step `land`."""
+    import finish
+    import land
+
+    iso = isolate(fx, "plan-a")
+    work(iso["tree"], "src/f.py", "F = 1\n")
+    done = {"action": "complete"}
+    assert land.land_action(str(iso["plan_dir"]), done)["action"] == "land"      # the control
+    pt.retire_plan(str(iso["plan_dir"]), reason="merged by hand")
+    out = finish.finish_action(str(iso["plan_dir"]), land.land_action(str(iso["plan_dir"]), done))
+    assert out["action"] == "complete" and "retire-plan" in out["finish"], out
 
 
 # --------------------------------------------------------------------- LND-02.4

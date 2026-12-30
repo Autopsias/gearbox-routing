@@ -17,15 +17,18 @@ from pathlib import Path
 import article_block as ab
 import auto_policy as ap
 import closeout_pipeline as cp
+import commit_preflight as cpf
 import gate_expect as gx
 import manifest_io as mio
 import plan_scope as pscope
 import plan_ship as pship
 import queue_clock as qc
+import remote_gate as rg
 import run_state_io as rsi
 import safe_json as sj
 import ship_state_io as ssio
 import shipping_adapter as adapter
+from verify_paths import verify_state_path
 
 # Moved to ship_badges.py (size-ratchet extraction, s06); re-exported for callers.
 from ship_badges import (  # noqa: F401, E402
@@ -135,7 +138,7 @@ def _resolve_gate(plan_dir, gate_id, session_id=None):
 
 
 def gate_descriptor(gate_id, g, cwd):  # cwd: a thunk, argv only. Shared with land_at_land.
-    if why := qc.registry_problem(g):
+    if why := qc.registry_problem(g) or (g.get("kind") == "skill" and "mac_part" in g and "`mac_part` needs an argv gate with `remote`"):
         raise StepResolveError("gate-queue-rule", f"gate {gate_id!r}: {why}")
     name = f"gate:{gate_id}"
     if g.get("kind") == "skill":
@@ -150,8 +153,7 @@ def gate_descriptor(gate_id, g, cwd):  # cwd: a thunk, argv only. Shared with la
             "land_covered_by": g.get("land_covered_by"),
             "rerun_tests": g.get("rerun_tests"), "phase2": g.get("phase2"),
             "retry_on_timeout": g.get("retry_on_timeout"),
-            **{k: g[k] for k in ("remote", "remote_timeout", "remote_pin", "remote_args", "remote_rerun_local",
-                                 "queue_wait_max", "path_bound") if g.get(k)}}
+            **rg.declared(g), **{k: g[k] for k in ("queue_wait_max", "path_bound") if g.get(k)}}
 
 
 # Public alias: session verify gates (verify.py) resolve through the SAME registry
@@ -346,10 +348,10 @@ def _resume_ship_state(state, cur_manifest, cur_closeout, plan_dir, session_id,
 
 
 def _ship_deferral(plan_dir, manifest, session_id, ps, result, resume, dry_run):
-    """The two reasons shipping stands down before it starts, or None to proceed.
+    """Why shipping stands down before it starts, or None to proceed.
 
-    A pending checkpoint always outranks shipping, and skip_if_partial skips the
-    whole session when the work is not DONE.
+    A pending checkpoint always outranks shipping, work whose checks have not passed never
+    ships, and skip_if_partial skips the whole session when the work is not DONE.
     """
     # Step 0 — checkpoint precedence (always outranks shipping).
     cp_reason = checkpoint_pending(manifest, session_id, plan_dir)
@@ -358,6 +360,13 @@ def _ship_deferral(plan_dir, manifest, session_id, ps, result, resume, dry_run):
             rsi.log_event(plan_dir, "post_session_deferred", session_ids=[session_id],
                           reason=cp_reason)
         return {"action": "deferred", "session": session_id, "reason": f"checkpoint:{cp_reason}"}
+
+    # Checks owed: only verify-finalize, ack-checkpoint or the owner's `mark-done --force` set DONE.
+    status = ab.read_all_statuses((Path(plan_dir) / "PLAN.html").read_text(encoding="utf-8")).get(session_id)
+    owed = (mio.session_by_id(manifest)[session_id].get("verify") or status == "DOING"
+            or verify_state_path(plan_dir, session_id).exists())
+    if owed and status != "DONE" and not dry_run:
+        return {"action": "deferred", "session": session_id, "reason": f"verify:{status}"}
 
     # skip_if_partial: whole-session skip when the work isn't DONE.
     if ps.get("skip_if_partial") and result is not None and result != "DONE":
@@ -383,7 +392,7 @@ def _lease_budget(steps):
 def ship_begin(plan_dir, session_id, *, dry_run=False, resume=False, confirm_stale=False):
     manifest = mio.load_manifest(plan_dir)
     ps = _resolved_post_session(manifest, session_id)
-    if not ps or (ps.get("git", "none") == "none" and not ps.get("pre_deploy_gates")
+    if not ps or (ps.get("git", "none") in ("none", "owner") and not ps.get("pre_deploy_gates")
                   and not _resolve_deploy_present(ps)):
         return {"action": "noop", "session": session_id}
 
@@ -625,10 +634,8 @@ def ship_record(plan_dir, session_id, step, status, result_file=None, lease_toke
         mark_done(state, step)
         _persist_state(plan_dir, session_id, state)
         return _post_step(plan_dir, session_id, steps, state)
-    excerpt = ""
-    if result_file and Path(result_file).exists():
-        excerpt = adapter.redact(Path(result_file).read_text(errors="replace"))
-    return _record_failure(plan_dir, session_id, state, step, excerpt)
+    raw = Path(result_file).read_text(errors="replace") if result_file and Path(result_file).exists() else ""
+    return _record_failure(plan_dir, session_id, state, step, raw, "")
 
 
 def ship_run_argv(plan_dir, session_id, step):
@@ -670,30 +677,34 @@ def ship_run_argv(plan_dir, session_id, step):
 
     failure_mode = sd.get("failure_mode", "fail-halt")
     miss = gx.gate_miss(sd, res)
-    ok = (res.get("returncode") == 0 and miss is None) or failure_mode == "best-effort"
+    ok = (res.get("returncode") == 0 and not res.get("timed_out") and miss is None) or failure_mode == "best-effort"
     if ok:
         mark_done(state, step)
         _persist_state(plan_dir, session_id, state)
         return _post_step(plan_dir, session_id, steps, state)
-    excerpt = gx.expect_excerpt(step, miss, adapter.redact(
-        (res.get("stderr") or "") + "\n" + (res.get("stdout") or "")))
-    return _record_failure(plan_dir, session_id, state, step, excerpt)
+    return _record_failure(plan_dir, session_id, state, step, res.get("stdout") or "", res.get("stderr") or "",
+                           expect_miss=miss, returncode=res.get("returncode"), timed_out=bool(res.get("timed_out")))
 
 
 def _post_step(plan_dir, session_id, steps, state):
-    if _all_done(state):
-        return ship_finalize(plan_dir, session_id, _state=state)
-    return _advance(plan_dir, session_id, steps, state)
+    return ship_finalize(plan_dir, session_id, _state=state) if _all_done(state) else _advance(plan_dir, session_id, steps, state)
 
 
-def _record_failure(plan_dir, session_id, state, step, excerpt):
+def _record_failure(plan_dir, session_id, state, step, stdout, stderr="", *,
+                    expect_miss=None, returncode=None, timed_out=False):
+    info = cpf.classify_step_failure(step, stdout, stderr, expect_miss=expect_miss,
+                                     returncode=returncode, timed_out=timed_out)
+    excerpt, check_id, halt_tag = info["stderr_excerpt"], info["check_id"], info["halt_tag"]
     state["steps"][step] = STEP_FAILED
-    state["failures"][step] = {"stderr_excerpt": excerpt, "at": _now()}
+    state["failures"][step] = {"stderr_excerpt": excerpt, "check_id": check_id,
+                               "repairable": info["repairable"], "at": _now()}
     _persist_state(plan_dir, session_id, state)
     rsi.log_event(plan_dir, "post_session_failed", session_ids=[session_id], failed_step=step,
-                  stderr_excerpt=excerpt, resumable=True)
-    rsi.set_halt(plan_dir, f"{session_id}: shipping failed at {step}", session_id)
+                  check_id=check_id, repairable=info["repairable"], stderr_excerpt=excerpt,
+                  halt_excerpt=halt_tag, resumable=True)
+    rsi.set_halt(plan_dir, f"{session_id}: shipping failed at {step}: {halt_tag}", session_id)
     return {"action": "failed", "session": session_id, "failed_step": step,
+            "check_id": check_id, "repairable": info["repairable"],
             "stderr_excerpt": excerpt, "resumable": True}
 
 
@@ -778,7 +789,3 @@ def ship_simulate(plan_dir, session_id):
     out["_simulated_steps"] = walked
     out["_simulated"] = True
     return out
-
-
-# `shipping_summary` (the aggregate monitoring readout) lives in ship_badges.py
-# and is re-exported above.

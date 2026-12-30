@@ -70,6 +70,7 @@ import land_brief as lb
 import land_cost as lc
 import land_env as lev
 import land_gate as lgt
+import land_hand_merge as lhm
 import land_phase2 as lp2
 import land_pr_merged as lpm
 import land_record_guard as lrg
@@ -80,6 +81,7 @@ import land_reservation as lr
 import land_round as lrd
 import land_route as lrt
 import lease_guard as lg
+import registry_plans as rp
 import run_state_io as rsi
 from land_state import LAND_TIMEOUT, context, load, save
 from worktree import git
@@ -306,10 +308,12 @@ def land_verify(plan_dir, decision, note=None):
     st = load(plan_dir, ctx) or {}
     parked = st.get("park") or {}
     gates, key = parked.get("on_box") or [], st.get("gate_key")
-    if merged := lpm.merged_red_gates(st):   # a merged PR whose local run left gates red
+    if by_hand := lhm.answer(plan_dir, ctx, st, decision, note):   # a PR merged by hand (issue 892)
+        return by_hand
+    if red := lpm.merged_red_gates(st) or lhm.red_reviews(st):   # red gates the owner may answer
         if not (note or "").strip():
-            return {"action": "error", "message": "say what you checked on the merged main (--note)"}
-        gates, key = merged
+            return {"action": "error", "message": "say what was checked or accepted, in the owner's words (--note)"}
+        gates, key = red
     # THE PARK IS THE PRECONDITION, not just the gate key. A disposition is a
     # human's answer to a gate that REFUSED; recorded against a gate that never
     # refused it would be a verdict nobody asked for, on a tree no gate declined
@@ -422,7 +426,7 @@ def land_action(plan_dir, action):
     if action.get("action") != "complete" or action.get("scope") == "session":
         return action
     ctx = context(plan_dir)
-    if ctx is None:
+    if ctx is None or rp.is_retired(plan_dir):   # closed by hand: nothing is left to land
         return action
     st = load(plan_dir, ctx) or {}
     if st.get("state") == "landed":
@@ -460,6 +464,7 @@ CLI = {
             p, args.gate, args.status, args.findings_count,
             getattr(args, "result_file", None)), land)),
     "land-status": lambda plan_dir, args: land_status(plan_dir),
+    "land-waive": lambda plan_dir, args: __import__("land_waive").cli(plan_dir, args),
 }
 
 

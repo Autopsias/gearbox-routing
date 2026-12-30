@@ -48,7 +48,7 @@ GRACE_S = 60                # cleanup after a kill counts against the retry cuto
 QUEUE_TIMEOUT = 75          # govrun: no slot within --max-wait, nothing ran
 _SUMMARY = re.compile(r"(?m)^=*\s*(\d+ \w+(?:, \d+ \w+)*) in [\d.]+s\b")
 _ABORT = re.compile(r"(?m)^INTERNALERROR>|^!+ .*(?:Interrupted|KeyboardInterrupt)")
-_WAITED = re.compile(r"govrun: acquired \S+ after (\d+)s")
+_WAITED = re.compile(r"govrun: acquired \S+(?: cores)? after (\d+)s")
 
 
 def counts(text):
@@ -159,7 +159,8 @@ def retry(ctx, st, gid, g, rec, lock=None, lease=True):
     text = lfk._text(rec) or ""
     ids = lfk.tests(text)
     with guard:
-        why = _why_not(st, gid, text, ids)
+        why = ("the Mac part is red and the AWS part never ran" if rec.get("lane") == "mac-part"
+               else _why_not(st, gid, text, ids))
     if why:
         return {**rec, "excerpt": f"No targeted re-run: {why}.\n{rec.get('excerpt') or ''}"}
     with guard:

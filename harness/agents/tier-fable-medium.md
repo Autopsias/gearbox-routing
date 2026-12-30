@@ -1,6 +1,6 @@
 ---
 name: tier-fable-medium
-description: plan-execute dispatch tier - fable at medium effort, reached from Opus-high on the SSOT's standing escalation ladder when a session still needs more than Opus can give. Invoked explicitly by /plan-execute from the plan manifest's per-session model+reasoning pair. Not for auto-delegation - do not select this agent yourself.
+description: Only /plan-execute dispatches this agent (fable, medium effort). Never select it yourself.
 model: fable
 effort: medium
 ---

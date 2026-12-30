@@ -2,9 +2,11 @@
 """Snapshot weekly scorecards and verify required route rows across runs.
 
 Subcommands:
-  snapshot --repo <repo> [--date YYYY-MM-DD]
+  snapshot --repo <repo> [--date YYYY-MM-DD] [--no-book]
       Copy .claude/health/scorecard.json to
-      <common git dir>/repo-health-history/<date>.json.
+      <common git dir>/repo-health-history/<date>.json, then book one follow-up
+      for each check that got worse (worse_checks.py). A failed booking keeps
+      the snapshot and exits 1.
 
   check --snapshot <file>
       Verify one snapshot file: each required check appears exactly once with
@@ -20,6 +22,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
+import worse_checks
 from card import health_dir
 from common import parse_json
 from external_results import _atomic_write_text, _contained, common_git_dir, state_lock
@@ -159,12 +162,27 @@ def _build_parser():
     p_snap = sub.add_parser("snapshot", help="copy scorecard.json into common git dir history")
     p_snap.add_argument("--repo", default=".", help="target repo (default: cwd)")
     p_snap.add_argument("--date", default=None, help="override YYYY-MM-DD snapshot date")
+    p_snap.add_argument("--no-book", action="store_true", help="do not book follow-ups for worse checks")
 
     p_chk = sub.add_parser("check", help="verify snapshot(s) for required weekly rows")
     p_chk.add_argument("--snapshot", default=None, help="path to one snapshot JSON file")
     p_chk.add_argument("--repo", action="extend", nargs="+", default=None, help="target repo(s) for --dates")
     p_chk.add_argument("--dates", default=None, help="two consecutive Mondays: YYYY-MM-DD,YYYY-MM-DD")
     return ap
+
+
+def _book_worse(repo, hist_dir):
+    """Book follow-ups for worse checks. Return the exit code."""
+    gd = common_git_dir(Path(repo).resolve())
+    # One name per repository, never a linked worktree: with a separate git folder, that folder.
+    checkout = gd.parent if gd.name == ".git" else gd
+    try:
+        errors = worse_checks.book(hist_dir, checkout)
+    except OSError as exc:
+        errors = [str(exc)]
+    for item in errors:
+        print(f"error: follow-up booking: {item}", file=sys.stderr)
+    return 1 if errors else 0
 
 
 def main(argv=None):
@@ -176,8 +194,10 @@ def main(argv=None):
         except (OSError, ValueError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
-        print(f"wrote {dest}")
-        return 0
+        print(f"wrote {dest}", flush=True)
+        if ns.no_book:
+            return 0
+        return _book_worse(ns.repo, dest.parent)
 
     if bool(ns.snapshot) == bool(ns.dates):
         ap.error("check requires exactly one of --snapshot or --dates")

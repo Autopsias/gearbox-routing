@@ -150,14 +150,28 @@ def test_add_row_refuses_a_bad_row(tmp_path, bad):
 
 
 def test_retro_due_counts_rows_and_live_overrides(tmp_path):
-    out = run(make(tmp_path), "retro-due")
+    p = make(tmp_path)
+    out = run(p, "retro-due")
     assert "rows after the last retro: 3" in out and "not absorbed: 1" in out and "Enough" not in out
-    listed = run(make(tmp_path), "retro-due", "--list")
+    assert "same-day rows" not in out
+    listed = run(p, "retro-due", "--list")
     assert "still open" in listed and "undecided" in listed and "closed one" not in listed
+
+
+@pytest.mark.planted("skills/worth-adopting/scripts/wa_ledger.py", 'c["date"] == last and not', 'c["date"] > last and not')
+def test_retro_due_warns_on_same_day_non_retro_rows(tmp_path):
+    p = make(tmp_path)
+    run(p, "add-row", stdin=row("2026-09-04", "Same day after retro") + "\n")
+    out = run(p, "retro-due")
+    assert "rows after the last retro: 3" in out
+    assert "(check order vs retro): 2026-09-04-same-day-after-retro.md" in out
 
 
 COVERED = "\n## Read coverage\n\n| Part | Files read | Files unread |\n|---|---|---|\n| repo-a | 12 | 0 |\n"
 FILLED = "## Above the target\n\n- example-project: the same check — TRIAL\n\n## Drop challenge\n\n- none: no DROP\n\n## Principles\n\n- none: the source argues no principle\n" + COVERED
+
+
+FULL_SIZE = "\n## At full size\n\n- **Every past bug** — same question: %s — %s\n"
 
 
 @pytest.mark.parametrize("report,source,ok,verdicts", [
@@ -180,7 +194,7 @@ def test_add_row_refuses_a_report_that_skips_the_big_picture(tmp_path, report, s
     p = str(d / "ledger")
     shutil.copytree(make(tmp_path), p)
     if report is not None:
-        (d / "r.md").write_text(report, encoding="utf-8")
+        (d / "r.md").write_text(report + FULL_SIZE % ("yes", "DROP"), encoding="utf-8")
     new = row("2026-09-10", source, verdicts=verdicts).replace("`r.md`", "`docs/worth-adopting/r.md`" if ticks else "docs/worth-adopting/r.md")
     if ok:
         run(p, "add-row", stdin=new)
@@ -190,6 +204,24 @@ def test_add_row_refuses_a_report_that_skips_the_big_picture(tmp_path, report, s
         with pytest.raises(SystemExit):
             run(p, "add-row", stdin=new)
         assert body(p) == before
+
+
+def test_an_idea_is_not_dropped_after_a_test_of_a_smaller_question(tmp_path):
+    """2026-12-27: "look at every past bug" was dropped after a test of six old checks; the owner took it back."""
+    (tmp_path / "docs" / "worth-adopting").mkdir(parents=True)
+    ledger_path = str(tmp_path / "docs" / "worth-adopting" / "ledger")
+    checked = {"source": "a source", "report": "docs/worth-adopting/r.md", "verdicts": "DROP 1"}
+
+    def check(section):
+        (tmp_path / "docs" / "worth-adopting" / "r.md").write_text(FILLED + section, encoding="utf-8")
+        ledger.check_big_picture(checked, ledger_path)
+
+    check(FULL_SIZE % ("yes", "DROP"))
+    check(FULL_SIZE % ("no", "TRIAL"))
+    with pytest.raises(SystemExit, match="not tested itself"):
+        check(FULL_SIZE % ("no", "DROP"))
+    with pytest.raises(SystemExit, match="At full size"):
+        check("")
 
 
 LIVE_LEDGER = os.path.join(os.path.dirname(__file__), "..", "..", "..", "docs", "worth-adopting", "ledger")

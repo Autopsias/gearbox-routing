@@ -242,6 +242,17 @@ def test_plan_execute_carry_keeps_one_block_when_the_builder_wrote_it(tmp_path):
     assert harden_block.carry(built, built).count("PLAN-HARDEN-SUMMARY:BEGIN") == 1
 
 
+@pytest.mark.parametrize("blockers,expected", [(0, "stale"), (1, "blocked")])
+def test_missing_review_hash_never_confirms_readiness(tmp_path, blockers, expected):
+    s = _stamped(blockers, not blockers)
+    del s["hardening"]["spec_sha256"]
+    s["sessions"][0]["prompt"] = "Build a different widget."
+    html = hb.render_hardening_banner(s, plan_dir=tmp_path)
+    assert f'data-hardening-state="{expected}"' in html
+    if not blockers:
+        assert "Review version unverified" in html
+
+
 def test_html_escaping_in_banner(tmp_path):
     s = _spec(
         {
@@ -338,3 +349,137 @@ def test_cli_stamp_hardening_round_trip_and_staleness(tmp_path):
         check=True,
     )
     assert 'data-hardening-state="stale"' in (plan_dir / "PLAN.html").read_text(encoding="utf-8")
+
+def _review_plan(tmp_path, outcome="converged@r2"):
+    spec = _spec()
+    spec["hardening"] = {
+        "spec_sha256": hb.compute_spec_hash(spec),
+        "recommend_exit_now": True,
+        "blockers_remaining": 0,
+        "verify_outcome": outcome,
+    }
+    folder = tmp_path / "_codex"
+    folder.mkdir()
+    (folder / "verify-r1.old.last-message.txt").write_text("VERDICT: REVISE")
+    return spec, folder
+
+
+@pytest.mark.parametrize("report", [
+    "VERDICT: REVISE\n\n### Remaining checks\n| Earlier item | PASS |",
+    "**Verdict:** REVISE",
+    "## Findings\n**REVISE**",
+    "VERDICT: PASS\nVERDICT: REVISE",
+    "",
+    "Testing finished. PASS appears in a table only.",
+])
+def test_unconfirmed_review_blocks_ready_stamp(tmp_path, report):
+    spec, folder = _review_plan(tmp_path)
+    (folder / "verify-r2.20261214-2317.last-message.txt").write_text(report)
+    html = hb.render_hardening_banner(spec, tmp_path)
+    assert 'data-hardening-state="blocked"' in html
+    assert "independent review" in html.lower()
+
+
+def test_matching_pass_supersedes_earlier_round(tmp_path):
+    spec, folder = _review_plan(tmp_path)
+    (folder / "verify-r2.new.last-message.txt").write_text("VERDICT: PASS")
+    assert hb.resolve_hardening_state(spec, tmp_path)["state"] == "ready"
+    (folder / "verify-r2.other.last-message.txt").write_text("VERDICT: REVISE")
+    assert hb.resolve_hardening_state(spec, tmp_path)["state"] == "blocked"
+
+
+def test_named_followup_must_pass_when_numbered_report_absent(tmp_path):
+    spec, folder = _review_plan(tmp_path, "converged@r3")
+    (tmp_path / "PLAN-HARDEN-SUMMARY.md").write_text(
+        "[independent review](_codex/verify-base-spend.last-message.txt)\n"
+        "blockers_remaining: 0\nrecommend_exit_now: yes\n"
+    )
+    report = folder / "verify-base-spend.last-message.txt"
+    for content, expected in [(None, "blocked"), ("VERDICT: REVISE", "blocked"),
+                              ("## Findings\n\n**PASS — No material findings.**", "ready")]:
+        if content:
+            report.write_text(content)
+        assert hb.resolve_hardening_state(spec, tmp_path)["state"] == expected
+
+
+def test_summary_only_conflict(tmp_path):
+    _, folder = _review_plan(tmp_path)
+    (tmp_path / "PLAN-HARDEN-SUMMARY.md").write_text(
+        "verify=converged@r2\nblockers_remaining: 0\nrecommend_exit_now: yes\n"
+    )
+    (folder / "verify-r2.last-message.txt").write_text("VERDICT: REVISE")
+    assert hb.resolve_hardening_state(_spec(), tmp_path)["state"] == "blocked"
+
+
+@pytest.mark.parametrize("verdict, expected", [("PASS", "ready"), ("REVISE", "blocked"), ("", "blocked")])
+def test_multiline_handoff_must_agree_with_headline(tmp_path, verdict, expected):
+    spec, folder = _review_plan(tmp_path)
+    (folder / "verify-r2.final.last-message.txt").write_text(
+        f"## Findings\n\n**PASS — No material findings.**\n\nVerdict:\n{verdict}. Detailed review."
+    )
+    assert hb.resolve_hardening_state(spec, tmp_path)["state"] == expected
+
+
+def test_explicit_revision_in_stamp_overrides_recommendation(tmp_path):
+    spec, _ = _review_plan(tmp_path, "REVISE")
+    assert hb.resolve_hardening_state(spec, tmp_path)["state"] == "blocked"
+
+
+
+def test_explicit_round_log_must_exist_even_without_codex_folder(tmp_path):
+    spec = _spec()
+    (tmp_path / "PLAN-HARDEN-SUMMARY.md").write_text(
+        "verify=converged@r2, log=_codex/verify-r2.20261214-2317.last-message.txt\n"
+        "blockers_remaining: 0\nrecommend_exit_now: yes\n"
+    )
+    assert hb.resolve_hardening_state(spec, tmp_path)["state"] == "blocked"
+
+
+def test_cli_stamp_hardening_normalizes_list_touches_before_hashing(tmp_path):
+    """List-typed item.touches normalized by validate_spec must not render stale on the same build."""
+    plan_dir = tmp_path / "list-touches-plan"
+    plan_dir.mkdir()
+    spec_data = json.loads(json.dumps(_BASE_SPEC))
+    spec_data["items"][0]["touches"] = ["src/alpha.py", "src/beta.py"]
+    spec_path = plan_dir / "spec.json"
+    spec_path.write_text(json.dumps(spec_data, indent=2) + "\n", encoding="utf-8")
+
+    stamp = json.dumps(
+        {
+            "timestamp": "2026-12-16T13:04:00Z",
+            "mode": "full",
+            "hardenings_applied": 3,
+            "blockers_remaining": 0,
+            "verify_outcome": "approved@r1",
+            "recommend_exit_now": True,
+        }
+    )
+    subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_DIR / "build_plan.py"),
+            str(spec_path),
+            str(plan_dir),
+            "--rebuild",
+            "--stamp-hardening",
+            stamp,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    stamped_spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    assert stamped_spec["hardening"]["spec_sha256"] == hb.compute_spec_hash(stamped_spec)
+    assert 'id="hardening-banner" data-hardening-state="ready"' in (plan_dir / "PLAN.html").read_text(
+        encoding="utf-8"
+    )
+
+    subprocess.run(
+        [sys.executable, str(SCRIPT_DIR / "build_plan.py"), str(spec_path), str(plan_dir), "--rebuild"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert 'id="hardening-banner" data-hardening-state="ready"' in (plan_dir / "PLAN.html").read_text(
+        encoding="utf-8"
+    )

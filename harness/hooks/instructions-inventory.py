@@ -113,7 +113,7 @@ def cmd_hook(stream):
 def _rows(path):
     try:
         with open(path, encoding="utf-8") as handle:
-            lines = handle.read().splitlines()
+            lines = handle.read().split("\n")
     except OSError:
         return []
     rows = []

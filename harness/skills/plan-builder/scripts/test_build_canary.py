@@ -6,6 +6,7 @@ by the canary never firing.
 Run: pytest skills/plan-builder/scripts/test_build_canary.py -q
 """
 import copy
+import json
 import sys
 from pathlib import Path
 
@@ -24,6 +25,9 @@ PID = "sonnet-low-std-20261010"
 def _canary_on(monkeypatch):
     """plan-execute's conftest turns the canary off for its tests; here it is the subject."""
     monkeypatch.delenv("PLAN_BUILDER_BUILD_CANARY", raising=False)
+    # The public copy ships the canaries switched off; these tests are about running ones.
+    shipped = json.loads(bc.CONFIG.read_text())["canaries"]
+    monkeypatch.setattr(bc, "_canaries", lambda _config: [{**c, "active": True} for c in shipped])
 
 
 def _spec(**fields):

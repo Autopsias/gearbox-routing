@@ -87,9 +87,13 @@ def _iter_records(path):
             if not line:
                 continue
             try:
-                yield json.loads(line)
-            except json.JSONDecodeError:
+                row = json.loads(line)
+                if not isinstance(row, dict):
+                    raise ValueError("row is not an object")
+            except ValueError:
+                print("digest_sessions: skipped an unreadable row", file=sys.stderr)
                 continue
+            yield row
 
 
 def _count_tool_results(s, content, max_samples):

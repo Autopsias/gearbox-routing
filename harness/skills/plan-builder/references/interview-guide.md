@@ -25,12 +25,31 @@ Deep interview procedures, authoring rules, and posture guidance for `/plan-buil
 
 *(2026-11-20)* If the work is larger than one plan, stop and send the owner to `/spec-builder` first; do not stretch one plan over it.
 
+**One draft, one reply.** With a `SPEC.md`, the owner already answered the questions of scope. Do this, in this order:
+
+1. Run `python3 ~/.claude/skills/plan-execute/scripts/next_plan.py <SPEC.md> P<n>`. `covers`, `binds` and `boundaries` are settled: carry them over and do not ask them again. An `L<n>` marker points to the owner's words in `docs/spec/log.md`; read it when a line can be read in two ways. Show each line of `owner_first` that this plan cannot start without. Treat `open_from_earlier` as work of this plan or name the plan that takes it.
+2. Test what this plan stands on, on this machine: each tool of the `## Stack` section that the plan uses (installed, version, does it start), each file format it must read or make, and each new dependency. A test settles a choice that would otherwise be a question. Do the prior-art pass (RS-01) here, before the draft: a draft that says "nothing exists" without a search sends the owner's one reply to the wrong choice.
+3. For each id in `covers`, decide if the check after "shown by" can run at the end of this plan. When it cannot, say what this plan proves and which plan proves the rest.
+4. Make the prototypes ("Prototypes before the draft", below). Then write one draft: the result in one sentence, the example that you made, each open choice with your pick and the reason, the steps, and what is not in the plan. When a hook names a file for a draft, the draft goes there and follows the hook's form. That file is this draft, not an extra round.
+5. The owner's reply settles the draft. Build and harden without another question, except for a rail that needs the owner (money, credentials, an irreversible act). A comment on one line changes that line; it does not open a new round.
+
 If a `SPEC.md` exists for this work, read the entry of this plan (its plan line, `P<n>`, and any `Detail:` lines indented under it, which are the owner's own words for this plan) and the requirements it covers, and draft the items and their `covers` from them. A detail that no item takes up is named to the owner. Write `spec_ref` (`path` and `plan`) and each item's `covers` into the plan spec by default; if you draft from a `SPEC.md` without `spec_ref`, state why in one line of the spec. Reason: `spec_ref` is optional and warn-only, so without this default the coverage warning and the write-back never run. If the owner points to an existing PRD in a repository, read its requirements the same way and keep their ids as the `covers` ids.
 
 When optional epic PRDs (`docs/spec/prd-epic-*.md`) exist alongside `SPEC.md`, read every epic PRD linked from the plan's requirements:
 - **Requirements -> `covers`:** carry the exact registered epic IDs (`E0X-FR-N` when parent-linked, `FR-N` when standalone) from `SPEC.md ## Requirements` and the linked `prd-epic-*.md` into item `covers`. Both the `SPEC.md` row (with its canonical epic link and `[L<n>]` citation) and the linked epic definition are required for zero coverage warnings.
 - **Failure modes -> `verify` gates:** turn rows from `## Failure modes, rules and edge cases` (and any `## Seams` outage fallbacks) into concrete session `verify` checks and invariant tests so failure paths are tested, not deferred.
 - **AI eval thresholds -> acceptance criteria:** pull settled ship thresholds, rollback triggers, and refusal/timeout fallbacks from `## Product and AI specifics` into plan-level acceptance criteria and session verify checks (never invent thresholds left as `open` or `E0X-OQ-N`).
+
+## Prototypes before the draft
+
+*(2026-12-30, owner decision; check due 2027-01-30.)* The method is `~/.claude/references/prototyping.md`. In a plan:
+
+1. **Ask each deliverable: "who will see or use this, and what would make them say it is wrong?"** Ask each link between two sessions: "what if the first result is not what the second one needs?" Each answer that nobody has tried is a doubt and gets one record.
+2. **Run now** what needs no new code or a short script. Run independent ones at the same time.
+3. **Run in the plan** what needs parts of the build: the first session makes one thin path on real data (`kind: spike` when its code is thrown away), and the sessions that depend on its answer have it in `depends_on`. For a screen, that session names `ui-craft` DIRECTION and REVIEW.
+4. **Show, do not describe.** The draft holds the example (the text itself, or a picture or a page to open) and one question for it. The owner's one reply settles the draft and the example.
+5. **Take the example into the acceptance criteria:** "the result matches PT2 on a new day of real data". The closing review checks it with a fresh AI user.
+6. **`--auto` or no owner:** take the version that won the AI comparison and write `waiting` in `owner_look`.
 
 ## Repo profile cache
 
@@ -103,7 +122,7 @@ Exception: a wide mechanical refactor (rename a shared symbol, retype a column) 
 - **Split by files, not by topic.** Sessions belong in one `parallel_group` when their **written paths are disjoint**. Overlapping writes are refused on a shared tree (contract M5) and are a merge cost even under isolation.
 - **Name the integration point.** Group members are barred from committing (M1) — shipping is a whole-group act. For a **worktree-isolated** group `build_plan.py` writes the integration session for you (merge producer-first, re-run the union of the members' gates, commit); for a shared-tree group, say which later session absorbs the group's work.
 - **Ask for `touches` on every write-heavy item** — a comma-separated list of **paths**, not prose (e.g., `"skills/plan-builder/scripts/build_plan.py, skills/plan-builder/references/schemas.md"`). This is the input the conflict matrix computes from at build and dispatch time: an item with no `touches` makes its session ineligible for a group (refused, contract M2a), and prose is conservatively treated as conflicting with everything.
-- **A plan that ends up a pure chain must say why.** `build_plan.py` warns when every dependency layer is one session wide, and names the file-disjoint pairs that could have been grouped. If the chain is real (one hand on one interface, an ordered migration, a spike whose result reshapes the next session), record it in top-level `serial_reason` and the warning goes quiet. Never silence it by inventing a wrong group.
+- **A pure chain must name what each link waits for.** The first build of a new plan refuses a `depends_on` link between two file-disjoint sessions unless `dispatch.depends_why` names the result needed: a path in the earlier session's `touches` or one of its item ids. Otherwise put the sessions in one `parallel_group`. The code checks that the named result exists, not that it is needed; the load of the Mac is not a result, because full test runs go to AWS. `serial_reason` stays a general note. Never silence the refusal by inventing a wrong group or result.
 
 Full field reference: `schemas.md` → "Parallel groups"; frozen contract: `../../plan-execute/references/parallel-group-contract.md`.
 
@@ -147,7 +166,7 @@ Ask per slice:
 
 ## Codex-shell posture
 
-Ask whenever the plan might be run from Codex: *"does any session write outside the repo, need live network, or shell out to another agent/CLI?"*
+Auto-infer `dispatch.codex_shell` whenever the plan may run from Codex and a session's touches or instructions write outside the repo, need live network, or shell out to another agent/CLI (confirm only when ambiguous):
 
 A `codex exec` dispatch runs `--sandbox workspace-write`, which is measured to deny all three. Without a `dispatch.codex_shell` declaration, a `--harness codex` run dispatches the session and fails it after paying for it:
 - Artifacts outside the repo → `writable_roots: ["~/.gearbox-state/<own-subfolder>"]` (a folder of its own; never `~/.gearbox-state` itself, which holds the uv environments and makes the session unroutable)
@@ -158,7 +177,7 @@ Omit the block entirely for repo-only work — absent is the default behaviour. 
 
 ## Verification posture and LLM review levels
 
-Ask *"how do we KNOW each session is really done?"* For any session whose `deliverable` is checkable, draft a `verify` block (`on_fail: rework` default, bounded by `max_rework`, or `on_fail: halt`). Gates resolve in the project's `.claude/eval-gates.json` merged over skill-bundled defaults (`eval-smoke-baseline`, `code-review-gate`) — an unknown gate is a build-time error. The skill steers; it never silently auto-fills `verify`.
+Ask *"how do we KNOW each session is really done?"* For any session whose `deliverable` is checkable, draft a `verify` block (`on_fail: rework` default, bounded by `max_rework`, or `on_fail: halt`). Gates resolve in the project's `.claude/eval-gates.json` merged over skill-bundled defaults (`eval-smoke-baseline`, `code-review-gate`) — an unknown gate is a build-time error. Use `scripts/spec_defaults.py` (`default_review_gates(session)` and `should_require_evidence(session)`) to auto-fill review gates and evidence requirements from session conditions; the author can still override or drop any default explicitly.
 
 ### Evidence & invariant rules
 
@@ -168,14 +187,26 @@ Ask *"how do we KNOW each session is really done?"* For any session whose `deliv
 - **Owner invariants for land review:** ask the owner for the plan's goal and its invariants during the interview, and write them, numbered, into the acceptance-review session's prompt (`schemas.md` § "Closing acceptance review") — the land review's blocking rule cites that list word for word (`../../plan-execute/references/verify-gates.md` § "Land review stop rules"). Measured (`cloudflare-security-vendor`): without this, land review found missing cases one per round for five rounds.
 - **Honest-floor exits (strict gates & numeric targets):** bind every strict gate or numeric target to an explicit honest-floor runtime exit when reality blocks the happy path, distinguishing two outcomes: (1) for checkable numeric targets or gates where an honest-bad/ceiling outcome is explicitly approved, the `argv` gate script itself must accept a verified wall-proof or honest-status artifact and exit 0 (never a silent bypass; for LLM review gates, encode the boundary in `verify.blocking_rule`); (2) for an unmet hard invariant or mandatory fail-closed gate (e.g., safety-refusal wall, red test/routing gate), a truthful stop never passes as `DONE` — the worker must close `BLOCKED` with `owner_call` and the wall-proof evidence rather than widening destructive edits or fabricating numbers.
 
-### LLM review level by task class (s10 RV-02)
+### LLM review level by task class (s10 RV-02 / PF-01)
 
-Propose an LLM review level per ship-ready session from its `task_class`:
+Auto-fill the LLM review gate per ship-ready session via `spec_defaults.default_review_gates(session)`:
 - `mechanical` / `standard_build` → `llm-review-low`
 - `agentic_build` → `llm-review-medium`
 - `deep_reasoning` / `linchpin` → `llm-review-high`
+- Non-empty `peer_triggers` → stacks `adversarial-review`
+- Read-only `acceptance_review: true` or non-code spikes → `[]`
 
-**Propose, never silently auto-fill:** say which level you would add and why (the task class), and let the author confirm, drop it, or move a level. For a session whose `model` is a Claude token, propose `cross-family-review-<level>` at that same level instead of `llm-review-<level>` (Codex reviewing Claude-built code), subject to the plan-builds-its-own-gate, restricted-repo, and no-working-Codex exceptions (`schemas.md`). Only on sessions that actually ship code — a research/spike/decision session gets none, and read-only `acceptance_review: true` sessions must omit `llm-review-*`/`cross-family-review-*` (`build_plan.py` refuses them; use `verify.checks`, `verify.locked`, and `land`'s whole-branch review). It stacks with `adversarial-review` where `peer_triggers` are declared and is distinct from `code-review-gate` (deterministic test/lint gate). Full table + rationale: `schemas.md` → "LLM review level by task class".
+For a session whose `model` is a Claude token, map `llm-review-<level>` to `cross-family-review-<level>` at that same level (Codex reviewing Claude-built code), subject to the plan-builds-its-own-gate, restricted-repo, and no-working-Codex exceptions (`schemas.md`). Read-only `acceptance_review: true` sessions must omit `llm-review-*`/`cross-family-review-*` (`build_plan.py` refuses them; use `verify.checks`, `verify.locked`, and `land`'s whole-branch review). Review gates are distinct from `code-review-gate` (deterministic test/lint gate). Full table + rationale: `schemas.md` → "LLM review level by task class".
+
+### Council design comparison (`council_design_candidates` → `policy_auto.py`)
+
+Without `~/.claude/skills/council/`, skip this step. After the prior-art pass, run `spec_defaults.council_design_candidates(spec)` to find items in `deep_reasoning`/`linchpin` sessions with `tweak_likelihood: "high"` and `>=2` distinct `alternatives`. For each candidate, invoke:
+
+```bash
+python3 ~/.claude/skills/council/scripts/policy_auto.py run-design-comparison --spec <spec.json> --item-id <item-id> --repo-root <repo-root> --budget-token <plan-slug>-<item-id>
+```
+
+When SSOT `council_auto_policy` disables `plan-builder`, fall back to explicit `council.py --caller plan-builder --approve-brief` if the owner requests a manual comparison. Never invoke `spec_defaults.py` CLI to dispatch providers — `spec_defaults.py` is strictly read-only (0 provider calls).
 
 ## Plan-level acceptance criteria and closing review
 
@@ -206,13 +237,13 @@ Order at runtime after a closeout: **human checkpoint ▸ verify ▸ shipping**.
 
 Ask *"should any session commit, push, open a PR, or deploy when it finishes?"* Default to nothing (opt-in). If yes, draft a `post_session` block (or a phase-level `phase_closer` on top-level `phases[]`, inherited via `"phase": "pN"` and overridable per key).
 
-- **Four `git` values:** `none` / `commit` / `commit-push` / `commit-push-pr`.
+- **Five `git` values:** `none` / `owner` (the session says the owner commits) / `commit` / `commit-push` / `commit-push-pr`.
 - **Steer by session kind:** ship-ready (`kind: ship-ready`) → `git: commit-push`; spike/research (`kind: spike`) → `git: commit` or `none`. The skill steers; it never auto-fills shipping.
 - **Project-detection rule:** a `deploy` target is legal only if it resolves in `.claude/deploy-targets.json`, and `pre_deploy_gate` only if it resolves in `.claude/eval-gates.json` (or skill-bundled `eval-smoke-baseline`). `build_plan.py` validates this and runs the adapter capability-probe before writing `manifest.json`. See `../../plan-execute/references/shipping-registries.md`.
 - **`rollback_hint` is mandatory** for any deploy-bearing session.
 - **Preview destructive surface:** `python build_plan.py <spec.json> --dry-run-shipping [--register-in <root>]` prints every commit/push/PR/deploy/gate action and writes nothing.
 
-Also offer optional top-level `notify_on_halt: {"command": "<script>"}` and `notify_on_complete: {"command": "<script>"}` for unattended runs (`schemas.md`).
+Auto-infer top-level `notify_on_halt: {"command": "<script>"}` and `notify_on_complete: {"command": "<script>"}` for unattended runs when the repository configures a notification hook (`schemas.md`), otherwise offer them as optional.
 
 ## Dual-layer authoring
 

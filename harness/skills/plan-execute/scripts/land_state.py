@@ -18,6 +18,7 @@ resolving ``--theirs`` could delete it. The approval is a decision input, and
 import hashlib
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -150,6 +151,15 @@ def porcelain(cwd):
     return git(["status", "--porcelain"], cwd, strip=False)[1]
 
 
+def hidden(cwd):
+    """Tracked paths that `git status` never reports: skip-worktree (`S`) or assume-unchanged (lower case).
+    A gate reads the file on disk, and the push takes the committed one. A failed listing counts as hidden."""
+    rc, out, err = git(["ls-files", "-v", "-z"], cwd, strip=False)
+    if rc:
+        return [f"(git ls-files failed: {err.strip()[:200]})"]
+    return [e[2:] for e in out.split("\0") if e and (e[0] == "S" or e[0].islower())]
+
+
 # --------------------------------------------------------------------------
 # State + context
 # --------------------------------------------------------------------------
@@ -258,6 +268,19 @@ def union_gates(manifest):
         for lvl in declared[:-1]:
             ids.discard(f"{fam}-{lvl}")
     return sorted(ids)
+
+
+def level_covered(gates, flagged):
+    """{gate_id: covering gate_id} at land: a lower review level whose command is the `-high`
+    gate's but for level and time limit, over the same surface and rules. Never an at_land gate."""
+    def same(g):
+        argv = [re.sub(r"--(level|timeout)[ =]\S+", "", a) for a in g.get("argv") or []]
+        return (g.get("kind"), argv, os.path.realpath(g.get("cwd") or "."), sorted(g.get("env_allowlist") or []),
+                g.get("indeterminate_exit"), g.get("expect"), g.get("rerun_tests"))
+
+    return {f"{fam}-{lvl}": f"{fam}-high" for fam in _LEVELED for lvl in _LEVELS[:-1]
+            if f"{fam}-{lvl}" in gates and f"{fam}-{lvl}" not in flagged
+            and f"{fam}-high" in gates and same(gates[f"{fam}-{lvl}"]) == same(gates[f"{fam}-high"])}
 
 
 def gate_digest(results):
@@ -385,6 +408,12 @@ def park(plan_dir, ctx, st, kind, brief, **extra):
     out = {"action": "land-parked", "kind": kind, "brief": brief,
            "land_worktree": st.get("land_path"), **extra}
     lrd.stamp(st, out)
+    import land_hand_merge as lhm  # noqa: PLC0415
+    if red := lhm.red_reviews(st):
+        out["accept_with"] = (f"run.py land-verify {plan_dir} --decision verified-on-box "
+                              "--note '<the owner\'s words>'")
+        out["brief"] += (f"\n\nIf the owner chooses to merge with the failed review {red[0]}, record "
+                         f"their words, then run land again (a failed test cannot be accepted):\n  {out['accept_with']}")
     st["brief"] = out["brief"]
     save(plan_dir, ctx, st)
     write_notice(plan_dir, out["brief"])

@@ -84,8 +84,11 @@ Read the file. Then, in this order:
 4. Close the candidate lines of merged plans. Do this on every run, whatever its
    findings. For each memory note line that starts
    `Remove-the-cause candidate (open, started`:
-   - Take the plan slug from the status when it reads `plan <slug>`. Else take it from
-     the line's suffix `-- <name> <date>`, as `<name>-<date>`.
+   - Take the plan slug ONLY from the `started` status when it explicitly reads `plan <slug>`
+     (never fall back to the trailing `-- <name> <date>` provenance suffix, which names the
+     originating plan rather than the fix plan). A `started` line without an explicit
+     `plan <slug>` closes only if the same note carries a dated `<date>: plan <slug> merged as <sha>`
+     line.
    - The plan has merged when `<git common dir>/plan-state/<slug>/land.json` has state
      `landed` (its `landed_sha` is the commit), or the same note has a dated line
      `<date>: plan <slug> merged as <sha>`. `git rev-parse --git-common-dir` gives the
@@ -290,3 +293,28 @@ blocks nothing, but an explicit `gearbox harvest` is what first commits it.
 The Save Learnings step writes both files on every run, but only the ledger was new;
 the learnings file had been classified as harness source, so each `/improve` run left
 behind drift that aborted the next deploy.
+
+## Private local observation store vs. versioned ledger (LEARN-02)
+
+Focused task-closeout observations live in a bounded private local store outside
+the source and deploy trees (`scripts/improve_evidence.py`, default under
+`~/.gearbox-state/improve/evidence-store`), separate from this versioned ledger:
+
+- **Candidate only:** A local observation stores only fixed reason codes, opaque
+  identifiers, timings, opaque evidence references, and schema version — never raw
+  prompts, quotes, arguments, content, sensitive paths, or error text. Retention is
+  capped at 90 days.
+- **No automatic promotion:** Raw evidence is never copied into this ledger
+  automatically. Promotion to a durable sighting or rule requires explicit approval,
+  reopening and verifying the local cited excerpt, two independent originating
+  sessions for a new rule (retries, copied transcripts, resumed tasks, children,
+  reviewers, and generated examples cannot corroborate their parent), materially new
+  evidence after rejection, and a verified repro plus allowed control. Approved writes
+  go through `scripts/improve_ledger.py` unchanged.
+- **Retirement requires verification:** No bulk response, silence, or accepted
+  proposal retires a gap as fixed. A fix retires only after a later eligible task
+  result verifies it; a recurring cause with new independent evidence reopens.
+- **Per-client rollout stage:** First deployment defaults to `observation_only` on
+  both `claude` and `codex`, counting eligible closes and manual starts without
+  emitting automatic findings until an operator explicitly authorizes activation
+  (`scripts/improve_evidence.py activate --client <claude|codex> --operator <name>`).

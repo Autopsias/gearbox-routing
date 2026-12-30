@@ -33,6 +33,7 @@ def run(tool, tool_input, agent=True):
     ("Edit", {"file_path": f"/repo/{LED}", "old_string": "a", "new_string": "b"}),
     ("Write", {"file_path": "/repo/_plans/x/_verify_state/s01.accepted.json", "content": "{}"}),
     ("NotebookEdit", {"notebook_path": "/repo/_plans/x/_verify_state/s01.json"}),
+    ("NotebookEdit", {"file_path": "/repo/harmless.md", "notebook_path": "/repo/_plans/x/_verify_state/s01.json"}),
 ])
 def test_an_agent_file_write_into_verify_state_is_refused(tool, ti):
     r = run(tool, ti)

@@ -1,6 +1,6 @@
 ---
 name: tier-opus-max
-description: plan-execute dispatch tier (zai lane) — opus at max effort, the GLM frontier ceiling for hard work — agentic builds, deep reasoning, linchpin calls. Under the GLM tree's env remap this token IS glm-5.4 (since v46, 2026-11-27; glm-5.3 before); this is the zai ladder's top rung (there is no apex above it). Invoked explicitly by /plan-execute from the plan manifest's per-session model+reasoning pair. Not for auto-delegation — do not select this agent yourself.
+description: Only /plan-execute dispatches this agent (opus, max effort). Never select it yourself.
 model: opus
 effort: max
 ---

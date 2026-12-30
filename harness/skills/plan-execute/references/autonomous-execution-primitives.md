@@ -118,7 +118,7 @@ operational rules: [autonomous-mode.md](autonomous-mode.md).
 
 - **Option-1 tactical self-decision authority:** under `--auto`, the orchestrator executes Option 1 for in-branch tactical decisions inside the 5 fail-closed safety rails (`irreversible_external`, `security_egress_waiver`, `auth_credentials`, `human_only_or_scope_cut`, `circuit_breaker`).
 - **Audit trail:** every autonomous decision is written atomically via `record_auto_decision` to `<plan-dir>/_decisions/<sid>.auto-<n>.md` (YAML frontmatter + options + rationale) and logged as an `auto_decision` event in `run.ndjson`.
-- **Budget suppression of 2-round cost cards:** during `--auto`, the balanced circuit-breaker replaces 2-round compounding-cost stops while inside budget: `auto_max_rework=4` default (`--auto-max-rework` ceiling `5`), round-2 whole-design consolidation (`consolidate`), per-gate stagnation halt (2 consecutive non-shrinking rounds, plus post-ladder `A->B->A` canonical signature flapping), a 45 min session notice (no stop) and a 600 min plan ceiling (in `_auto_clock.json`), and a scaled shared action budget (`8`/session, `max(25, 4 * total_sessions)` plan-wide).
+- **Budget suppression of 2-round cost cards:** during `--auto`, the balanced circuit-breaker replaces 2-round compounding-cost stops while inside budget. Read the dispatched `recovery_limits` for `consolidation_round`, `rework_left`, `session_actions_left`, `plan_actions_left` and `plan_seconds_left`. A split can preserve the original budget. Follow the runner’s recovery decision, including its checks for verified progress and repeated findings. A session clock notice alone does not stop work.
 
 ## Eval-gate best practices (shaped the verify design)
 

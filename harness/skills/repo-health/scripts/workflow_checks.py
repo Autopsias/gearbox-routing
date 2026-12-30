@@ -7,7 +7,7 @@ arbitrary — every function here reads workflow YAML and nothing else does.
 """
 import re
 
-from common import FIRST_PARTY, check, read_files, unmeasured
+from common import FIRST_PARTY, check, read_files, read_or_none, unmeasured
 
 
 
@@ -145,8 +145,22 @@ def runners(texts):
     return self_hosted, unreadable, hosted
 
 
-def wf_caching(texts, shape):
-    ok = any("actions/cache" in t or re.search(r"^\s*cache:", t, re.M) for t in texts.values())
+def local_actions(repo, texts):
+    """Texts of the composite actions the workflows call as `uses: ./<dir>`.
+
+    example-project turns its cache on in .github/actions/setup-py-env/action.yml, so a check
+    that read only the workflows warned "no dependency caching"."""
+    dirs = {d for t in texts.values() for d in re.findall(r"^\s*(?:-\s+)?uses:\s*['\"]?\./([\w./-]+)", t, re.M)
+            if ".." not in d}
+    got = (read_or_none(repo, f"{d.rstrip('/')}/action.{ext}") for d in sorted(dirs) for ext in ("yml", "yaml"))
+    return [t for t in got if t]
+
+
+CACHES = re.compile(r"actions/cache|^\s*cache:|^\s*enable-cache:\s*['\"]?true\b", re.M)
+
+
+def wf_caching(texts, shape, actions=()):
+    ok = any(CACHES.search(t) for t in [*texts.values(), *actions])
     # A repo with no lockfile has nothing to cache, so it passes — but it used to
     # pass with the detail "no dependency caching found" and a fix line telling
     # the reader to add caching. A pass whose own detail reads like a failure is
@@ -214,7 +228,7 @@ def workflow_checks(repo, shape):
         return
     texts, unread = read_files(repo, shape["workflows"])
     for c in (wf_permissions(texts), wf_pinning(texts), wf_danger(texts),
-              wf_timeouts(texts), wf_concurrency(texts), wf_caching(texts, shape),
+              wf_timeouts(texts), wf_concurrency(texts), wf_caching(texts, shape, local_actions(repo, texts)),
               wf_retention(texts)):
         yield over_what_was_read(c, texts, unread)
 

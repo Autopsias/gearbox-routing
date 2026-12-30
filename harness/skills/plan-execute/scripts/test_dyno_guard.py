@@ -39,6 +39,9 @@ def run_inner(tmp_path, writes, *, pre=(), xdist=False, sethome=None):
     guard.mkdir(parents=True)
     for name in ("dyno_guard.py", "safe_json.py"):
         shutil.copy(HERE / name, guard / name)
+    (tmp_path / "scripts").mkdir()
+    shutil.copy(ROOT / "scripts" / "ci_shard.py", tmp_path / "scripts" / "ci_shard.py")  # conftest loads it too
+    shutil.copy(ROOT / "scripts" / "aws_skip_guard.py", tmp_path / "scripts" / "aws_skip_guard.py")  # conftest loads it too
     home = tmp_path / "home"
     (home / ".gearbox-state").mkdir(parents=True)
     for rel, content in pre:

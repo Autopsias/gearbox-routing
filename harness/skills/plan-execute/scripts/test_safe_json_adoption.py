@@ -31,8 +31,10 @@ import manifest_io as mio  # noqa: E402
 import outcomes as outc  # noqa: E402
 import plan_mutate as pm  # noqa: E402
 import replan  # noqa: E402
+import _row_skips as rs  # noqa: E402
 import review_context as rvc  # noqa: E402
 import run_state_io as rsi  # noqa: E402
+import safe_json as sj  # noqa: E402
 import ship_locks as sl  # noqa: E402
 import ship_state_io as ssio  # noqa: E402
 import shipping as shp  # noqa: E402
@@ -56,12 +58,12 @@ ALLOWLIST = {
     "_evidence_gate_scoping.py": "one-off evidence script; a wrong-shape crash is a red result",
     "_evidence_ship_scoping.py": "one-off evidence script; a wrong-shape crash is a red result",
     "finish_ci.py": "parses gh output whose valid shape is a list or object; each caller checks it",
-    "llm_review_gate.py": "parses model output whose valid shape is a list or object; each site checks it",
     "review_finding_lines.py": "moved out of llm_review_gate.py: parses model output, and the site checks for a list",
     "codex_review_backend.py": "a non-object codex answer is refused with its own message",
     "codex_review_events.py": "a non-object event is told apart from stderr text in _errorish",
     "plan_version_gate.py": "reports UNREADABLE and NOT-AN-OBJECT as two distinct values",
     "verifier_park.py": "_closeout already reads a non-object closeout as None",
+    "adversarial_parser_json.py": "parses raw reviewer JSON output and validates every shape fail-closed",
 }
 
 
@@ -397,3 +399,66 @@ def test_guarded_hook_degrades_on_a_row_that_is_not_a_dict(tmp_path, monkeypatch
     monkeypatch.delenv("GEARBOX_COMPACT_SOURCE", raising=False)
     monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
     GUARDED_CASES[hook](tmp_path, monkeypatch, bad)
+
+
+# --- a row loop counts what it skips (the rule is in _row_skips.py) ----------------------
+
+def _listed():
+    rows, broken = sj.load_rows((SCRIPTS / "_row_skips_baseline.ndjson").read_text(encoding="utf-8"))
+    assert broken == 0, "a row of the list cannot be read"
+    return {(r["file"], r["function"], r["handler"]): r["count"] for r in rows if r.get("reason")}
+
+
+@pytest.mark.skipif(not (ROOT / "githooks").is_dir(), reason="the list is for the gearbox repo")
+@pytest.mark.planted("skills/plan-execute/scripts/_row_skips.py", "isinstance(node, (ast.AugAssign, ast.Raise))",
+                     "isinstance(node, ast.Raise)")
+def test_no_row_loop_skips_in_silence():
+    assert rs.problems(rs.scan(ROOT), _listed()) == []
+
+
+def _loop(handler, after="use(row)", call="json.loads(line)"):
+    body = "\n".join("            " + part for part in handler.splitlines())
+    return (f"def read(lines):\n    n = 0\n    for line in lines:\n        try:\n            row = {call}\n"
+            f"        except ValueError:\n{body}\n        {after}\n")
+
+
+def _planted(old, new):
+    return pytest.mark.planted("skills/plan-execute/scripts/_row_skips.py", old, new)
+
+
+@pytest.mark.parametrize("source", [
+    pytest.param(_loop("continue"), marks=_planted("found[(where, ast.unparse(handler))] += 1", "pass"), id="continue"),
+    pytest.param(_loop("pass", after="n += 1"), marks=_planted("return not any(", "return False and any("), id="pass"),
+])
+def test_a_silent_skip_is_found(source):
+    assert sum(rs.silent_handlers(source).values()) == 1
+
+
+@pytest.mark.parametrize("source", [
+    pytest.param(_loop("n += 1\ncontinue"), marks=_planted("(ast.AugAssign, ast.Raise)", "ast.Raise"), id="counter"),
+    pytest.param(_loop("bad.append(line)\ncontinue"), marks=_planted('"print", "append",', '"print",'), id="list"),
+    pytest.param(_loop("report(line)\ncontinue"), marks=_planted('"exception", "report"}', '"exception"}'), id="report"),
+    pytest.param(_loop("row = {}"), marks=_planted("return False\n    made = ", "return True\n    made = "),
+                 id="recovers"),
+    pytest.param(_loop("pass"), marks=_planted("return not any(", "return any("), id="pass-then-used"),
+    pytest.param(_loop("pass", after="for y in row: use(y)"), marks=_planted("return not any(", "return any("),
+                 id="used-in-an-inner-loop"),
+    pytest.param(_loop("for part in line: bad.append(part)\ncontinue"), marks=_planted('"print", "append",', '"print",'),
+                 id="counted-in-an-inner-loop"),
+])
+def test_a_counted_or_recovering_handler_is_allowed(source):
+    assert not rs.silent_handlers(source)
+
+
+_KEY = ("a.py", "read", "except ValueError:\n    continue")
+
+
+@pytest.mark.parametrize("found,listed,word", [
+    pytest.param({_KEY: 1}, {}, "new silent", marks=_planted("if have > allowed:", "if have > allowed + 1:"), id="new"),
+    pytest.param({_KEY: 2}, {_KEY: 1}, "new silent", marks=_planted("have > allowed:", "have > allowed and not allowed:"),
+                 id="second-in-a-listed-file"),
+    pytest.param({}, {_KEY: 1}, "stale", marks=_planted("elif have < allowed:", "elif have < 0:"), id="stale"),
+])
+def test_the_list_refuses_a_new_a_higher_and_a_stale_entry(found, listed, word):
+    out = rs.problems(found, listed)
+    assert len(out) == 1 and word in out[0], out

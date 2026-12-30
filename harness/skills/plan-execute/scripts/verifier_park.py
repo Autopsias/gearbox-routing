@@ -4,15 +4,8 @@
 TWO HALVES, one file, because both read the SAME marker and a second copy of
 that constant is a contract that drifts.
 
-GATE SIDE (runs inside the review gate's own subprocess, `llm_review_gate.py`):
-`refusal()` answers "may a Claude reviewer see this code at all?". Under
-`--harness codex` the family that did NOT write the code is CLAUDE, so the
-cross-family reviewer IS `claude -p` — and an operator who chose the Codex
-harness to keep their code away from Anthropic must not get that by surprise.
-Without the SSOT opt-in the gate prints the `VERIFIER: on_box_human` marker and
-exits INDETERMINATE, having reviewed nothing and written nothing. `reviewer_for()`
-is the other half of that answer: WITH the opt-in it makes the reviewer Claude, so
-a `--reviewer codex` gate cannot quietly become Codex reviewing Codex-built code.
+GATE SIDE: review_routing selects a cross-family reviewer. For an OpenAI
+executor and a Claude reviewer, refusal() enforces the Anthropic opt-in.
 
 ORCHESTRATOR SIDE (runs inside verify.py): `indeterminate()` splits a gate's
 declared indeterminate exit into the two things it can mean, which used to be
@@ -61,6 +54,7 @@ import safe_json as sj
 VERIFIER = "VERIFIER:"
 MARKER = f"{VERIFIER} on_box_human"
 DEGRADED = "DEGRADED_FROM:"
+DETAIL_PREFIX = "[llm-review-gate] cross-family review NOT performed:"
 
 #: Why no reviewer ran. The gate side owns this one; `codex_review_backend`
 #: owns `cross_family` / `cross_family_unavailable`.
@@ -78,6 +72,8 @@ BLOCKED = "BLOCKED"
 DECISIONS = {"verified-on-box": VERIFIED_ON_BOX, "blocked": BLOCKED}
 
 _REASONS = {
+    "review_routing": "no allowed cross-family route for this executor and reviewer",
+    "google_egress": "the Google egress policy refused the review input",
     CAUSE_NO_OPT_IN: (
         "this session was built under the Codex harness and no Claude verifier is "
         "opted in (model-routing.yaml "
@@ -125,6 +121,12 @@ def reason_for(cause):
     return _REASONS.get(cause, f"no reviewer could run ({cause})")
 
 
+def detail_in(stdout):
+    """Redacted diagnostic detail emitted alongside `on_box_human` (file, rule, line), or None."""
+    line = _first(stdout, DETAIL_PREFIX)
+    return line[len(DETAIL_PREFIX):].strip() or None if line else None
+
+
 # --------------------------------------------------------------------------
 # Gate side — the opt-in, read in the gate's own subprocess
 # --------------------------------------------------------------------------
@@ -158,11 +160,6 @@ def claude_verifier_opted_in(path=None):
     return bool(m) and m.group(1).strip().strip('"\'').lower() == "true"
 
 
-def reviewer_for(harness, reviewer, scoped=False):
-    """Choose the actual reviewer before announcing its identity."""
-    return "claude" if harness == "codex" and (scoped or claude_verifier_opted_in()) else reviewer
-
-
 def codex_verifier_mode(cwd):
     from scoped_claude_review import approved
 
@@ -183,8 +180,8 @@ def refusal(harness, level, out=None, scoped=False):
     print(f"{DEGRADED} {CAUSE_NO_OPT_IN}", file=w)
     print(f"[llm-review-gate] level={level} verdict=INDETERMINATE "
           f"reviewer=none reason=no-claude-verifier-under-codex-harness", file=w)
-    print("This session was built under the Codex harness, so the family that did "
-          "NOT write this code is CLAUDE — and running the on-box `claude -p` "
+    print("This session was built under the Codex harness. The selected reviewer "
+          "is Claude. Running the on-box `claude -p` "
           "reviewer would send it to Anthropic. That is opt-in only: set "
           "`verification.claude_verifier_under_codex_harness: true` in "
           "model-routing.yaml to allow it. Until then this is an on-box HUMAN "
@@ -204,7 +201,7 @@ def indeterminate(plan_dir, session_id, state, gate, excerpt, res):
     over it reads the wrong stream from the wrong end."""
     stdout, args = (res or {}).get("stdout") or "", (plan_dir, session_id, state, gate, excerpt)
     if marker_in(stdout):
-        return park(plan_dir, session_id, state, gate, cause_in(stdout), excerpt)
+        return park(plan_dir, session_id, state, gate, cause_in(stdout), excerpt, detail=detail_in(stdout))
     return __import__("empty_surface").block(*args, stdout) or _transport(*args)
 
 
@@ -275,24 +272,25 @@ def _brief(session_id, gate, cause, prior=None):
     )
 
 
-def park(plan_dir, session_id, state, gate, cause, excerpt):
+def park(plan_dir, session_id, state, gate, cause, excerpt, *, detail=None):
     """No model may review this code: park at AWAITS_REVIEW for a human."""
     import article_block as ab  # noqa: PLC0415
     import run_state_io as rsi  # noqa: PLC0415
     import untrusted_block as ub  # noqa: PLC0415
     from verify_paths import _feedback_path, _html, _now, _save_state  # noqa: PLC0415
+    from verifier_park_state import own_checkpoint, parked_text  # noqa: PLC0415
 
-    reason = reason_for(cause)
+    reason, prior = reason_for(cause), own_checkpoint(state, closeout_checkpoint(plan_dir, session_id))
     state["gate_status"][gate] = AWAITS
-    state["on_box_review"] = {"gate": gate, "cause": cause, "reason": reason, "parked_at": _now()}
+    state["on_box_review"] = {"gate": gate, "cause": cause, "reason": reason, "parked_at": _now(),
+                              **({"detail": detail} if detail else {})}
     state["human_checkpoint_reason"] = reason
     # THE SUBAGENT MAY HAVE ASKED FOR A HUMAN OF ITS OWN — a DIFFERENT AUTHOR'S
     # claim on this one field. The park overwrote it and `verify_finalize` then
     # cleared it to None, so the ask was gone from disk with no record and the
     # session reached DONE with shipping proceeding (measured against a
-    # control pair). Neither claim may destroy the other: what the park displaces
-    # is stashed here, shown in the brief, and put back by `unpark_closeout`.
-    prior = closeout_checkpoint(plan_dir, session_id)
+    # control pair). Neither claim may destroy the other: what the
+    # park displaces is stashed, shown in the brief, and put back by `unpark_closeout`.
     if prior:
         state["on_box_prior_checkpoint"] = prior
     _save_state(plan_dir, session_id, state)
@@ -300,12 +298,12 @@ def park(plan_dir, session_id, state, gate, cause, excerpt):
     # reads the closeout's `human_checkpoint_reason`, and it is what makes
     # shipping DEFER while the park stands. `closeout_digest` deliberately
     # excludes this field, so writing it cannot read as state-drift.
-    set_closeout_checkpoint(plan_dir, session_id, reason if not prior else (
-        f"{reason}\n\nALSO STANDING — this session's own checkpoint: {prior}"))
+    set_closeout_checkpoint(plan_dir, session_id, parked_text(reason, prior))
     fb = _feedback_path(plan_dir, session_id)
     fb.parent.mkdir(parents=True, exist_ok=True)
-    fb.write_text(_brief(session_id, gate, cause, prior)
-                  + f"\n## Gate output (redacted, tail)\n\n{ub.gate_block(excerpt)}\n")
+    shown = excerpt if (not detail or detail in (excerpt or "")) else f"{DETAIL_PREFIX} {detail}\n{excerpt or ''}"
+    fb.write_text(_brief(session_id, gate, cause, prior)  # single-writer: per-session verify feedback file
+                  + f"\n## Gate output (redacted, tail)\n\n{ub.gate_block(shown)}\n")
     ab.apply_mutation(_html(plan_dir), session_id, status="AWAITS_REVIEW",
                       note=f"on-box verification required: {reason}")
     rsi.log_event(plan_dir, "verifier_park", session_ids=[session_id], gate=gate,
@@ -313,6 +311,7 @@ def park(plan_dir, session_id, state, gate, cause, excerpt):
     rsi.log_event(plan_dir, "checkpoint_reached", session_ids=[session_id], reason=reason)
     return {"action": "awaits-review", "session": session_id, "gate": gate,
             "cause": cause, "human_checkpoint_reason": reason,
+            **({"detail": detail} if detail else {}),
             "rework_count": state["rework_count"], "feedback_file": str(fb), "decisions": sorted(DECISIONS)}
 
 

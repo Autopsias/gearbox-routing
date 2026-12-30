@@ -9,9 +9,14 @@ Seen 2026-12-08: a /plan-harden rebuild of a running plan stranded s02's review.
 """
 import hashlib
 import json
+import sys
 from pathlib import Path
 
-import safe_json as sj  # build_plan already requires it (its write guard)
+_PLAN_EXECUTE_SCRIPTS = str(Path(__file__).resolve().parents[2] / "plan-execute" / "scripts")
+if _PLAN_EXECUTE_SCRIPTS not in sys.path:
+    sys.path.insert(0, _PLAN_EXECUTE_SCRIPTS)
+
+import safe_json as sj  # noqa: E402 — sibling plan-execute helper
 
 try:  # co-located plan-execute; absent means no plan has ever run from here
     import run_state_io as _rsi
@@ -77,7 +82,10 @@ def check(plan_dir, prior, new_manifest, allow=False):
     raise SystemExit(f"refusing to rebuild: {msg}")
 
 
-def _rail_verdicts(manifest, plan_dir):
+_UNSET_CTX = object()
+
+
+def _rail_verdicts(manifest, plan_dir, *, root_context=_UNSET_CTX):
     """{session id: reason} for each session the contract's own classifier blocks (Rails 1-4:
     every flag alias, checkpoint, and its items' touched paths). Fails closed on a missing
     contract: every session then counts as blocked."""
@@ -87,6 +95,8 @@ def _rail_verdicts(manifest, plan_dir):
         import auto_policy as ap
     except ImportError:
         ap = None
+    if ap is not None and root_context is _UNSET_CTX and hasattr(ap, "resolve_root_context"):
+        root_context = ap.resolve_root_context(plan_dir)
     items = {i.get("id"): i for i in (manifest or {}).get("items") or [] if isinstance(i, dict)}
     out = {}
     for sid, s in _sessions(manifest).items():
@@ -96,6 +106,8 @@ def _rail_verdicts(manifest, plan_dir):
             paths += [x.strip() for x in t.split(",") if x.strip()] if isinstance(t, str) else list(t)
         dispatch = s.get("dispatch") or {}
         ctx = {"dispatch": dispatch, "paths": paths, "plan_dir": str(plan_dir)}
+        if root_context is not _UNSET_CTX:
+            ctx["_root_context"] = root_context
         ctx.update({k: v for k, v in s.items() if isinstance(v, (bool, int, str))})
         if dispatch.get("checkpoint") or dispatch.get("checkpoint_policy"):
             ctx["requires_human_checkpoint"] = True
@@ -119,6 +131,16 @@ def _sessions(manifest):
     return {s.get("id"): s for s in (manifest or {}).get("sessions") or [] if isinstance(s, dict)}
 
 
+def _shared_root_context(plan_dir):
+    try:
+        import auto_policy as _ap
+        if hasattr(_ap, "resolve_root_context"):
+            return _ap.resolve_root_context(plan_dir)
+    except ImportError:
+        pass
+    return _UNSET_CTX
+
+
 def checkpoint_or_state_change(prior_manifest, new_manifest, started_ids=(), plan_dir=".",
                              prior_spec=None, new_spec=None):
     """Rails 1-4 reasons a manifest change carries: a checkpoint or irreversible-guard
@@ -131,6 +153,8 @@ def checkpoint_or_state_change(prior_manifest, new_manifest, started_ids=(), pla
         if new is None:
             out.append(f"session {sid} removed (core scope cut)")
             continue
+    # Resolve checkout roots once per comparison instead of once per session per document.
+    shared_root_ctx = _shared_root_context(plan_dir)
     # The builder drops the alias flags (irreversible, require_human_checkpoint) from the
     # manifest, so the proposed SPEC is checked too, against the plan's saved spec.json.
     for old_doc, new_doc in ((prior_manifest, new_manifest), (prior_spec, new_spec)):
@@ -141,7 +165,8 @@ def checkpoint_or_state_change(prior_manifest, new_manifest, started_ids=(), pla
             if both and (_sessions(old_doc)[sid] != _sessions(new_doc)[sid]
                          or _own_items(old_doc, sid) != _own_items(new_doc, sid)):
                 out.append(f"session {sid} is started and would change")
-        old_rails, new_rails = _rail_verdicts(old_doc, plan_dir), _rail_verdicts(new_doc, plan_dir)
+        old_rails = _rail_verdicts(old_doc, plan_dir, root_context=shared_root_ctx)
+        new_rails = _rail_verdicts(new_doc, plan_dir, root_context=shared_root_ctx)
         for sid, why in new_rails.items():
             if (sid not in old_rails or _sessions(old_doc).get(sid) != _sessions(new_doc).get(sid)
                     or _own_items(old_doc, sid) != _own_items(new_doc, sid)):

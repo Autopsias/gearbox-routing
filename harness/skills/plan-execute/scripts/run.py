@@ -7,8 +7,8 @@ orchestrator calls between Task dispatches. It never invokes the Task tool.
 
 Subcommands (all take the plan directory as the first positional arg):
 
-  status DIR                       Read-only state dump (JSON). Surfaces any
-                                   HALT_NOTICE.txt banner first.
+  status DIR                       Read-only state dump (JSON). Labels cleared
+                                   notices as history before the JSON.
   status --all                     One-line status for every _plans/*/ under cwd.
   plans-status [--json]            REG-01 read-only registry: plan/branch/worktree lifecycle.
   plans-sweep [--apply] [--json]   SWP-01 report (default) or remove (--apply)
@@ -60,7 +60,8 @@ Subcommands (all take the plan directory as the first positional arg):
                                    records the acceptance in run.ndjson.
   add-session DIR --id SID --title T [--items I] [--new-item 'id|cat|title'|JSON]
               [--depends-on S] [--model M] [--reasoning R] [--task-class C] [--gates G]
-              [--post-session none|commit|commit-push|commit-push-pr] [--require-evidence] [--prompt P] [--infographic-group G]
+              [--post-session none|owner|commit|commit-push|commit-push-pr] [--require-evidence] [--prompt P] [--infographic-group G]
+              [--blocking-rule TEXT]
                                    Add a session (and any new items) to a RUNNING
                                    plan, writing EVERY surface in one journalled
                                    transaction: manifest entry, anchored article
@@ -69,7 +70,8 @@ Subcommands (all take the plan directory as the first positional arg):
                                    Rejects an item whose category matches no
                                    section, and any dependency cycle.
   amend-session DIR --session SID [--depends-on S] [--prompt P] [--model M]
-                [--reasoning R]    Change what a TODO session will be dispatched
+                [--reasoning R] [--blocking-rule TEXT]
+                                   Change what a TODO session will be dispatched
                                    with. Refuses on DOING/DONE/terminal — those
                                    were dispatched against the old text.
   retire-session DIR --session SID --reason R [--cascade|--drop-dependency]
@@ -167,6 +169,7 @@ Exit code is 0 on success, 1 on an error the orchestrator must surface.
 """
 
 import argparse
+import contextlib
 import importlib.util
 import json
 import os
@@ -180,6 +183,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import article_block as ab
 import auto_dispatch as ad
 import auto_policy_paths as app
+import session_recovery as recovery
 import auto_rework as arw
 import auto_triage as at
 import begin_guard
@@ -192,11 +196,13 @@ from apply_guards import (
 )
 import checkpoint_answer as ca
 import closeout_pipeline as cp
+import dispatch_limits
 import dispatch as dsp
 import done_commit as dc
 import finish
 import escalation as esca
 import provider_lane as pl
+import review_routing
 import gate_policy as gp
 import land
 import lock_fs
@@ -206,6 +212,7 @@ import mark_done as mkd
 import orchestrator_ctx as octx
 import outcomes as outc
 import parallel_contract as pc
+import plan_improve_handoff as pih
 import plan_mutate as pm
 import plan_scope as ps
 import plan_teardown as pt
@@ -218,8 +225,10 @@ import route_at_dispatch as rad
 import receipt_cmd
 import run_state_io as rsi
 import safe_json as sj
+import second_orchestrator as so
 import sensitive_paths as sensp
 import session_fields as sess_fields
+import start_check as sc
 import ship_state_io as ssio
 import shipping as shp
 import verifier_park as vpk
@@ -234,6 +243,7 @@ from codex_command import (
     _assert_full_access_gated, _codex_cmd, _codex_no_worktree_prompt,
     _codex_shell_grant, _codex_worktree_files, _codex_wrapper_prompt, _codex_wt_path,
 )
+import egress_reuse
 from egress import _egress_root, _egress_verdict
 from run_parsers import (HARNESSES, _add_apply_parser, _add_begin_parser, _add_land_parsers,
                         _add_mark_done_parser, _add_plan_parser, _add_shipping_parsers, _add_verify_parsers, add_dir)
@@ -483,6 +493,7 @@ _FALLBACK_LADDER = {
         "gpt-6.2-sol": "gpt-5.6-terra",
     },
     # zai (v1.21): Task-plane tokens; no fable row — the clamp remaps fable first.
+    "google": {},
     "zai": {"opus": "sonnet"},
 }
 _DEGRADE_EFFORT = {  # keyed by TARGET model, per provider
@@ -492,6 +503,7 @@ _DEGRADE_EFFORT = {  # keyed by TARGET model, per provider
     # rung, since its effort curve COLLAPSES below max: high 44%, medium 11%.)
     "openai": {"gpt-5.6-terra": "max"},
     # zai is effort-steep: degrade KEEPS max (SSOT providers.zai mirrors this).
+    "google": {},
     "zai": {"opus": "max", "sonnet": "max"},
 }
 
@@ -678,7 +690,7 @@ def _dispatch_lane(session, provider, ssot_text, harness="claude", plan_dir=None
         return "codex"
     if _declared_codex(session.get("model")):
         return "codex"
-    if provider in ("anthropic", "zai"):
+    if provider in ("anthropic", "zai", "google"):
         return "claude"  # zai rides the CLAUDE lane; the GLM env remaps tokens"
     if provider != "openai":
         # No wrapper exists; the pre-pass blocks this as unroutable. Not a climb
@@ -1759,16 +1771,26 @@ def _refuse_if_halted(plan_dir, what, escape=None, allow_kinds=()):
 
 
 # --------------------------------------------------------------------------
+def _show_halt_notice(notice, flag):
+    if flag is False:
+        print("Historical notice: the halt was cleared. See HALT_NOTICE.txt for details.")
+        return
+    if flag is None:
+        print("Halt state unknown. Check run_state.json before acting on this notice.")
+    for marker in ("SUPERSEDED.md", "CLOSEOUT.md"):
+        if (notice.parent / marker).is_file():
+            print(f"This plan has a closure record. Read {marker} before acting on the halt.")
+            break
+    print("=" * 72, notice.read_text().rstrip(), "=" * 72, sep="\n")
+
+
 def cmd_status(plan_dir):
-    # P8: surface the HALT_NOTICE banner at the TOP, before the JSON dump.
+    state, flag = rsi.load_state_with_halt_flag(plan_dir)
     notice = Path(plan_dir) / "HALT_NOTICE.txt"
     if notice.exists():
-        print("=" * 72)
-        print(notice.read_text().rstrip())
-        print("=" * 72)
+        _show_halt_notice(notice, flag)
     manifest = mio.load_manifest(plan_dir)
     statuses = _statuses(plan_dir)
-    state = rsi.load_state(plan_dir)
     by_status = {}
     for s in manifest["sessions"]:
         st = statuses.get(s["id"], "TODO")
@@ -1784,12 +1806,11 @@ def cmd_status(plan_dir):
                 manifest, statuses, post_session_parked=_post_session_parked(plan_dir, statuses)
             ))),
             "land": land.land_status(plan_dir),
-            # RP-04 — page/manifest coherence. Reported, never blocking: `status`
-            # answers "how is this plan", and a page surface that drifted is part
-            # of that answer. 25 ms on a 228 KB page (measured).
+            # RP-04: report page/manifest drift without blocking status.
             "containment": sg.check_containment(plan_dir),
             "shipping": shp.shipping_summary(plan_dir, manifest),
             "replan_pending": [p["brief"] for p in rp.pending(plan_dir)],
+            "index_superseded": finish.fn.index_superseded(plan_dir),
         },
         plan_dir=plan_dir,
     )
@@ -1839,14 +1860,14 @@ def _one_line_status(plan_dir):
     return f"{plan_dir.name}{halt_str} — {title} — {counts_str}{last_str}{ship_str}"
 
 
-def cmd_plan(plan_dir, resume, only_session, auto=False, harness="claude", answer=None):
-    if rsi.is_halted(plan_dir) and not resume:
-        state = rsi.load_state(plan_dir)
+def cmd_plan(plan_dir, resume, only_session, auto=False, harness="claude", answer=None, args=None):
+    halt = rsi.load_state(plan_dir).get("halt") or {}
+    if halt.get("set") and (not resume or halt.get("kind") == "verification_limit"):
         out = {
-            "action": "halted",
-            "halt": state["halt"],
+            "action": "halted", "halt": halt,
             "hint": "clear with `--clear-halt` after fixing, or pass --resume",
         }
+        out.update(recovery.report(halt))
         # RP-05: a REPLAN halt is a DECISION, not a failure — the operator needs
         # the brief, not a "something went wrong" line. Carry it here so the stop
         # reads like the checkpoint it is.
@@ -1873,13 +1894,17 @@ def cmd_plan(plan_dir, resume, only_session, auto=False, harness="claude", answe
                     "until it is recorded, because an operator should not have to decide "
                     "without it. Then " + out["hint"]
                 )
+        else:
+            pih.attach_handoff(plan_dir, out, harness=harness)
         _out(out, plan_dir=plan_dir)
         return
     if resume:
         arw.on_resume(plan_dir)
     manifest = mio.load_manifest(plan_dir)
     statuses = _statuses(plan_dir)
+    so.require(plan_dir, statuses, args)
     _consistency_check(manifest, statuses)
+    pt.uvp.prune_finished_workers(plan_dir, statuses)
     action = dsp.next_action(
         manifest, statuses, resume=resume, only_session=only_session,
         post_session_parked=_post_session_parked(plan_dir, statuses),
@@ -1888,18 +1913,20 @@ def cmd_plan(plan_dir, resume, only_session, auto=False, harness="claude", answe
     action.update(ca.handle(plan_dir, manifest, statuses, action, resume, answer, _awaits_review_kind))
     if action.get("checkpoint_session") and not resume:
         _park_pre_dispatch(plan_dir, action["checkpoint_session"])
-        action["parked"] = True
+        action.update(sc.parked(plan_dir, action["checkpoint_session"]), parked=True)
     action["auto_mode"] = bool(auto)
     if auto:
         action.update(app.auto_commit_warning(manifest, statuses, plan_dir))
-    # Plan complete: fire the opt-in notify_on_complete hook once (the "you can stop
-    # watching now" ping for an unattended run). Idempotent + best-effort.
-    # LND-01 §4 — a finished ISOLATED plan does not stop, it LANDS. For every
-    # plan below §6's version gate `land_action` returns `complete` untouched,
-    # which is what keeps the land stage inert for every plan on disk today.
+        recovery.describe_batch(plan_dir, manifest, action, args)
+        if not only_session:
+            recovery.settle(plan_dir, action, statuses)
+    # Only an isolated plan can advance from completion to publication.
     action = finish.finish_action(plan_dir, land.land_action(plan_dir, action))
     if action.get("action") == "complete" and action.get("scope") != "session":
         action["notify_complete"] = rsi.notify_complete(plan_dir)
+        pih.attach_handoff(plan_dir, action, harness=harness)
+    elif action.get("action") == "blocked" and action.get("reason") != "repair-start-pending":
+        pih.attach_handoff(plan_dir, action, harness=harness)
     if harness == "codex":
         # D4d: disclose the orchestrator checkout on turn one. An isolated plan's
         # future dispatch tree does not exist until begin, so name its plan root;
@@ -1913,7 +1940,7 @@ def cmd_plan(plan_dir, resume, only_session, auto=False, harness="claude", answe
                 "plan_worktree": str(pwt.plan_worktree_path(root, pwt.plan_slug(plan_dir))),
                 "status": "gated_at_begin",
             }
-    _out(action, plan_dir=plan_dir)
+    _out(arw.with_plan_notice(plan_dir, action, auto, args), plan_dir=plan_dir)
 
 
 # --------------------------------------------------------------------------
@@ -2154,8 +2181,6 @@ def _harness_codex_member(sid, s, spec, plan_dir, prompt_file, reason_tier):
             "effort_fidelity": tr["effort_fidelity"],
             "translation": tr,
             "executor_family": "openai",
-            "verifier_family": "anthropic",
-            "verifier_mode": vpk.codex_verifier_mode(spec.get("worktree") or wt.repo_root(plan_dir)),
             **({"on_dispatch_refusal": spec["on_dispatch_refusal"]}
                if spec.get("on_dispatch_refusal") else {}),
     }
@@ -2193,14 +2218,7 @@ def _codex_backend_member(sid, s, spec, plan_dir, prompt_file, reason_tier):
             "fallback_reasoning": spec["fallback_reasoning"],
             # Ready-made wrapper prompt for the fallback re-dispatch.
             "fallback_prompt_text": spec["fallback_prompt_text"],
-            # PROVIDER-SYMMETRIC verification (s06): the NON-executing
-            # family verifies. Degradation is within-family (openai
-            # ladder stays openai; NO-CODEX = stop, never Claude), so
-            # the family stamped here holds for the actual executor;
-            # the closeout's backend/degraded_from stays authoritative.
             "executor_family": "openai",
-            "verifier_family": "anthropic",
-            "verifier_mode": "cross_family",
             **({"on_dispatch_refusal": spec["on_dispatch_refusal"]}
                if spec.get("on_dispatch_refusal") else {}),
     }
@@ -2401,15 +2419,10 @@ def _batch_member(sid, *, by_id, manifest, plan_dir, egress_state, codex_harness
     if spec["backend"] == "codex":
         return _codex_backend_member(sid, s, spec, plan_dir, prompt_file, reason_tier)
     prompt_text = spec.get("verify_prompt") or (prompt_file.read_text() if prompt_file.exists() else "")
-    # PL-01 / ISO-02 — ADVISORY containment (contract §Verdict). The session is
-    # TOLD its worktree — its group's under PL-01, or the PLAN's under ISO-02;
-    # nothing in the harness confines it there, because S06 measured
-    # `EnterWorktree(path=…)` being REFUSED from a freshly dispatched subagent.
-    # The integration session checks whether it obeyed (§3 rule 6), and the ship
-    # step commits the worktree either way, rather than assuming it did.
+    # Include the worktree instruction for every native worker.
     wt_path = worktrees.get(sid)
     prompt_text = ps.dispatch_preamble_with_digest(plan_dir, s, sid, wt_path) + prompt_text
-    model_arg = _normalize_model(s.get("model"))
+    model_arg = s["model"] if provider == "google" else _normalize_model(s.get("model"))
     if provider == "zai":
         # clamp first — climb + tier table read the clamped cell; raw pair stays in `model`
         model_arg, reason_tier = pl.clamp_cell(model_arg, reason_tier)
@@ -2452,6 +2465,10 @@ def _batch_member(sid, *, by_id, manifest, plan_dir, egress_state, codex_harness
     # Settled BEFORE the effort block, which reads it: a climb that binds
     # changes what the effort-mechanism warning has to say.
     escalated = bool(esc_desc and esc_desc["rung"] > 0)
+    if spec["backend"] == "agy":
+        member = pl.agy_member(s, spec, prompt_text, model_arg, reason_tier, plan_dir=plan_dir)
+        _record_escalation(plan_dir, sid, esc_desc, member)
+        return member
     (subagent_type, prompt_text, effort_enforced, effort_mechanism,
      dispatch_description, eg, fb) = _member_effort(
         sid=sid, s=s, plan_dir=plan_dir, egress_state=egress_state,
@@ -2600,6 +2617,10 @@ def _resolve_session_spec(barred_pending, by_id, codex_harness, egress_state, ma
             # AWAITS_REVIEW with a brief. `--resume` re-offers it, and the
             # AWAITS_REVIEW status IS the record that the gate was answered.
             barred_pending[sid] = barred
+        return
+    if provider == "google":
+        cwd = worktrees.get(sid) or ps.plan_cwd(plan_dir, sid) or wt.repo_root(plan_dir) or _egress_root()
+        specs[sid] = pl.agy_spec(s, None if rad.pinned(s) else rad.frozen_cell(plan_dir, sid), cwd, egress_state)
         return
     if not declared_codex and provider in ("anthropic", "zai"):
         specs[sid] = {"backend": "claude"}  # zai: Task tokens, GLM env underneath
@@ -2785,6 +2806,11 @@ def _emit_dispatch_batch(by_id, codex_harness, egress_state, manifest, pc_warnin
             sid, by_id=by_id, manifest=manifest, plan_dir=plan_dir,
             egress_state=egress_state, codex_harness=codex_harness,
             specs=specs, worktrees=worktrees, provider=provider))
+        member = batch[-1]
+        dispatch_limits.stamp(member, watched=dispatch_limits.agent_silence.covers(plan_dir))
+        member["executor_family"] = pl.lane_profile(specs[sid]["backend"], provider)
+        if member["executor_family"] == "openai":
+            review_routing.stamp_openai(member, specs[sid].get("worktree") or wt.repo_root(plan_dir))
     # TEL-01 / D3 — WHAT ACTUALLY BOUND THE EFFORT, persisted at the only
     # moment it is known. `outcomes` used to re-derive this from the static
     # manifest, which has no `dispatch.subagent_type` for an ESCALATED session
@@ -2799,11 +2825,15 @@ def _emit_dispatch_batch(by_id, codex_harness, egress_state, manifest, pc_warnin
         rsi.log_event(plan_dir, "dispatch_effort", session_ids=sorted(mechanisms),
                       mechanisms=mechanisms)
     rad.receipt(plan_dir, manifest, by_id, batch)
+    warning = dispatch_limits.machine_warning()
+    if warning:
+        print(warning, file=sys.stderr)
     payload = {"action": "dispatch", "active_provider": provider, "batch": batch,
+               **({"machine_warning": warning} if warning else {}),
                **({"closeout_schema": closeout_schema} if closeout_schema else {}),
                **({"parallel_group_warnings": pc_warnings} if pc_warnings else {}),
                **({"harness": "codex"} if codex_harness else {})}
-    _out(payload, plan_dir=plan_dir)
+    _out(__import__("main_conflict").attach(plan_dir, payload), plan_dir=plan_dir)
 
 
 def cmd_begin(plan_dir, sessions, unsafe_lock=False, harness="claude", resume=False,
@@ -2819,6 +2849,7 @@ def cmd_begin(plan_dir, sessions, unsafe_lock=False, harness="claude", resume=Fa
             escape="pass --resume to dispatch past it deliberately (as `plan --resume` does)",
         )
     land.require_started(plan_dir, sessions)  # LND-13, before any worktree or status change
+    so.require(plan_dir, _statuses(plan_dir), args)
     codex_harness = harness == "codex"
     # D1 negative guard — NOT harness detection. A Seatbelt-sandboxed Codex shell
     # cannot spawn a nested `codex exec` at all (contract P2), so proceeding would
@@ -2863,13 +2894,12 @@ def cmd_begin(plan_dir, sessions, unsafe_lock=False, harness="claude", resume=Fa
                     s.get("model"), s.get("reasoning"), ssot_text,
                     task_class=(s.get("task_class") or "").strip().lower() or None, canary=is_canary(s)),
                 _reasoning_tier)
-    # Cache each dispatch tree's egress verdict once per begin.
-    _egress = {}
+    _egress, reuse = {}, egress_reuse.Reuse()
 
     def egress_state(root=None):
         key = str(Path(root or _egress_root()).resolve())
         return (_egress[key] if key in _egress else
-                _egress.setdefault(key, _egress_verdict(ssot_text, key)))
+                _egress.setdefault(key, _egress_verdict(ssot_text, key, reuse)))
 
     statuses = ab.read_all_statuses(html)
     auto_mode = rsi.get_auto_mode(plan_dir, args)
@@ -2895,7 +2925,7 @@ def cmd_begin(plan_dir, sessions, unsafe_lock=False, harness="claude", resume=Fa
         _report_barred_sessions(barred_pending, plan_dir, specs)
         return
 
-    claude = [] if codex_harness else [by_id[s] for s in sessions if specs[s]["backend"] != "codex"]
+    claude = [] if codex_harness else [by_id[s] for s in sessions if specs[s]["backend"] == "claude"]
     checks = repo_verify.dispatch_fields(plan_dir, by_id, specs, worktrees)
     schema = cp.build_closeout_schema(manifest, claude)  # before the lock and any DOING: a failure leaves every session TODO
     if fs_class and unsafe_lock:
@@ -2938,7 +2968,7 @@ def cmd_begin(plan_dir, sessions, unsafe_lock=False, harness="claude", resume=Fa
         rsi.log_event(
             plan_dir, "dispatch_families", session_ids=sessions,
             families={
-                sid: ("openai" if specs[sid]["backend"] == "codex" else "anthropic")
+                sid: pl.lane_profile(specs[sid]["backend"], provider)
                 for sid in sessions
             },
         )
@@ -2980,39 +3010,22 @@ def _crash_point(label):
     os._exit(70)
 
 
-def _commit_member_branch(plan_dir, manifest, session, session_id, res):
-    """Commit an isolated member's worktree onto its own branch, or halt.
+_COMMIT_REWORK_STOP = object()
 
-    Split out of cmd_apply. Exactly ONE committer, running one session at a time
-    as closeouts are applied — which is why the `.git/index.lock` contention the
-    capability ledger leaves open is never entered.
-    """
-    # PL-01 — commit an isolated member's worktree onto ITS OWN BRANCH.
-    #
-    # Contract M1 bars the MEMBER from committing; it does not bar the
-    # orchestrator, and something has to produce the commits the integration
-    # merge consumes. Doing it here means exactly ONE committer, running one
-    # session at a time as closeouts are applied — so the `.git/index.lock`
-    # contention the capability ledger leaves OPEN is never entered.
-    #
-    # Runs on PARTIAL too, deliberately: a partial member's branch is never
-    # merged (contract §4), but its work belongs on a ref rather than loose in a
-    # worktree, which is the S02 §6 lesson about git-invisible output.
-    worktree_commit = None
-    if res in ("DONE", "PARTIAL"):
-        try:
-            worktree_commit = wt.commit_member(
-                plan_dir, manifest, session_id,
-                f"chore(plan-{wt.group_of(session)}): {session_id} — {res.lower()}",
-            )
-        except wt.WorktreeError as e:
-            ab.apply_mutation(_html_path(plan_dir), session_id, status="BLOCKED",
-                              note=f"worktree commit failed: {e}")
-            rsi.set_halt(plan_dir, f"{session_id}: worktree commit failed — {e}", session_id)
-            _out({"applied": False, "failure": "worktree_commit_failed", "reason": str(e)},
-                 plan_dir=plan_dir)
-            sys.exit(1)
-    return worktree_commit
+
+def _commit_member_branch(plan_dir, manifest, session, session_id, res, *, items_completed=None, args=None):
+    """Run staged preflight then commit an isolated member's worktree, or rework/halt."""
+    import commit_rework as crw  # noqa: PLC0415
+
+    outcome = crw.member_preflight_and_commit(
+        plan_dir, manifest, session, session_id, res, items_completed=items_completed, args=args,
+    )
+    if outcome["status"] in ("rework", "blocked", "halted", "stale-closeout"):
+        _out(outcome["payload"], plan_dir=plan_dir)
+        if outcome["status"] in ("halted", "stale-closeout"):
+            sys.exit(2 if outcome["status"] == "stale-closeout" else 1)
+        return _COMMIT_REWORK_STOP
+    return outcome.get("commit")
 
 
 def _apply_telemetry(plan_dir, session_id, res, verify_pending):
@@ -3099,13 +3112,12 @@ def _apply_verify_handoff(blocked, completed, dry_run_shipping, gate, hc, parsed
             "until": "verify-finalize" if verify_pending else "ack-checkpoint",
         }
     if not verify_pending:
-        # SECONDARY, best-effort visual confirmation (PS-01), only once the session
-        # has finalized here (verify-pending ones get it at verify-finalize). Never
-        # allowed to raise: an environment with no headless Chrome must still finish.
+        # Best-effort render check (PS-01) once finalized here; never allowed to raise.
         try:
             out["render_verify"] = rv.check(plan_dir)
         except Exception as e:  # noqa: BLE001 — fail open: render check is best effort; an error becomes status unavailable  # pragma: no cover - defensive
             out["render_verify"] = {"status": "unavailable", "reason": f"render-verify errored: {e}"}
+        rsi.release_lock_if_batch_settled(plan_dir, ab.read_all_statuses(_html_path(plan_dir).read_text()))
     if dry_run_shipping and post_session:
         out["shipping_dry_run"] = shp.ship_begin(plan_dir, session_id, dry_run=True)
     _out(dc.attach(plan_dir, out), plan_dir=plan_dir)
@@ -3332,7 +3344,12 @@ def cmd_apply(plan_dir, session_id, output_file, dry_run_shipping=False, args=No
     blocked = parsed["items_blocked"]
     notes = parsed.get("notes", {})
 
-    # Apply item-level statuses.
+    worktree_commit = _commit_member_branch(plan_dir, manifest, session,
+                                            session_id, res, items_completed=completed, args=args)
+    if worktree_commit is _COMMIT_REWORK_STOP:
+        return
+
+    # Apply item-level statuses only AFTER member preflight & commit succeed.
     for iid in completed:
         ab.apply_mutation(
             _html_path(plan_dir), iid, status="DONE", note=notes.get(iid, "completed")
@@ -3341,9 +3358,6 @@ def cmd_apply(plan_dir, session_id, output_file, dry_run_shipping=False, args=No
         ab.apply_mutation(
             _html_path(plan_dir), iid, status="BLOCKED", note=notes.get(iid, "blocked")
         )
-
-    worktree_commit = _commit_member_branch(plan_dir, manifest, session,
-                                            session_id, res)
     # Verify gates (the "don't ship trash" boundary): a self-reported DONE with a
     # declared `verify` block is NOT finalized here — the session stays DOING and
     # the orchestrator runs the verify sub-loop (verify-begin → … → verify-finalize)
@@ -3386,14 +3400,9 @@ def _failure_reason(result):
 
 def cmd_checkpoint(plan_dir, session_id):
     brief = _park_pre_dispatch(plan_dir, session_id)
-    _out(
-        {
-            "checkpoint": session_id,
-            "checkpoint_brief": brief,
-            "resume_with": f"write the owner's words verbatim to {plan_dir}/_decisions/{session_id}.md, then plan {plan_dir} --resume --answer-file <that file> (or --no-answer when the owner gave none)",
-        },
-        plan_dir=plan_dir,
-    )
+    resume = f"write the owner's words verbatim to {plan_dir}/_decisions/{session_id}.md, then plan {plan_dir} --resume --answer-file <that file> (or --no-answer when the owner gave none)"
+    out = {"checkpoint": session_id, "checkpoint_brief": brief, "resume_with": resume}
+    _out({**out, **sc.parked(plan_dir, session_id)}, plan_dir=plan_dir)
 
 
 def _park_pre_dispatch(plan_dir, session_id):
@@ -3851,7 +3860,7 @@ def _assert_real_rung(plan_dir, manifest, session, model, reasoning):
                 f"Codex lane and its cell no longer resolves ({e})."
             )
     else:
-        authored_model = _normalize_model(session.get("model"))
+        authored_model = (session.get("model") or "").strip() or None if rad.escalation_provider(plan_dir, manifest, sid, lane) == "google" else _normalize_model(session.get("model"))
         authored_reasoning = _reasoning_tier(session.get("reasoning"))
     if not esca.enabled(manifest, session):
         raise SystemExit(
@@ -3962,6 +3971,8 @@ def cmd_clear_halt(plan_dir, cost_report=None, decision=None, exit_=None, answer
 
 def cmd_release(plan_dir):
     rsi.release_lock(plan_dir)
+    with contextlib.suppress(OSError, ValueError, arw.ap.CorruptStateError):
+        arw.pause_clock(plan_dir)
     _out({"released": True}, plan_dir=plan_dir)
 
 
@@ -4066,6 +4077,7 @@ def cmd_add_session(plan_dir, args):
         allow_builder_drift=args.allow_builder_drift,
         task_class=getattr(args, "task_class", None),
         post_session=getattr(args, "post_session", None),
+        blocking_rule=getattr(args, "blocking_rule", None),
     ))
 
 
@@ -4076,6 +4088,7 @@ def cmd_amend_session(plan_dir, args):
         depends_on=(_csv(args.depends_on) if args.depends_on is not None else None),
         prompt=args.prompt, model=args.model, reasoning=args.reasoning,
         allow_builder_drift=args.allow_builder_drift,
+        blocking_rule=getattr(args, "blocking_rule", None),
     ))
     # ESC-02 — an amendment that moves the AUTHORED cell invalidates the climb
     # computed against the old one: rungs are positions relative to the authored
@@ -4102,6 +4115,7 @@ def cmd_retire_session(plan_dir, args):
     # failed structural gate. One record per session actually retired — cascade
     # can retire more than the one named on the command line.
     for sid in result.get("retired", []) or []:
+        arw.pause_clock(plan_dir, sid)
         # TEL-01 finding 3 — same real-attempt fix as `apply_terminal` (see
         # `_apply_attempt`): a hardcoded 1 here would collide with a prior
         # `apply_terminal`/`administrative_retire` write for the same session
@@ -4224,14 +4238,7 @@ def cmd_verify_simulate(plan_dir, session_id):
 # --------------------------------------------------------------------------
 # The CLI surface, split by command family: one 315-line argparse tree is
 # unreadable and unmaintainable, and `main` is the dispatch, not the schema.
-def _add_drift_flag(sp):
-    sp.add_argument(
-        "--allow-builder-drift",
-        action="store_true",
-        help="Accept the page changes a NEWER plan-builder would make to this "
-        "plan alongside your mutation. Without it, a plan built by an older "
-        "builder is refused rather than silently upgraded.",
-    )
+_add_drift_flag = sess_fields.add_drift_flag
 
 
 def _add_core_parsers(sub):
@@ -4324,7 +4331,7 @@ def _add_replan_parsers(sub):
         "served-model field (evals/routing/graders/judge.py:8). "
         "Usage rules: route-at-dispatch-contract.md rule 6.",
     )
-    s.add_argument("--backend", default="claude", choices=("claude", "codex"), help="Which backend ran the attempt")
+    s.add_argument("--backend", default="claude", choices=("claude", "codex", "agy"), help="Which backend ran the attempt")
     s.add_argument("--inline-fix", default=None, metavar="REASON",
                    help="You, not an agent, did this attempt's work: why. Stored on the receipt and the outcome row.")
     s.add_argument("--route", default=None, choices=receipt_cmd.ROUTES,
@@ -4378,7 +4385,7 @@ def _add_mutation_parsers(sub):
     s.add_argument("--depends-on", action="append", default=None,
                    help="Session ids this one waits for (comma-separated, repeatable)")
     s.add_argument("--post-session", default=None,
-                   choices=["none", "commit", "commit-push", "commit-push-pr"],
+                   choices=["none", "owner", "commit", "commit-push", "commit-push-pr"],
                    help="Git step after this session. Default: the plan's most common "
                         "git step, so an added session ships like the others; 'none' opts out")
     s.add_argument("--model", default=None)
@@ -4390,6 +4397,7 @@ def _add_mutation_parsers(sub):
                         "routing proposals.")
     s.add_argument("--gates", action="append", default=None,
                    help="Verify gate ids (comma-separated, repeatable)")
+    s.add_argument("--blocking-rule", default=None, help=sess_fields.BLOCKING_RULE_HELP)
     s.add_argument("--require-evidence", action="store_true")
     s.add_argument("--prompt", default=None, help="Session prompt body")
     s.add_argument("--human-summary", default=None, help="Plain-language summary shown on the dashboard")
@@ -4410,6 +4418,7 @@ def _add_mutation_parsers(sub):
     s.add_argument("--prompt", default=None)
     s.add_argument("--model", default=None)
     s.add_argument("--reasoning", default=None, choices=["low", "medium", "high", "xhigh", "max"])
+    s.add_argument("--blocking-rule", default=None, help=sess_fields.BLOCKING_RULE_HELP)
     _add_drift_flag(s)
 
     s = sub.add_parser("retire-session", help="Close a session WONTFIX with a recorded reason")
@@ -4508,7 +4517,7 @@ _COMMANDS = {
     "status": lambda plan_dir, args: cmd_status(plan_dir),
     "plan": lambda plan_dir, args: cmd_plan(plan_dir, args.resume, args.session,
                                          arw.sync_plan_auto_mode(plan_dir, args), args.harness,
-                                         (args.answer_file, args.no_answer)),
+                                         (args.answer_file, args.no_answer), args),
     "begin": lambda plan_dir, args: (
         cmd_begin(plan_dir, args.sessions, args.unsafe_lock, args.harness, args.resume,
                   args.concurrent,
@@ -4516,6 +4525,7 @@ _COMMANDS = {
                   args.no_route_at_dispatch, args=args)),
     "apply": lambda plan_dir, args: cmd_apply(plan_dir, args.session, args.output_file, args.dry_run_shipping, args=args),
     "checkpoint": lambda plan_dir, args: cmd_checkpoint(plan_dir, args.session),
+    "start-check": sc.cli,
     "ack-checkpoint": lambda plan_dir, args: (
         cmd_ack_checkpoint(plan_dir, args.session, args.note, args.decision)),
     "mark-done": lambda plan_dir, args: mkd.run_cmd(plan_dir, args, _plan_url),

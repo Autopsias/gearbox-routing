@@ -72,3 +72,95 @@ def test_large_changed_list_avoids_argv_limit(tmp_path):
     (repo / "tracked.py").write_text("x = 1\ny = 2\nz = 3\n")
     huge_changed = ["tracked.py", *(f"archived/dir_{i}/file_{i}.md" for i in range(20_000))]
     assert rsc.changed_lines(str(repo), "HEAD", huge_changed, []) == 2
+
+
+def test_changed_review_contract_does_not_inherit_prior_pass(tmp_path, monkeypatch, capsys):
+    from test_llm_review_ledger import _one_gate_tree
+
+    tree, plan = _one_gate_tree(tmp_path)
+    (plan / "manifest.json").write_text(json.dumps({
+        "sessions": [{"id": "s01", "items": ["a"]}],
+        "items": [{"id": "a", "touches": "a.py"}],
+    }))
+    calls = []
+
+    def review(*args, **kwargs):
+        calls.append(True)
+        return {"result": "REVIEWED_FILES: 1\n```json\n[]\n```"}, ""
+
+    monkeypatch.setattr(g, "run_once", review)
+    argv = ["--level", "low", "--cwd", str(tree), "--plan-dir", str(plan), "--session", "s01"]
+    assert g.main(argv) == g.PASS
+    assert g.main(argv) == g.PASS
+    assert len(calls) == 1
+    assert g.main([*argv, "--blocking-severity", "medium,high,critical"]) == g.PASS
+    assert len(calls) == 2
+    assert "actual_files=1" in capsys.readouterr().out
+    import subprocess
+    subprocess.run(["git", "commit", "-qm", "new dependency", "--allow-empty"], cwd=tree, check=True)
+    assert g.main([*argv, "--blocking-severity", "medium,high,critical"]) == g.PASS
+    assert len(calls) == 3
+    original = (plan / "manifest.json").read_bytes()
+    (plan / "manifest.json").write_text(json.dumps({"sessions": [{"id": "s02"}]}))
+    for count in (4, 5):
+        assert g.main(argv) == g.PASS
+        assert len(calls) == count
+    (plan / "manifest.json").write_bytes(original)
+    monkeypatch.setattr(rsc.review_context, "head_sha", lambda _: None)
+    for count in (6, 7):
+        assert g.main(argv) == g.PASS
+        assert len(calls) == count
+
+
+def test_runner_reuses_only_its_attested_review_history(tmp_path, monkeypatch):
+    from hashlib import sha256
+
+    from test_llm_review_ledger import _one_gate_tree
+
+    tree, plan = _one_gate_tree(tmp_path)
+    (plan / "manifest.json").write_text(json.dumps({"sessions": [{"id": "s01"}]}))
+    calls = []
+
+    def review(*args, **kwargs):
+        calls.append(True)
+        return {"result": "REVIEWED_FILES: 1\n```json\n[]\n```"}, ""
+
+    monkeypatch.setattr(g, "run_once", review)
+    argv = ["--level", "low", "--cwd", str(tree), "--plan-dir", str(plan), "--session", "s01"]
+    assert g.main(argv) == g.PASS
+    log = rsc.ledger.ledger_path(plan, "s01.low.claude")
+    state = log.parent / "s01.json"
+    saved = sha256(log.read_bytes()).hexdigest()
+    state.write_text(json.dumps({"_argv_ledger_sha": {"gate:llm-review-low": saved}}))
+    assert g.main(argv) == g.PASS
+    assert len(calls) == 1
+    log.write_bytes(b" " + log.read_bytes())
+    for count in (2, 3):
+        assert g.main(argv) == g.PASS
+        assert len(calls) == count
+    state.write_text("{")
+    assert g.main(argv) == g.PASS
+    assert len(calls) == 4
+
+
+def test_a_second_land_of_the_same_files_keeps_its_review_key(tmp_path):
+    """Each land makes a new merge commit: its hash in the key ran an accepted review again."""
+    import subprocess
+
+    from test_llm_review_ledger import _one_gate_tree
+
+    tree, _ = _one_gate_tree(tmp_path)
+
+    def key(path, text):
+        (tree / path).parent.mkdir(parents=True, exist_ok=True)
+        (tree / path).write_text(text)
+        subprocess.run(["git", "add", "-A"], cwd=tree, check=True)
+        subprocess.run(["git", "commit", "-qm", "m", "--allow-empty"], cwd=tree, check=True)
+        return rsc._land_tree(tree, tmp_path / "_plans" / "p")
+
+    first = key("_plans/p/_auto_clock.json", "1")
+    assert first and key("_plans/p/_auto_clock.json", "2") == first
+    assert key("_plans/other/notes.md", "x") != first      # only this plan's own record is left out
+    changed = key("b.py", "y = 1\n")
+    assert changed != first and key("b.py", "y = 2\n") != changed
+    assert rsc._land_tree(tmp_path, tmp_path / "_plans" / "p") is None   # no repo: the commit hash decides

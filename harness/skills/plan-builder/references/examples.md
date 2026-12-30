@@ -252,8 +252,8 @@ share a working tree. **You do not write the integration session** —
 `build_plan.py` emits one (`dispatch.integrates_group: "g1"`, `depends_on:
 ["s02","s03"]`, `verify.gates: ["code-review-gate","test-orchestrate"]`,
 `post_session.git: "commit"`) whose prompt carries the merge protocol: baseline
-first, containment check, base-ref confirmation, producer-first merge, gates
-re-run on the merged tree, then ship. Declare your own session with
+first, containment check, base-ref confirmation, producer-first merge, focused
+tests on the merged tree (plan-execute re-runs the gates after close), then ship. Declare your own session with
 `integrates_group` only if you want to control it yourself.
 
 Every rule that is refused here — no member commits, no member touches a

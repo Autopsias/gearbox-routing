@@ -8,7 +8,7 @@ human review before anything merges.
 |---|---|
 | **Status** | Optional · stable — large, and has its own tests |
 | **Platform** | Any with `python3` and `git`. The scripts use the standard library only. |
-| **Needs** | Claude Code with the Agent tool. Optional: the Codex CLI (second-model reviews), research MCP servers (prior-art search), [adversarial review](adversarial-review.md) and [grilling](grilling.md) for `/plan-harden`. |
+| **Needs** | Claude Code with the Agent tool. Optional: the Codex CLI with the Codex lane below (without it, each `llm-review-*` gate waits for you), research MCP servers (prior-art search), [adversarial review](adversarial-review.md) and [grilling](grilling.md) for `/plan-harden`. |
 
 ## How it works
 
@@ -29,6 +29,9 @@ The full explanation, with a diagram, is in [the plan framework](../PLAN-FRAMEWO
 - `harness/agents/tier-*.md` and `harness/agents/session-effort-worker.md` — one small subagent per model and effort pair. `plan-execute` picks them by name.
 - `harness/model-routing.yaml` — the routing policy. `plan-execute` reads it from `~/.claude/model-routing.yaml`.
 - `harness/scripts/resolve_route.py`, `harness/scripts/model_prices.py` — read the policy and the prices.
+- `harness/scripts/plan_board/` — two git helpers. The runner uses them to warn, before each session, about changes on the main branch to the same files.
+- `harness/scripts/worktree_archive.py`, `harness/scripts/worktree_facts.py` — save the ignored files of a merged plan's worktree before the runner removes it.
+- `harness/scripts/session_senders.py` — names the services and tools of a session that can send data out. The runner reads it before a session opens private data (mail, personal or customer records).
 
 **Optional add-ons:**
 
@@ -52,7 +55,9 @@ policy by going up three folders from its own location.
 mkdir -p ~/.claude/skills ~/.claude/agents ~/.claude/scripts
 cp -R harness/skills/plan-builder harness/skills/plan-execute ~/.claude/skills/
 cp harness/agents/tier-*.md harness/agents/session-effort-worker.md ~/.claude/agents/
-cp harness/scripts/resolve_route.py harness/scripts/resolve_route_demo.py harness/scripts/model_prices.py ~/.claude/scripts/
+cp harness/scripts/resolve_route.py harness/scripts/resolve_route_demo.py harness/scripts/model_prices.py \
+   harness/scripts/session_senders.py harness/scripts/worktree_archive.py harness/scripts/worktree_facts.py ~/.claude/scripts/
+cp -R harness/scripts/plan_board ~/.claude/scripts/
 cp -n harness/model-routing.yaml ~/.claude/model-routing.yaml    # -n: never replace your own
 ```
 
@@ -122,6 +127,15 @@ These are the rules that decide where a run stops and who answers. They live in 
 
 ## Cautions
 
+- **A step that names the `council` skill is skipped.** `council` asks several
+  vendors' models the same question. It is not in this repo. Plans, reviews and
+  repeated failures go on without it.
+- **Small review findings are not accepted automatically.** The runner can accept
+  them and book a later check, but it needs the author's follow-up list, which is
+  not in this repo. After the last repair round it stops and asks you.
+- **No client's data goes to another vendor by default.** The policy can hold a
+  list (`codex_peer.data_sensitivity_guard.client_model_approvals`) of clients and the vendors that may read their
+  content. Without that list, no client is approved for a second vendor.
 - **It writes to your git repo.** It writes `_plans/` into the project, can
   make `plan/*` branches and worktrees, and `land` pushes to your default
   branch after your approval.
@@ -130,6 +144,10 @@ These are the rules that decide where a run stops and who answers. They live in 
 - The default review gate `code-review-gate` has no portable default and fails
   on purpose. Bind your review gates to the `llm-review-*` gates, or define your
   own in `<project>/.claude/eval-gates.json`.
+- **The `llm-review-*` gates send your diff to another vendor.** Work that Claude
+  wrote goes to the Codex CLI. The lists are in `executor_policy.verification` of
+  the routing policy. A policy without that block, or a machine without the Codex
+  lane, makes each of these gates stop and wait for a person.
 - The default gate file has an `eval-smoke-baseline` gate for a project that
   has its own `eval` skill. This repo does not ship one, so do not name that
   gate in a plan unless your project has the skill.

@@ -47,7 +47,7 @@ def _decision_files(plan_dir: Path, sid: str) -> list[Path]:
 
 
 def _review_plan(tmp_path: Path, *, max_rework: int = 1, gates: dict | None = None,
-                 gate_ids: list[str] | None = None, dispatch: dict | None = None) -> Path:
+                 gate_ids: list[str] | None = None, dispatch: dict | None = None, rounds: int | None = None) -> Path:
     tmp_path.mkdir(parents=True, exist_ok=True)
     gdict = gates or {"rev": {"kind": "skill", "skill": "code-review", "args": ""}}
     gids = gate_ids or list(gdict.keys())
@@ -58,6 +58,7 @@ def _review_plan(tmp_path: Path, *, max_rework: int = 1, gates: dict | None = No
     if dispatch is not None:
         sess["dispatch"] = dispatch
     plan_dir = make_plan(tmp_path, [sess], gates=gdict)
+    arw.sync_auto_overrides(plan_dir, {"auto_max_rework": rounds})  # None: the default limit
     write_closeout(plan_dir, "s01")
     _begin_doing(plan_dir, "s01")
     return plan_dir
@@ -78,7 +79,7 @@ def _next_pass(plan_dir: Path, sid: str = "s01", *, args=None) -> dict:
 # 1. Shrinking findings (8 -> 3 -> 1 -> 0) passes unattended + audit trail
 # ---------------------------------------------------------------------------
 def test_shrinking_rounds_8_3_1_0_passes_unattended(tmp_path: Path) -> None:
-    plan_dir = _review_plan(tmp_path, max_rework=1)
+    plan_dir = _review_plan(tmp_path, max_rework=1, rounds=4)
     ap.set_auto_mode(plan_dir, True)
     vfy.verify_begin(plan_dir, "s01")
 
@@ -108,21 +109,20 @@ def test_shrinking_rounds_8_3_1_0_passes_unattended(tmp_path: Path) -> None:
     assert ap.get_auto_action_counts(plan_dir, "s01")["session_auto_actions"] == 3
 
 
-# ---------------------------------------------------------------------------
-# 2. Default-4 vs explicit --auto-max-rework 5 boundary (and >5 refused)
-# ---------------------------------------------------------------------------
-def test_default_4_vs_explicit_auto_max_rework_5_boundary(tmp_path: Path) -> None:
-    d4 = _review_plan(tmp_path / "p4", max_rework=1)
-    ap.set_auto_mode(d4, True)
-    vfy.verify_begin(d4, "s01")
-    for idx, count in enumerate((10, 8, 6, 4), 1):
-        out = _run_skill_fail(d4, tmp_path, f"d4_{idx}", _make_findings(count, f"d4_{idx}"))
-        assert out["action"] == "rework" and out["attempt"] == idx and out["max_rework"] == 4
-        _next_pass(d4)
-    before = ap.get_auto_action_counts(d4, "s01")
-    halted = _run_skill_fail(d4, tmp_path, "d4_5", _make_findings(2, "d4_5"))
+# --- 2. Default-2 vs explicit --auto-max-rework 5 boundary (and >5 refused) ---
+
+def test_default_2_vs_explicit_auto_max_rework_5_boundary(tmp_path: Path) -> None:
+    d2 = _review_plan(tmp_path / "p2", max_rework=1)
+    ap.set_auto_mode(d2, True)
+    vfy.verify_begin(d2, "s01")
+    for idx, count in enumerate((10, 8), 1):
+        out = _run_skill_fail(d2, tmp_path, f"d2_{idx}", _make_findings(count, f"d2_{idx}"))
+        assert out["action"] == "rework" and out["attempt"] == idx and out["max_rework"] == 2
+        _next_pass(d2)
+    before = ap.get_auto_action_counts(d2, "s01")
+    halted = _run_skill_fail(d2, tmp_path, "d2_3", _make_findings(6, "d2_3"))
     assert halted["action"] == "halted" and "max_rework cap reached" in halted["reason"]
-    assert ap.get_auto_action_counts(d4, "s01") == before
+    assert ap.get_auto_action_counts(d2, "s01") == before
 
     d5 = _review_plan(tmp_path / "p5", max_rework=1)
     ap.set_auto_mode(d5, True)
@@ -148,7 +148,7 @@ def test_round2_consolidation_with_two_review_gates_separate_histories(tmp_path:
         "med": {"kind": "argv", "argv": ["sh", "-c", f"printf '%s' '{med_body}'; exit 1", "llm_review_gate.py"]},
         "rev": {"kind": "skill", "skill": "code-review", "args": ""},
     }
-    plan_dir = _review_plan(tmp_path, max_rework=2, gates=gates, gate_ids=["med", "rev"])
+    plan_dir = _review_plan(tmp_path, max_rework=2, gates=gates, gate_ids=["med", "rev"], rounds=4)
     ap.set_auto_mode(plan_dir, True)
     vfy.verify_begin(plan_dir, "s01")
 
@@ -196,7 +196,7 @@ def _write_tmp(tmp_path: Path, name: str, text: str) -> Path:
 # 4. Per-gate count stagnation (4->4->5 halts even with ladder remaining) + cross-gate isolation
 # ---------------------------------------------------------------------------
 def test_per_gate_count_stagnation_halts_even_with_ladder_remaining(tmp_path: Path) -> None:
-    plan_dir = _review_plan(tmp_path, max_rework=1)
+    plan_dir = _review_plan(tmp_path, max_rework=1, rounds=4)
     ap.set_auto_mode(plan_dir, True)
     vfy.verify_begin(plan_dir, "s01")
     st_path = plan_dir / "_verify_state" / "s01.json"
@@ -266,7 +266,7 @@ def test_aba_flapping_respects_ladder_exhaustion(tmp_path: Path) -> None:
 # 6. Active wall-clock expiry on failing, passing, and no-verify apply paths + clock hooks
 # ---------------------------------------------------------------------------
 def test_wall_clock_expiry_on_no_verify_apply_and_passing_verify(tmp_path: Path) -> None:
-    # A. No-verify session completing in cmd_apply over the 600m plan ceiling -> BLOCKED + halted BEFORE DONE
+    # A. No-verify session completing in cmd_apply over the 1200m plan stop limit -> BLOCKED + halted BEFORE DONE
     nv_root = tmp_path / "nv"
     nv_root.mkdir(parents=True, exist_ok=True)
     sess_nv = {"id": "s01", "title": "No verify", "items": ["it-1"], "model": "Sonnet", "prompt": "do it"}
@@ -274,7 +274,7 @@ def test_wall_clock_expiry_on_no_verify_apply_and_passing_verify(tmp_path: Path)
     ap.set_auto_mode(plan_nv, True)
     _begin_doing(plan_nv, "s01")
     now = time.time()
-    ap.clock_start(plan_nv, "s01", now=now - 601 * 60)
+    ap.clock_start(plan_nv, "s01", now=now - 1201 * 60)
     co_file = tmp_path / "co_nv.txt"
     co_file.write_text(
         "<plan-execute-closeout>\n"
@@ -437,7 +437,7 @@ def test_cli_no_auto_and_budget_overrides_reach_breaker(tmp_path: Path) -> None:
     # B. --auto --auto-plan-budget-min 10 reaches breaker via CLI (the session budget is only a notice)
     plan_bud = _review_plan(tmp_path / "cli_bud", max_rework=1)
     vfy.verify_begin(plan_bud, "s01")
-    ap.clock_start(plan_bud, "s01", now=time.time() - 12 * 60)
+    ap.clock_start(plan_bud, "s01", now=time.time() - 21 * 60)
     p3 = subprocess.run(
         [sys.executable, str(SCRIPTS_DIR / "run.py"), "verify-record", str(plan_bud),
          "--session", "s01", "--gate", "gate:rev", "--status", "failed", "--result-file", str(rf),
@@ -483,7 +483,7 @@ def test_non_auto_backward_compatibility(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 def test_blocking_filter_and_stable_signature_regressions(tmp_path: Path) -> None:
     # A. Converging 5 -> 4 -> 3 with prior=fixed echoes + rule=none continues (blocking rule active)
-    p_conv = _review_plan(tmp_path / "conv", max_rework=1)
+    p_conv = _review_plan(tmp_path / "conv", max_rework=1, rounds=4)
     ap.set_auto_mode(p_conv, True)
     vfy.verify_begin(p_conv, "s01")
     r1_items = [{"file": f"f{i}.py", "line": i + 1, "severity": "high", "rule": 1, "summary": f"bug {i}"} for i in range(5)]
@@ -523,7 +523,7 @@ def test_blocking_filter_and_stable_signature_regressions(tmp_path: Path) -> Non
     assert arw.extract_blocking_findings(untagged_under_rule)[0] == 2
 
     # B. Stagnant 2, 2, 2 (round 1 also has rule=none) halts on round 3
-    p_stag = _review_plan(tmp_path / "stag", max_rework=1)
+    p_stag = _review_plan(tmp_path / "stag", max_rework=1, rounds=4)
     ap.set_auto_mode(p_stag, True)
     vfy.verify_begin(p_stag, "s01")
     s1 = [
@@ -543,7 +543,7 @@ def test_blocking_filter_and_stable_signature_regressions(tmp_path: Path) -> Non
     f_a1 = "```json\n" + json.dumps([{"file": "a.py", "line": 10, "severity": "high", "rule": 1, "summary": "Crash at line 10 on None"}]) + "\n```"
     f_a2 = "```json\n" + json.dumps([{"file": "a.py", "line": 12, "severity": "high", "rule": 1, "summary": "Crash at line 12 on None"}]) + "\n```"
     assert arw.extract_blocking_findings(f_a1)[1] == arw.extract_blocking_findings(f_a2)[1]
-    p_flap = _review_plan(tmp_path / "flap", max_rework=1)
+    p_flap = _review_plan(tmp_path / "flap", max_rework=1, rounds=4)
     ap.set_auto_mode(p_flap, True)
     vfy.verify_begin(p_flap, "s01")
     st_p = p_flap / "_verify_state" / "s01.json"
@@ -562,7 +562,7 @@ def test_blocking_filter_and_stable_signature_regressions(tmp_path: Path) -> Non
 # 13. Regression: consolidation brief keeps tail, preserves all gates, and keeps STUCK PROTOCOL
 # ---------------------------------------------------------------------------
 def test_consolidation_brief_preserves_tail_all_gates_and_stuck_protocol(tmp_path: Path) -> None:
-    plan_dir = _review_plan(tmp_path, max_rework=1)
+    plan_dir = _review_plan(tmp_path, max_rework=1, rounds=4)
     ap.set_auto_mode(plan_dir, True)
     vfy.verify_begin(plan_dir, "s01")
 
@@ -620,7 +620,7 @@ def test_locked_check_refusal_forwards_auto_flags_and_parser_validates_bounds(
     # B. --auto with nothing persisted engages breaker and charges 1 action
     p2 = _review_plan(tmp_path / "lc_auto", max_rework=1)
     r_yes = vfy.verify_begin(p2, "s01", args=Namespace(auto=True, no_auto=False, auto_max_rework=None))
-    assert r_yes["action"] == "rework" and r_yes["max_rework"] == 4
+    assert r_yes["action"] == "rework" and r_yes["max_rework"] == 2
     assert ap.get_auto_action_counts(p2, "s01")["session_auto_actions"] == 1
 
     # C. --auto-max-rework 0 halts immediately without charging
@@ -666,7 +666,7 @@ def test_open_priors_ledger_reworded_sig_and_non_review_gate(tmp_path: Path) -> 
         gates={"llm-review-medium": {"kind": "argv", "argv": [
             "sh", "-c", "printf '```json\\n[]\\n```'; exit 1", "llm_review_gate.py", "--level", "medium",
         ]}},
-        gate_ids=["llm-review-medium"],
+        gate_ids=["llm-review-medium"], rounds=4,
     )
     ap.set_auto_mode(p_led, True)
     led_path = p_led / "_verify_state" / "s01.medium.claude.findings.ndjson"
@@ -691,7 +691,7 @@ def test_open_priors_ledger_reworded_sig_and_non_review_gate(tmp_path: Path) -> 
     p_nr = _review_plan(
         tmp_path / "nonrev", max_rework=1,
         gates={"tests": {"kind": "argv", "argv": ["sh", "-c", f"cat '{err_file}'; exit 1"]}},
-        gate_ids=["tests"],
+        gate_ids=["tests"], rounds=4,
     )
     ap.set_auto_mode(p_nr, True)
     vfy.verify_begin(p_nr, "s01")

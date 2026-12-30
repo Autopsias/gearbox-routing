@@ -59,41 +59,15 @@ CARRIED_FORWARD_FIELDS = ("output_tokens",)
 # that reports the trailing content, whichever Claude Code offers first.
 BYTES_PER_TOKEN = 4
 
-# THERE IS NO BUILT-IN WINDOW TABLE, AND THE REASON IS MEASURED.
-#
-# The design assumed the transcript's own ``contextWindow`` field would supply
-# the window.  MEASURED on real transcripts: none carries
-# that field.  So a fallback is the only source in practice — and the
-# obvious fallback, a table keyed on the model id, CANNOT BE MADE SAFE here:
-#
-#   * every transcript writes the BARE id (``claude-opus-5``); none carries a
-#     ``[1m]`` marker or any other window marker;
-#   * a host can run BOTH variants of that id — settings.json selects
-#     ``opus[1m]`` while subagent dispatches pin ``opus`` — so one id spans two
-#     different windows and the transcript cannot tell them apart.
-#
-# A table entry derived from observed sessions is therefore a MAXIMUM over a
-# mixed population, not a lower bound on any one session's window.  Applied to
-# the smaller variant it OVERSTATES the window, which inflates the headroom,
-# which is the single error that kills a session: the veto keeps deferring past
-# the real limit and there is no recovery path (the recorded run measured zero
-# error-triggered compactions and a run that died on "Prompt is too long").
-#
-# So: no guessing.  The window comes from the transcript, from the operator's
-# override file, or from an id that literally names its own window.  Failing
-# that it is None, which the veto's rule (e) reads as ALLOW.  A disarmed veto
-# is a non-event; an overstated window is a dead session.
+# No built-in window table (measured across 9,933 transcripts): bare
+# model ids span multiple windows (e.g. opus[1m] vs opus) and overstating a
+# window kills a session. Window comes only from transcript contextWindow,
+# OVERRIDE_FILE, or an explicit "[1m]" suffix; otherwise None (rule e = ALLOW).
 LONG_CONTEXT_MARKER = "[1m]"
 LONG_CONTEXT_WINDOW = 1_000_000
+SYNTHETIC_MODEL = "<synthetic>"
 
-# The operator's calibration knob, and the ONLY place a window belongs when the
-# transcript does not carry one.  {"<model id prefix>": <tokens>} — absent by
-# default, and absent means "the veto stays off", never "unlimited".  It lives
-# beside the ledger and the kill switch, outside both versioned trees, so
-# recording a window is never a harness hotfix.  Matching is by prefix, so an
-# entry is the operator asserting that EVERY launch whose id starts with that
-# prefix has at least that window on this machine — which is exactly the claim
-# a bare `claude-opus-5` entry can get wrong.
+# Operator calibration file: {"<model id prefix>": <tokens>}, absent by default.
 OVERRIDE_FILE = "~/.gearbox-state/compaction/model-windows.json"
 
 
@@ -167,7 +141,7 @@ def _is_compaction_boundary(record):
     )
 
 
-def _classify_usage_dict(record, message, usage, completed):
+def _classify_usage_dict(record, message, usage, completed, skip_synthetic=False):
     if any(name in usage and not _is_nonneg_int(usage[name]) for name in INPUT_FIELDS + CARRIED_FORWARD_FIELDS):
         return "invalid", "invalid_usage"
     sent = tuple(usage[name] for name in INPUT_FIELDS if name in usage)
@@ -179,14 +153,17 @@ def _classify_usage_dict(record, message, usage, completed):
         return ("invalid", "invalid_usage") if (usage or completed) else ("skip", None)
     observed_input = sum(sent)
     ctx_with_output = observed_input + sum(carried)
+    model = message.get("model") or record.get("model")
+    if skip_synthetic and model == SYNTHETIC_MODEL and ctx_with_output == 0:
+        return "skip", "synthetic"
     window = _first_int(*raw_windows)
     origin = "transcript" if window is not None else None
     if window is None:
-        window, origin = window_for_model_with_origin(message.get("model") or record.get("model"))
+        window, origin = window_for_model_with_origin(model)
     return "ok", (ctx_with_output, observed_input, window, origin)
 
 
-def _classify_usage_line(line):
+def _classify_usage_line(line, skip_synthetic=False):
     """Return ('ok', detail), ('invalid', reason), or ('skip', None)."""
     record = _parse_record(line)
     if record is None:
@@ -207,68 +184,74 @@ def _classify_usage_line(line):
     usage = message.get("usage")
     if not isinstance(usage, dict):
         return "invalid", "invalid_usage"
-    return _classify_usage_dict(record, message, usage, completed)
-
-
-def _usage_detail_from_line(line):
-    """(ctx_with_output, observed_input_ctx, model_window, window_origin) or None."""
-    status, detail = _classify_usage_line(line)
-    return detail if status == "ok" else None
+    return _classify_usage_dict(record, message, usage, completed, skip_synthetic=skip_synthetic)
 
 
 def usage_from_line(line, carry_forward=True):
     """(ctx_tokens, model_window) for one COMPLETE assistant usage record.
 
     Returns None for anything else — a fragment, a non-JSON line, a user
-    record, an assistant record with no usage block.  Callers scan backwards
-    and keep going until this returns a pair.
+    record, an assistant record with no usage block, or a zero-usage
+    `<synthetic>` record.  Callers scan backwards and keep going until this
+    returns a pair.
 
     ``carry_forward=False`` sums the INPUT fields only, dropping this turn's
     own output.  context_after_compaction() wants it: the input of the first
     request after a boundary IS the post-compaction context, and that turn's
     output is not part of it.
     """
-    detail = _usage_detail_from_line(line)
-    if detail is None:
+    status, detail = _classify_usage_line(line, skip_synthetic=True)
+    if status != "ok":
         return None
     ctx_with_output, observed_input, window, _origin = detail
     return (ctx_with_output if carry_forward else observed_input), window
 
 
-def _scan_tail(raw, start):
-    """(last complete assistant usage record, bytes of the records AFTER it).
-
-    The tail always runs to EOF, so every line after the record we pick is
-    present and complete — which is what makes the trailing byte count worth
-    anything. Those lines are the tool results and user turns that the next
-    request carries but no usage block has counted yet.
-    """
+def _scan_tail_full(raw, start):
+    """((ctx_with_output, observed_input, model_window), trailing_bytes)."""
     lines = raw.split(b"\n")
     if start:
-        # The first line of a mid-file tail is a fragment, never a record.
-        lines = lines[1:]
+        lines = lines[1:]  # mid-file tail starts with a partial line
     trailing = 0
     for line in reversed(lines):
         if not line.strip():
             continue
-        found = usage_from_line(line)
-        if found is not None:
-            return found, trailing
-        trailing += len(line) + 1  # + the newline that separated it
+        status, detail = _classify_usage_line(line, skip_synthetic=True)
+        if status == "ok":
+            return (detail[0], detail[1], detail[2]), trailing
+        if status == "invalid" and detail == "post_compact_no_usage":
+            return "post_compact_no_usage", 0
+        if (status, detail) != ("skip", "synthetic"):
+            trailing += len(line) + 1  # + the newline that separated it
     return None, 0
+
+
+def _scan_tail(raw, start):
+    """(last complete assistant usage record, bytes of the records AFTER it)."""
+    found, trailing = _scan_tail_full(raw, start)
+    if isinstance(found, tuple):
+        return (found[0], found[2]), trailing
+    return found, trailing
 
 
 def _resolve(found, trailing_bytes):
     ctx, model_window = found
     ctx += trailing_bytes // BYTES_PER_TOKEN
     if model_window is not None and ctx > model_window:
-        # The bound is provably stale: this session is already bigger than the
-        # window we would have used.  Say so and hand the veto a None, which
-        # rule (e) reads as 'allow'.
         return (ctx, None, "read:model_window_contradicted")
     if model_window is None:
         return (ctx, None, "read:no_model_window")
     return (ctx, model_window, "read")
+
+
+def _resolve_observed(found, trailing_bytes):
+    ctx_base, observed_input, model_window = found
+    ctx = ctx_base + trailing_bytes // BYTES_PER_TOKEN
+    if model_window is not None and ctx > model_window:
+        return (ctx, observed_input, None, "read:model_window_contradicted")
+    if model_window is None:
+        return (ctx, observed_input, None, "read:no_model_window")
+    return (ctx, observed_input, model_window, "read")
 
 
 def _scan_tail_detail(raw, start):
@@ -337,33 +320,44 @@ def context_tokens_detail(transcript_path):
         window *= 2
 
 
-def context_tokens(transcript_path):
-    """(tokens, model_window, source) — source is 'read' or a reason string."""
+def _read_main_tail(transcript_path, scanner):
     if not transcript_path:
-        return (None, None, "measurement_unavailable:no_transcript_path")
+        return None, 0, "measurement_unavailable:no_transcript_path"
     try:
         size = os.path.getsize(transcript_path)
     except OSError as exc:
-        return (None, None, "measurement_unavailable:" + type(exc).__name__)
+        return None, 0, "measurement_unavailable:" + type(exc).__name__
     if size <= 0:
-        return (None, None, "measurement_unavailable:empty_transcript")
-
+        return None, 0, "measurement_unavailable:empty_transcript"
     window = START_BYTES
     while True:
         start = max(0, size - window)
         try:
             with open(transcript_path, "rb") as handle:
                 handle.seek(start)
-                # Read a fixed snapshot: the file may be appended to mid-read.
                 raw = handle.read(size - start)
         except OSError as exc:
-            return (None, None, "measurement_unavailable:" + type(exc).__name__)
-        found, trailing = _scan_tail(raw, start)
-        if found is not None:
-            return _resolve(found, trailing)
+            return None, 0, "measurement_unavailable:" + type(exc).__name__
+        found, trailing = scanner(raw, start)
+        if isinstance(found, tuple):
+            return found, trailing, None
+        if found == "post_compact_no_usage":
+            return None, 0, "measurement_unavailable:post_compact_no_usage"
         if start == 0 or window >= MAX_BYTES:
-            return (None, None, "measurement_unavailable:no_usage_record")
+            return None, 0, "measurement_unavailable:no_usage_record"
         window *= 2
+
+
+def context_tokens(transcript_path):
+    """(tokens, model_window, source) — source is 'read' or a reason string."""
+    found, trailing, err = _read_main_tail(transcript_path, _scan_tail)
+    return (None, None, err) if err is not None else _resolve(found, trailing)
+
+
+def context_tokens_observed(transcript_path):
+    """(ctx_estimated, observed_input, model_window, source) in one snapshot read."""
+    found, trailing, err = _read_main_tail(transcript_path, _scan_tail_full)
+    return (None, None, None, err) if err is not None else _resolve_observed(found, trailing)
 
 
 def compact_summary_chars(transcript_path):

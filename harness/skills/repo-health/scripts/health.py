@@ -43,7 +43,7 @@ import accepted
 import cf_route_state
 import external_results
 from routes import emit_handoff_rows, fix_rows
-from shape import (MANIFEST_LOOKED_FOR, detect_shape, tracked_files,
+from shape import (MANIFEST_LOOKED_FOR, commit_gate_on, detect_shape, tracked_files,
                    unpinned_requirements)
 from workflow_checks import workflow_checks
 
@@ -62,50 +62,49 @@ def sec_tracked_sensitive(files):
                  if hits else "")
 
 
-def ci_local_gate(shape):
+def ci_local_gate(repo, shape):
+    if shape["hooks"] and not commit_gate_on(repo):
+        return check("ci.pre-commit", "ci", "advisory", "Local commit gate installed", "warn",
+                     "a commit check exists, but it is not switched on in this clone",
+                     "run `pre-commit install`, or `git config core.hooksPath githooks`")
     return check("ci.pre-commit", "ci", "advisory", "Local commit gate installed",
                  "pass" if shape["hooks"] else "warn",
-                 "pre-commit config / githooks present" if shape["hooks"]
+                 "the pre-commit hook is on" if shape["hooks"]
                  else "no local hook gate — regressions slip in between CI runs",
                  "" if shape["hooks"] else "adopt pre-commit (or a githooks dir wired via core.hooksPath)")
 
 
 def ci_server_gate(repo, shape):
-    """Is there a gate that does NOT run on the committer's machine?
+    """Report whether tracked workflow files exist when the repo has a remote.
 
-    A client-side hook is advisory by construction: `--no-verify` skips it, a
-    fresh clone never installs it, and a second machine may lack the tools it
-    calls. It also cannot see the one failure that matters most — a suite that
-    passes locally only because of an untracked file. So a green local gate is
-    not evidence that the pushed tree is green.
-
-    Deliberately `warn`, never `fail`: plenty of repos have a remote purely as a
-    backup and need no CI. The judgement of whether this repo's branch is
-    actually consumed by something — a deploy, a publish, another machine — is
-    in references/no-ci.md, not in a regex.
+    Local collection is offline and inspects file presence only — it does not
+    parse workflow triggers, verify runs, or read branch protection. Run-level
+    merge evidence lives in the optional review (references/reviews.md).
+    Deliberately `warn`, never `fail`: see references/no-ci.md.
     """
     rc, out = run(["git", "remote"], repo)
     if rc != 0:
         # NOT the same as "no remote", and `pending` rather than `na`: the command
         # failed, so this was never measured, and `na` is CLEAR to fix-routes.
         return check("ci.server-side-gate", "ci", "advisory",
-                     "Gate runs where it cannot be bypassed", "pending",
-                     "git remote failed here — whether this repo publishes "
-                     "anywhere was never established")
+                     "Workflow files present", "pending",
+                     "git remote failed here — remote presence was never established")
     if not out.strip():
         return check("ci.server-side-gate", "ci", "advisory",
-                     "Gate runs where it cannot be bypassed", "na",
-                     "no git remote — nothing is published from this repo")
-    if shape["workflows"]:
+                     "Workflow files present", "na",
+                     "no git remote — local-only repository")
+    wfs = shape["workflows"]
+    if wfs:
+        shown = ", ".join(wfs[:5]) + (f" (+{len(wfs) - 5} more)" if len(wfs) > 5 else "")
         return check("ci.server-side-gate", "ci", "advisory",
-                     "Gate runs where it cannot be bypassed", "pass",
-                     f"{len(shape['workflows'])} workflow(s) re-run the checks in a clean checkout")
-    local = "local hooks are the only gate, and they are bypassable" if shape["hooks"] \
-        else "no gate at all, local or server-side"
+                     "Workflow files present", "pass",
+                     f"{len(wfs)} workflow file(s) tracked: {shown} "
+                     "(file presence only — runs and branch rules not checked)")
+    local = "local hooks present" if shape["hooks"] else "no local hooks found"
     return check("ci.server-side-gate", "ci", "advisory",
-                 "Gate runs where it cannot be bypassed", "warn",
-                 f"pushes to the remote are unverified — {local}",
-                 "add one workflow that calls the SAME contract the local gate runs "
+                 "Workflow files present", "warn",
+                 f"git remote present but no tracked workflow files under .github/workflows/ ({local})",
+                 "add a workflow under .github/workflows/ that runs the local check contract "
                  "(make check / make test), or route to ci-infrastructure-builder")
 
 
@@ -161,18 +160,19 @@ def hyg_junk(repo, files):
     large, unread = [], []
     for f in scanned:
         try:
-            if (repo / f).stat().st_size > 5_000_000:
-                large.append(f)
+            size = (repo / f).stat().st_size
+            if size > 5_000_000:
+                large.append((f, size))
         except OSError:
             # A file that cannot be stat'ed — a dangling symlink, a permission
             # wall — was NOT measured; a bare `except: pass` used to let "no
             # tracked file over 5 MB" speak for it anyway.
             unread.append(f)
+    large, detail = accepted.judge_large(repo, large)
     yield unmeasured(
         check("hyg.large-files", "hygiene", "advisory", "No large binaries tracked",
               "warn" if large else "pass",
-              ("over 5 MB: " + ", ".join(large)) if large
-              else "no tracked file over 5 MB",
+              detail,
               "move to release assets / LFS or delete" if large else "",
               measured=scanned,
               nothing="every tracked file is inside the repo's own excludes — "
@@ -199,22 +199,18 @@ def hyg_docs(repo, files=None):
               else "README missing, thin, or without a runnable quickstart",
               "" if ok else "add a quickstart with the exact setup + test commands"),
         unread, "README quality")
-    rc, out = run(["git", "grep", "-c", "-E", "TODO|FIXME|XXX",
+    rc, out = run(["git", "grep", "-l", "-z", "-E", "TODO|FIXME|XXX",
                    "--", "*.py", "*.ts", "*.js"], repo)
-    # rc 1 is git grep's own "no matches", a real zero; any OTHER non-zero is the
-    # grep itself failing.
-    todo = sum(int(x.rsplit(":", 1)[1])
-               for x in out.splitlines()) if rc in (0, 1) else None
+    todo, note, unread, missed = accepted.count_todos(repo, rc, out)
     yield unmeasured(
         check("hyg.todo-density", "hygiene", "advisory", "TODO/FIXME density",
               "warn" if todo and todo > 100 else "pass",
-              f"{todo} TODO/FIXME markers in source",
+              f"{todo} TODO/FIXME markers in source{note}",
               # No command fixes this — /declutter is read-only and has no
               # --fix. routes.py carries the same answer as an operator row.
               "triage them: each marker is work to schedule or a stale line "
               "to delete" if todo and todo > 100 else ""),
-        todo is not None, [] if todo is not None else ["git grep"],
-        "git grep failed here — the TODO/FIXME count was never taken")
+        todo is not None, unread, missed)
     rc, out = run(["git", "log", "-1", "--format=%ct"], repo)
     days = int((time.time() - int(out)) / 86400) if rc == 0 and out.isdigit() else None
     yield unmeasured(
@@ -232,30 +228,34 @@ def hyg_unmerged_work(repo):
 
     They get one check but two answers, and the guard has to be per-answer. A
     single `measured=(rcb == 0 and rcs == 0)` over both meant a detached HEAD
-    (`git branch --no-merged main` exits 128 on the ordinary CI checkout) threw
+    (`--no-merged main` exits 128 on the ordinary CI checkout) threw
     away a correctly measured stash finding and reported "never looked for"
     instead — a guard against unmeasured results hiding a measured one, which is
     worse than the defect it was added for (found by review).
     """
-    rc, head = run(["git", "symbolic-ref", "--short", "HEAD"], repo)
-    rcb, out = run(["git", "branch", "--no-merged", head if rc == 0 else "main"], repo)
-    # git prefixes "* " (current) and "+ " (checked out in a linked worktree)
-    branches = [b.strip().lstrip("*+ ") for b in out.splitlines() if b.strip()] if rcb == 0 else []
+    rc, _ = run(["git", "symbolic-ref", "HEAD"], repo)
+    # full names: `git branch` adds markers, and a tag can also be called "main"
+    base = "HEAD" if rc == 0 else "refs/heads/main"
+    rcb, out = run(["git", "for-each-ref", "--no-merged=" + base,
+                    "--format=" + accepted.BRANCH_FORMAT, "refs/heads"], repo)
+    heads = accepted.branch_heads(out) if rcb == 0 else []
     live = accepted.live_worktree_branches(repo)
-    skipped = [b for b in branches if b in live]
-    branches = [b for b in branches if b not in live]
+    skipped = [b for b, _ in heads if b in live]
+    branches, left = accepted.drop_merged(repo, [h for h in heads if h[0] not in live])
     rcs, out = run(["git", "stash", "list"], repo)
     stashes = len(out.splitlines()) if rcs == 0 and out else 0
     asked = [q for q, ok in (("unmerged branches", rcb == 0),
                              ("stashes", rcs == 0)) if ok]
     missed = [q for q in ("unmerged branches", "stashes") if q not in asked]
     bad = bool(branches or stashes)
+    more = f" (+{len(branches) - 5} more, {len(branches)} total)" if len(branches) > 5 else ""
     note = (f" ({len(skipped)} branches skipped: live plan worktrees: "
             + ", ".join(skipped[:5]) + ")") if skipped else ""
+    note += left
     return unmeasured(
         check("hyg.unmerged-work", "hygiene", "advisory", "No forgotten work",
               "warn" if bad else "pass",
-              (f"unmerged branches: {', '.join(branches[:5])}; stashes: {stashes}" + note)
+              (f"unmerged branches: {', '.join(branches[:5])}{more}; stashes: {stashes}" + note)
               if bad else "no unmerged local branches, no stashes" + note,
               "merge or delete the branch; pop or drop the stash" if bad else ""),
         asked, missed,
@@ -359,7 +359,7 @@ def collect(repo, fresh=False, only_if_older_than_days=None):
     shape = detect_shape(repo, files)
     checks = list(workflow_checks(repo, shape))
     checks += [sec_tracked_sensitive(files), sec_dep_updates(files, shape),
-               ci_local_gate(shape), ci_server_gate(repo, shape),
+               ci_local_gate(repo, shape), ci_server_gate(repo, shape),
                cq_file_size(repo, files), cq_function_length(repo, shape)]
     checks += list(hyg_junk(repo, files)) + list(hyg_docs(repo, files))
     checks += [ai_agents_doc(repo, files),

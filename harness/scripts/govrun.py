@@ -41,22 +41,19 @@ NOT require govrun to become a supervisor that holds the fd and waits. The
 kernel already offers exactly these semantics, so ``execvp`` stays a bare
 ``execvp`` and govrun is gone the moment the payload starts.
 
-ONE SHARED SLOT OF 4 WORKERS is the whole machine's budget, and both classes
-queue for it. There is no per-class reservation, because 4 workers is all this
-machine can actually run — see ``govrun_config.DEFAULT_SLOTS`` for the two
-measurements that sized it — and with only 4 to hand out there is nothing left
-to reserve. ``validate_slots`` still refuses an override that raises the total
-past 4, and one that STRANDS a class: leaves a class no slot admits, so nothing
-at that class could ever run.
+TWO SLOTS OF 4 WORKERS, shared by both classes. The first is always open; the
+second opens only while ``govrun_room`` measures free memory for the job — see
+``govrun_config.DEFAULT_SLOTS`` for the measurements. There is no per-class
+reservation. ``validate_slots`` refuses an override that raises the total past
+the table, and one that STRANDS a class: leaves a class no slot admits, so
+nothing at that class could ever run.
 
-The cost, stated plainly: an interactive job that arrives while a CI shard holds
-the slot serialises behind it, reaches its 120 s ``--max-wait`` and exits 75
-with "queue timeout, not a test failure". Nothing ran — the caller retries later
-or passes ``--max-wait 0`` and launches in the background. That is the trade
-taken deliberately: a legible refusal beats the OOM kill the earlier two-slot
-table was measured to produce. Queue order is poll order with no aging (see
-``acquire``), so a busy machine can make a caller wait several turns; accepted,
-because the contenders here are a handful of long jobs, not a herd.
+The cost, stated plainly: an interactive job that finds no slot and no memory
+reaches its 120 s ``--max-wait`` and exits 75 with "queue timeout, not a test
+failure". Nothing ran — the caller retries later or passes ``--max-wait 0`` and
+launches in the background. A legible refusal beats the OOM kill that two slots
+WITHOUT a memory check were measured to produce. The line is arrival order, then
+the owner's order from the Run Board, with one overtaking rule: ``govrun_queue``.
 
 Trap, already paid for: Python file descriptors are close-on-exec by default
 (PEP 446), so the lock DIES at ``execvp`` unless the fd is made inheritable
@@ -68,7 +65,7 @@ is still needed with a record lock — the LOCK survives exec on its own, but on
 for as long as the process still has an fd on the file.
 
 FULL ADMISSION is the moment a job holds everything it queued for: a ``--cores``
-job all its core tokens, any other job the worker slot AND its core tokens. The
+job or a pytest run of one process all its core tokens, any other job the worker slot AND its core tokens. The
 reaper's deadline (``--max-run``, else the class default) counts from that moment,
 never from queue entry or from the slot lock alone.
 
@@ -119,11 +116,12 @@ from govrun_config import (
     load_slots,
     validate_slots,
 )
-from govrun_cores import acquire_cores
+from govrun_cores import acquire_cores, core_budget, free_cores
 from govrun_errors import Refused
 from govrun_locks import _try_lock, acquire, write_holder
-from govrun_overflow import plan as plan_overflow
-from govrun_reaper import log_error, reap, record_wait, start_deadline, write_job
+from govrun_overflow import _limit as overflow_limit, plan as plan_overflow, why_here
+from govrun_reaper import log_error, note_job, reap, record_wait, start_deadline, write_job
+from govrun_room import PATIENCE_S, expected_gb, shortage
 from govrun_pytest_budget import (
     VALUE_TAKING_SHORT_OPTS,
     check_budget,
@@ -157,14 +155,20 @@ USAGE = """usage: govrun [--class ci|interactive] [--max-wait SECONDS] [--] COMM
 
   --class      which slot class to queue for (default: interactive)
   --max-wait   seconds to wait for a slot; 0 waits forever
-               (default: interactive 120, ci 0); --max_wait is accepted too
+               (default: interactive 120, ci 0; with --remote-ok at least the
+               overflow limit + 60); --max_wait is accepted too
   --cores N    a non-pytest job (video, a build) that uses N cores: skip the
                worker slot and take N of the machine's core tokens. Without
-               it, a job takes the worker slot plus one core per worker.
+               it, a job takes the worker slot plus one core per worker; a
+               pytest run of one process takes 1 core and no slot.
   --max-run S  seconds the job may run once it holds its slot and cores, before
                the reaper may end it (default: ci 2700, interactive 1200)
   --remote-ok  a pytest job whose wait passes GOVRUN_OVERFLOW_S (300) runs on AWS
-               through cirun, when the repository has a pytest target
+               through cirun, when the repository has a pytest target. A run of a
+               folder in its "long_runs" goes at once, without this option;
+               GOVRUN_LOCAL=1 keeps it here
+  --if-long    queue or use AWS only for a run in "long_runs"; run any other command
+               now, without a slot (scripts/pytest-m calls govrun this way)
   --status     print slot holders, remote runs, hook wiring and budget agreement
   --reap       end superseded, overdue and orphaned local jobs now;
                with --dry-run, print what it would end and end nothing
@@ -217,10 +221,7 @@ def parse_args(argv):
         if arg == "--status":
             status, i = True, i + 1
             continue
-        if arg == "--remote-ok":
-            flags["remote_ok"], i = True, i + 1
-            continue
-        if arg in ("--reap", "--dry-run"):
+        if arg in ("--reap", "--dry-run", "--remote-ok", "--if-long"):
             flags[arg[2:].replace("-", "_")], i = True, i + 1
             continue
         if arg in ("-h", "--help"):
@@ -255,34 +256,80 @@ def _positive_int(value, message):
     return int(value)
 
 
+def _workers(cmd, most):
+    """How many processes to expect: 1 for a pytest run without -n, else all that the job may have."""
+    if cmd and os.path.basename(cmd[0]) == "pytest-m":  # scripts/pytest-m: python -m pytest under a chosen Python
+        cmd = ["pytest", *cmd[1:]]
+    opts = pytest_option_stream(cmd)
+    if opts is None or any(o.endswith(("auto", "logical")) for o in opts):
+        return most
+    return requested_workers(opts) or 1
+
+
 def _admit(job, slots, klass, max_wait, cores, cmd, overflow=None):
     """Queue until full admission. Returns (locked fds, slot name or None,
     queued seconds); records a queue timeout on the way out."""
     start = time.monotonic()
     slot_name = None
+    most = max(s["workers"] for s in slots)
+    workers = _workers(cmd, cores or most)
+    want = cores or min(workers, most)
+    no_slot = cores is not None or workers == 1  # one process: a slot is a place for test WORKERS, and this job starts none
+
+    def room(waited, other=None):               # `other`: the record of a job ahead of this one
+        if os.environ.get("GOVRUN_CORES"):      # started inside another job, which waits for this one
+            return ""
+        who = other or job
+        return shortage(who.get("cores", want), who.get("gb", 0), core_budget() - free_cores(), waited, who["pid"],
+                        placed=not no_slot and slot_name is None)
+
+    def note(why):
+        if why == "memory":
+            job.setdefault("since", time.time())  # the first time only: govrun_queue.OVERTAKE_S counts from here
+        note_job(job, waits_for=why, aws=overflow is not None and not overflow.done and slot_name is None)
+
+    if not no_slot and not getattr(overflow, "allowed", False):
+        check_budget(cmd, most)  # no slot can take this job: say so before the wait (AWS can take it)
+    note_job(job, cores=want, slot=not no_slot, gb=expected_gb(job["size_key"], workers))
     try:
-        if cores is not None:
-            fds, waited = acquire_cores(cores, max_wait)
-            sys.stderr.write(f"govrun: acquired {cores} cores after {waited:.0f}s\n")
-            os.environ["GOVRUN_CORES"] = str(cores)
+        if no_slot:
+            fds, waited = acquire_cores(want, max_wait, 0.0, job["started_ns"], room, note, overflow=overflow)
+            sys.stderr.write(f"govrun: acquired {want} cores after {waited:.0f}s\n")
+            if cores is None:
+                os.environ["PYTEST_XDIST_AUTO_NUM_WORKERS"] = "1"  # for a pytest that this one starts
         else:
             # Slot first, then its cores: a cores-only job never takes the slot,
             # so this one order can never deadlock against it.
-            slot, fd, waited = acquire(slots, klass, max_wait, overflow)
-            slot_name = slot["name"]
+            slot, fd, waited = acquire(slots, klass, max_wait, overflow, job["started_ns"], room, note)
+            slot_name, want = slot["name"], min(want, slot["workers"])
             check_budget(cmd, slot["workers"])  # on acquire, BEFORE exec
-            fds, waited = acquire_cores(slot["workers"], max_wait, waited)
+            note_job(job, placed=True)
+            # Memory again, because the wait for cores can be long. Not the CPU: the first check asked it.
+            fds, waited = acquire_cores(want, max_wait, waited, job["started_ns"],
+                                        lambda _, other=None: room(PATIENCE_S, other), note, placed=True)
             fds.append(fd)
             write_holder(slot, klass, cmd, waited)
             sys.stderr.write(f"govrun: acquired {slot_name} after {waited:.0f}s\n")
-            os.environ["PYTEST_XDIST_AUTO_NUM_WORKERS"] = str(slot["workers"])
-            os.environ["GOVRUN_CORES"] = str(slot["workers"])
+            os.environ["PYTEST_XDIST_AUTO_NUM_WORKERS"] = str(want)
+        os.environ["GOVRUN_CORES"] = str(want)
     except SystemExit as exc:
         if exc.code == EXIT_QUEUE_TIMEOUT:
             remote = getattr(overflow, "remote_s", 0.0)  # cirun time is not queue wait
             record_wait(job, slot_name, time.monotonic() - start - remote, "queue_timeout")
+            if cores is None and not getattr(overflow, "allowed", False) and plan_overflow(cmd, klass, True, job):
+                sys.stderr.write("govrun: This run can use AWS: put --remote-ok after govrun.\n")
         raise
     return fds, slot_name, waited
+
+
+def _aws_plan(cmd, klass, remote_ok, job):
+    """The job's Overflow, or None when it must stay. A long run goes to AWS here, before the queue: a free slot must not catch it."""
+    overflow = plan_overflow(cmd, klass, remote_ok, job)
+    if overflow is None and (reason := why_here(cmd, klass)):
+        sys.stderr.write(f"govrun: a long run, but it stays on this Mac: {reason}\n")
+    if overflow and overflow.long_run and (code := overflow(0)) is not None:
+        sys.exit(code)
+    return overflow
 
 
 def _write_marker(path, acquired_at, queued):
@@ -316,14 +363,21 @@ def main(argv):
         raise Refused("--dry-run only goes with --reap")
     if not cmd:
         raise Refused(f"nothing to run\n\n{USAGE}")
-    if max_wait is None:
+    chosen = max_wait is not None
+    if not chosen:
         max_wait = DEFAULT_MAX_WAIT.get(klass, DEFAULT_MAX_WAIT[DEFAULT_CLASS])
 
+    if flags.get("if_long") and not getattr(plan_overflow(cmd, klass, False, {}), "long_run", False):
+        os.environ["GOVRUN_LOCAL"] = "1"  # decided: the program must not ask again
+        os.execvp(cmd[0], cmd)
     job = write_job(klass, cmd, flags.get("max_run"))  # before queuing, so a newer run can supersede this one
-    overflow = None if cores is not None else plan_overflow(cmd, klass, flags.get("remote_ok", False), job)
+    overflow = None if cores is not None else _aws_plan(cmd, klass, flags.get("remote_ok", False), job)
+    if overflow and overflow.allowed and max_wait and not chosen:  # the default 120 s gave up before the 300 s limit, so AWS never ran
+        max_wait = max(max_wait, overflow_limit() + 60)
     fds, slot_name, waited = _admit(job, slots, klass, max_wait, cores, cmd, overflow)
     acquired_at = time.time()  # full admission
     start_deadline(job, acquired_at)
+    sys.stderr.write(f"govrun: this job may run {job['max_run']} s; use --max-run S for a longer run\n")
     sys.stderr.flush()
 
     if klass in NICE_BY_CLASS:

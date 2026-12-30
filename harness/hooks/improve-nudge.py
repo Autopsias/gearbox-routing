@@ -1,73 +1,53 @@
 #!/usr/bin/env python3
-"""Nudge the agent to offer /improve at the right moments (NUDGE-01).
+"""Emit bounded untrusted task signals for focused /improve checks (LEARN-01).
 
-Two modes, one line of plain stdout each (plain stdout from UserPromptSubmit and
-SessionStart is added as context). Silent otherwise: no output is the all-clear.
-
-  prompt         UserPromptSubmit. Counts pushback prompts per session with a frozen
-                 regex; at the third, prints one line, once per session.
-  session-start  SessionStart, registered with matcher `startup` only. When the stamp
-                 <state>/last-full-scope is older than 30 days and the last reminder is
-                 older than 7 days, prints one line. A missing stamp is seeded, silently,
-                 so the first reminder comes 30 days after deploy.
-  finished       PostToolUse, matcher `Bash`. When the main agent (no `agent_id`) runs a
-                 `git push`, `gearbox deploy` or `gh pr merge`, prints one JSON
-                 additionalContext line, once per session, and never after a prompt nudge.
-                 Owner chose this trigger (docs/worth-adopting/
-                 2026-11-08-improve-nudge-early-verdict.md, option B). With a transcript_path,
-                 it writes a digest (scripts/improve_digest.py) to <state>/digests/ and asks
-                 the agent for a Sonnet semantic preview first (option A of the addendum);
-                 it stays silent if /improve already ran in the session.
-
+`prompt` and `finished` are signal-only (silent stdout, one untrusted JSON file in
+`<state>/signals/` plus O(1) index pointers in `<state>/signal_index/`); `session-start`
+keeps the 30-day `<state>/last-full-scope` freshness reminder. Never consults legacy
+`.finished` markers or `improve_digest`.
 State: ~/.gearbox-state/improve/ (override IMPROVE_NUDGE_STATE_DIR). Kill switch:
-IMPROVE_NUDGE=off or the file <state>/DISABLED. Fails open: any error prints nothing
-and exits 0. fired.log (append-only, never pruned) records every print.
-Prompts of one session arrive one after another, so the counter takes no lock.
+IMPROVE_NUDGE=off or <state>/DISABLED. Fails open (quiet exit 0).
 """
 
 import hashlib
+import itertools
 import json
 import os
 import re
 import sys
+import threading
 import time
+import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
+
+_HOOK_DIR = str(Path(__file__).resolve().parent)
+if _HOOK_DIR not in sys.path:
+    sys.path.insert(0, _HOOK_DIR)
+
+from improve_cmd_parse import MAX_CMD, CommandAnalysis, analyze_command  # noqa: E402
 
 # Frozen: do not widen or narrow. Bare don't/stop/no words match ordinary instructions.
 CORR = re.compile(r"(?i)(^\s*no\b[,.!]|\bwrong\b|i don'?t understand|what do you mean|not what i|why did you|i told you|you said|that'?s not|didn'?t work|still (broken|failing|wrong)|doesn'?t work|you missed|you forgot|don'?t do that|stop doing)")
 
-MAX_PROMPT = 600
-THRESHOLD = 3
+SIGNAL_SCHEMA_VERSION, MAX_PROMPT, MAX_PRUNE_SCAN = 1, 600, 64
 DAY = 86400
-STALE_STAMP = 30 * DAY
-THROTTLE = 7 * DAY
-PRUNE_AGE = 14 * DAY
+STALE_STAMP, THROTTLE, PRUNE_AGE = 30 * DAY, 7 * DAY, 14 * DAY
 
-PROMPT_LINE = ("improve-nudge: 3 pushback prompts from the owner in this session. "
-               "When the current task is done, offer /improve on this conversation in one line. "
-               "Do not run it unasked.")
 START_LINE = ("improve-nudge: no full-scope /improve in 30+ days. "
-              "Offer the owner /improve (historical scope) in one line.")
-# Each finishing command counts only as a command word: at the start or after ; & | ( or a new
-# line, never inside quoted text (a grep for "gh pr merge" is not a merge), as merge-ff-main.py does.
-FINISHED = re.compile(r"(?:^|[;&|(\n]\s*)(?:"
-                      r"(?:\S*/)?git(?:\s+-[cC]\s+\S+|\s+--?\S+)*\s+push\b|(?:\S*/)?gearbox deploy\b"
-                      r"|gh pr merge\b|gh release create\b|(?:npm|pnpm|yarn|uv|twine) (?:publish|upload)\b"
-                      r"|(?:\S*(?:python|bash|sh)\S*\s+)?(?:\S*/)?(?:deploy\.sh|publish_public\.py)\b)")
-QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
-# Automated sessions (claude -p / SDK, codex exec, Codex run from Claude Code) get no offer.
-AUTOMATED = ("sdk", "codex_exec", "Claude Code")
-HOWTO = {"claude": ("/improve", "dispatch ONE subagent (subagent_type general-purpose, model sonnet)"),
-         "codex": ("$improve-harness", "only if delegation is authorized, spawn ONE subagent (otherwise skip the hints)")}
-FINISH_LINE = ("improve-nudge: this session pushed, merged or deployed its work. "
-               "In the reply that closes the task, offer {improve} on this conversation in one line. "
-               "Do not run it unasked.")
-PREVIEW_LINE = ("improve-nudge: this session pushed, merged or deployed its work. Its condensed "
-                "transcript is at {digest}. Before the reply that closes the task, {reader} "
-                "with the prompt in ~/.claude/references/improve/triage-prompt.md, with <DIGEST> set "
-                "to that path. In the closing reply, show its hints (one line each, with the quote), "
-                "then offer {improve} on this conversation in one line. Do not run {improve} unasked.")
+              "Offer the owner `/improve full` in one line.")
+
+
+def _is_finishing_command(command: str, max_len: int | None = MAX_CMD) -> bool:
+    return analyze_command(command, max_len=max_len).finishing
+
+
+def _has_dry_run_hint(command: str, max_len: int | None = MAX_CMD) -> bool:
+    return analyze_command(command, max_len=max_len).dry_run
+
+
+def _has_help_hint(command: str, max_len: int | None = MAX_CMD) -> bool:
+    return analyze_command(command, max_len=max_len).help_cmd
 
 
 def state_dir() -> Path:
@@ -75,7 +55,7 @@ def state_dir() -> Path:
 
 
 def _sha(s: str) -> str:
-    return hashlib.sha256(s.encode()).hexdigest()
+    return hashlib.sha256(s.encode("utf-8")).hexdigest()
 
 
 def _read_stdin():
@@ -90,26 +70,43 @@ def _session_id(data) -> str:
     return sid if isinstance(sid, str) else ""
 
 
+_TASK_ID_ALLOW_RE = re.compile(r"^(?:task(?:-[a-z0-9]{1,12}){1,2}|t(?:-[a-z0-9]{1,12}|[0-9]{1,8}))$")
+
+
+def _raw_str(data: dict, key: str) -> str:
+    val = data.get(key)
+    return val.strip() if isinstance(val, str) else ""
+
+
+def _safe_task_id(raw: str) -> str:
+    return raw if _TASK_ID_ALLOW_RE.fullmatch(raw) else ""
+
+
 def _write_atomic(path: Path, text: str) -> None:
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(text)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.{time.time_ns()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)
 
 
 def _log(sd: Path, mode: str, sid_hash: str) -> None:
     line = f"{datetime.now(timezone.utc).isoformat()}\t{mode}\t{sid_hash}\t{os.getcwd()}\n"
-    with open(sd / "fired.log", "a") as f:
-        f.write(line)
+    import shared_file
+
+    shared_file.append_capped(sd / "fired.log", line.encode("utf-8"), 1024 * 1024, rule="drop_oldest_half")
 
 
-def _prune(sessions: Path) -> None:
+def _prune(folder: Path) -> None:
     cutoff = time.time() - PRUNE_AGE
-    for p in sessions.iterdir():
-        try:
-            if p.stat().st_mtime < cutoff:
-                p.unlink()
-        except OSError:
-            pass
+    try:
+        with os.scandir(folder) as it:
+            for entry in itertools.islice(it, MAX_PRUNE_SCAN):
+                try:
+                    if entry.stat(follow_symlinks=False).st_mtime < cutoff:
+                        os.unlink(entry.path)
+                except OSError:
+                    pass
+    except OSError:
+        pass
 
 
 def _is_pushback(prompt: str) -> bool:
@@ -118,43 +115,95 @@ def _is_pushback(prompt: str) -> bool:
     return bool(CORR.search(prompt.replace("’", "'")))
 
 
+def _codex_improve_available() -> bool:
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    skill = home / "skills/improve-harness/SKILL.md"
+    if not skill.is_file():
+        skill = Path.home() / ".agents/skills/improve-harness/SKILL.md"
+    if not skill.is_file():
+        return False
+    config = home / "config.toml"
+    if not config.exists():
+        return True
+    with config.open("rb") as stream:
+        entries = tomllib.load(stream).get("skills", {}).get("config", [])
+    return not any(
+        isinstance(entry, dict)
+        and entry.get("enabled") is False
+        and (entry.get("name") == "improve-harness" or Path(str(entry.get("path", ""))).expanduser() == skill)
+        for entry in entries
+    )
+
+
+def _write_signal_index(sd: Path, payload: dict, raw_json: str, *, raw_tid: str = "", raw_rev: str = "") -> None:
+    idx_dir = sd / "signal_index"
+    idx_dir.mkdir(parents=True, exist_ok=True)
+    base = idx_dir.resolve()
+    names: list[str] = []
+    sh = str(payload.get("session_hash") or "")
+    if sh and re.fullmatch(r"[0-9a-f]{64}", sh):
+        names.append(f"s-{sh}.json")
+    if raw_tid:
+        names.append(f"k-{_sha(raw_tid)}.json")
+        if raw_rev:
+            names.append(f"t-{_sha(f'{raw_tid}\0{raw_rev}')}.json")
+    for name in names:
+        out = (idx_dir / name).resolve()
+        if out.is_relative_to(base) and out.parent == base:
+            _write_atomic(out, raw_json)  # single-writer: atomic os.replace of latest per-key signal pointer
+
+
+def _emit_signal(sd: Path, payload: dict, *, raw_tid: str = "", raw_rev: str = "") -> None:
+    sig_dir = sd / "signals"
+    sig_dir.mkdir(parents=True, exist_ok=True)
+    _prune(sig_dir)
+    ns = time.time_ns()
+    sh = re.sub(r"[^a-zA-Z0-9_-]", "", str(payload.get("session_hash", ""))[:16]) or "anon"
+    kind = re.sub(r"[^a-zA-Z0-9_-]", "", str(payload.get("kind", "sig"))) or "sig"
+    name = f"{ns}-{os.getpid()}-{sh}-{kind}.json"
+    base = sig_dir.resolve()
+    out = (sig_dir / name).resolve()
+    if not out.is_relative_to(base) or out.parent != base:
+        return
+    raw_json = json.dumps(payload, separators=(",", ":"))
+    _write_atomic(out, raw_json)  # single-writer: unique per-event filename (ns-pid-hash-kind)
+    _write_signal_index(sd, payload, raw_json, raw_tid=raw_tid, raw_rev=raw_rev)
+
+
+def _signal_payload(data: dict, sid: str, kind: str, source: str, **extra) -> tuple[dict, str, str]:
+    raw_tid, raw_rev = _raw_str(data, "task_id"), _raw_str(data, "revision")
+    payload = {
+        "schema_version": SIGNAL_SCHEMA_VERSION, "trusted": False, "kind": kind, "source": source,
+        "client": "codex" if "turn_id" in data else "claude", "session_hash": _sha(sid),
+        "task_id": _safe_task_id(raw_tid),
+        "task_hash": _sha(raw_tid) if raw_tid else "",
+        "revision_hash": _sha(raw_rev) if raw_rev else "",
+        "ts": round(time.time(), 3), **extra,
+    }
+    return payload, raw_tid, raw_rev
+
+
 def mode_prompt(sd: Path) -> None:
     data = _read_stdin()
     sid = _session_id(data)
-    prompt = data.get("prompt") if isinstance(data, dict) else None
-    if not sid or not isinstance(prompt, str):
+    if not sid or not isinstance(data, dict) or data.get("agent_id"):
         return
-    sessions = sd / "sessions"
-    sessions.mkdir(parents=True, exist_ok=True)
-    _prune(sessions)
-    if not _is_pushback(prompt):
+    prompt = data.get("prompt")
+    if not isinstance(prompt, str) or not _is_pushback(prompt):
         return
-    h = _sha(sid)
-    f = sessions / h
-    try:
-        n, nudged = f.read_text().split()
-        n, nudged = int(n), nudged == "1"
-    except (OSError, ValueError):
-        n, nudged = 0, False
-    n += 1
-    if n >= THRESHOLD and not nudged:
-        _log(sd, "prompt", h)
-        _write_atomic(f, f"{n} 1")
-        print(PROMPT_LINE)
-    else:
-        _write_atomic(f, f"{n} {int(nudged)}")
+    if "turn_id" in data and not _codex_improve_available():
+        return
+    payload, raw_tid, raw_rev = _signal_payload(data, sid, "prompt_correction", "hook:prompt")
+    _emit_signal(sd, payload, raw_tid=raw_tid, raw_rev=raw_rev)
 
 
 def mode_session_start(sd: Path) -> None:
-    data = _read_stdin()
-    sid = _session_id(data)
-    h = _sha(sid) if sid else "-"
+    sid = _session_id(_read_stdin())
     sd.mkdir(parents=True, exist_ok=True)
-    sessions = sd / "sessions"
-    if sessions.is_dir():
-        _prune(sessions)
-    stamp, last = sd / "last-full-scope", sd / "last-start-nudge"
-    now = time.time()
+    for folder_name in ("sessions", "signals", "signal_index"):
+        if (sd / folder_name).is_dir():
+            _prune(sd / folder_name)
+    stamp, last, now = sd / "last-full-scope", sd / "last-start-nudge", time.time()
     try:
         stamp_age = now - stamp.stat().st_mtime
     except OSError:
@@ -167,83 +216,42 @@ def mode_session_start(sd: Path) -> None:
             return
     except OSError:
         pass
-    _log(sd, "session-start", h)
+    _log(sd, "session-start", _sha(sid) if sid else "-")
     last.touch()
     print(START_LINE)
 
 
-def _codex_improve_available() -> bool:
-    # Read only on a finishing command. Starting a second Codex process here would run hooks again.
-    import tomllib
-
-    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-    skill = home / "skills/improve-harness/SKILL.md"
-    if not skill.is_file():
-        skill = Path.home() / ".agents/skills/improve-harness/SKILL.md"
-    if not skill.is_file():
-        return False
-    config = home / "config.toml"
-    if not config.exists():
-        return True
-    with config.open("rb") as stream:
-        entries = tomllib.load(stream).get("skills", {}).get("config", [])
-    return not any(entry.get("enabled") is False and
-                   (entry.get("name") == "improve-harness" or Path(entry.get("path", "")).expanduser() == skill)
-                   for entry in entries)
+def _extract_commands(ti: dict) -> list[str]:
+    if isinstance(ti.get("command"), str):
+        return [ti["command"][:MAX_CMD]]
+    out: list[str] = []
+    for v in ti.values():
+        for s in (v if isinstance(v, list) else [v]):
+            if isinstance(s, str):
+                out.append(s[:MAX_CMD])
+                if len(out) >= 16:
+                    return out
+    return out
 
 
 def mode_finished(sd: Path) -> None:
     data = _read_stdin()
     sid = _session_id(data)
-    if not sid or data.get("agent_id"):
+    if not sid or not isinstance(data, dict) or data.get("agent_id"):
         return
     ti = data.get("tool_input")
     if not isinstance(ti, dict):
         return
-    cmd = ti.get("command")
-    # shortcut: Codex exec input shape is undocumented, so try every string (and list item) in it
-    cmds = [cmd] if isinstance(cmd, str) else [s for v in ti.values()
-                                                 for s in (v if isinstance(v, list) else [v])
-                                                 if isinstance(s, str)]
-    if not any(FINISHED.search(QUOTED.sub("''", c)) for c in cmds):
+    matched: CommandAnalysis | None = next(
+        (a for c in _extract_commands(ti) if (a := analyze_command(c)).finishing), None,
+    )
+    if matched is None or ("turn_id" in data and not _codex_improve_available()):
         return
-    if "turn_id" in data and not _codex_improve_available():
-        return
-    sessions = sd / "sessions"
-    sessions.mkdir(parents=True, exist_ok=True)
-    h = _sha(sid)
-    done = sessions / f"{h}.finished"
-    try:
-        done.touch(exist_ok=False)
-    except FileExistsError:
-        return
-    try:
-        if (sessions / h).read_text().split()[1] == "1":
-            return  # the prompt nudge already asked for the same offer
-    except (OSError, IndexError):
-        pass
-    improve, reader = HOWTO["codex" if "turn_id" in data else "claude"]
-    line = FINISH_LINE.format(improve=improve)
-    tp = data.get("transcript_path")
-    if isinstance(tp, str) and tp:
-        try:
-            sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-            from improve_digest import condense
-            digest = condense(os.path.expanduser(tp))
-            if digest.improve_ran or digest.origin.startswith(AUTOMATED):
-                return  # /improve already ran, or nobody is there to read the offer
-            ddir = sd / "digests"
-            ddir.mkdir(parents=True, exist_ok=True)
-            _prune(ddir)
-            out = ddir / f"{h}.txt"
-            _write_atomic(  # single-writer: won the exclusive per-session marker above
-                out, digest.text)  # path-contained: fixed folder and SHA-256 filename
-            line = PREVIEW_LINE.format(digest=out, reader=reader, improve=improve)
-        except Exception:  # noqa: BLE001 — fail open: any digest error means no preview, plain offer; imported code is unbounded
-            pass  # no preview, plain offer
-    _log(sd, "finished", h)
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse",
-                                             "additionalContext": line}}))
+    payload, raw_tid, raw_rev = _signal_payload(
+        data, sid, "completion_intent", "hook:finished", intent_only=True,
+        dry_run_hint=matched.dry_run, help_hint=matched.help_cmd,
+    )
+    _emit_signal(sd, payload, raw_tid=raw_tid, raw_rev=raw_rev)
 
 
 def main() -> int:
@@ -253,15 +261,11 @@ def main() -> int:
         sd = state_dir()
         if (sd / "DISABLED").exists():
             return 0
-        mode = sys.argv[1] if len(sys.argv) > 1 else ""
-        if mode == "prompt":
-            sd.mkdir(parents=True, exist_ok=True)
-            mode_prompt(sd)
-        elif mode == "session-start":
-            mode_session_start(sd)
-        elif mode == "finished":
-            mode_finished(sd)
-    except Exception:  # noqa: BLE001 — fail open: an unexpected error means no reminder and a quiet exit
+        handlers = {"prompt": mode_prompt, "session-start": mode_session_start, "finished": mode_finished}
+        handler = handlers.get(sys.argv[1] if len(sys.argv) > 1 else "")
+        if handler is not None:
+            handler(sd)
+    except Exception:  # noqa: BLE001 — fail open: an unexpected error means no signal and a quiet exit
         pass
     return 0
 

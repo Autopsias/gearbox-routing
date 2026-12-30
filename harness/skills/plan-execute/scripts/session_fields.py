@@ -12,6 +12,9 @@ from pathlib import Path
 # stay in lockstep.
 TASK_CLASSES = ("mechanical", "standard_build", "agentic_build", "deep_reasoning", "linchpin")
 
+BLOCKING_RULE_HELP = ("What blocks in review: 2-3 numbered conditions a test could show, plus a "
+                      "one-line scope. The reviewer does not read a rule written in --prompt.")
+
 
 def apply_optional_fields(session, *, reasoning=None, task_class=None, human_summary=None):
     """Set reasoning / task_class / human_summary on `session` when given.
@@ -77,6 +80,48 @@ def resolve_model_pair(spec, model, reasoning, task_class):
                          f"override pair, and the {task_class} default is {m}@{e or 'unset'}, "
                          "not that model, so no effort can be assumed. Pass --reasoning")
     return model, e or None
+
+
+def set_blocking_rule(session, rule):
+    """Write `rule` as verify.blocking_rule; None leaves the session unchanged. The
+    reviewer reads only this field, so a rule written in the prompt never reaches it.
+    Raises ValueError for a blank rule, and for a session with no gate to apply it."""
+    if rule is None:
+        return
+    if not rule.strip():
+        raise ValueError("--blocking-rule is blank: write 2-3 numbered conditions, or leave it out")
+    if not (session.get("verify") or {}).get("gates"):
+        raise ValueError("--blocking-rule needs a session with a verify gate (--gates): "
+                         "without one no reviewer reads the rule")
+    session["verify"]["blocking_rule"] = rule.strip()
+
+
+def amend_fields(session, *, prompt=None, model=None, reasoning=None, blocking_rule=None):
+    """Write the given fields onto a TODO session; return one change-log phrase per field."""
+    changed = []
+    if prompt is not None:
+        session["prompt"] = prompt
+        changed.append("prompt rewritten")
+    if model is not None:
+        session["model"] = model
+        changed.append(f"model -> {model}")
+    if reasoning is not None:
+        session["reasoning"] = reasoning
+        changed.append(f"reasoning -> {reasoning}")
+    if blocking_rule is not None:
+        set_blocking_rule(session, blocking_rule)
+        changed.append("blocking rule rewritten")
+    return changed
+
+
+def add_drift_flag(sp):
+    sp.add_argument(
+        "--allow-builder-drift",
+        action="store_true",
+        help="Accept the page changes a NEWER plan-builder would make to this "
+        "plan alongside your mutation. Without it, a plan built by an older "
+        "builder is refused rather than silently upgraded.",
+    )
 
 
 def warn_missing_task_class(task_class):

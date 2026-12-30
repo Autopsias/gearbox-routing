@@ -50,7 +50,7 @@ each contract when you reach that phase, exactly as the Claude-side skill instru
 | 1 · Critique | `~/.claude/skills/memo-loop/references/critique.md` | **Transport (Step 1 + Step 3, rungs 1 and 3) is overridden by `references/codex-transport.md`** — the one Codex-only file this port renders. Everything else in `critique.md` (the envelope schema, the findings contract, the discard gate, the failure ladder's demote/abort logic, the pairwise-ranking envelope, the fault-injection switch) is unchanged and governs here exactly as written. |
 | 2 · Deliverable | `~/.claude/skills/memo-loop/references/critique-report.md` | Unchanged. |
 | 3 · Handoff + lessons | `~/.claude/skills/memo-loop/references/critique-report.md`, then `~/.claude/skills/memo-loop/references/reflect.md` §2 | Unchanged. |
-| `create` only | `~/.claude/skills/memo-loop/references/council.md` | Unchanged — already states the Codex-side drafter dispatch (`codex exec`) inline per step. |
+| `create` only | `~/.claude/skills/memo-loop/references/council.md` | Uses shared `council.py --caller memo-loop --one-shot` with `guest: "codex"` seats (preserving Codex as author and Claude as critic) and retains the local `codex exec` / `--no-council` safe path when isolation or privacy rules cannot be met. |
 | `reflect` only | `~/.claude/skills/memo-loop/references/reflect.md` | Unchanged. `reflect` remains explicit-invocation-only in this port too. |
 
 Supporting references, same pointers as the Claude-side skill: `run-state.md` (every run-dir

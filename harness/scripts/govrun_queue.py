@@ -1,4 +1,4 @@
-"""govrun's first-come-first-served queue: one ticket per waiting job.
+"""govrun's queue: one ticket per waiting job, first come first served, except where the owner says otherwise.
 
 WHY. `acquire` used to admit whichever waiter polled first after the slot
 freed. With six CI runners plus local suites all wrapped, a job could lose that
@@ -17,6 +17,18 @@ The file is created under a `.tmp-` name, locked, then renamed into place, so no
 prober can ever see a ticket that exists but is not yet locked (it would read
 as dead and be deleted under its owner).
 
+THE OWNER'S ORDER. `<state dir>/order.json` (written by Run Board when the owner clicks) names
+tickets: `first` start before all others, `hold` wait until a time and block nobody, `aws` go to
+AWS when they can. Every waiter reads it at each poll, so a click works on a job that already
+waits. It only changes WHO is next: the locks still decide what runs, so a damaged or old file
+can never start two jobs in one slot. A ticket is named after its job record (start time and
+pid), so an entry for a job that is gone matches nothing.
+
+OVERTAKING. A big job that waits for memory must not stop a small one that fits. So a job may start
+before the ones ahead of it while each of them waits for memory only, and began to do so less than
+OVERTAKE_S ago: after that nobody passes, the running jobs end and the big one gets its room. Nobody
+passes a job that the owner put first.
+
 ponytail: one queue per resource ("slot", "cores"), not per class or per slot.
 A slot job leaves the slot queue once it holds the slot and then queues for its
 cores; a cores-only job (video) never waits behind a pytest job that is still
@@ -27,8 +39,12 @@ import errno
 import fcntl
 import os
 import time
+from typing import Any
 
-from govrun_config import state_dir
+from govrun_config import _read_json, state_dir
+
+HOLD_S = 2 * 3600      # a forgotten hold ends by itself
+OVERTAKE_S = 600
 
 
 def _queue_dir(queue):
@@ -37,10 +53,33 @@ def _queue_dir(queue):
     return d
 
 
-def take_ticket(queue):
+def ticket_name(started_ns, pid):
+    """The name of a job in every queue and in order.json. Run Board builds it from the job record."""
+    return f"{started_ns:020d}-{pid:07d}"
+
+
+def order() -> dict[str, Any]:
+    """The owner's order: {"first": [names], "aws": [names], "hold": {name: until}}. A damaged file is no order."""
+    data = _read_json(state_dir() / "order.json")
+    data = data if isinstance(data, dict) else {}
+    first, aws, hold = data.get("first"), data.get("aws"), data.get("hold")
+    now = time.time()
+    return {"first": [n for n in first if isinstance(n, str)] if isinstance(first, list) else [],
+            "aws": [n for n in aws if isinstance(n, str)] if isinstance(aws, list) else [],
+            "hold": {n: t for n, t in hold.items() if isinstance(t, (int, float)) and now < t <= now + HOLD_S}
+            if isinstance(hold, dict) else {}}
+
+
+def place(name, orders):
+    """Sort key of a ticket: the owner's first ones in their order, then by arrival."""
+    first = orders["first"]
+    return (0, first.index(name), name) if name in first else (1, 0, name)
+
+
+def take_ticket(queue, started_ns=None):
     """Join the queue. Returns (fd, path); the lock lives as long as the fd."""
     d = _queue_dir(queue)
-    name = f"{time.time_ns():020d}-{os.getpid():07d}"
+    name = ticket_name(started_ns or time.time_ns(), os.getpid())
     tmp = d / f".tmp-{name}"
     fd = os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
     fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # a fresh file: never busy
@@ -89,21 +128,54 @@ def _alive(path):
     return False
 
 
-def ahead(path):
-    """How many live waiters joined before this ticket. Deletes dead ones."""
-    count = 0
-    for other in sorted(path.parent.glob("*.ticket")):
-        if other.name >= path.name:
-            break
+def ahead(path, orders=None):
+    """How many live waiters go before this ticket."""
+    return len(before(path, orders or order()))
+
+
+def may_overtake(names, orders, room=None):
+    """True when each of these jobs waits for memory only, not for long yet, and not by the owner's wish.
+    `room(0, job)` asks again if the job still lacks memory: its record can be one poll old, and in
+    that moment a later job could take the memory that just became free for it."""
+    for name in names:
+        job = _read_json(state_dir() / "jobs" / f"{int(name.rpartition('-')[2])}.json")
+        if name in orders["first"] or not isinstance(job, dict) or job.get("waits_for") != "memory":
+            return False
+        if not all(isinstance(job.get(k), (int, float)) for k in ("since", "gb", "cores", "pid")) or time.time() - job["since"] >= OVERTAKE_S:
+            return False
+        if room and room(0, job) != "memory":
+            return False
+    return True
+
+
+def wait_reason(first, orders, room, waited):
+    """Why a job must wait behind the `first` ones: "turn", what `room` says, or "" when it may start.
+    It asks about the first ones again after it found room: what became free in between is theirs."""
+    if first and not may_overtake(first, orders, room):
+        return "turn"
+    why = room(waited) if room else ""
+    if first and (why or not may_overtake(first, orders, room)):
+        return "turn"
+    return why
+
+
+def before(path, orders):
+    """The live tickets that go before this one. Deletes dead ones. A held one stands aside."""
+    if os.environ.get("GOVRUN_CORES"):  # started inside another job: one ahead may wait for that job to end, so nobody goes before this one
+        return []
+    names, mine = [], place(path.stem, orders)
+    for other in path.parent.glob("*.ticket"):
+        if other.stem in orders["hold"] or place(other.stem, orders) >= mine:
+            continue
         live = _alive(other)
         if live:
-            count += 1
+            names.append(other.stem)
         elif live is False:  # only an unlocked ticket is dead: a missing one may be restored before this unlink
             try:
                 other.unlink()
             except FileNotFoundError:
                 pass
-    return count
+    return names
 
 
 def waiting(queue):

@@ -82,8 +82,24 @@ sizes, upgrade/downgrade PROPOSALS for `/routing-update`. Run it every retro, be
 judgment layer:
 
 ```bash
-python3 ~/.claude/skills/routing-retro/scripts/aggregate_outcomes.py > /tmp/aggregate.json
+python3 ~/.claude/skills/routing-retro/scripts/aggregate_outcomes.py \
+  --bundle-pin ~/.claude/docs/modeval-bundle-pin.json > /tmp/aggregate.json
 ```
+
+- Without `~/.claude/docs/modeval-bundle-pin.json`, leave `--bundle-pin` out: the report then uses the ledger only.
+- Pass `--dry-run` to run the full aggregation and pinned-bundle validation without advancing
+  `.last-aggregated` (the non-writing verification path). With `--bundle-pin` (or `--scorecard`
+  / `--bundle` targeting `evals/routing/modeval-bundle/`), the script follows `pin.bundle_path`,
+  verifies `bundle-manifest.json` against Gearbox's independent SHA-256 pin
+  (`docs/modeval-bundle-pin.json`), checks file and `payload_sha256` digests, schema
+  compatibility, freshness (`max_age_days`, tightening-only), task-class coverage, uncertainty,
+  and run completeness, failing closed without altering policy or ledgers if any check fails.
+  To run ledger-only aggregation when intentionally omitting benchmark evidence (for example,
+  past the 90-day freshness window while a new bundle is pending), omit `--bundle-pin`,
+  `--bundle`, and `--scorecard`. Note that `--reject` still enforces the default pinned bundle
+  even when those flags are omitted, so recording a rejection requires a fresh, verified bundle
+  (stale or damaged evidence fails closed per `evals/routing/modeval-bundle/BUNDLE-CONTRACT.md`).
+  In an install with no pin file, `--reject` without `--bundle-pin` uses the ledger only.
 
 - **Read the JSON, never the raw ledger.** The script groups attempt records into SESSION
   COHORTS, excludes ungated/administrative/retired outcomes from every rate, and gates
@@ -102,7 +118,7 @@ python3 ~/.claude/skills/routing-retro/scripts/aggregate_outcomes.py > /tmp/aggr
   the apply path is always `/routing-update`, never this skill.
 - **A rejected proposal is recorded, never just remembered.** When the operator rejects a
   fired cell proposal, run
-  `python3 ~/.claude/skills/routing-retro/scripts/aggregate_outcomes.py --reject <proposal_id> --reason "<why>"`.
+  `python3 ~/.claude/skills/routing-retro/scripts/aggregate_outcomes.py --bundle-pin ~/.claude/docs/modeval-bundle-pin.json --reject <proposal_id> --reason "<why>"`.
   It appends to `rejections.ndjson` beside the ledger (in `~/.claude`; `gearbox harvest`
   versions the new file). The cell then reads `status: "rejected"` and offers nothing until a
   fresh sample of the opening size (N at rejection + the class MIN_N) accrues and, for a
@@ -222,7 +238,8 @@ Render the retro's report as ONE self-contained HTML one-pager, not chat prose â
 contract as every other eval cycle in this house (`references/shared/decision-card-html.md`):
 
 ```bash
-python3 ~/.claude/skills/routing-retro/scripts/aggregate_outcomes.py > /tmp/aggregate.json
+python3 ~/.claude/skills/routing-retro/scripts/aggregate_outcomes.py \
+  --bundle-pin ~/.claude/docs/modeval-bundle-pin.json > /tmp/aggregate.json
 python3 ~/.claude/skills/routing-retro/scripts/render_report.py /tmp/aggregate.json -o /tmp/routing-retro-report.html
 ```
 

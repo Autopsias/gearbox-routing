@@ -150,10 +150,32 @@ in `critique.md` §4 governs this choice.
 
 ### Step 4 — Divergent drafts, capped at 3
 
-1. **Each drafter runs in a fresh context** — a fresh subagent dispatch (Claude Code) or a fresh `codex
-   exec` invocation (Codex port), with **no shared context between drafters** and no visibility into
-   what any other drafter produces. This is the same "fresh context is not optional" property
-   `critique.md` states for rung 3, applied to writers instead of critics.
+1. **Each drafter runs in a fresh isolated one-shot context through the shared `/council` transport** —
+   when the brief and post-Gate-A evidence pool meet Council's strict isolation and non-confidential
+   privacy rules, dispatch the 2–3 stance drafters through `council.py --caller memo-loop --one-shot`
+   with `--seat-briefs-json` and a run-scoped `--budget-token` (outside the repo). This uses the
+   same permitted client routes — `guest: "claude"` on Claude Code (keeping the critic on Codex per
+   `critique.md`) and `guest: "codex"` on Codex (keeping the critic on Claude per
+   `codex-transport.md`) — with **no shared context between drafters**, no room transcript
+   (`reusable_transcript: false`), no follow-up, and no build handoff:
+
+   ```bash
+   python3 ~/.claude/skills/council/scripts/council.py \
+     --caller memo-loop --one-shot \
+     --budget-token <run-budget-token> \
+     --repo-root <repo-root> \
+     --seat-briefs-json <run-dir>/council/seat-briefs.json \
+     --approve-brief --payload-clearance NON_CONFIDENTIAL_OK
+   ```
+
+   `<run-dir>/council/seat-briefs.json` is a JSON list of 2–3 seat objects (`seat`, `guest`, `brief`,
+   optional `model`/`effort`), one per stance (`risk-first`, `opportunity-first`, `stakeholder-first`).
+   **Safe-path retention:** if the brief or evidence cannot meet Council's strict isolation or
+   non-confidential clearance rules (or `council.py` is unavailable), do **not** bypass those gates —
+   retain the documented local fresh-context path (fresh Claude subagent or fresh `codex exec`
+   invocation) or degrade to the single-writer path per Step 3.
+   This is the same "fresh context is not optional" property `critique.md` states for rung 3, applied
+   to writers instead of critics.
 2. **Each drafter sees exactly:** the brief, the validated evidence pool (post-Gate-A), the converged
    outline from Step 1, the compiled rubric, and one stance directive. Nothing else — no lessons, no
    voice profile, no other drafter's existence.
@@ -161,17 +183,22 @@ in `critique.md` §4 governs this choice.
    brief-appropriate synonym chosen in Step 1 — the same three names, so stance and outline-perspective
    line up). A run may use 2 stances instead of 3 (the item's own contract: "two to three divergent
    drafts") — never fewer than 2, since ranking needs a pair to compare.
-4. **One dispatch per drafter, writing against the shared outline, not a blank page.** Each draft is
-   written to `<run-dir>/council/drafts/<stance>.md` under its real stance name — anonymization is
-   applied next, orchestrator-side, never by the drafter itself.
+4. **One dispatch per drafter, writing against the shared outline, not a blank page.** Write each
+   returned seat reply to `<run-dir>/council/drafts/<stance>.md` under its real stance name —
+   anonymization is applied next, orchestrator-side, never by the drafter itself.
 5. **Drafters never see each other's drafts, and this composes forward.** If any future iteration adds a
    feedback round to this step, the exchange is **critiques only, never peer drafts** — seeing peer
    drafts homogenizes output and erases the divergence the whole path exists to produce
    (LLM Review, arXiv 2601.08003). Violating this is a contract
    violation, not a tuning choice. v1 council runs each drafter single-shot; this rule exists so a later
    iteration doesn't reintroduce the failure mode LLM Review measured.
-6. **Retry once per failed drafter dispatch.** If fewer than 2 drafts survive after retry, degrade to
-   the single-writer path per Step 3, recording the reason (e.g. `"2 of 3 drafter dispatches failed"`).
+6. **Retry once per failed drafter dispatch.** When `council.py` reports any seat in `failed_seats`,
+   re-invoke `council.py --caller memo-loop --one-shot` **once** with the same `--budget-token` and a
+   retry `--seat-briefs-json` containing only the failed seat(s) (preserving the 6-call ceiling: up to
+   3 initial seats + at most 1 retry each). Never retry a seat a second time, and never silently
+   substitute another provider. If 2 drafts survive after retry, proceed to Step 5 ranking with those 2
+   drafts; if fewer than 2 drafts survive, degrade to the single-writer path per Step 3, recording the
+   reason (e.g. `"2 of 3 drafter dispatches failed"`).
 7. **Every drafter gets the SAME word ceiling** — the brief's own length constraint, or the outline's
    section count × a stated per-section budget when the brief names none. State it in each stance
    directive, and record it once in `run.json.council.word_ceiling`. Length is not quality: a longer
@@ -331,6 +358,7 @@ in `run-state.md`:
     outline.md               # Step 1 — the converged outline
     outline-score.json        # Step 1 — outline-decidable rubric items only
     evidence-gate.json        # Step 2 + Step 7 — pre-draft and post-merge entries
+    seat-briefs.json          # Step 4 — per-seat briefs for council.py --caller memo-loop --one-shot
     drafts/
       <stance>.md              # real stance names, pre-anonymization
       A.md  B.md  C.md          # anonymized copies, ranking- and merge-facing

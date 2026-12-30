@@ -210,7 +210,7 @@ decide the rung; `begin` computes it. Pre-v6 plans keep the old fully-manual
 
 - `items_completed ⊆ session.items` and `items_blocked ⊆ session.items` — no hallucinated ids.
 - `items_completed ∩ items_blocked = ∅` — an item can't be both.
-- For `result == "DONE"`: `items_completed ∪ items_blocked == session.items` — full coverage. If you finished only some, use `PARTIAL`.
+- For `result == "DONE"`: `items_completed == session.items` and `items_blocked` is empty. If you finished only some, use `PARTIAL`; if an item needs somebody else, use `BLOCKED`.
 
 Any violation sets the session to `BLOCKED`, sets the halt flag, and stops the
 loop. Schema validation alone won't catch a hallucinated id or a partial-coverage

@@ -28,7 +28,11 @@
 > framing) — it is not itself guard-checked, but its guidance must not
 > contradict the SSOT; a divergence is a bug in THIS file, not the SSOT.
 >
-> **2026-09-22 (routing v27): the `Opus` token now serves Claude Opus 5.5** — $4/$20 per MTok,
+> **2026-12-23 (routing v50): the `Opus` token now serves Claude Opus 5.6 and `Sonnet` serves Sonnet 5.6**, at
+> the prices of 5.5. No pin moved, and no 5.6 measurement decides a row here: numbers keep the model they were
+> measured on. Source: `evals/routing/results/2026-12-23/ROUTING-v50-FINAL-CHANGESET.md`.
+>
+> **2026-09-22 (routing v27): the `Opus` token served Claude Opus 5.5** — $4/$20 per MTok,
 > default effort `medium`, thinking always on, cyber + bio safety classifiers. Every `Opus` measurement
 > in this file was taken on **Opus 5** and is kept as history. No pin moved: Anthropic reports Opus 5.5
 > at `medium` ≥ Opus 5 at `high`, DeepSWE has no Opus 5.5 row yet, and our own sweep has not run on it.
@@ -84,10 +88,10 @@ on both quality and cost — all re-verified against Anthropic's official effort
 overview / Claude Code model-config).
 
 > **Freshness.** Model names, defaults, and the effort ladder rev often. As of
-> **2026-09-29**: **Opus 5.5** ($4/$20; the `Opus` token — Opus 5 held the slot
-> from 2026-07-25 at $5/$25) is the standing default for ALL judgment work — deep-reasoning → `medium`, linchpin
-> → `high`; **Sonnet** keeps standard build (at `low` since SSOT v38), agentic build (at `low` since SSOT v40, 2026-10-31, climbing to Opus · `high`) + fan-out shards (the `Sonnet` token serves
-> **Sonnet 5.5** since 2026-09-28, same $2/$10; its effort levels are recalibrated, so every
+> **2026-12-23**: **Opus 5.6** ($4/$20; the `Opus` token — Opus 5.5 held the slot
+> from 2026-09-22, Opus 5 from 2026-07-25 at $5/$25) is the standing default for ALL judgment work — deep-reasoning → `medium`, linchpin
+> → `high`; **Sonnet** keeps standard build (at `low` since SSOT v38), agentic build (at `medium` since SSOT v45, 2026-11-26, climbing to Opus · `high`) + fan-out shards (the `Sonnet` token serves
+> **Sonnet 5.6** since 2026-12-21, 5.5 from 2026-09-28, same $2/$10; effort levels are recalibrated per model, so every
 > Sonnet calibration cell below is a **Sonnet 5 measurement**, SSOT v29); **Fable (5.1
 > since v24) is the escalation apex only** (credit-metered; a Fable dispatch
 > failure auto-degrades to Opus @ `high`). Opus's ladder STOPS at `high` (`xhigh`
@@ -159,14 +163,14 @@ fan-out default:
 
 | Session shape | Pick |
 |---|---|
-| Long-horizon agentic (many steps, self-correction, hours async) | **Opus 5.5 · high** (dominates fable + sonnet on the hard-agentic distribution, on our own calibration run) |
-| Gate / verdict / adversarial-review sessions where judgment quality compounds | **Opus 5.5 · medium→high** |
-| Quality-ceiling cases — the exact work was UNSOLVED in prior rounds/sessions | **Opus 5.5 · high**; if it stays unsolved, the operator AUTHORS a re-run on **Fable 5.1 · medium** (escalation trigger (a); since SSOT v39 the automatic climb stops at Opus·xhigh and never enters Fable) |
+| Long-horizon agentic (many steps, self-correction, hours async) | **Opus 5.6 · high** (Opus 5 dominated fable + sonnet on the hard-agentic distribution, on our own calibration run) |
+| Gate / verdict / adversarial-review sessions where judgment quality compounds | **Opus 5.6 · medium→high** |
+| Quality-ceiling cases — the exact work was UNSOLVED in prior rounds/sessions | **Opus 5.6 · high**; if it stays unsolved, the operator AUTHORS a re-run on **Fable 5.1 · medium** (escalation trigger (a); since SSOT v39 the automatic climb stops at Opus·xhigh and never enters Fable) |
 | Very-large-context sessions (whole-corpus reads / synthesis pushing past Opus limits) | **Fable 5.1 · medium→high** (1M ctx; escalation trigger (b) — the one shape that still reaches Fable directly) |
-| Standard build | Sonnet 5.5 · low (SSOT v38: first-attempt 0.90 vs 0.78 at medium over real plan sessions; climbs to medium → high on failure) |
-| Light integration build | Sonnet · high (`xhigh` was a dead rung on Sonnet 5 — unmeasured on 5.5, so the stop at `high` is kept as policy) |
-| Coding / agentic / integration build | **Sonnet 5.5 · low**, climbing to Opus 5.5 · high on failure (SSOT v40; the older calibration run where Opus 5·high dominated Sonnet 5·high was single-attempt, no climb, older models) |
-| Architecture / novel / security-sensitive / hard debug | **Opus 5.5 · medium** (dominates the retired Fable·low pin on both axes, on our own calibration run; escalate to `high` on the two named triggers) |
+| Standard build | Sonnet 5.6 · low (SSOT v38, measured on 5.5: first-attempt 0.90 vs 0.78 at medium over real plan sessions; climbs to medium → high on failure) |
+| Light integration build | Sonnet · high (`xhigh` was a dead rung on Sonnet 5 — unmeasured on 5.5 and 5.6, so the stop at `high` is kept as policy) |
+| Coding / agentic / integration build | **Sonnet 5.6 · medium**, climbing to Opus 5.6 · high on failure (SSOT v45; the older calibration run where Opus 5·high dominated Sonnet 5·high was single-attempt, no climb, older models) |
+| Architecture / novel / security-sensitive / hard debug | **Opus 5.6 · medium** (Opus 5 dominated the retired Fable·low pin on both axes, on our own calibration run; escalate to `high` on the two named triggers) |
 
 **Effort on Opus 5.** Strongly elastic **`low`→`medium`→`high`** on our own
 calibration run — then the ladder STOPS: `high`→`xhigh` is a DEAD RUNG (no
@@ -197,7 +201,7 @@ does not apply to a Codex-pinned session.
 |---|---|---|---|
 | Mechanical (rename sweep, formatting, codemod, doc edits) | `gpt-5.6-luna` | `max` | $0.61, 67% DeepSWE — luna's ONLY usable rung; see the collapse warning below. |
 | Standard build (CRUD, wiring, templated features, test scaffolds) | `gpt-5.6-luna` | `max` | $0.61, 67% DeepSWE — moved off terra at v1.14 (operator-elected on price: 3 points for 6.5×). `gpt-5.6-terra`/`max` ($3.96, 70%) is the escalation, not the default. |
-| Integration / multi-file refactor / non-obvious debugging (agentic build) | `gpt-6.2-sol` | `xhigh` | No DeepSWE row yet (gpt-5.6-sol read 71% at $4.70 on this rung) — sol's proven escalation rung (matches `adversarial-review`'s own on-disk default). |
+| Integration / multi-file refactor / non-obvious debugging (agentic build) | `gpt-6.2-sol` | `xhigh` | No DeepSWE row yet (gpt-5.6-sol read 71% at $4.70 on this rung) — sol's proven escalation rung. |
 | Architecture, ambiguous tradeoffs, hard root-cause (deep reasoning) | `gpt-6.2-sol` | `xhigh` | Same cell as agentic build — the lane has no cheaper dedicated deep-reasoning rung. |
 | Linchpin (one-shot irreversible, plan-foundational) | `gpt-6.2-sol` | `max` | No DeepSWE row yet (gpt-5.6-sol read 73% at $8.39 on this rung) — sol's ceiling (operator-approved 2026-08-13, SSOT v1.15 — see `model-routing.yaml` DECISION HISTORY); reserve for the rung that earns it. |
 
@@ -213,8 +217,8 @@ Why the baseline shifted to Sonnet 5 (2026-07):
    genuinely optional for most build work. It absorbs most sessions that used to
    default to Opus.
 2. **Escalate on kind, not reflex.** Route architecture / novel / security-sensitive
-   design and hard multi-root-cause debugging to **Opus 5.5 · `medium`** (on our own
-   calibration run, it dominates the retired Fable·low pin on both axes; escalate
+   design and hard multi-root-cause debugging to **Opus 5.6 · `medium`** (on our own
+   calibration run, Opus 5 dominated the retired Fable·low pin on both axes; escalate
    to `high` on the two named triggers, then raise MODEL to Fable).
 3. **`high` is Sonnet's ceiling for coding/agentic — and hard agentic work
    now routes to Opus 5.** Sonnet's elasticity is real only medium→high;

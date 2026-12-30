@@ -82,6 +82,7 @@ BASH_KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!",
 RUNNERS = {"uv", "poetry", "pipenv", "pdm", "hatch", "rye"}
 # `uvx` is uv's documented alias for `uv tool run` and takes no `run` word.
 RUNNERS_ALONE = {"uvx"}
+UV_FLAGS = set("--all-extras --all-groups --frozen --locked --no-sync --no-dev --offline --isolated --active --exact --quiet -q".split())
 # Shell builtins an assignment may follow and still BE an assignment. Anything
 # else in front makes it an ARGUMENT: `echo PYTEST_ADDOPTS=-n8` assigns nothing,
 # and denying that would have no way out. Each takes single-letter option
@@ -361,12 +362,11 @@ def peel(segment):
         if step is None:
             return index, leads
         index += step
-        # `uv run -- pytest`: the separator ends the RUNNER's own options, so
-        # the payload starts after it, not at it.
-        if segment[index:index + 1] == ["--"]:
+        while name == "uv" and segment[index:] and segment[index] in UV_FLAGS:
+            index += 1  # `uv run --all-extras pytest`: options that take no value
+        if segment[index:index + 1] == ["--"]:  # `uv run -- pytest`: the payload starts after it
             index += 1
-        # `uv run -m pytest`: the runner forwards `-m` to python, so the module
-        # is the real command. `uv run --with X pytest` is the residual gap above.
+        # `uv run -m pytest`: `-m` goes to python. `uv run --with X pytest` is the residual gap above.
         if segment[index:index + 1] == ["-m"]:
             index += 1
     return None, leads

@@ -260,8 +260,9 @@ _CLAUDE_MEMBER_KEYS = {
 }
 
 
-def test_claude_harness_payload_is_byte_identical(tmp_path, capsys, ssot):
+def test_claude_harness_payload_is_byte_identical(tmp_path, capsys, ssot, monkeypatch):
     ssot("anthropic")
+    monkeypatch.setattr(run.dispatch_limits, "machine_warning", lambda: None)  # a busy machine adds a key
     sessions = [{"id": "s01", "title": "S1", "items": ["i1"], "model": "Opus",
                  "reasoning": "high", "task_class": "agentic_build"}]
     plan_dir = make_plan(tmp_path, sessions)
@@ -282,7 +283,8 @@ def test_claude_harness_payload_is_byte_identical(tmp_path, capsys, ssot):
     assert set(out["batch"][0]) == _CLAUDE_MEMBER_KEYS
 
 
-def test_codex_only_payload_keeps_todays_keys(tmp_path, capsys, ssot):
+def test_codex_only_payload_keeps_todays_keys(tmp_path, capsys, ssot, monkeypatch):
+    monkeypatch.setattr(run.dispatch_limits, "machine_warning", lambda: None)  # a busy machine adds a key
     ssot("anthropic")
     plan_dir = make_plan(tmp_path, _codex_session())
     _, out = _begin(plan_dir, ["s01"], capsys)

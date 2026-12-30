@@ -33,6 +33,9 @@ nothing changed reports zero writes, so any non-zero number is real drift.
 ## Check all four clients
 
 - [ ] Run `~/.claude/scripts/gearbox clients`. Read missing, stale and disabled names.
+- [ ] Read `Gaps between the clients`: the hooks that Codex and Antigravity do not run, and the
+  skills that work in one client only. A gap may merge when the skill says so in one line, as
+  `skills/mods/SKILL.md` does under its title. `NOT DECLARED` means that the line is missing.
 - [ ] For a source change, use `~/.claude/scripts/gearbox deploy` after the merge.
 - [ ] For pending Antigravity or GLM copies only, use `~/.claude/scripts/gearbox clients --apply`.
   Keep local conflicts intact. Check the printed backup folder before any recovery.

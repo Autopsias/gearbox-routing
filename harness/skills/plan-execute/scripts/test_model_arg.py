@@ -158,6 +158,20 @@ def test_shadow_marker_is_emitted_only_as_task_description(tmp_path, capsys, mon
     run.cmd_release(plan_dir)
 
 
+def test_begin_emits_the_time_limit_and_the_machine_warning(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("PLAN_EXECUTE_SESSION_LIMIT_MIN")
+    monkeypatch.setattr(run.dispatch_limits, "machine_warning", lambda: "MACHINE OVERLOADED: test")
+    plan_dir = make_plan(tmp_path, [{"id": "s01", "title": "S1", "items": ["i1"], "model": "Sonnet"}])
+
+    run.cmd_begin(plan_dir, ["s01"])
+    out = json.loads(capsys.readouterr().out)
+
+    assert out["machine_warning"] == "MACHINE OVERLOADED: test"
+    assert out["batch"][0]["time_limit_min"] == 60 and out["batch"][0]["limit_cmd"]
+    assert out["batch"][0]["prompt_text"].startswith("TIME LIMIT")
+    run.cmd_release(plan_dir)
+
+
 # --------------------------------------------------------------------------
 # Reactive degradation (added 2026-07): xhigh tier + fallback ladder + audit record
 # --------------------------------------------------------------------------

@@ -21,11 +21,14 @@ See ../references/schemas.md for the spec schema.
 """
 
 import build_canary
+import chain_rule
 import explainer as expl
 import hardening_banner as hb
 import plan_limits as pl
 import plan_relations as pr
+import prototypes
 import route_at_dispatch_build as rad
+import session_size_lint
 import spec_warnings as sw
 import hashlib
 import html
@@ -38,13 +41,13 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from plan_files import clean_text, write_clean_text
+from plan_files import clean_text, open_hint, write_clean_text
 from plan_index import refresh_index_counts, register_plan_in_project  # noqa: F401 — re-exported: callers use bp.<name>
 from session_bundle import (  # noqa: F401 — re-exported: callers use bp.<name>
     gen_plan_goal_section, gen_post_session_section, gen_session_prompt_md, gen_verify_section,
 )
 from project_registries import (
-    _bundled_gate_ids, _merged_registries, load_project_registries, registry_root,
+    _bundled_gate_ids, _merged_registries, load_project_registries, registry_root, validate_project_gate_traps,
 )
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -64,6 +67,7 @@ try:
 except ImportError:
     _ship_adapter = None
 import rebuild_drift_guard as rdg  # noqa: E402 — refuses a rebuild that strands run state
+from eslint_find import find_eslint  # noqa: E402 — shared with the plan runner
 from safe_json import resolve_inside  # noqa: E402 — the write guard, shared with plan-execute; unguarded on purpose: without it the build must stop, not write unchecked
 
 # Same single-sourcing for per-article runtime state: article_block.py defines
@@ -170,7 +174,7 @@ def _model_css_class(model_low):
 # --------------------------------------------------------------------------
 # Shipping (post_session / phase_closer) — schema, inheritance, build guards
 # --------------------------------------------------------------------------
-VALID_GIT = {"none", "commit", "commit-push", "commit-push-pr"}
+VALID_GIT = {"none", "owner", "commit", "commit-push", "commit-push-pr"}
 VALID_FAILURE_MODES = {"fail-halt", "best-effort"}
 VALID_SESSION_KINDS = {"ship-ready", "spike"}
 # Keys a per-session post_session block may carry.
@@ -463,16 +467,15 @@ _GATE_ROUTE_HINT = (
 
 
 def validate_verify_resolves(spec, project_root):
-    """Build-time guard: every verify gate id must resolve in the project's
-    eval-gates registry or the skill-bundled defaults (same registry as
-    pre_deploy_gates). For skill-kind gates, probe_flags are also asserted
-    against the live skill file so a drifted flag fails loud.
-    Raises ValueError before manifest.json is written."""
+    """Build-time guard: every verify gate id must resolve in project or bundled gates."""
     phases_by_id = {p["id"]: p for p in spec.get("phases", []) if "id" in p}
     reg = load_project_registries(project_root)
+    validate_project_gate_traps(
+        spec, reg["gates"], phases_by_id, resolve_verify, _GATE_ROUTE_HINT,
+        resolve_post_session, project_root,
+    )
     bundled_gates = _bundled_gate_ids()
     full_reg = _merged_registries(project_root) if _ship_adapter is not None else None
-
     probe_roots = None
     if project_root:
         probe_roots = [str(Path(project_root) / ".claude" / "commands"),
@@ -822,49 +825,6 @@ def format_parallelism_report(rep):
     )
 
 
-_MAX_LISTED_PAIRS = 8
-
-
-def _width_warning(spec, rep):
-    """Contract-first shaping (PL-03): a plan that is a pure chain must SAY why.
-
-    Fires only when every dependency layer is one session wide and the spec
-    carries no `serial_reason`. Names the file-disjoint pairs so the author sees
-    the concrete alternative instead of an abstract nag.
-    """
-    if rep["max_width"] != 1 or rep["sessions"] < 2:
-        return None
-    if str(spec.get("serial_reason") or "").strip():
-        return None
-    pairs = rep["groupable"]
-    if pairs:
-        shown = "; ".join(f"{a}+{b} ({wa} | {wb})" for a, b, wa, wb in pairs[:_MAX_LISTED_PAIRS])
-        more = f" (+{len(pairs) - _MAX_LISTED_PAIRS} more pair(s))" if len(pairs) > _MAX_LISTED_PAIRS else ""
-        pair_text = (
-            f" Sessions whose declared `touches` are file-disjoint, so they could have "
-            f"shared a parallel_group: {shown}{more}."
-        )
-    else:
-        pair_text = (
-            " No file-disjoint session pair was found, so the chain may well be real — "
-            "but nothing recorded that."
-        )
-    opaque = rep["opaque"]
-    opaque_text = (
-        f" {len(opaque)} session(s) ({', '.join(opaque[:8])}) declare no parseable `touches` "
-        "and are treated as conflicting with everything (conservative) — declare path-shaped "
-        "`touches` on write-heavy items to get a real conflict matrix."
-        if opaque else ""
-    )
-    return (
-        f"WARNING: this plan is a PURE CHAIN — {format_parallelism_report(rep)}. Every session "
-        f"waits for the one before it.{pair_text}{opaque_text} If the chain is deliberate "
-        '(one hand on one interface, a migration that must land in order, a spike whose result '
-        'reshapes the next session), declare top-level "serial_reason": "<why>" and this '
-        "warning goes quiet. See references/schemas.md -> 'serial_reason'."
-    )
-
-
 def _integration_session_id(pg, taken):
     """A stable, ID_REGEX-legal id for an auto-emitted integration session."""
     base = (slugify(f"{pg}-integration") or "integration")[:64].rstrip("-")
@@ -904,9 +864,9 @@ Do this in order, and stop loudly rather than improvising:
    silently merging onto a different base.
 4. **Merge member branches producer-first** (§3 rule 5). A conflict HALTS with every member
    branch intact. Never let an agent "resolve" a merge — that is how work disappears.
-5. **Re-run the full gate set on the merged tree**: {gate_line}. A clean textual merge does not
-   imply a working tree — member A renaming a symbol and member B adding a caller of the old name
-   merge without complaint and are caught only here.
+5. **Run the members' focused tests on the merged tree, then close.** plan-execute re-runs the
+   full gate set there after you close ({gate_line}); a whole-suite gate you start runs twice.
+   A clean merge can still break: A renames a symbol, B calls the old name; those gates catch it.
 6. **Then ship**, per this session's declared post-session action.
 
 Two limits worth knowing before you debug something else: a fresh worktree is tracked-files-only
@@ -1047,7 +1007,8 @@ def _check_parallel_contract(spec):
     for w in warnings:
         print(f"WARNING: {w}", file=sys.stderr)
     if enforced:
-        msg = _width_warning(spec, parallelism_report(checked))
+        r = parallelism_report(checked)
+        msg = chain_rule.width_warning(spec, r, format_parallelism_report(r))
         if msg:
             print(msg, file=sys.stderr)
 
@@ -1805,12 +1766,9 @@ def _validate_plan_items(cat_keys, spec):
     session_ids = set()
     for s in spec["sessions"]:
         _validate_session(s, spec, item_ids, session_ids)
+    sw.check_item_swaps(spec)
 
-    # Closing acceptance review: the plan-level validation session.
-    # Session verify gates check the PARTS; nothing checked the WHOLE — a plan
-    # where every session closed DONE can still miss its objectives through
-    # accumulated deviations and descoped items. Exactly one session may carry
-    # the marker, and a plan big enough to drift should have one.
+    # One closing review checks the whole plan for drift across sessions.
     acceptance = [s["id"] for s in spec["sessions"] if s.get("acceptance_review")]
     if len(acceptance) > 1:
         raise ValueError(
@@ -1826,6 +1784,7 @@ def _validate_plan_items(cat_keys, spec):
     sw.warn_log_reader_without_roundtrip(spec)
     sw.warn_stacked_review_tiers(spec, resolve_verify)
     pl.warn_plan_risks(spec, _declared_writes(spec))
+    prototypes.warn_plan(spec)
 
     # Optional top-level phases carrying phase_closer defaults that sessions
     # inherit (phase-default + per-session override).
@@ -2293,6 +2252,30 @@ def gen_decision_hotspots_section(items):
 '''
 
 
+def gen_prototypes_section(spec):
+    """What was tried before the build ('' without records), with the CSS of the decision list."""
+    records = spec.get("prototypes") or []
+    if not records:
+        return ""
+    rows = "\n".join(
+        f'''  <li class="hotspot-item">
+    <span class="hotspot-title">{esc(r["question"])}</span>
+    <span class="hotspot-pill {"medium" if r["status"] in ("planned", "no", "unclear") else "low"}">{esc(r["status"])}</span>
+    <p class="hotspot-why">{esc(r.get("why_skipped") or r.get("changed") or "Runs in " + r.get("runs_in", ""))}</p>
+  </li>'''
+        for r in records
+    )
+    return f'''<section class="decision-hotspots" data-cat="prototypes">
+  <h2 class="section">Tried before the build
+    <span class="section-blurb">each doubt, its result, and what it changed</span>
+  </h2>
+  <ul class="hotspot-list">
+{rows}
+  </ul>
+</section>
+'''
+
+
 def gen_scope_section(spec):
     """Static 'Scope boundary' section — out_of_scope (work consciously ruled
     beyond this plan; never graduates into sessions) and open_questions (the
@@ -2424,13 +2407,17 @@ def _context_item_sections(iid, items_by_id, sections):
 
 
 def gen_session_context_md(session, items_by_id, spec=None):
-    """Render the per-session technical-spec bundle (schemas, mockups, code,
-    instructions) for items in scope. Keeps the subagent's reading load to
-    ~5-15KB instead of the full PLAN.html (~250KB)."""
+    """Render the session instructions and item details without loading the full dashboard."""
     sid = session["id"]
     sections = [f"# {sid.upper()} — context bundle\n"]
     if (goal := gen_plan_goal_section(spec)):
         sections.append(goal)
+    if (tried := prototypes.section(spec)):
+        sections.append(tried)
+    if session.get("acceptance_review"):
+        sections.append(prototypes.CLOSING_CHECK)
+    if instr := session.get("agent_instructions"):
+        _context_agent_instructions(instr, sections)
     for iid in session.get("items", []):
         _context_item_sections(iid, items_by_id, sections)
     return "\n".join(sections)
@@ -2539,8 +2526,8 @@ def gen_manifest(spec, plan_schema_version=None):
             # schemas.md. DECLARED = PRESENT, even if empty: "always" adds `[]` to
             # older plans, "non-empty only" drops it -- either = state-drift.
             **({"review_scope": pl.review_scope(s)} if "review_scope" in s else {}),
-            # ESC-02 opt-OUT + the routing-canary tag. BOTH are emitted ONLY when
-            # the spec declares them, so a manifest for a spec that carries
+            **{k: s[k] for k in ("review_from", "review_size_reason") if k in s},
+            # Only emit declared fields, so a manifest for a spec that carries
             # neither is byte-identical to the one the previous builder wrote.
             **({"escalation": s["escalation"]} if s.get("escalation") is False else {}),
             **({"routing_experiment": dict(s["routing_experiment"])} if isinstance(s.get("routing_experiment"), dict) else {}),
@@ -2629,7 +2616,7 @@ def gen_manifest(spec, plan_schema_version=None):
             manifest[f] = list(v)
     # serial_reason: why a chain, read by plan-harden's lint (PL-03). land_blocking_rule: what may fail
     # the land review gates, read by review_context.land_rule (land is not a session).
-    for f in ("serial_reason", "land_blocking_rule"):
+    for f in ("serial_reason", "land_blocking_rule", "plan_size_reason"):
         if isinstance(spec.get(f), str) and spec[f].strip():
             manifest[f] = spec[f]
     # The build-time research-environment record (RS-06). READ BACK OFF THE SPEC,
@@ -2672,6 +2659,8 @@ GITIGNORE_LINES = [
     "_plans/*/LAND_NOTICE.txt",
     "_plans/*/_worktrees/",
     "_plans/*/.land-run.lock",
+    "_plans/*/*.lock",
+    "_plans/*/_verify_state/*.lock",
 ]
 
 
@@ -2691,7 +2680,8 @@ GITIGNORE_HEADER = "# plan-execute runtime state (auto-added by plan-builder)"
 def gitignore_append(old):
     """``old`` byte for byte plus the missing rules, or None. finish shares this writer."""
     have = {ln.rstrip() for ln in old.decode("utf-8", "replace").splitlines() if ln[:1] != "#"}
-    needed = [ln for ln in GITIGNORE_LINES if ln not in have]
+    whole = have & {"_plans", "_plans/", "/_plans", "/_plans/"}  # folder ignored: add nothing
+    needed = [] if whole else [ln for ln in GITIGNORE_LINES if ln not in have]
     sep = (b"" if old.endswith(b"\n") else b"\n") + b"\n" if old else b""
     return old + sep + "\n".join([GITIGNORE_HEADER, *needed, ""]).encode() if needed else None
 
@@ -3160,7 +3150,7 @@ def render_html(spec, plan_dir):
     template = hb.insert_summary_block(template, plan_dir)
     template = template.replace("<!-- INSERT_PLAN_ACHIEVEMENT -->", plan_achievement)
     template = template.replace("<!-- INSERT_EXPLAINER -->", expl.render_explainer_section(spec))
-    template = template.replace("<!-- INSERT_DECISION_HOTSPOTS -->", open_decisions + decision_hotspots)
+    template = template.replace("<!-- INSERT_DECISION_HOTSPOTS -->", gen_prototypes_section(spec) + open_decisions + decision_hotspots)
     template = template.replace("<!-- INSERT_OUT_OF_SCOPE -->", out_of_scope)
     template = template.replace("<!-- INSERT_CATEGORY_FILTER_CHIPS -->", cat_chips)
     template = template.replace("<!-- INSERT_SESSIONS -->", sessions_html)
@@ -3185,7 +3175,7 @@ def _extract_inline_script(html_text):
 
 
 def _find_eslint_binary():
-    """Return a local eslint executable path (PATH or ancestor node_modules/.bin), else None."""
+    """Prefer PATH and local installs before the runner's offline npm cache."""
     found = shutil.which("eslint")
     if found:
         return found
@@ -3194,7 +3184,11 @@ def _find_eslint_binary():
             cand = d / "node_modules" / ".bin" / "eslint"
             if cand.is_file() and os.access(cand, os.X_OK):
                 return str(cand)
-    return None
+    try:
+        cached = find_eslint()
+    except OSError:  # A stale cache link can fail the runner's mtime lookup.
+        return None
+    return cached if cached and os.path.isfile(cached) and os.access(cached, os.X_OK) else None
 
 
 def _eslint_dashboard_errors(script):
@@ -3275,13 +3269,7 @@ def validate_dashboard_js(html_text):
         )
         return
 
-    # Unit-suite opt-out, same switch as render_verify / structural_gate.
-    # MEASURED: the two `npx eslint` spawns below cost ~2.5 s EVERY
-    # time a test builds a plan, which the plan-execute suite does per test.
-    # DEFAULT IS ON — only conftest.py sets this, so a real plan build still
-    # runs the no-undef guard. The warn-and-skip contract below already treats
-    # unavailable tooling as skipped-not-passed, so this adds no new silent
-    # pass. test_render_verify_optout.py holds the known-positive control.
+    # Unit tests share this opt-out with render_verify and structural_gate.
     if os.environ.get("PLAN_EXECUTE_SKIP_BROWSER_CHECKS") == "1":
         return
 
@@ -3386,14 +3374,13 @@ def build(spec, out_path, project_root=None, preserve_state=False, roots=None,
     For backward compat: if `out_path` ends with `.html`, treat its PARENT as
     the plan directory and place PLAN.html alongside the other files.
     """
-    # Emit the integration session for every worktree-isolated parallel group
-    # BEFORE anything reads `spec["sessions"]` — so the dashboard, the manifest,
-    # the prompt files and the spec.json written below all show the same plan.
-    # Idempotent, so a --rebuild does not stack duplicates.
+    # Size and publish the same graph, including automatically emitted integrations.
     spec = with_integration_sessions(spec)
     validate_spec(spec)
+    previous = prior_manifest(out_path)
+    session_size_lint.require_reviewable(spec, previous)
     pr.validate_for_output(spec, out_path, project_root=project_root, roots=roots)
-    stamp = rad.manifest_stamp(spec, prior_manifest(out_path).get("plan_schema_version"), preserve_state)
+    stamp = rad.manifest_stamp(spec, previous.get("plan_schema_version"), preserve_state)
     rad.check_locked_files(spec, project_root, out_path)
     spec = stamp_spec(spec, out_path)
     # Build-time shipping guard: deploy targets / gates must resolve and git
@@ -3419,7 +3406,7 @@ def build(spec, out_path, project_root=None, preserve_state=False, roots=None,
     phases_by_id = {p["id"]: p for p in spec.get("phases", []) if "id" in p}
     new_manifest = gen_manifest(spec, plan_schema_version=stamp)
     if preserve_state:  # before any write: a refusal leaves the plan untouched
-        rdg.check(plan_dir, prior_manifest(plan_dir), new_manifest, allow_state_drift)
+        rdg.check(plan_dir, previous, new_manifest, allow_state_drift)
 
     # 1. HTML
     html_text = render_html(spec, plan_dir)
@@ -3430,11 +3417,10 @@ def build(spec, out_path, project_root=None, preserve_state=False, roots=None,
     prior_html = plan_html.read_bytes().decode("utf-8") if plan_html.exists() else None
     if prior_html is not None:
         html_text = carry_over_recorded_state(prior_html, html_text, plan_html, preserve_state)
-    # Post-render guard: the dashboard's inline JS must not contain a runtime
-    # undefined-identifier error (would silently freeze the nav/donuts/strip).
-    # Validate BEFORE writing so a broken dashboard never lands on disk and a
-    # --rebuild keeps the prior working PLAN.html. See dashboard-eslint.config.mjs.
+    # Validate the dashboard before touching state or replacing a working plan.
     validate_dashboard_js(html_text)
+    if preserve_state:
+        session_size_lint.pin_split_budget(plan_dir, previous, new_manifest)
     write_clean_text(plan_html, html_text)
 
     # 2. spec.json (authoring input, kept for re-builds)
@@ -3556,18 +3542,21 @@ def main():
     spec = json.loads(spec_path.read_text())
     if not (args.rebuild or args.dry_run_shipping):  # a running plan never changes under it
         spec = build_canary.apply(spec)
-    # Apply the integration-session synthesis once, here, so the index entry and
-    # the printed counts below describe the plan that was actually built (build()
-    # applies it again — it is idempotent).
+    # Synthesize before reporting or checking the graph. build() repeats this idempotently.
     spec = with_integration_sessions(spec)
+    validate_spec(spec)
     if args.output:
         out_path = Path(args.output)
     else:
         slug = slugify(spec["title"])
         anchor = Path(args.register_in) if args.register_in else Path.cwd()
         out_path = anchor / "_plans" / f"{slug}-{today_iso()}"
+    if not (args.dry_run_shipping or prior_manifest(out_path)):  # PL-03: a folder with no plan yet
+        chain_rule.check(spec, parallelism_report(spec), _session_layers(spec["sessions"]), _pcon)
+        prototypes.refuse_new_plan(spec)
     pr.validate_for_output(spec, out_path, project_root=args.register_in, roots=args.roots)
     if args.stamp_hardening:
+        session_size_lint.require_reviewable(spec, prior_manifest(out_path))
         spec["hardening"] = hb.stamp_spec_hardening(spec_path, args.stamp_hardening, spec)
 
     if args.dry_run_shipping:
@@ -3587,7 +3576,7 @@ def main():
         spec, out_path, project_root=args.register_in, preserve_state=args.preserve_state, roots=args.roots, allow_state_drift=args.allow_state_drift
     )
     print(f"Built {plan_html} ({plan_html.stat().st_size:,} bytes)")
-    print(f"Plan directory: {plan_html.parent}")
+    print(f"Plan directory: {plan_html.parent}{open_hint(plan_html)}")
     print(f"  manifest.json  ({(plan_html.parent / 'manifest.json').stat().st_size:,} bytes)")
     print(f"  sessions/      ({len(list((plan_html.parent / 'sessions').iterdir()))} files)")
 

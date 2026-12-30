@@ -28,10 +28,14 @@ import compact_policy_testkit as kit
 from compact_ctx_neuters import (
     c_carried_forward,
     c_ctx_after_is_measured_after_the_boundary,
+    c_post_compact_boundary_stop,
+    c_synthetic_skip,
     c_three_tuple,
     c_trailing_estimate,
     n_carried_forward,
     n_ctx_after_measured_too_early,
+    n_post_compact_boundary_stop,
+    n_synthetic_skip,
     n_three_tuple,
     n_trailing_estimate,
 )
@@ -474,4 +478,8 @@ NEUTERS = [
     ("ctx-after-measured-after-the-boundary", n_ctx_after_measured_too_early,
      c_ctx_after_is_measured_after_the_boundary,
      "must be the first turn after the boundary"),
+    ("ctx-skips-synthetic-zero-usage", n_synthetic_skip, c_synthetic_skip,
+     "synthetic zero-usage record was not skipped"),
+    ("ctx-stops-at-compact-boundary", n_post_compact_boundary_stop,
+     c_post_compact_boundary_stop, "walked past compact_boundary"),
 ]

@@ -13,10 +13,10 @@ import json
 import math
 from typing import Any
 
-from auto_policy_accept import _ACCEPT_RESOLVED, _accept_one, _rule_conditions
+from auto_policy_accept import _rule_conditions, eval_gate_accept
 from auto_policy_paths import (  # noqa: F401
     SECRET_PATH_PATTERNS, find_restricted_or_secret_paths,
-    is_restricted_or_secret_path, resolve_main_checkout_root,
+    is_restricted_or_secret_path, resolve_main_checkout_root, resolve_root_context,
 )
 from auto_policy_state import (  # noqa: F401
     CHARGED_AUTO_ACTIONS, ZERO_COST_AUTO_ACTIONS, CorruptStateError, charge_auto_action,
@@ -35,7 +35,7 @@ RAIL_NUMBER = {RAIL_IRREVERSIBLE_EXTERNAL: 1, RAIL_SECURITY_EGRESS_WAIVER: 2, RA
                RAIL_HUMAN_ONLY_OR_SCOPE_CUT: 4, RAIL_CIRCUIT_BREAKER: 5}
 
 SAFE_EVENT_KINDS = frozenset({
-    "rework", "verify_rework", "rework_review", "triage", "auto_triage", "blocked_triage",
+    "rework", "verify_rework", "rework_review", "delta_closeout_rework", "triage", "auto_triage", "blocked_triage",
     "hygiene", "dirty_tree_hygiene", "hygiene_commit", "hygiene_quarantine",
     "repair", "auto_repair", "closeout_repair", "empty_surface_auto_base", "dispatch_retry", "transport_retry",
     "consolidate", "consolidation", "gate_ack", "notify_and_continue", "session_review_ack",
@@ -82,6 +82,7 @@ _RAIL5_FLAGS = (
 
 MAX_REWORK_CEILING = 5
 DEFAULT_PLAN_ACTION_FLOOR = 25
+DEFAULT_PLAN_WALL_MIN = 600.0
 
 
 @dataclass(frozen=True)
@@ -96,20 +97,41 @@ class SafetyDecision:
 
 @dataclass(frozen=True)
 class CircuitBreakerConfig:
-    max_rework: int = 4
+    max_rework: int = 2  # owner, 2026-12-28: of 936 sessions, 79% passed with up to 2 rounds and 34% with more
     consolidation_round: int = 2
     stagnation_limit: int = 2
     session_wall_min: float = 45.0
-    plan_wall_min: float = 600.0
+    plan_wall_min: float = DEFAULT_PLAN_WALL_MIN
     max_session_auto_actions: int = 8
     max_plan_auto_actions: int = DEFAULT_PLAN_ACTION_FLOOR
     total_sessions: int | None = None
+    max_rework_source: str = "default"
+    plan_wall_explicit: bool = False
 
     def __post_init__(self) -> None:
         if self.max_rework < 0 or self.max_rework > MAX_REWORK_CEILING:
             raise ValueError(f"max_rework={self.max_rework} outside 0..{MAX_REWORK_CEILING}")
+        if self.consolidation_round >= self.max_rework:
+            object.__setattr__(self, "consolidation_round", max(0, self.max_rework - 1))
         if self.total_sessions is not None and self.max_plan_auto_actions == DEFAULT_PLAN_ACTION_FLOOR:
             object.__setattr__(self, "max_plan_auto_actions", plan_action_budget(self.total_sessions))
+        if self.total_sessions is not None and self.plan_wall_min == DEFAULT_PLAN_WALL_MIN and not self.plan_wall_explicit:
+            object.__setattr__(self, "plan_wall_min", plan_wall_budget_min(self.total_sessions))
+
+    @property
+    def plan_stop_s(self) -> float:
+        """The plan clock only warns at plan_wall_min; it stops here, at twice that."""
+        return 2 * 60.0 * self.plan_wall_min
+
+    def plan_stop_reason(self, elapsed_s: float) -> str | None:
+        if elapsed_s < self.plan_stop_s:
+            return None
+        return f"plan active wall-clock cap reached ({elapsed_s:.0f}s; warning limit {self.plan_wall_min * 60:.0f}s, stop limit {self.plan_stop_s:.0f}s)"
+
+
+def plan_wall_budget_min(total_sessions: int) -> float:
+    """Scaled plan-wide active wall-clock budget in minutes: max(600, 90 * total_sessions)."""
+    return max(DEFAULT_PLAN_WALL_MIN, 90.0 * max(0, int(total_sessions)))
 
 
 @dataclass
@@ -190,8 +212,13 @@ def _check_rail2(kind: str, ctx: dict[str, Any]) -> SafetyDecision | None:
     hit = _flag_reason(*_scan_rail_flags(ctx, _RAIL2_FLAGS))
     if kind in _RAIL2_EVENTS or hit:
         return SafetyDecision(False, RAIL_SECURITY_EGRESS_WAIVER, f"rail 2: {hit or kind}")
+    rc = ctx["_root_context"] if "_root_context" in ctx else None
+    has_rc = "_root_context" in ctx
     for key in ("paths", "changed_paths", "touched_paths"):
-        if key in ctx and is_restricted_or_secret_path(ctx[key], ctx.get("plan_dir")):
+        if key in ctx and (
+            is_restricted_or_secret_path(ctx[key], ctx.get("plan_dir"), root_context=rc)
+            if has_rc else is_restricted_or_secret_path(ctx[key], ctx.get("plan_dir"), tree=ctx.get("tree"))
+        ):
             return SafetyDecision(False, RAIL_SECURITY_EGRESS_WAIVER, f"rail 2: restricted path ({key})")
     return None
 
@@ -295,13 +322,32 @@ def _extract_count_and_sig(entry: Any) -> tuple[int | None, str | None]:
     return count, (str(sig) if sig else None)
 
 
-def _has_non_shrinking_streak(counts: list[int], limit: int) -> bool:
+def _verified_replacement(previous: Any, current: Any) -> bool:
+    """A flat count can hide an explicit fix and a new finding in back-to-back verified runs."""
+    if not isinstance(previous, dict) or not isinstance(current, dict):
+        return False
+    attempt, progress = previous.get("ledger_attempt"), current.get("progress")
+    if not isinstance(attempt, int) or current.get("ledger_attempt") != attempt + 1 or not isinstance(progress, dict):
+        return False
+    if not previous.get("ledger_sha256") or not current.get("ledger_sha256") or not progress.get("resolved"):
+        return False
+    for key, entry in (("resolved", previous), ("new", current)):
+        ids, kept = progress.get(key), progress.get("persistent")
+        if not isinstance(ids, list) or not isinstance(kept, list) or not ids:
+            return False
+        if len(ids + kept) != entry.get("count") or canonical_finding_signature(ids + kept) != entry.get("signature"):
+            return False
+    return previous.get("signature") != current.get("signature")
+
+
+def _has_non_shrinking_streak(entries: list[tuple[int, Any]], limit: int) -> bool:
     streak = 0
-    for i in range(len(counts) - 1, 0, -1):
-        if counts[i] > 0 and counts[i] >= counts[i - 1]:
-            streak += 1
-        else:
+    for i in range(len(entries) - 1, 0, -1):
+        count, current = entries[i]
+        before, previous = entries[i - 1]
+        if count <= 0 or count < before or (count == before and _verified_replacement(previous, current)):
             break
+        streak += 1
     return limit > 0 and streak >= limit
 
 
@@ -309,9 +355,10 @@ def _gate_stagnation_reason(gate: str, history: list[Any], limit: int, esc_state
     if not history or _extract_count_and_sig(history[-1])[0] == 0:
         return None
     pairs = [_extract_count_and_sig(entry) for entry in history]
-    counts = [c for c, _ in pairs if c is not None]
+    counted = [(c, entry) for (c, _), entry in zip(pairs, history) if c is not None]
     sigs = [s for _, s in pairs if s is not None]
-    if _has_non_shrinking_streak(counts, limit):
+    if _has_non_shrinking_streak(counted, limit):
+        counts = [c for c, _ in counted]
         return f"gate {gate}: {limit} consecutive non-shrinking finding rounds ({counts})"
     if len(sigs) >= 3 and sigs[-1] != sigs[-2] and sigs[-1] in sigs[:-2] and is_ladder_exhausted(esc_state):
         return f"gate {gate}: A->B->A finding signature flapping after ladder exhausted"
@@ -342,22 +389,21 @@ def _validate_breaker_state(state: Any) -> str | None:
     return None
 
 
-def _hard_cap_reason(state: Any, cfg: CircuitBreakerConfig) -> tuple[str, str] | None:
-    """(kind, reason) of the first hard cap hit, or None. `kind` lets --auto tell the
-    plan ceiling and the action budget (always halt) from the rework cap (rn-02)."""
+def _hard_cap_reason(state: Any, cfg: CircuitBreakerConfig) -> tuple[str, str, str] | None:
+    """Report plan limits first, since they also block unrelated sessions."""
     s_act = int(_sget(state, "session_auto_actions", 0) or 0)
     p_act = int(_sget(state, "plan_auto_actions", 0) or 0)
-    if s_act >= cfg.max_session_auto_actions:
-        return "action_budget", f"session auto-action budget exhausted ({s_act}/{cfg.max_session_auto_actions})"
     if p_act >= cfg.max_plan_auto_actions:
-        return "action_budget", f"plan auto-action budget exhausted ({p_act}/{cfg.max_plan_auto_actions})"
+        return "action_budget", "plan", f"plan auto-action budget exhausted ({p_act}/{cfg.max_plan_auto_actions})"
     p_wall = float(_sget(state, "plan_active_elapsed_s", 0.0) or 0.0)
-    # The session clock is a notice (auto_rework.note_session_clock), never a halt; the plan clock halts.
-    if p_wall >= cfg.plan_wall_min * 60.0:
-        return "plan_ceiling", f"plan active wall-clock cap reached ({p_wall:.0f}s/{cfg.plan_wall_min * 60:.0f}s)"
+    # The session clock is a notice (auto_clock_notice), never a halt; the plan clock halts at its stop limit.
+    if stop := cfg.plan_stop_reason(p_wall):
+        return "plan_ceiling", "plan", stop
+    if s_act >= cfg.max_session_auto_actions:
+        return "action_budget", "session", f"session auto-action budget exhausted ({s_act}/{cfg.max_session_auto_actions})"
     rework = int(_sget(state, "rework_round", 0) or 0)
     if rework >= cfg.max_rework:
-        return "rework_exhausted", f"max_rework cap reached ({rework}/{cfg.max_rework})"
+        return "rework_exhausted", "session", f"max_rework cap reached ({rework}/{cfg.max_rework})"
     return None
 
 
@@ -371,7 +417,8 @@ def evaluate_breaker(
         return {"action": "halt", "rail": RAIL_CIRCUIT_BREAKER, "reason": invalid_reason, "kind": "invalid_state"}
     cap = _hard_cap_reason(state, cfg)
     if cap:
-        return {"action": "halt", "rail": RAIL_CIRCUIT_BREAKER, "reason": cap[1], "kind": cap[0]}
+        kind, scope, reason = cap
+        return {"action": "halt", "rail": RAIL_CIRCUIT_BREAKER, "reason": reason, "kind": kind, "budget_scope": scope}
     esc = _sget(state, "esc_state", None)
     for gate, history in (_sget(state, "findings_by_gate", {}) or {}).items():
         if isinstance(history, list):
@@ -382,7 +429,7 @@ def evaluate_breaker(
     if (
         bool(_sget(state, "failing_review", False))
         and not bool(_sget(state, "consolidation_done", False))
-        and rework == cfg.consolidation_round
+        and rework >= cfg.consolidation_round
     ):
         return {"action": "consolidate", "rail": None, "reason": f"failing review at round {rework}: consolidate"}
     return {"action": "continue", "rail": None, "reason": "within circuit-breaker budgets"}
@@ -390,6 +437,7 @@ def evaluate_breaker(
 
 def accept_open_eligibility(
     gate_ledgers: dict[str, list[dict[str, Any]] | None], rule_text: Any, restricted: Any,
+    *, allow_high_gates: set[str] | frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     """Pure: may --auto accept the open findings of these failed review gates (rn-02)?
 
@@ -406,25 +454,14 @@ def accept_open_eligibility(
     if restricted is None:
         return no("the restricted-path check could not run")
     conds, out = _rule_conditions(rule_text), []
+    if conds is None:
+        return no("blocking rule contains duplicate condition numbers")
     for gate, recs in gate_ledgers.items():
-        if recs is None:
-            return no(f"gate {gate} is not an LLM review gate with a findings ledger")
-        rows = sorted((r for r in recs if isinstance(r, dict) and r.get("kind") == "finding"),
-                      key=lambda r: r.get("attempt", 0) if isinstance(r.get("attempt"), int) else 0)
-        if not rows or any(not r.get("fid") for r in rows):
-            return no(f"gate {gate} has no usable ledger history")
-        by_id: dict[str, list[dict[str, Any]]] = {}
-        for r in rows:
-            by_id.setdefault(str(r["fid"]), []).append(r)
-        unresolved = {fid: h for fid, h in by_id.items() if h[-1].get("status", "open") not in _ACCEPT_RESOLVED}
-        if not unresolved:
-            return no(f"gate {gate} failed with zero open findings in its ledger")
-        for fid, hist in unresolved.items():
-            why, row = _accept_one(fid, hist, conds, restricted)
-            if why:
-                return no(f"gate {gate}: {why}")
-            out.append({**row, "gate": gate})
-    return {"eligible": True, "reason": f"{len(out)} open medium/low finding(s), none touching Rails 1-4", "findings": out}
+        why, gate_rows = eval_gate_accept(gate, recs, conds, restricted, allow_high=(gate in allow_high_gates))
+        if why:
+            return no(why)
+        out.extend(gate_rows)
+    return {"eligible": True, "reason": f"{len(out)} open finding(s), none touching Rails 1-4", "findings": out}
 
 
 def log_auto_halt(plan_dir: Any, session_id: str | None, rail: str | None, kind: str, reason: str = "") -> None:

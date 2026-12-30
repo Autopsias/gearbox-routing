@@ -8,6 +8,7 @@ a test that only checks the child passes against the broken implementation.
 Run: pytest skills/plan-execute/scripts/test_proc_group.py -q
 """
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -157,3 +158,61 @@ def test_kill_group_never_kills_its_own_group(tmp_path):
     pg.kill_group(proc)                 # we must still be here afterwards
     proc.wait(timeout=5)
     assert _wait_gone(proc.pid), "the same-group child was not killed at all"
+
+
+#: Each one holds the caller at one point of the start, and the test stops the caller there.
+_STOP_POINTS = {
+    "before the pid is known": """
+real = subprocess.Popen.__init__
+def slow(self, *a, **k):
+    real(self, *a, **k)
+    held()
+subprocess.Popen.__init__ = slow
+""",
+    "in on_start": "on_start = lambda pid: held()\n",
+    "the child cannot start": """
+def broken(self, *a, **k):
+    pathlib.Path(sys.argv[1]).write_text("0")
+    held()
+    raise FileNotFoundError("no such program")
+subprocess.Popen.__init__ = broken
+""",
+}
+
+
+@pytest.mark.parametrize("point", _STOP_POINTS)
+def test_a_caller_stopped_while_its_child_starts_leaves_no_child(tmp_path, point):
+    """CI and 2026-12-24: the child started before the handlers, so a signal between them orphaned it."""
+    pid_file, ready = tmp_path / "child.pid", tmp_path / "ready"
+    code = (
+        "import pathlib, subprocess, sys, time\n"
+        f"sys.path.insert(0, {str(SCRIPTS)!r})\n"
+        "import proc_group as pg\n"
+        "on_start = None\n"
+        "def held():\n"
+        "    pathlib.Path(sys.argv[2]).touch()\n"
+        "    end = time.monotonic() + 2\n"          # a handler that returns must not end the wait early
+        "    while time.monotonic() < end:\n"
+        "        time.sleep(0.05)\n"
+        + _STOP_POINTS[point] +
+        "try:\n"
+        "    pg.run(['/bin/sh', '-c', 'echo $$ > \"$0\"; exec sleep 60', sys.argv[1]], on_start=on_start)\n"
+        "except FileNotFoundError:\n"
+        "    sys.exit(3)\n"
+    )
+    caller = subprocess.Popen([sys.executable, "-c", code, str(pid_file), str(ready)],
+                              stdin=subprocess.DEVNULL, start_new_session=True)
+    child = 0
+    try:
+        deadline = time.time() + 30
+        while time.time() < deadline and not (ready.exists() and pid_file.exists() and pid_file.read_text().strip()):
+            time.sleep(0.02)
+        child = int(pid_file.read_text())
+        caller.terminate()
+        assert caller.wait(timeout=30) == -signal.SIGTERM
+        assert not child or _wait_gone(child), f"child {child} outlived its caller"
+    finally:
+        caller.kill()
+        caller.wait()
+        if child and _alive(child):
+            os.kill(child, signal.SIGKILL)

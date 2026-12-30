@@ -76,6 +76,39 @@ def test_a_real_difference_still_stops_it(checkout, tmp_path, monkeypatch, path,
     assert (checkout / path).read_text() == text and run(checkout, "rev-parse", "HEAD") == head
 
 
+def test_a_staged_plan_file_that_equals_the_merge_does_not_stop_it(checkout, tmp_path, monkeypatch):
+    put(checkout, OTHER, "page\n")
+    put(checkout, "mine.py", "staged work\n")
+    run(checkout, "add", OTHER, "mine.py")
+    assert forward(checkout, tmp_path, monkeypatch)["status"] == "fast-forwarded"
+    assert (checkout / OTHER).read_text() == "page\n"
+    assert run(checkout, "status", "--porcelain") == "A  mine.py"        # other staged work is as it was
+
+
+@pytest.mark.parametrize("now", ["my newer page\n", "page\n"])
+def test_a_staged_plan_file_that_differs_still_stops_it(checkout, tmp_path, monkeypatch, now):
+    head = run(checkout, "rev-parse", "HEAD")
+    put(checkout, OTHER, "my newer page\n")
+    run(checkout, "add", OTHER)
+    put(checkout, OTHER, now)                             # second case: only the staged copy differs
+    out = forward(checkout, tmp_path, monkeypatch)
+    assert out["status"] == "blocked" and out["blocking"] == [OTHER], out
+    assert (checkout / OTHER).read_text() == now and run(checkout, "rev-parse", "HEAD") == head
+    assert run(checkout, "show", f":{OTHER}") == "my newer page"
+
+
+@pytest.mark.parametrize(("mine", "status"), [("{f1}\n{f2}\n", "fast-forwarded"), ("{edited}\n{f2}\n", "blocked")])
+def test_a_findings_list_that_only_grew_is_carried_over(checkout, tmp_path, monkeypatch, mine, status):
+    path, origin = "_plans/other/_verify_state/land.high.claude.findings.ndjson", tmp_path / "origin"
+    put(origin, path, "{f1}\n")
+    run(origin, "add", "-A")
+    run(origin, "commit", "-qm", "three")
+    run(checkout, "fetch", "-q")
+    put(checkout, path, mine)
+    assert forward(checkout, tmp_path, monkeypatch)["status"] == status
+    assert (checkout / path).read_text() == mine
+
+
 def test_a_line_appended_while_git_runs_is_kept(checkout, tmp_path, monkeypatch):
     put(checkout, LOG, "{1}\n{3}\n")
     real = lpm.git
@@ -103,12 +136,12 @@ def test_a_failed_merge_leaves_the_list_as_it_was(checkout, tmp_path, monkeypatc
 
 
 def test_a_killed_update_gives_the_list_lines_back_beside_other_files(checkout, tmp_path, monkeypatch):
-    put(tmp_path / "saved", INDEX, "# Plans\n- a\n- local\n")
+    put(tmp_path / "saved", LOG, "{1}\n{3}\n")
     put(checkout, "notes.txt", "another session\n")
     monkeypatch.setattr(lpm, "_saved_dir", lambda ctx: tmp_path / "saved")
     lpm._restore_saved({"root": str(checkout), "default": "main", "slug": "mine"})
-    assert (checkout / INDEX).read_text() == "# Plans\n- a\n- local\n"
-    assert not (tmp_path / "saved" / INDEX).exists()
+    assert (checkout / LOG).read_text() == "{1}\n{3}\n"
+    assert not (tmp_path / "saved" / LOG).exists()
 
 
 def row(slug, n):
@@ -151,12 +184,64 @@ def test_the_index_lock_wait_stops_at_the_window_and_a_free_lock_yields_the_text
         os.close(fd)
 
 
-def test_a_saved_index_copy_with_plan_rows_is_never_put_back_by_line(checkout, tmp_path, monkeypatch):
-    put(tmp_path / "saved", INDEX, "# Plans\n" + row("a", 2))
+@pytest.mark.parametrize("saved", [
+    "# Plans\n" + row("a", 2),                           # a rebuild replaced the row since
+    "# Plans\n",                                         # our edit had deleted the last row
+])
+def test_a_saved_index_copy_waits_for_a_person(checkout, tmp_path, monkeypatch, saved):
+    put(tmp_path / "saved", INDEX, saved)
     put(checkout, INDEX, "# Plans\n" + row("a", 3))
     monkeypatch.setattr(lpm, "_saved_dir", lambda ctx: tmp_path / "saved")
-    lpm._restore_saved({"root": str(checkout), "default": "main", "slug": "mine"})
-    assert (checkout / INDEX).read_text() == "# Plans\n" + row("a", 3) and (tmp_path / "saved" / INDEX).exists()
+    ctx = {"root": str(checkout), "default": "main", "slug": "mine"}
+    lpm._restore_saved(ctx)
+    assert (checkout / INDEX).read_text() == "# Plans\n" + row("a", 3)
+    assert (tmp_path / "saved" / INDEX).read_text() == saved and "row right by hand" in lpm.saved_note(ctx)
+    take = [(INDEX, "reconciled", (checkout / INDEX).read_bytes(), True)]
+    assert lpm._keep_copies(tmp_path / "saved", take)[1] == [INDEX]          # the next update stops on it too
+    assert (tmp_path / "saved" / INDEX).read_text() == saved
+    put(checkout, INDEX, saved)                          # the person made the file right: the copy goes
+    lpm._restore_saved(ctx)
+    assert lpm.saved_note(ctx) == ""
+
+
+def test_an_index_row_conflict_is_no_timeout_and_names_the_hand_merge(checkout, tmp_path, monkeypatch):
+    put(checkout, INDEX, "# Plans\n- a\n" + row("a", 3))
+    real = lpm.git
+
+    def rebuilt(args, cwd, **kw):
+        res = real(args, cwd, **kw)
+        if args[0] == "merge" and "--ff-only" in args:
+            put(checkout, INDEX, "# Plans\n- a\n- theirs\n" + row("a", 4))   # a builder writes the same row
+        return res
+
+    monkeypatch.setattr(lpm, "git", rebuilt)
+    monkeypatch.setattr(lpm, "_saved_dir", lambda ctx: tmp_path / "saved")
+    ctx = {"root": str(checkout), "default": "main", "remote": "origin", "slug": "mine"}
+    assert lpm.safe_fast_forward(ctx, deadline=time.time() + 60)["status"] == "fast-forwarded"
+    assert (checkout / INDEX).read_text() == "# Plans\n- a\n- theirs\n" + row("a", 4)
+    assert (tmp_path / "saved" / INDEX).read_text() == "# Plans\n- a\n" + row("a", 3)
+    assert "row right by hand" in lpm.saved_note(ctx)
+
+
+@pytest.mark.parametrize("stop", ["kill", "slow flush"])
+def test_a_list_put_back_is_written_whole_and_inside_the_window(checkout, tmp_path, monkeypatch, stop):
+    put(checkout, LOG, "{1}\n")
+    clock = {"now": 0.0}
+
+    def killed(_src, _dst):
+        raise KeyboardInterrupt()
+
+    if stop == "kill":
+        monkeypatch.setattr(lfl.os, "replace", killed)
+    else:
+        monkeypatch.setattr(lfl.os, "fsync", lambda _fd: clock.update(now=200.0))
+    args = (checkout, [(LOG, "grown", b"{1}\n{3}\n", True)], 0, 100.0, lambda: clock["now"], "HEAD", tmp_path / "tmp")
+    if stop == "kill":
+        with pytest.raises(KeyboardInterrupt):
+            lpm._put_back(*args)
+    else:
+        assert list(lpm._put_back(*args)) == [LOG]
+    assert (checkout / LOG).read_text() == "{1}\n" and not list((tmp_path / "tmp").iterdir())
 
 
 def test_a_conflicting_index_edit_under_the_lock_is_kept_not_overwritten(tmp_path):
@@ -182,8 +267,8 @@ def test_an_index_put_back_past_the_window_reads_and_writes_nothing(checkout, tm
 
     head = run(checkout, "rev-parse", "HEAD")
     monkeypatch.setattr(lfl.subprocess, "run", never)
-    kept = lpm._put_back(checkout, take, 0, time.time() - 1, time.time, head)
-    assert kept == [INDEX] and (checkout / INDEX).read_text() == "# Plans\n" + row("a", 2)
+    kept = lpm._put_back(checkout, take, 0, time.time() - 1, time.time, head, tmp_path / "tmp")
+    assert list(kept) == [INDEX] and (checkout / INDEX).read_text() == "# Plans\n" + row("a", 2)
 
 
 def test_an_index_write_that_stops_midway_leaves_the_old_file(tmp_path, monkeypatch):
@@ -527,8 +612,8 @@ def test_a_put_back_that_runs_past_the_window_writes_nothing(checkout, tmp_path,
 # --- one lock over the whole kept-copy cycle ------------------------------------------------
 
 def test_a_restore_racing_another_plans_reset_keeps_the_restored_line(checkout, tmp_path, monkeypatch):
-    put(checkout, INDEX, "# Plans\n- a\n- local\n")              # plan b's line, carried over its update
-    put(tmp_path / "saved-a", INDEX, "# Plans\n- a\n- restored\n")  # plan a's copy from a killed run
+    put(checkout, LOG, "{1}\n{4}\n")                    # plan b's line, carried over its update
+    put(tmp_path / "saved-a", LOG, "{1}\n{3}\n")        # plan a's copy from a killed run
     monkeypatch.setattr(lpm, "_saved_dir", lambda ctx: tmp_path / f"saved-{ctx['slug']}")
     read, real, out = threading.Event(), lpm._keep_copies, []
 
@@ -545,8 +630,8 @@ def test_a_restore_racing_another_plans_reset_keeps_the_restored_line(checkout, 
     lpm._restore_saved({**ctx_b, "slug": "a"}, deadline=time.time() + 20)
     b.join(30)
     assert out and out[0]["status"] == "fast-forwarded", out
-    assert (checkout / INDEX).read_text() == "# Plans\n- a\n- theirs\n- local\n- restored\n"
-    assert not (tmp_path / "saved-a" / INDEX).exists()
+    assert (checkout / LOG).read_text() == "{1}\n{2}\n{4}\n{3}\n"
+    assert not (tmp_path / "saved-a" / LOG).exists()
 
 
 def test_an_interrupt_inside_the_combined_log_write_keeps_checkout_only_events(tmp_path, monkeypatch):

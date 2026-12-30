@@ -424,9 +424,71 @@ def test_a_scan_config_that_extends_another_file_refuses(tmp_path):
     assert egress._config_extends(str(tree)) is None                # CONTROL
     (tree / ".gitleaks.toml").write_text('[extend]\npath = "conf/extra.toml"\n')
     assert "extends another file" in egress._config_extends(str(tree))
-    assert "extends another file" in (egress._find_restricted(str(tree)) or "")   # wired in
+    if shutil.which("gitleaks"):                     # wired in: a dispatch reads the default branch's config
+        assert egress._find_restricted(str(tree)) is None                          # not committed: not used
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "x"], cwd=tree, check=True)
+        assert "extends another file" in (egress._find_restricted(str(tree)) or "")
     for cfg in ('[Extend]\nPath = "x.toml"\n', '[EXTEND]\nURL = "https://x"\n'):  # case, as gitleaks
         (tree / ".gitleaks.toml").write_text(cfg)
         assert "extends another file" in (egress._config_extends(str(tree)) or ""), cfg
     (tree / ".gitleaks.toml").write_text('[extend\n')                # does not parse
     assert "cannot be read" in egress._config_extends(str(tree))
+
+
+def test_copy_one_skips_directory_entry_without_raising(tmp_path):
+    """A directory/gitlink returned by `_git_candidates` must return False, not
+    raise IsADirectoryError inside os.fdopen()."""
+    sub = tmp_path / "nested-repo"
+    sub.mkdir()
+    out = tmp_path / "copy" / "nested-repo"
+    assert cre._copy_one(str(sub), str(out)) is False
+    assert not out.exists()
+    # CONTROL: a regular file beside it still copies cleanly.
+    reg = tmp_path / "ok.py"
+    reg.write_text("X = 1\n")
+    reg_out = tmp_path / "copy" / "ok.py"
+    assert cre._copy_one(str(reg), str(reg_out)) is True
+    assert reg_out.read_text() == "X = 1\n"
+
+
+def test_gitleaks_hit_under_tests_notes_fixture_and_parks_with_redacted_detail(
+        tmp_path, monkeypatch, shim, capsys):
+    """A gitleaks hit under tests/ reports exact file, rule, line, and the tests/ fixture
+    hint (with the secret value redacted), and surfaces in verifier_park's feedback + payload."""
+    if shutil.which("gitleaks") is None:
+        pytest.skip("the content scan needs gitleaks")
+    import verifier_park as vpk
+    monkeypatch.setattr(crb, "egress_reason", _REAL_EGRESS)
+    secret = _fake_pat()
+    tree = _env_tree(tmp_path)
+    (tree / ".env").unlink()
+    (tree / "tests").mkdir()
+    (tree / "tests" / "test_sample.py").write_text(f'# comment\nTOKEN = "{secret}"\n')
+    rc = _gate(tree, _plan(tmp_path))
+    out = capsys.readouterr().out
+    assert rc == g.INDETERMINATE and "DEGRADED_FROM: cross_family" in out, out
+    detail = vpk.detail_in(out)
+    assert detail is not None, out
+    assert "tests/test_sample.py" in detail and "gitleaks rule " in detail and "line 2)" in detail, detail
+    assert "under tests/" in detail, detail
+    assert secret not in out and secret not in detail
+
+    from test_shipping import make_plan
+    park_root = tmp_path / "park"
+    park_root.mkdir()
+    plan_dir = make_plan(park_root, [{"id": "s01", "title": "S1", "model": "Sonnet", "items": ["it-1"]}])
+    state = {"gate_status": {"gate:cross-family-review-medium": "pending"}, "rework_count": 0, "max_rework": 1}
+    parked = vpk.indeterminate(plan_dir, "s01", state, "gate:cross-family-review-medium", "truncated tail", {"stdout": out})
+    assert parked["action"] == "awaits-review" and parked.get("detail") == detail
+    fb = open(parked["feedback_file"], encoding="utf-8").read()
+    assert "tests/test_sample.py" in fb and "line 2)" in fb and "under tests/" in fb and secret not in fb
+
+    # Control: a hit outside tests/ still reports exact file/rule/line without the tests/ note.
+    (tree / "tests" / "test_sample.py").unlink()
+    (tree / "a.py").write_text(f'TOKEN = "{secret}"\n')
+    rc2 = _gate(tree, _plan(tmp_path / "non-test"))
+    out2 = capsys.readouterr().out
+    detail2 = vpk.detail_in(out2)
+    assert rc2 == g.INDETERMINATE and detail2 is not None
+    assert "a.py" in detail2 and "gitleaks rule " in detail2 and "line 1)" in detail2
+    assert "under tests/" not in detail2 and secret not in detail2

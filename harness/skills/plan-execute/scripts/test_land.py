@@ -27,6 +27,7 @@ sys.path.insert(0, str(SCRIPTS))
 import finish  # noqa: E402
 import land  # noqa: E402
 import land_brief as lb  # noqa: E402
+import land_record_only as lrc  # noqa: E402
 import land_state as lst  # noqa: E402
 import dispatch as dsp  # noqa: E402
 import land_steps  # noqa: E402
@@ -685,6 +686,15 @@ def test_a_land_that_adds_nothing_outside_its_own_record_parks(fx):
     rc, out = run_cli("land", iso["plan_dir"])
     assert (rc, out["kind"]) == (1, "gate-empty-surface")
     assert lst.load(iso["plan_dir"])["files_examined"] == 0
+    assert "RECORD-ONLY PLAN" in out["brief"]
+    # A plan that declared a code review expected code: the owner decides.
+    mf = iso["plan_dir"] / "manifest.json"
+    saved = mf.read_text()
+    m = json.loads(saved)
+    m["sessions"][0]["verify"] = {"gates": ["code-review-gate"]}
+    mf.write_text(json.dumps(m))
+    assert not lrc.record_only(iso["plan_dir"])
+    mf.write_text(saved)
     # KNOWN POSITIVE — one real commit and the same check reports a surface.
     work(iso["tree"], "src/f.py", "F = 1\n")
     rc, out = _ack_and_land(iso["plan_dir"])

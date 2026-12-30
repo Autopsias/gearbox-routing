@@ -2,8 +2,8 @@
 """Overnight repo-health runner for local suites and due full/seed scans.
 
 Reads ~/.claude/repo-health-overnight.json (creating default when absent), runs
-each step via govrun + `taskpolicy -b` bounded by the 6 h deadline without taking
-repo_lock itself, and writes ~/.gearbox-state/repo-health-overnight/last-run.json + logs.
+each step via govrun + `taskpolicy -b` (not the sast step) bounded by the 6 h deadline without taking
+repo_lock itself, writes ~/.gearbox-state/repo-health-overnight/last-run.json + logs, and books one follow-up per failed step.
 """
 import argparse
 import contextlib
@@ -204,7 +204,7 @@ def _step_budgets(cap_s: int, remaining_s: int) -> tuple[int, int, int]:
 
 def build_step_command(step: dict, effective_cap: int, *, govrun: str, max_wait: int | None = None,
                        python_exe: str = sys.executable) -> tuple[list[str], dict[str, str]]:
-    """Build govrun + taskpolicy -b argv and extra env vars for one step."""
+    """Build govrun + taskpolicy -b argv (no taskpolicy for sast) and extra env vars for one step."""
     cap, kind, repo = max(1, int(effective_cap)), step["kind"], step["repo"]
     wait_s = cap if max_wait is None else max(0, int(max_wait))
     env_extra: dict[str, str] = {}
@@ -223,7 +223,9 @@ def build_step_command(step: dict, effective_cap: int, *, govrun: str, max_wait:
         inner, env_extra[secrets_scan.CAP_ENV] = [python_exe, str(HEALTH_PY), "scan-secrets", "--repo", repo], str(cap)
     else:
         raise ValueError(f"unknown step kind: {kind!r}")
-    return [govrun, "--class", "ci", "--cores", str(step.get("cores", 1)), "--max-wait", str(wait_s), "--max-run", str(cap), "--", "taskpolicy", "-b", *inner], env_extra
+    # semgrep under taskpolicy -b ran 16 times slower (528 s against 33 s) and passed its 3 h cap.
+    low_prio = [] if kind == "sast" else ["taskpolicy", "-b"]
+    return [govrun, "--class", "ci", "--cores", str(step.get("cores", 1)), "--max-wait", str(wait_s), "--max-run", str(cap), "--", *low_prio, *inner], env_extra
 
 
 def _append_log(log_path: Path, line: str) -> None:
@@ -454,6 +456,22 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     return ap.parse_args(argv)
 
 
+def book_failed_steps(payload: dict, *, followup: Path | None = None, runner=subprocess.run) -> int:
+    """Book one follow-up per failed step: the health page shows such a step only as 'pending' (scan failure hidden 2026-12-14 to 2026-12-21)."""
+    fu, booked = followup or (Path.home() / ".claude" / "scripts" / "followup.py"), 0
+    for s in (payload.get("steps") or []) if fu.is_file() else []:
+        if s.get("status") != "failed":
+            continue
+        check = (f"The Monday night repo-health job ended its {s['kind']} step for {s['name']} with status=failed: {str(s.get('detail'))[:300]}. "
+                 "Read the newest logs in ~/.gearbox-state/repo-health-overnight/ and give each FINISHED line of this repo and kind. Resolved when a later "
+                 "run shows status=ok. If the step failed in 2 runs in a row, close with --needs-you and name the cause from the log. Read-only.")
+        argv = [sys.executable, str(fu), "add", "--title", f"overnight {s['kind']} step failed: {s['name']}", "--due", datetime.now().date().isoformat(),
+                "--repo", s["repo"], "--key", f"overnight-failed-{s['name']}-{s['kind']}", "--check", check]
+        with contextlib.suppress(OSError, subprocess.SubprocessError):  # a booking fault must never fail the job
+            booked += runner(argv, capture_output=True, text=True, timeout=60, check=False).returncode == 0
+    return booked
+
+
 def main(argv: list[str] | None = None) -> int:
     ns = _parse_args(argv)
     if ns.subcmd == "_run-suite":
@@ -469,7 +487,7 @@ def main(argv: list[str] | None = None) -> int:
     if ns.dry_run:
         sys.stdout.write(format_dry_run(cfg, config_path=cfg_path, state_dir=st_dir, govrun=default_govrun()))
     else:
-        run_job(cfg, state_dir=st_dir)
+        book_failed_steps(run_job(cfg, state_dir=st_dir))
     return 0
 
 

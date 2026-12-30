@@ -306,6 +306,48 @@ def test_test_diff_guard_handles_binary_test_assets_and_source_without_crashing(
     assert err_corrupt is not None and "unreadable binary test source" in err_corrupt
 
 
+def test_domain_skip_identifiers_allowed_while_real_skip_constructs_stay_blocked():
+    import auto_land_py_ast as py_ast
+
+    clean_src = (
+        "def test_duplicate_skip_counts(res, rep):\n"
+        "    skip_idx = 1\n"
+        "    skip_rep = rep.skip_count\n"
+        "    skipped = res.duplicate_skipped\n"
+        "    assert skip_idx == skip_rep == skipped\n"
+    )
+    assert py_ast.check_py_test_file("", clean_src, "test_domain.py") is None
+    assert py_ast.check_planned_py_test_file("def test_a(): assert True\n", "def test_a(): assert True\n\n" + clean_src, "test_domain.py") is None
+
+    for bad_src in (
+        "import pytest\ndef test_a(): pytest.skip('no')\n",
+        "import pytest\n@pytest.mark.skip\ndef test_a(): assert True\n",
+        "import unittest\n@unittest.skipIf(True, 'no')\ndef test_a(): assert True\n",
+        "import unittest\n@unittest.skipUnless(False, 'no')\ndef test_a(): assert True\n",
+        "import unittest\ndef test_a(): raise unittest.SkipTest('no')\n",
+        "class TestA:\n    def test_a(self): self.skipTest('no')\n",
+        "from _pytest.outcomes import Skipped\ndef test_a(): raise Skipped('no')\n",
+        "import pytest\ndef test_a(): pytest.importorskip('foo')\n",
+        "import pytest\ndef test_a(): pytest.xfail('no')\n",
+        "import unittest\n@unittest.expectedFailure\ndef test_a(): assert False\n",
+    ):
+        assert py_ast.check_py_test_file("", bad_src, "test_bad.py") is not None, bad_src
+
+
+@pytest.mark.parametrize("name", ["__unittest_skip__", "__unittest_expecting_failure__"])
+@pytest.mark.parametrize("off", [
+    "    {} = True\n", "    def {}(self): return 1\n", "    class {}: pass\n", "T.test_a.{} = True\n", "setattr(T, '{}', True)\n",
+    "def test_z():\n    setattr(T, '{}', True)\n", "U = type('U', (T,), {{'{}': True}})\n",
+    "T.test_a.__dict__.update({}=True)\n", "def test_z():\n    U = type('U', (T,), dict({}=True))\n", "    from os import path as {}\n",
+])
+def test_the_attributes_that_unittest_reads_to_turn_a_test_off_are_refused(name, off):
+    old = "import unittest\nclass T(unittest.TestCase):\n    def test_a(self): assert False\n"
+    new = old + off.format(name)
+    for base in ("", old):
+        for planned in (False, True):
+            assert alg._check_py_test_file(base, new, "test_m.py", planned=planned) is not None, (base, planned)
+
+
 def test_is_test_file_avoids_suffix_false_positives_and_matches_real_tests(tmp_path):
     for non_test in ("data/latest.json", "docs/openapi-spec.yaml", "src/contest.rs"):
         assert alg._is_test_file(non_test) is False, f"false positive for {non_test}"
@@ -370,3 +412,107 @@ def test_test_diff_guard_refuses_empty_unknown_or_option_shaped_refs(tmp_path):
         assert alg._check_test_diff(repo, bad, head_sha, "plan-a") is not None, bad
         assert alg._check_test_diff(repo, base_sha, bad, "plan-a") is not None, bad
     assert not out.exists()
+
+
+def test_planned_py_test_file_ignores_untouched_preexisting_constructs_and_blocks_new_ones():
+    """Pre-existing __main__ sys.exit or dynamic parametrize stays allowed when untouched,
+    while newly added/duplicated forbidden constructs or dropped tests are still refused."""
+    old_src = (
+        "import pytest\n"
+        "CASES = [1, 2]\n"
+        "@pytest.mark.parametrize('v', CASES)\n"
+        "def test_existing(v):\n"
+        "    assert v > 0\n\n"
+        "def test_plain():\n"
+        "    assert True\n\n"
+        'if __name__ == "__main__":\n'
+        "    import sys\n"
+        "    sys.exit(pytest.main([__file__, '-q']))\n"
+    )
+    clean_edit = old_src + "\ndef test_added():\n    assert 2 + 2 == 4\n"
+    assert alg._check_py_test_file(old_src, clean_edit, "test_m.py", planned=True) is None
+
+    added_skip = clean_edit + "\ndef test_bad():\n    pytest.skip('nope')\n"
+    assert alg._check_py_test_file(old_src, added_skip, "test_m.py", planned=True) is not None
+
+    dup_exit = clean_edit + '\nif __name__ == "__main__":\n    import sys\n    sys.exit(0)\n'
+    assert alg._check_py_test_file(old_src, dup_exit, "test_m.py", planned=True) is not None
+
+    dropped = old_src.replace("def test_plain", "def _helper")
+    err = alg._check_py_test_file(old_src, dropped, "test_m.py", planned=True)
+    assert err is not None and "reduces test function count" in err, err
+
+
+def test_test_diff_guard_names_every_finding_in_one_refusal(tmp_path):
+    """One park per finding cost a fix, a commit and a land run each."""
+    bad = "import pytest\ndef test_a():\n    pytest.skip('x')\n\ndef test_b():\n    pytest.xfail('y')\n"
+    repo, base_sha, head_sha = _init_diff_repo(tmp_path, {"a.py": "x=1\n"}, {"test_one.py": bad, "test_two.py": bad})
+    err = alg._check_test_diff(repo, base_sha, head_sha, "plan-a") or ""
+    for path in ("test_one.py", "test_two.py"):
+        line = next(ln for ln in err.splitlines() if path in ln)
+        assert "test_a" in line and "test_b" in line, err
+
+
+def _guard(tmp_path, base, head):
+    repo, b, h = _init_diff_repo(tmp_path, base, head)
+    return alg._check_test_diff(repo, b, h, "plan-a")
+
+
+HEAD = (
+    "import pytest\nCASES = [1, 2]\nCASES += [3]\nDICT = {'a': str(1)}\nEMPTY = []\nCLEARED = [1]\nCLEARED.clear()\n"
+    "PASSED = [1]\nlist.clear(PASSED)\nIMPORTED = [1]\nfrom a import B as IMPORTED\n"
+    "IN_CLASS = [1]\nclass C:\n    list.clear(IN_CLASS)\n"
+    "MATCHED = [1]\nmatch {}:\n    case {**MATCHED}: pass\n"
+    "AGAIN = [1]\nAGAIN = []\nMARK = KW = None\nMARKED = [pytest.param(1, marks=MARK)]\n"
+)
+
+
+@pytest.mark.parametrize("cases,refused", [
+    ("list()", True),
+    ("set()", True),
+    ("{}", True),
+    ("[*[]]", True),
+    ("[v for v in []]", True),
+    ("sorted([])", True),
+    ("EMPTY", True),
+    ("CLEARED", True),
+    ("AGAIN", True),
+    ("PASSED", True),
+    ("IMPORTED", True),
+    ("IN_CLASS", True),
+    ("MATCHED", True),
+    ("[pytest.param(1, marks=MARK)]", True),
+    ("[pytest.param(1, **KW)]", True),
+    ("MARKED", True),
+    ("[str(1), 2]", False),
+    ("DICT", False),
+    ("[lambda: dict(**DICT)]", False),
+])
+def test_computed_cases_pass_only_when_provably_not_empty_and_unmarked(tmp_path, cases, refused):
+    body = f"{HEAD}@pytest.mark.parametrize('x', {cases})\ndef test_x(x): assert x\n"
+    err = _guard(tmp_path, {"a.py": "A = 1\n"}, {"test_a.py": body})
+    assert bool(err) is refused, err
+
+
+@pytest.mark.parametrize("name,body,refused", [
+    ("test_a.py", "@pytest.mark.parametrize('x', CASES)\ndef test_x(x, y=str(1)): assert x\n", False),
+    ("test_a.py", "@pytest.mark.parametrize('x', [])\ndef test_x(x): assert x\n", True),
+    ("test_a.py", "@pytest.mark.parametrize('x', [pytest.param(1, marks=pytest.mark.skip)])\ndef test_x(x): assert x\n", True),
+    ("test_a.py", "def test_x(y=pytest.skip('no')): assert y\n", True),
+    ("test_a.py", "from sys import exit as e\ndef test_x(y=e(0)): assert y\n", True),
+    ("test_a.py", "@pytest.mark.skip\ndef test_x(): assert True\n", True),
+    ("docs/spec/prd.md", "changed\n", False),
+    ("docs/spec/build_page.py", "A = 1\n", False),
+    ("docs/spec/flow.js", "it.skip('a', () => {})\n", True),
+    ("docs/tests/flow.js", "it.skip('a', () => {})\n", True),
+    ("docs/spec/test_a.py", "@pytest.mark.skip\ndef test_x(): assert True\n", True),
+])
+def test_a_new_file_may_compute_its_cases_but_not_skip(tmp_path, name, body, refused):
+    base = {"test_m.py": "def test_ok(): assert True\n", "docs/spec/prd.md": "old\n"}
+    err = _guard(tmp_path, base, {name: HEAD + body if name.endswith("test_a.py") else body})
+    assert bool(err) is refused, err
+
+
+def test_a_first_test_setup_still_needs_a_person(tmp_path):
+    err = _guard(tmp_path, {"a.py": "A = 1\n"}, {"conftest.py": "import pytest\n", "pyproject.toml": "[tool.pytest.ini_options]\n"})
+    assert "conftest.py" in err and "pyproject.toml" in err

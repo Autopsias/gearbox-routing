@@ -8,9 +8,14 @@ code=""
 if [ $# -gt 0 ]; then
   code="import importlib; [importlib.import_module(m) for m in [$(printf '%s\n' "$@" | sed "s/.*/'&'/" | paste -sd, -)]]"
 fi
+found_venv=""
 try_py() {
   py="$1"
+  is_venv="${2:-1}"
   [ -x "$py" ] || return 1
+  if [ "$is_venv" = "1" ] && [ -z "$found_venv" ]; then
+    found_venv="$py"
+  fi
   if [ -n "$code" ]; then
     "$py" -c "$code" >/dev/null 2>&1 || return 1
   fi
@@ -42,7 +47,20 @@ if [ -n "${HOME:-}" ]; then
   try_py "$HOME/.claude/.venv/bin/python"
 fi
 if sys_py="$(command -v python3 2>/dev/null)" && [ -n "$sys_py" ]; then
-  try_py "$sys_py"
+  try_py "$sys_py" 0
+fi
+if [ -n "$found_venv" ]; then
+  missing=""
+  for mod in "$@"; do
+    if ! "$found_venv" -c "import importlib; importlib.import_module('$mod')" >/dev/null 2>&1; then
+      missing="${missing:+$missing }$mod"
+    fi
+  done
+  {
+    echo "pyres: $found_venv found, but cannot import: ${missing:-$*}"
+    echo "  $found_venv -m pip install -r requirements-ci.txt"
+  } >&2
+  exit 127
 fi
 {
   echo "pyres: no .venv-ci or ~/.claude/.venv and python3 cannot import: $*"

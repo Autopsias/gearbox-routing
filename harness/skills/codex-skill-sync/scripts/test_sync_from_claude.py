@@ -288,3 +288,15 @@ def test_protected_support_edits_survive_when_body_matches(tmp_path: Path) -> No
     result = run(tmp_path, "--apply")
     assert "source-only lines=0" in result.stdout and "differing support files=1" in result.stdout
     assert local.read_text() == "Local guide\n"
+
+
+def test_repo_health_commands_use_the_source_installation(tmp_path: Path) -> None:
+    skill = Path("skills/repo-health/SKILL.md")
+    write(tmp_path / ".claude" / skill, (ROOT / skill).read_text())
+    proc = run(tmp_path, "--apply")
+    assert proc.returncode == 0, proc.stderr
+    mirror = (tmp_path / ".agents" / skill).read_text()
+    assert "python3 ~/.claude/skills/repo-health/scripts/health.py collect" in mirror
+    assert "~/.claude/skills/repo-health/vendor/security-review/SKILL.md" in mirror
+    assert "directory this SKILL.md sits in" not in mirror
+    assert "<skill>/" not in mirror

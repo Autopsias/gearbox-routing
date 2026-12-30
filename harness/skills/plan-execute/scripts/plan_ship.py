@@ -32,6 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import manifest_io as mio
 import plan_scope as ps
 import shipping_adapter as adapter
 import worktree as wt
@@ -242,7 +243,20 @@ def _unstaged_outside_plans(tree, slug=None):
     return left
 
 
-def _stage(tree, slug=None):
+def owner_files(manifest):
+    """Paths declared by sessions with `post_session.git: owner`: the plan tool commits none of them."""
+    return [p for s in manifest.get("sessions", []) if (s.get("post_session") or {}).get("git") == "owner"
+            for p in wt.member_touches(manifest, s["id"])]
+
+
+def plan_owner_files(plan_dir):
+    try:
+        return owner_files(mio.load_manifest(plan_dir)) if plan_dir else []
+    except mio.ManifestError:
+        return []                        # no readable plan: no session declares an owner
+
+
+def _stage(tree, slug=None, plan_dir=None):
     """Stage everything outside `_plans/` (or `_plans/<slug>/`), tolerating git's ignored-path exit 1.
 
     `:(exclude)_plans` NAMES an ignored path, so in a repo whose `.gitignore`
@@ -267,13 +281,12 @@ def _stage(tree, slug=None):
     """
     exclude = f":(exclude){PLANS_DIR}/{slug}" if slug else EXCLUDE_PLANS
     rc, _, err = _git(["add", "-A", "--", ".", exclude], tree)
-    if rc == 0:
-        return
-    leftover = _unstaged_outside_plans(tree, slug=slug)
-    if leftover:
+    if rc != 0 and (leftover := _unstaged_outside_plans(tree, slug=slug)):
         raise wt.WorktreeError(
             f"git add failed in {tree} (rc={rc}) and left {len(leftover)} "
             f"path(s) unstaged: {leftover[:5]}\n{(err or '').strip()}")
+    if theirs := plan_owner_files(plan_dir):
+        _git(["reset", "-q", "--", *(f":(literal){p}" for p in theirs)], tree, check=True)
 
 
 def stage(tree, slug=None):
@@ -305,7 +318,7 @@ def commit(tree, message, plan_dir, session_id=None):
     default = _default_branch(plan_dir)
     slug = Path(plan_dir).resolve().name
     _assert_no_plans_paths(tree, base, default, slug=slug)     # BEFORE: a retry sees the same refusal
-    _stage(tree, slug=slug)
+    _stage(tree, slug=slug, plan_dir=plan_dir)
     if _nothing_staged(tree):
         # ASK THE INDEX, NEVER THE MESSAGE. `git commit` has three refusals here
         # and only one of them says "nothing to commit" (measured):
@@ -325,8 +338,9 @@ def commit(tree, message, plan_dir, session_id=None):
         # Unstage: a manual `git commit` in this worktree would otherwise sweep
         # the session's files in. The working tree keeps every edit.
         _git(["reset", "-q"], tree)
+        combined = "\n".join(s for s in (out.strip(), err.strip()) if s)
         raise wt.WorktreeError(
-            f"commit failed in {tree}: {(err or out).strip()}\n"
+            f"commit failed in {tree}:\n{combined}\n"
             "The index was reset, so nothing is staged; the working tree is unchanged.")
     _, sha, _ = _git(["rev-parse", "HEAD"], tree, check=True)
     _assert_no_plans_paths(tree, base, default, slug=slug)     # AFTER: this commit did not add one

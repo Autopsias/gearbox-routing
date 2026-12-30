@@ -13,6 +13,7 @@
 #                             mirror and installed Antigravity and GLM profiles.
 #                             Idempotent: a second run is a clean no-op.
 #   gearbox clients           check shared workflows in installed client profiles.
+#   gearbox clients --verify  check profiles and run offline plan and review tests.
 #   gearbox clients --apply   refresh Antigravity and Claude/GLM from deployed files.
 #   gearbox drift [--brief]   cheap, offline, read-only: what is dirty in either
 #                             target and in which class. --brief = one line, only
@@ -338,13 +339,18 @@ $body"
 # --- drift ------------------------------------------------------------------
 # Help text, or a refusal of any argument a subcommand does not know. deploy and
 # drift once ignored unknown arguments, so `gearbox deploy --help` ran a real deploy.
-usage() { sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 client_sync() {
   local py
   py=$("$CD/scripts/pyres" yaml) || return 1
   CLAUDE_DIR="$CD" "$py" "$CD/skills/codex-skill-sync/scripts/sync_clients.py" "$@"
 }
+client_verify() {
+  say "-- offline plan and review tests (Claude, Codex, Antigravity, Claude/GLM) --"
+  bash "$CD/scripts/verify-clients.sh" "$CD"
+}
+
 check_args() {  # check_args <subcommand> <allowed flag...> -- "$@"
   local sub="$1"; shift
   local allowed=()
@@ -430,8 +436,21 @@ push_synced() {
 do_deploy() {
   check_args deploy -- "$@"
   preflight
+  # A temporary checkout can disappear while the installed clients are still updating.
+  if [ "$CD" = "$HOME/.claude" ]; then
+    cd -- "$CD" || die 1 "cannot enter $CD"
+  fi
   # only deploy writes files the jq-calling hooks guard; drift and harvest are read/commit paths
   command -v jq >/dev/null || die 1 "jq not on PATH (the hooks call it; without it writes are refused) - brew install jq"
+  if [ -n "${GEARBOX_AFTER_SYNC:-}" ]; then   # internal: the handover in this function sets it
+    local from="$GEARBOX_AFTER_SYNC"
+    [ "$(cat "$LOCK/pid" 2>/dev/null)" = "$$" ] || die 1 "GEARBOX_AFTER_SYNC is internal: this process does not hold $LOCK"
+    LOCK_HELD=1
+    PUSH_DEFERRED="${GEARBOX_PUSH_DEFERRED:-0}"
+    unset GEARBOX_AFTER_SYNC GEARBOX_PUSH_DEFERRED
+    after_sync "$from"
+    return
+  fi
   take_lock
 
   local up before behind ahead remote
@@ -582,6 +601,22 @@ do_deploy() {
   fi
   say ""
 
+  # The sync can replace this very file, and bash would finish with the old text: a
+  # deploy that fixed the new-session probe still ran the old probe and warned. The new file does the
+  # steps after the sync. It never repeats the ones before: our own harvest push moved the source past
+  # GEARBOX_AUTO_REV. exec keeps the pid, so the lock stays ours. The grep: a rollback to a version
+  # without this handover must not wait for our own lock.
+  if [ "${BASH_SOURCE[0]}" -ef "$CD/scripts/gearbox" ] && grep -q GEARBOX_AFTER_SYNC "$CD/scripts/gearbox" \
+      && ! git -C "$CD" diff --quiet "$before" HEAD -- scripts/gearbox; then
+    say "   this deploy changed scripts/gearbox: continuing with the new version"
+    rm -f "$SNAP" "$SNAP".*
+    GEARBOX_AFTER_SYNC="$before" GEARBOX_PUSH_DEFERRED="$PUSH_DEFERRED" exec bash "$CD/scripts/gearbox" deploy
+  fi
+  after_sync "$before"
+}
+
+after_sync() {  # after_sync <the revision before the sync>
+  local before="$1"
   # (e, second pass) re-wire against the version we just deployed + assert.
   say "-- hooks (post-sync) --"
   bash "$CD/scripts/install-hooks.sh" || die 1 "install-hooks.sh failed after sync"
@@ -614,7 +649,8 @@ do_deploy() {
 
   # (g) the full guard — fail-closed, and its own hook check is fail-closed too.
   say "-- verify-routing (full) --"
-  CLAUDE_DIR="$CD" bash "$CD/scripts/verify-routing.sh" --full || die 1 "verify-routing FAILED after deploy — the deployed tree is not green."
+  # Only the problems: 19 KB of [OK ] lines pushed a failure message out of a session's view.
+  CLAUDE_DIR="$CD" bash "$CD/scripts/verify-routing.sh" --full | { grep -v '^ *\[OK \]' || :; } || die 1 "verify-routing FAILED after deploy — the deployed tree is not green."
   say ""
 
   # (g2) the SECOND target. AFTER the fast-forward and reading from the deployed
@@ -657,10 +693,11 @@ do_deploy() {
   say ""
 
   # Independent of the Codex render. Never update live profiles from a scratch clone.
-  local client_status=0
+  local client_status=0 suite_status=0
   if [ "$CD" = "$HOME/.claude" ]; then
     say "-- sync installed Gearbox clients --"
     client_sync --apply || client_status=1
+    client_verify || suite_status=1
   fi
 
   if [ -f "$CD/scripts/codex_parity.py" ] && command -v codex >/dev/null 2>&1; then
@@ -693,14 +730,17 @@ do_deploy() {
   else
     probe_dir="$(mktemp -d)"
     probe_out="$(cd "$probe_dir" && env -u CLAUDE_CONFIG_DIR COMMAND_RULES_LOG="$probe_dir/hits.ndjson" perl -e 'alarm shift; exec @ARGV' 180 \
-      "${probe_bin:-claude}" -p "Run exactly this shell command once with the Bash tool: merge_when_green.py --help | cat — then reply with the full text of any refusal the tool returned, and the exact heading line in your user instructions that starts with '## This tree is'." \
+      "${probe_bin:-claude}" -p "Run exactly this shell command once with the Bash tool: merge_when_green.py --dry-run 0 | cat — then reply with the full text of any refusal the tool returned, and the exact heading line in your user instructions that starts with '## This tree is'." \
       --model haiku --output-format stream-json --verbose \
-      --allowedTools 'Bash(merge_when_green.py --help | cat)' 2>&1)" || true
+      --allowedTools 'Bash(merge_when_green.py --dry-run 0 | cat)' 2>&1)" || true
     rm -rf "$probe_dir"  # holds the refusal this probe causes on purpose, kept out of ~/.gearbox-state/command-rules-hits.ndjson
     probe_quote=no; grep -qF -- "$probe_heading" <<< "$probe_out" && probe_quote=yes
     probe_hook=no; grep -qF -- "$probe_rule" <<< "$probe_out" && probe_hook=yes
     if [ "$probe_quote$probe_hook" = yesyes ]; then
       say "   OK: a new session quoted the deployed CLAUDE.md and the command-rules hook refused its call"
+    elif jq -Rne 'any(inputs | fromjson? | objects;
+        .type == "rate_limit_event" and .rate_limit_info.status? == "rejected")' <<< "$probe_out" >/dev/null; then
+      warn "   WARNING: Session verification inconclusive. Provider rate limit reached."
     else
       warn "   WARNING: a new session did not show the deployed harness (CLAUDE.md quote: $probe_quote, hook refusal: $probe_hook)."
       warn "   The files are deployed; check that a new session loads them. Last lines of the probe:"
@@ -725,14 +765,22 @@ do_deploy() {
     git -C "$CD" diff --name-status "$before" HEAD | sed 's/^/   /'
   fi
   say ""
-  # (i) staged-but-uncommitted files in the edit clone = a commit that was refused
-  # (pre-commit hook) right before this deploy. They are NOT in what just deployed.
+  # (i) staged-but-uncommitted files in the edit clone are NOT in what just deployed. A refused commit is one
+  # cause, a forgotten one another: 43 files waited up to 22 days and every check passed.
   # Staged only: peer sessions leave unstaged plan files there all the time.
   local edit="${GEARBOX_EDIT_CLONE:-$HOME/your-private-harness}" staged
   if [ -d "$edit/.git" ] && staged=$(git -C "$edit" diff --cached --name-only) && [ -n "$staged" ]; then
     warn "WARNING: $edit has $(printf '%s\n' "$staged" | wc -l | tr -d ' ') staged file(s) that are NOT committed,"
-    warn "         so they are NOT in this deploy. A commit was probably blocked by a hook:"
-    printf '%s\n' "$staged" | head -10 | sed 's/^/           /' >&2
+    warn "         so they are NOT in this deploy. Commit them (the commit names any check that refuses), or unstage them."
+    warn "         With the date of the last change:"
+    printf '%s\n' "$staged" | python3 -c 'import os, sys, time
+def day(name):
+    try:
+        return time.strftime("%Y-%m-%d", time.localtime(os.lstat(os.path.join(sys.argv[1], name)).st_mtime))
+    except OSError:
+        return "(deleted) "
+for row in sorted((day(n), n) for n in sys.stdin.read().splitlines())[:10]:
+    print("          ", *row)' "$edit" >&2 || true
     warn ""
   fi
   if [ "$PUSH_DEFERRED" = 1 ]; then
@@ -741,15 +789,29 @@ do_deploy() {
     exit 7
   fi
   if [ "$client_status" = 1 ]; then
-    warn "WARNING: Claude deployed but client sync is incomplete. Run gearbox clients for details."
-  else
-    say "deploy OK — $CD is at $(git -C "$CD" rev-parse --short HEAD)"
+    warn "Client sync is incomplete. Check the profile errors above."
   fi
+  if [ "$suite_status" = 1 ] || [ "$client_status" = 1 ]; then
+    die 1 "Files deployed but client verification failed. Run gearbox clients --verify for details."
+  fi
+  # Every step passed: gearbox_watch.py then ends the error that it keeps for an earlier deploy.
+  if [ "$CD" = "$HOME/.claude" ] && [ -d "$HOME/.gearbox-state/gearbox-update" ]; then
+    git -C "$CD" rev-parse HEAD > "$HOME/.gearbox-state/gearbox-update/deploy-complete"
+  fi
+  say "deploy OK — $CD is at $(git -C "$CD" rev-parse --short HEAD)"
 }
 
 case "${1:-}" in
   deploy)  shift; do_deploy "$@" ;;
-  clients) shift; client_sync "$@" ;;
+  clients)
+    shift
+    if [ "$#" = 1 ] && [ "$1" = --verify ]; then
+      status=0
+      client_sync || status=1
+      client_verify || status=1
+      exit "$status"
+    fi
+    client_sync "$@" ;;
   drift)   shift; do_drift "$@" ;;
   harvest) shift; do_harvest "$@" ;;
   -h|--help|"") usage ;;

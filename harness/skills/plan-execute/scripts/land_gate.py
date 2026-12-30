@@ -35,6 +35,7 @@ working tree. One session renames a symbol, another adds a caller of the old
 name, and git merges both without complaint.
 """
 
+import hashlib
 import json
 import os
 import time
@@ -50,6 +51,7 @@ import land_carry as lc
 import land_flaky as lfk
 import land_gate_aux as lga
 import land_gate_parallel as lgp
+import land_record_only as lrc
 import land_regate as lrg
 import lease_guard as lg
 import land_load as lld
@@ -66,6 +68,7 @@ import run_state_io as rsi
 import ship_state_io as ssio
 import shipping as shp
 import verifier_park as vpk
+import verify_pass as vp
 from land_state import park, save
 
 #: A gate that REFUSED on policy: under the Codex harness with no Claude-verifier
@@ -258,15 +261,14 @@ def _gate_set_digest(gates):
     manifest gate list, or a changed registry entry, silently reused the previous
     verdict: the gates that produced the green were not the gates now declared.
     """
-    import hashlib
     # `env_allowlist` decides WHAT THE GATE REVIEWS (`_run_argv_gate` injects the review
     # BASE and EXCLUDE only when it declares them) and `timeout` whether the gate can reach
-    # a verdict at all. `args`, `queue_wait_max` and `path_bound` count only when declared,
+    # a verdict at all. `args`, a declared-null `expect` (it fails the gate; an omitted one does not), `queue_wait_max` and `path_bound` count only when declared,
     # so other gates keep their old key and a land in flight at a deploy re-runs nothing.
     blob = json.dumps([[gid, g.get("kind"), g.get("argv"), g.get("cwd"), g.get("skill"),
                         g.get("indeterminate_exit"), g.get("timeout"), sorted(g.get("env_allowlist") or []),
-                        g.get("expect"), g.get("rerun_tests"), *([g["args"]] if "args" in g else []), *filter(None, map(g.get, rg.FIELDS)),
-                        *([k, g[k]] for k in ("queue_wait_max", "path_bound") if g.get(k))]
+                        g.get("expect"), g.get("rerun_tests"), *([g["args"]] if "args" in g else []), *(["expect-null"] if "expect" in g and g["expect"] is None else []), *([k, v] if k in rg.CHECKED else v for k, v in rg.declared(g).items()),
+                        *([k, g[k]] for k in ("queue_wait_max", "path_bound", "key_inputs") if g.get(k))]
                        for gid, g in gates], sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
 
@@ -287,8 +289,8 @@ def _resolve_all(plan_dir, ctx, st, cover=True):
     # land when <id> is an at_land gate of this same land: that gate (the full
     # suite) already runs the same tests on the same merged tree. Only an at_land
     # gate can cover, and an at_land gate is never dropped, so a cover cannot
-    # remove the check that does the covering. The PR Lane passes `cover=False`
-    # (§19.3). The tree is the plan's own code, so the cover's entry must be IDENTICAL
+    # remove the check that does the covering. Both lanes (§19.3); `cover=False` lists
+    # every gate, for `land_record_guard`. The tree is the plan's own code, so the cover's entry must be IDENTICAL
     # in a trusted registry (outer checkout OR origin at `expected`, so a stale outer
     # checkout behind origin/main does not void a cover the plan never touched).
     # Operator decision.
@@ -297,7 +299,30 @@ def _resolve_all(plan_dir, ctx, st, cover=True):
     st["covered"] = {gid: c for gid, g in gates.items()
                      if cover and gid not in flagged and (c := g.get("land_covered_by")) in flagged
                      and cand.get(c) in (outer.get(c), orig.get(c))}
-    return sorted((gid, g) for gid, g in gates.items() if gid not in st["covered"])
+    # Both lanes: `-high` reviews the same merged tree, so its lower levels add only time. A
+    # `-high` the plan itself rewrote covers nothing.
+    st["covered"].update({gid: c for gid, c in lst.level_covered(gates, flagged).items()
+                          if c not in flagged or cand.get(c) in (outer.get(c), orig.get(c))})
+    return sorted((gid, _with_inputs(plan_dir, gid, g)) for gid, g in gates.items() if gid not in st["covered"])
+
+
+def _with_inputs(plan_dir, gid, g):
+    """The gate plus what decides its answer from OUTSIDE its registry entry and the tree, so
+    `_gate_set_digest` keys on it (and `land_carry`, which compares that digest): the plan's
+    land rule and a Codex harness, when the gate declares that variable, and the routing
+    file (which names the model) for a review gate. A gate that uses none of them is returned
+    as it was, so its saved key does not change."""
+    allow, used = set(g.get("env_allowlist") or []), {}
+    if rvs.RULE_ENV in allow and isinstance(rule := rvs.land_rule(plan_dir), str) and rule.strip():
+        used["rule"] = rule.strip()
+    if rvs.HARNESS_ENV in allow and rvs.land_harness(plan_dir) == rvs.CODEX:
+        used["harness"] = rvs.CODEX
+    if vp.is_review_gate(g):
+        try:
+            used["routing"] = hashlib.sha256(Path(vpk._ssot_path()).read_bytes()).hexdigest()
+        except OSError:
+            pass                                # no routing file: the gate itself says so
+    return {**g, "key_inputs": used} if used else g
 
 
 def _surface(st, ctx):
@@ -380,6 +405,10 @@ def _run_argv_step(plan_dir, ctx, st, gid, g, key, lock=None):
         rec = al.try_auto_on_box_claude(
             plan_dir, ctx, st, gid, cwd, rec,
             lambda: _run_argv_gate(plan_dir, ctx, st, gid, g, cwd, lock=lock), lock=lock)
+    if gid == lgp.FIRST_GATE and "action" not in rec and rec["outcome"] == "fail":
+        with guard:
+            return park(plan_dir, ctx, st, "gate-failed",
+                        "LAND PARKED — " + lgp.closeout_brief(plan_dir, rec), failed=[gid])
     if "action" not in rec and rec["outcome"] == "pass":
         # Only a green verdict is cached; saved at once so a crash or the skill round trip resumes free.
         with guard:
@@ -430,11 +459,7 @@ def step_gate(plan_dir, ctx, st):
                     f"{st['land_path']} (§10.1). A check that cannot read its inputs and "
                     "reports green is the silent pass this refuses.")
     if not surface:
-        return park(plan_dir, ctx, st, "gate-empty-surface",
-                    f"LAND PARKED — files_examined: 0. Outside the plan's own record, this "
-                    f"land adds NOTHING to {ctx['default']}. §10.3: an unexamined zero is a "
-                    "check pointed at nothing, and a land that ships no work is a decision "
-                    "for you, not for the state machine.")
+        return park(plan_dir, ctx, st, "gate-empty-surface", lrc.brief(plan_dir, ctx))
     if lrd.note_round_start(plan_dir, ctx, st, key):
         save(plan_dir, ctx, st)
     results, ran, early_out, decisions = lga.run_with_decisions(
@@ -447,7 +472,7 @@ def step_gate(plan_dir, ctx, st):
         return early_out
     lc.drop_unsettled(plan_dir, ctx, st, [r["gate_id"] for r in results
                                           if r["outcome"] not in _SETTLED], key)
-    st.update({"gate_key": key, "gates": results, "gate_digest": lst.gate_digest(results)})
+    st.update({"gate_key": key, "gates_key": key, "gates": results, "gate_digest": lst.gate_digest(results)})
     save(plan_dir, ctx, st)
     import land_phase2 as lp2  # noqa: PLC0415
     rsi.log_event(plan_dir, "plan_land_regate", session_ids=[], slug=ctx["slug"],

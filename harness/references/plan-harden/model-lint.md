@@ -79,7 +79,9 @@ unchanged, and the five new rules below run too.
   a test file (any of its items' `touches`, or its `deliverable` text, names a path matching
   `test_*.py`, `*_test.py`, or a `tests/` folder) and declares no `verify.locked`. The
   dependent can then edit the test it is graded by. 🟡 Advisory; recommend listing the test
-  paths in `verify.locked`.
+  paths in `verify.locked`. If `auto_edit_allowed` parks this edit for a session, leave that
+  session unchanged, log `- PARKED rail=<n>: advisory, not applied`, and show no card: the
+  session's own stop is the control.
 
 `peer-gate-missing`, `peer-trigger-undeclared` and `acceptance-review-missing` need no
 change for v8.
@@ -264,7 +266,7 @@ They ride the same lint pass and the same `MODEL_LINT` list:
 
 - **`acceptance-review-missing`** — the plan has **≥4 sessions** and **no** session carries `acceptance_review: true` in `manifest.json`. Session `verify` gates validate each part; without this session nothing validates the whole, so a plan whose every session closes `DONE` can still miss its objectives via accumulated `deviations` and quietly `DEFERRED` items. → recommend adding a closing acceptance-review session (fresh isolated agent, `depends_on` every terminal session, `task_class: deep_reasoning`, `require_evidence: true`, plan acceptance criteria verbatim in its prompt) per `~/.claude/skills/plan-builder/references/schemas.md` → "Closing acceptance review". 🟡 Deterministic (a structured manifest field + a session count), but never a 🔴 — a short or purely-exploratory plan can legitimately have nothing plan-level to validate; say so in prose rather than adding a hollow gate. Skip on plans of <4 sessions. Also flag 🟡 when a session DOES carry the marker but the review it declares is toothless: `subagent_type: "fork"` (inherits the orchestrator's context AND model — defeats the isolation the session exists for), no `require_evidence`/`checks` (the verdict can then be chat narration that leaves no artifact), or `depends_on` missing a terminal session (the review can run before the work it is meant to judge).
 
-- **`blind-executability`** — the session's `prompt` leaves judgment calls to the executor: it describes multi-step work but states **no expected observations** (what the executor should see per move), **no fork triggers** ("if you observe X, take route B"), **no abort conditions** (when to stop and flag via closeout instead of improvising), or references an assumption it never settles and doesn't mark **RECON NEEDED** with the settling check. Grade against the wargame contract in `~/.claude/skills/plan-builder/references/schemas.md` (the `prompt` field): could a mid-tier model run this session end to end without asking a single question? → recommend adding the missing contract elements to the session prompt. Skip trivial/mechanical sessions (single obvious step, `reasoning` blank-or-low mechanical work) — the contract is for sessions where the executor can plausibly hit an unanticipated state. 🟡 Prose-heuristic; false positives expected and acceptable.
+- **`blind-executability`** — the session's `prompt` leaves judgment calls to the executor: it describes multi-step work but states **no expected observations** (what the executor should see per move), **no fork triggers** ("if you observe X, take route B"), **no abort conditions** (when to stop and flag via closeout instead of improvising), or references an assumption it never settles and doesn't mark **RECON NEEDED** with the settling check. Grade against the wargame contract in `~/.claude/skills/plan-builder/references/schemas.md` (the `prompt` field): could a mid-tier model run this session end to end without asking a single question? → recommend adding the missing contract elements to the session prompt. Also flag the opposite fault: an abort condition for a state that the executor can repair itself (a test regresses, a count is over its limit, one more caller turns up) → recommend a fork with a counter-move, and keep `HARD STOP:` for a state the owner must decide (the `prompt` field lists them). Skip trivial/mechanical sessions (single obvious step, `reasoning` blank-or-low mechanical work) — the contract is for sessions where the executor can plausibly hit an unanticipated state. 🟡 Prose-heuristic; false positives expected and acceptable.
 
 ## One rule added s07 (ESC-04) — `max_rework` sizing vs the escalation ladder
 
@@ -334,7 +336,7 @@ no-oped; HARDENED:codex-verify-r2 — the fixed `< 3` threshold this replaced wa
 Current landscape for the recommendations (v14 SSOT — re-read `model-routing.yaml`
 `task_classes:` before trusting this paragraph verbatim, it is a summary, not the
 source): Sonnet is the `standard_build` default (`low` since v38) and the `agentic_build` default
-(`low` since v40, `max_rework: 4`), escalating to `high` — its live ceiling, `xhigh` is a
+(`medium` since v45, `max_rework: 4`), escalating to `high` — its live ceiling, `xhigh` is a
 dead rung — then to Opus·`high`. **Opus is the standing default for the other
 judgment work** — `linchpin` at `high`, `deep_reasoning` at `medium`
 escalating to `high` — and DOMINATES Fable at every calibrated rung (v1.11 retired the
@@ -344,7 +346,7 @@ escalation-apex ONLY, never a standing default for anything** — reached by esc
 the MODEL after 2 failures at the same root cause, or for whole-codebase/large-context
 synthesis; it lands at `low` and can climb `low`→`medium`→`high`→`xhigh` from there.
 `opusplan`-style split: CRUD/wiring/scaffolding/codemod work → `Sonnet` (`standard_build`);
-integration/multi-file refactor/non-obvious debugging → `Sonnet`/`low`, climbing (`agentic_build`, v40);
+integration/multi-file refactor/non-obvious debugging → `Sonnet`/`medium`, climbing (`agentic_build`, v45);
 architecture/ambiguous-tradeoff/hard-root-cause → `Opus`/`medium` (`deep_reasoning`); the
 plan's one-shot/irreversible session → `Opus`/`high` (`linchpin`). Codex lane
 (`providers.openai`, s08 LN-01): `gpt-5.6-luna` never below `max` (curve collapses),

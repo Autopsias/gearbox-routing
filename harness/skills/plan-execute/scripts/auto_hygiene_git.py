@@ -276,7 +276,7 @@ def export_quarantine_diffs(tree: Path, tracked: list[str], *, scoped: bool = Fa
     """Return `(staged_bytes, unstaged_bytes)` for all non-`_plans/` paths or strictly `tracked` when scoped."""
     if scoped and not tracked:
         return b"", b""
-    diff_flags = ["--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--binary"]
+    diff_flags = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--binary"]
     prefix = ["--literal-pathspecs"] if scoped else []
     tail = ["--", *tracked] if scoped else ["--", ".", pship.EXCLUDE_PLANS]
     _, staged, _ = git_run_bytes([*prefix, "diff", "--cached", *diff_flags, *tail], tree, check=True)

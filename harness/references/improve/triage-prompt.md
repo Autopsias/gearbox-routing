@@ -1,11 +1,14 @@
 # /improve semantic preview — triage prompt
 
-Used by the `finished` mode of `hooks/improve-nudge.py`. The main agent dispatches ONE
-subagent (`subagent_type: general-purpose`, `model: sonnet`) with the prompt below, with
-`<DIGEST>` replaced by the digest path the hook gave. Pilot 2026-11-08 (7 blind sessions):
-this reader matched 7 of 11 real /improve findings, including 4 of 6 criticals, for about
-$0.5 and 30 s. Its 0–100 probability did not separate sessions, so the prompt asks for
-hints only. See `docs/worth-adopting/2026-11-08-improve-nudge-early-verdict.md`.
+Used only for explicitly requested digest triage runs produced with
+`scripts/improve_digest.py` (no longer triggered automatically by
+`hooks/improve-nudge.py`, which is signal-only). When explicitly requested,
+the main agent dispatches ONE subagent (`subagent_type: general-purpose`,
+`model: sonnet`) with the prompt below, with `<DIGEST>` replaced by the digest
+path. Pilot 2026-11-08 (7 blind sessions): this reader matched 7 of 11 real
+/improve findings, including 4 of 6 criticals, for about $0.5 and 30 s. Its
+0–100 probability did not separate sessions, so the prompt asks for hints only.
+See `docs/worth-adopting/2026-11-08-improve-nudge-early-verdict.md`.
 
 ---
 

@@ -6,7 +6,7 @@ The full-history scan took 8m36s on 415 commits and later passed 15 minutes, so
 the weekly run always timed out and never reached `render` (its only history
 writer). Two rules fix that:
 
-  * the history line records `secrets_scanned` (a full commit id). The next run
+  * the history line records `history_scan_commit` (a full commit id). The next run
     scans `<marker>..HEAD` only. The marker moves ONLY after a scan that
     completed (read every
     commit) and found NO leaks (exit 0). A scan that found leaks (exit 1),
@@ -66,7 +66,7 @@ def local_marker_file(repo):
 
 def last_marker(repo):
     """The marker of this clone's own last completed scan, else (no local record yet,
-    e.g. a fresh clone) the newest `secrets_scanned` in history.jsonl, else "" (first run)."""
+    e.g. a fresh clone) the newest `history_scan_commit` in history.jsonl, else "" (first run)."""
     lf = local_marker_file(repo)
     if lf and lf.is_file():
         m = lf.read_text().strip()
@@ -76,9 +76,9 @@ def last_marker(repo):
     if not f.exists():
         return ""
     marker = ""
-    for ln in f.read_text().splitlines():
+    for ln in f.read_text().split("\n"):
         h = parse_json(ln) if ln.strip() else None
-        m = h.get("secrets_scanned") if h else None
+        m = (h.get("history_scan_commit") or h.get("secrets_scanned")) if h else None
         if isinstance(m, str) and COMMIT_RE.fullmatch(m):
             marker = m
     return marker
@@ -182,7 +182,8 @@ def record(repo, set_result, *, commit=None, wait_lock=False):
             set_result(repo, "sec.secrets-history", status, detail)
             if scanned:
                 card = load_card(repo)
-                card["secrets_scanned"] = scanned
+                # not "secrets_*": gitleaks reads that name plus a commit id as a key
+                card["history_scan_commit"] = scanned
                 save_card(repo, card)
                 if lf := local_marker_file(repo):
                     with state_lock(lf.with_suffix(".lock"), lf):

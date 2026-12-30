@@ -37,6 +37,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
+import apply_guards
 import attestation
 import closeout_pipeline as cp
 import escalation as esca
@@ -144,6 +145,8 @@ def _backend_and_authored(plan_dir, manifest, session, task_class):
     Claude token — walking the openai ladder from a Claude token raises)."""
     import run as _run  # noqa: PLC0415
 
+    if rad.is_v8(manifest) and (rad.frozen_cell(plan_dir, session["id"]) or {}).get("provider") == "google":
+        return "agy", session.get("model"), session.get("reasoning")
     try:
         provider, ssot_text = _run._load_routing()
         lane = _run._dispatch_lane(session, provider or "anthropic", ssot_text, plan_dir=plan_dir)
@@ -380,6 +383,7 @@ def compose(plan_dir, session_id, *, resolution, result, verified, attempt=1,
         "degraded_from": degraded_from,
         "escalated_from": escalated_from,
         "routing_experiment": rad.experiment(plan_dir, manifest, session),
+        "live_split": rad.split_arm(plan_dir, session_id),
         "routing_provenance": _routing_provenance(
             plan_dir, session, task_class, backend, model_authored, reasoning_authored,
             manifest=manifest,
@@ -392,6 +396,7 @@ def compose(plan_dir, session_id, *, resolution, result, verified, attempt=1,
         "result": result,
         "verified": bool(verified),
     }
+    duration_s = apply_guards.model_seconds(plan_dir, session_id) if duration_s is None else duration_s
     if duration_s is not None:
         rec["duration_s"] = duration_s
     rec["record_id"] = record_id(rec["project"], rec["plan"], rec["session"],

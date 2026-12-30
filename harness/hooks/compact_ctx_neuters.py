@@ -136,3 +136,81 @@ def c_ctx_after_is_measured_after_the_boundary(m, home):
         "ctx_after must be the first turn after the boundary, got %r"
         % rows[-1]["ctx_after"]
     )
+
+
+def _synthetic_zero_line():
+    return json.dumps({
+        "type": "assistant",
+        "message": {
+            "role": "assistant",
+            "model": "<synthetic>",
+            "usage": {
+                "input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "output_tokens": 0,
+            },
+        },
+    }, separators=(",", ":"))
+
+
+def n_synthetic_skip(m):
+    """Disable the <synthetic> constant so zero-usage synthetic records stop being skipped."""
+    ct = kit.load_context_tokens()
+    ct.SYNTHETIC_MODEL = ""
+    m._ct_under_test = ct
+
+
+def c_synthetic_skip(m, home):
+    """Main-session context_tokens() must skip trailing <synthetic> zero-usage records
+    without weakening safety brakes or changing subagent context_tokens_detail()."""
+    comp_dir = os.path.join(str(home), ".gearbox-state", "compaction")
+    os.makedirs(comp_dir, exist_ok=True)
+    mw_path = os.path.join(comp_dir, "model-windows.json")
+    with open(mw_path, "w", encoding="utf-8") as fh:  # single-writer: isolated pytest tmp_path fixture
+        json.dump({"claude-opus-5": WINDOW_1M}, fh)
+    path = os.path.join(str(home), "synth.jsonl")
+    synth = _synthetic_zero_line()
+    kit.write_transcript(path, [kit.assistant_line(270_000, model="claude-opus-5-5"), synth])
+
+    ct = _ct(m)
+    ctx, win, src = ct.context_tokens(path)
+    assert src == "read" and win == WINDOW_1M and ctx >= 270_000, (
+        "synthetic zero-usage record was not skipped: got %r" % ((ctx, win, src),)
+    )
+    # Subagent reader stays byte-for-byte isolated until the 14-day audit closes.
+    assert ct.context_tokens_detail(path)[4] == "read:no_model_window"
+
+    pol = m.new_policy("planning", "/plan-harden")
+    ceil, _wh = m.ceiling_for(pol, ctx, win)
+    assert m.verdict("auto", pol, "hold", ctx, win, ceil) == ("block", "deferred")
+    assert m.verdict("auto", pol, "hold", ceil, win, ceil) == ("allow", "at_ceiling")
+    assert m.verdict("auto", pol, "hold", 920_000, win, ceil) == ("allow", "no_headroom")
+    assert m.verdict("auto", pol, "hold", 50_000, win, ceil) == ("allow", "window_uncorroborated")
+    assert m.verdict("error", pol, "hold", ctx, win, ceil)[0] == "allow"
+    assert m.verdict("auto", pol, "ok", ctx, win, ceil) == ("allow", "safe_point_ok")
+
+
+def n_post_compact_boundary_stop(m):
+    """Disable the compaction-boundary detector so _scan_tail walks past compact_boundary."""
+    ct = kit.load_context_tokens()
+    ct._is_compaction_boundary = lambda _record: False
+    m._ct_under_test = ct
+
+
+def c_post_compact_boundary_stop(m, home):
+    """A post-compaction tail holding only <synthetic> records must stop at compact_boundary
+    rather than reusing pre-compaction 270k usage."""
+    os.makedirs(str(home), exist_ok=True)
+    path = os.path.join(str(home), "post_synth.jsonl")
+    kit.write_transcript(path, [
+        kit.assistant_line(270_000, window=WINDOW_1M),
+        json.dumps({"type": "system", "subtype": "compact_boundary",
+                    "content": "Conversation compacted"}, separators=(",", ":")),
+        _synthetic_zero_line(),
+    ])
+    ct = _ct(m)
+    got = ct.context_tokens(path)
+    assert got == (None, None, "measurement_unavailable:post_compact_no_usage"), (
+        "walked past compact_boundary into pre-compaction usage: got %r" % (got,)
+    )

@@ -342,3 +342,22 @@ def test_a_review_at_land_does_not_hide_the_ci_warning(tmp_path):
     (tmp_path / ".claude").mkdir()
     (tmp_path / REG).write_text(_registry(**{"ci-gate": _ci("true")}))
     assert lal.ci_warning(tmp_path, ["ci-gate", "llm-review-high"]) is None
+
+
+def test_rewritten_gates_names_only_a_gate_that_was_there_before_the_plan(tmp_path):
+    (tmp_path / ".claude").mkdir()
+    origin = {"edit": _ci("false"), "gone": _ci("true"), "plain": MARKER, "same": _ci("true")}
+    (tmp_path / REG).write_text(json.dumps(origin))
+    for argv in (["init", "-q"], ["add", "-A"], ["-c", "user.email=t@e", "-c", "user.name=T", "commit", "-qm", "o"]):
+        git(argv, tmp_path, check=True)
+
+    def names(registry, known=()):
+        (tmp_path / REG).write_text(registry)
+        return [ln.split("'")[1] for ln in lal.rewritten_gates(tmp_path, "HEAD", known)]
+    edited = json.dumps({"edit": _ci("true"), "gone": MARKER, "plain": _ci("true"), "same": _ci("true"),
+                         "new": _ci("true"), "local": _ci("true")})
+    # `plain` was no at_land gate, but the plan's entry now runs in its place. `new` only adds a check.
+    assert names(edited, {"local"}) == ["edit", "gone", "local", "plain"]
+    assert names(json.dumps({**origin, "new": _ci("true")})) == []
+    (tmp_path / REG).write_text("{bad")
+    assert "could not compare" in lal.rewritten_gates(tmp_path, "HEAD", ())[0]     # unreadable: refused

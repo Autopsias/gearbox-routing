@@ -59,6 +59,14 @@ def kill_group(proc):
         pass
 
 
+def _restore(previous):
+    for sig, handler in previous.items():
+        try:
+            signal.signal(sig, handler)
+        except (ValueError, OSError):
+            pass
+
+
 def run(argv, cwd=None, timeout=None, env=None, input=None, on_start=None):  # noqa: A002 — subprocess.run's name
     """`subprocess.run`-shaped, but the TIMEOUT kills the whole process tree.
 
@@ -72,14 +80,12 @@ def run(argv, cwd=None, timeout=None, env=None, input=None, on_start=None):  # n
     stdin is /dev/null exactly as before: a child that reads a closed stdin gets EOF
     rather than blocking on a terminal nobody is watching.
     """
-    proc = subprocess.Popen(argv, cwd=cwd, env=env,
-                            stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            text=True, start_new_session=True)
-    if on_start is not None:
-        on_start(proc.pid)
+    proc, early = None, []
 
     def _reap(signum, _frame):
+        if proc is None:                        # still starting: no pid to kill yet
+            early.append(signum)
+            return
         kill_group(proc)
         signal.signal(signum, signal.SIG_DFL)   # re-raise as the default action,
         os.kill(os.getpid(), signum)            # so the caller sees a normal death
@@ -91,7 +97,16 @@ def run(argv, cwd=None, timeout=None, env=None, input=None, on_start=None):  # n
         except (ValueError, OSError):           # not the main thread, or unsupported
             pass
     try:
+        # Started only now: a signal between the start and the handlers left the child alive (CI).
+        proc = subprocess.Popen(argv, cwd=cwd, env=env,
+                                stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, start_new_session=True)
+        if early:
+            _reap(early[0], None)
         try:
+            if on_start is not None:
+                on_start(proc.pid)
             stdout, stderr = proc.communicate(input, timeout=timeout)
         except subprocess.TimeoutExpired:
             kill_group(proc)
@@ -110,9 +125,7 @@ def run(argv, cwd=None, timeout=None, env=None, input=None, on_start=None):  # n
             kill_group(proc)
             raise
     finally:
-        for sig, handler in previous.items():
-            try:
-                signal.signal(sig, handler)
-            except (ValueError, OSError):
-                pass
+        _restore(previous)
+        if early and proc is None:              # the child never started: the signal is still owed
+            os.kill(os.getpid(), early[0])
     return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)

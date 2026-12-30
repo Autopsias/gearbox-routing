@@ -165,6 +165,68 @@ def _build_meta_parts(h, source, summary_exists):
     return parts
 
 
+def _review_passed(report):
+    """Read the verdict, ignoring individual check rows."""
+    if report.is_symlink() or not report.is_file():
+        return False
+    lines = report.read_text(encoding="utf-8").splitlines()
+    verdicts = []
+    first = True
+    pending = False
+    for line in lines:
+        text = line.strip().lstrip("# ").replace("**", "").strip()
+        if not text or text.lower() == "findings":
+            continue
+        if pending:
+            verdicts.append(text)
+            pending = False
+        elif re.match(r"^verdict\s*:", text, re.I):
+            value = text.partition(":")[2].strip()
+            pending = not value
+            if value:
+                verdicts.append(value)
+        elif first and re.match(r"^(PASS|REVISE|FAIL|BLOCKED)\b", text, re.I):
+            verdicts.append(text)
+        first = False
+    return not pending and bool(verdicts) and all(
+        re.match(r"^PASS(?:$|[.:]|\s+[-–—])", v, re.I) for v in verdicts
+    )
+
+
+def _review_conflict(h, plan_dir):
+    """Match the stamped round, not file timestamps or superseded reviews."""
+    outcome = h.get("verify_outcome") or ""
+    if re.match(r"^(?:revise|fail(?:ed)?|blocked|pending)\b", outcome, re.I):
+        return True
+    if plan_dir is None:
+        return False
+    folder = Path(plan_dir) / "_codex"
+    if folder.is_symlink():
+        return True
+    try:
+        summary = Path(plan_dir) / "PLAN-HARDEN-SUMMARY.md"
+        text = summary.read_text(encoding="utf-8") if summary.is_file() else ""
+        names = set(re.findall(
+            r"\[independent review\]\(_codex/(verify-[\w.-]+\.last-message\.txt)\)", text, re.I
+        ))
+        match = re.search(r"@r(\d+)\b", outcome, re.I)
+        reports = list(folder.glob("verify-*.last-message.txt"))
+        if match:
+            prefix = f"verify-r{match[1]}."
+            names.update(p.name for p in reports if p.name.startswith(prefix))
+            names.update(re.findall(
+                rf"log=_codex/(verify-r{match[1]}[.][\w.-]*last-message[.]txt)\b", text
+            ))
+        elif reports and not names:
+            return True
+        if not names:
+            # Older plans without independent reports retain the existing stamp rules.
+            return bool(reports)
+        return not all(_review_passed(folder / name) for name in names)
+    except (OSError, UnicodeError):
+        return True
+
+
 def resolve_hardening_state(spec, plan_dir=None):
     """Resolve banner state (`ready`, `stale`, `blocked`, `unhardened`) and copy."""
     summary_exists = (
@@ -219,10 +281,25 @@ def resolve_hardening_state(spec, plan_dir=None):
             "meta_parts": meta_parts, "source": source, "summary_exists": summary_exists,
         }
 
+    if source == "spec" and not recorded_sha:
+        return {
+            "state": "stale", "badge": "Review version unverified",
+            "headline": "The review has no version hash. Run <code>/plan-harden</code> again before execution.",
+            "meta_parts": meta_parts, "source": source, "summary_exists": summary_exists,
+        }
+
     if is_stale:
         return {
             "state": "stale", "badge": "Hardened · Edited since hardening",
             "headline": "<code>spec.json</code> changed after the last hardening pass — re-run <code>/plan-harden</code> before executing.",
+            "meta_parts": meta_parts, "source": source, "summary_exists": summary_exists,
+        }
+
+    if _review_conflict(h, plan_dir):
+        return {
+            "state": "blocked", "badge": "Hardened · Blocked",
+            "headline": "The independent review does not confirm readiness. "
+                        "Check the verdict and re-run <code>/plan-harden</code>.",
             "meta_parts": meta_parts, "source": source, "summary_exists": summary_exists,
         }
 

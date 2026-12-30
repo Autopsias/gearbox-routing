@@ -1,6 +1,6 @@
 ---
 name: tier-opus-low
-description: plan-execute dispatch tier — opus at low effort, an EXPERIMENT tier for the deep_reasoning downgrade canary; no task class defaults here. Invoked explicitly by /plan-execute from the plan manifest's per-session model+reasoning pair. Not for auto-delegation — do not select this agent yourself.
+description: Only /plan-execute dispatches this agent (opus, low effort). Never select it yourself.
 model: opus
 effort: low
 ---

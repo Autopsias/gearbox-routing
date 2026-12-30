@@ -62,6 +62,7 @@ land is visible and retried simply by calling `land` again (idempotent,
 import argparse
 import json
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 
@@ -218,6 +219,43 @@ def step_cleanup(plan_dir, ctx, st):
     return cleanup
 
 
+def _save_merged(root, path, base=None):
+    """``(tip, archive folder or None)`` when the worktree's work is in ``base`` (default: the
+    repo's default branch) and every ignored file a removal would lose is saved, so teardown may
+    drop those files. ``(None, None)`` otherwise: teardown then preserves the tree as always.
+
+    Merged plans kept their worktree for weeks over a few ignored files (session memory, gate
+    output): 22 of them in one repo. Uncommitted and untracked files still preserve."""
+    scripts = str(Path(__file__).resolve().parents[3] / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    try:
+        import worktree_archive as wa  # noqa: PLC0415 — absent where only the skill is installed
+        import worktree_facts as wf  # noqa: PLC0415
+    except ImportError:
+        return None, None
+    try:
+        if not path.is_dir() or any(xy != "!!" for xy, _ in wa.changes(str(path))):
+            return None, None
+        tip = git(["rev-parse", "HEAD"], path, check=True)[1]
+        if not wf.merged(str(path), base or wf.default_ref(str(root)), tip):
+            return None, None
+        return tip, wa.save(str(root), str(path))
+    except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+        print(f"ignored files not saved, so the worktree stays: {e}", file=sys.stderr)
+        return None, None
+
+
+def _tree_path(root, slug, branch):  # as git has it: a second checkout keeps its own (2.1 GB stayed)
+    path = pwt.plan_worktree_path(root, slug)
+    if not path.is_dir():
+        for block in git(["worktree", "list", "--porcelain"], root)[1].split("\n\n"):
+            found = Path(block.split("\n")[0].removeprefix("worktree "))
+            if f"branch refs/heads/{branch}" in block.split("\n") and found.parts[-2:] == (wt.WORKTREE_DIRNAME, slug):
+                return found
+    return path
+
+
 def teardown_plan_tree(plan_dir, ctx, st):
     """`step_cleanup` minus its two releases — the plan worktree, the group
     members and the landed plan branch, recorded on the land state.
@@ -230,13 +268,16 @@ def teardown_plan_tree(plan_dir, ctx, st):
     # Recomputed STRUCTURALLY, like every other teardown in this repo: after a
     # whole-project move the re-resolved root is correct while a recorded
     # absolute path is not.
-    path = pwt.plan_worktree_path(root, ctx["slug"])
+    path = _tree_path(root, ctx["slug"], ctx["branch"])
     # Parallel-group member worktrees/branches go FIRST: `branch -d` judges them
     # against the plan worktree (their merge root), which is still there now.
     groups = _cleanup_groups(plan_dir)
-    status, extra = wt.teardown_worktree(root, path, False)
+    tip, saved = _save_merged(root, path, st.get("landed_sha")) if st.get("landed_sha") else (None, None)
+    status, extra = wt.teardown_worktree(root, path, False, drop_ignored=bool(tip))
     git(["worktree", "prune"], root)
     cleanup = {"worktree": status, "at": lst.now()}
+    if saved:
+        cleanup["saved"] = saved
     if groups:
         cleanup["groups"] = groups
     if status == "preserved":
@@ -263,9 +304,9 @@ def teardown_plan_tree(plan_dir, ctx, st):
 
 # ---- Teardown — §12.3's unlock -> remove -> prune, and its two recoveries -
 def remove_plan_worktree(plan_dir, *, force=False):
-    """Remove this plan's worktree. The BRANCH is kept: an unlanded plan branch
+    """Remove this plan's worktree. An unmerged BRANCH is kept: it
     is the only copy of work nobody merged, and deleting it is §15.1's
-    operator-named decision, not a lifecycle transition. ``wt.teardown_worktree``
+    operator-named decision, not a lifecycle transition. A merged one goes with its worktree. ``wt.teardown_worktree``
     is the single implementation of the fixed order — ``repair`` (the
     moved-worktree recovery) -> the dirty-content refusal -> ``unlock`` ->
     ``remove``, and ``unlock`` + ``prune`` when the directory was deleted by
@@ -276,10 +317,14 @@ def remove_plan_worktree(plan_dir, *, force=False):
     root = repo_root(plan_dir) or Path(state["repo_root"])
     # Recomputed STRUCTURALLY, like `cleanup_group`: after a whole-project move
     # the re-resolved root is correct while the recorded absolute string is not.
-    path = pwt.plan_worktree_path(root, state["plan_slug"])
-    status, extra = wt.teardown_worktree(root, path, force)
+    path = _tree_path(root, state["plan_slug"], state["branch"])
+    tip, saved = _save_merged(root, path)
+    status, extra = wt.teardown_worktree(root, path, force, drop_ignored=bool(tip))
     git(["worktree", "prune"], root)
-    state["teardown"] = {"status": status, "detail": extra, "at": lst.now()}
+    kept = "kept"
+    if tip and status != "preserved":  # deletes only the tip that was just proven merged
+        kept = _delete_local_branch(root, state["branch"], tip)
+    state["teardown"] = {"status": status, "detail": extra, "saved": saved, "branch_local": kept, "at": lst.now()}
     pwt._save(plan_dir, state)
     if status != "preserved":
         pwt._clear_claim(root, state["plan_slug"])
@@ -287,7 +332,7 @@ def remove_plan_worktree(plan_dir, *, force=False):
                   slug=state["plan_slug"], status=status, path=str(path),
                   branch=state["branch"], detail=extra)
     return {"status": status, "path": str(path), "branch": state["branch"],
-            "detail": extra}
+            "detail": extra, "saved": saved, "branch_local": kept}
 
 
 def merged_refusal(plan_dir):
@@ -296,8 +341,8 @@ def merged_refusal(plan_dir):
     if land.get("landed_sha") or (land.get("park") or {}).get("kind") == "pr-merged-unexpected":
         return {"status": "refused", "reason": f"the plan's work is merged ({land.get('pr_url') or land.get('landed_sha')}); "
                 "retire-plan would mark finished work as abandoned",
-                "fix": "close it instead: `run.py finish <plan-dir>` after a land, or, when the local gates were red on "
-                       "the merged head, `run.py land-verify <plan-dir> --decision verified-on-box --note '<what you checked>'`"}
+                "fix": "close it instead: `run.py finish <plan-dir>` after a land, or, when the pull request was "
+                       "merged by hand or with red local gates, `run.py land-verify <plan-dir> --decision verified-on-box --note '<what you checked>'`"}
     return None
 
 
@@ -309,13 +354,13 @@ def retire_plan(plan_dir, *, reason=None):
     (item 2's "mark the plan retired in its state"); the worktree is removed
     ONLY when ``wt.teardown_worktree``'s dirty-content refusal lets it (§12.4 —
     never overridden with ``force`` here, so a dirty abandon PRESERVES its
-    content and reports the exact path instead of losing it). The BRANCH —
-    local and remote — is ALWAYS kept (§15.1): an abandoned plan's branch is the
+    content and reports the exact path instead of losing it). An UNMERGED
+    branch — local and remote — is ALWAYS kept (§15.1): it is the
     only copy of work nobody merged, and deleting it is an operator decision
     naming the branch, never a lifecycle transition this function makes on its
-    own. Reuses ``remove_plan_worktree`` for the worktree half rather than
-    re-deriving it; only the branch-kept default that function already has
-    applies here too, so nothing extra is needed for that half.
+    own. Work that is already on the default branch (merged by hand, where land
+    cannot push) closes completely: ``remove_plan_worktree`` saves the ignored
+    files, then removes the worktree and the local branch (owner decision C1).
 
     Idempotent — retiring an already-retired plan just re-reports its current
     worktree state. `run.py retire-plan` refuses a merged plan first (`merged_refusal`).
@@ -364,8 +409,7 @@ def retire_plan(plan_dir, *, reason=None):
     rsi.log_event(plan_dir, "plan_retired", session_ids=[], slug=slug,
                   status=result["status"], path=result["path"], branch=result["branch"],
                   reason=reason)
-    return {"status": result["status"], "path": result["path"], "branch": result["branch"],
-            "detail": result["detail"], "reason": reason}
+    return {**result, "reason": reason}
 
 
 # ---- uv environments (contract §5, "External uv environments", cleanup) ---------------
@@ -434,12 +478,18 @@ def main(argv=None):
                    help="remove a landed or retired plan's uv environments (the teardown retry)")
     g.add_argument("--prune-unmarked-uv", action="store_true",
                    help="list key folders with no owner.json idle for 7 days (dry run)")
-    p.add_argument("--apply", action="store_true", help="with --prune-unmarked-uv: remove them")
+    g.add_argument("--prune-merged-uv", action="store_true",
+                   help="list plans that own uv environments and whose pull request merged (dry run)")
+    p.add_argument("--apply", action="store_true",
+                   help="with --prune-unmarked-uv or --prune-merged-uv: remove them")
     a = p.parse_args(argv)
-    if a.apply and not a.prune_unmarked_uv:
-        p.error("--apply goes with --prune-unmarked-uv")
+    if a.apply and a.prune_plan_uv:
+        p.error("--apply goes with --prune-unmarked-uv or --prune-merged-uv")
     if a.prune_plan_uv:
         rc, out = prune_plan_uv_cli(a.prune_plan_uv)
+    elif a.prune_merged_uv:
+        import uv_merged  # noqa: PLC0415 — it imports land_pr_merged, which imports this module
+        rc, out = 0, uv_merged.prune_merged(apply=a.apply)
     else:
         rc, out = 0, uvp.prune_unmarked(apply=a.apply)
     print(json.dumps(out, indent=2))

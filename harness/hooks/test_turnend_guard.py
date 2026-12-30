@@ -348,6 +348,16 @@ def test_final_notification_after_interim_ends_it(tmp_path):
     assert run(tmp_path, payload(tmp_path, transcript_path=str(t))).returncode == 2
 
 
+def test_a_restart_of_the_tab_ends_an_agent_that_waited(tmp_path):
+    """2026-12-29: three agents of a tab counted as running for 25 hours; no notice comes after a restart."""
+    plant(tmp_path)
+    row = json.dumps({"type": "attachment", "attachment": {"hookName": "SessionStart:resume"}}, separators=(",", ":"))
+    t = _with_notes(tmp_path, INTERIM_NOTE, row)     # control: a message that only quotes the row changes nothing
+    assert run(tmp_path, payload(tmp_path, transcript_path=str(t))).returncode == 0
+    t.write_text(t.read_text() + row + "\n")
+    assert run(tmp_path, payload(tmp_path, transcript_path=str(t))).returncode == 2
+
+
 def reply_transcript(tmp_path, text):
     t = tmp_path / "reply.jsonl"
     t.write_text(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}) + "\n")
@@ -372,6 +382,11 @@ def reply_transcript(tmp_path, text):
     # An open line that names its dated follow-up is already in a dated timer (2026-12-12: blocked once).
     ("Done.\nNot checked: the first Monday run. Follow-up f3b346 reads it, due 2026-12-14.\nNext: x. Needs you: nothing", 0),
     ("Done.\n**Not checked**\n- The Monday run (follow-up f3b346, due 2026-12-14).\nNext: x. Needs you: nothing", 0),
+    # 2026-12-13: a "Still to do later" list of runnable work passed the guard (session e5e5c720).
+    ("Done.\n**Still to do later:**\n- D1: add a CLAUDE.md\nNext: x. Needs you: nothing", 2),
+    ("Done.\nTo do later: the cleanup.\nNext: x. Needs you: nothing", 2),
+    ("I will check it later.\nNext: x. Needs you: nothing", 0),
+    ("Done.\nLater: the night check (follow-up 4dbe60, due 2026-12-13).\nNext: x. Needs you: nothing", 0),
     # Past tense in prose is no open work (it blocked a finished item before 2026-12-09).
     ("I ran the two checks that my last reply left open.\nNext: x. Needs you: nothing", 0),
     # A check the agent itself skipped is open work; another actor's "did not check" is not.
@@ -380,6 +395,10 @@ def reply_transcript(tmp_path, text):
     # 2026-12-11: "I did not run <a 5-second check>" beside Next: nothing passed the guard.
     ("I did not run the suite.\nNext: nothing. Needs you: nothing", 2),
     ("The first audit did not run the cache check.\nNext: x. Needs you: nothing", 0),
+    # 2026-12-23: a skipped check offered for later passed, because "Needs you" named another action.
+    ("I did not examine the alert. Tell me if you want me to find its cause.\nNext: x. Needs you: connect the Mac.", 2),
+    ("I did not examine the alert. Follow-up 312194 reads it.\nNext: x. Needs you: connect the Mac.", 0),
+    ("Tell me if you want me to add a chart.\nNext: x. Needs you: connect the Mac.", 0),
     ('The guard matched the word "uncommitted" and `left open`.\nNext: x. Needs you: nothing', 0),
     ('The "State" file is uncommitted.\nNext: x. Needs you: nothing', 0),
     ('I checked it, but "I did not check" was quoted.\nNext: x. Needs you: nothing', 0),
@@ -400,6 +419,8 @@ def reply_transcript(tmp_path, text):
     ("PR 890 waits on `merge_when_green.py 890`.\nNext: x. Needs you: nothing", 0),
     # A dated Next: line is the dated timer the message asks for; undated still blocks.
     ("Left open: the glossary, until the hold lifts.\nNext: I ask by 2026-12-13. Needs you: nothing", 0),
+    # The date in a plan's folder name is no timer (2026-12-30: one fault hid, and the owner got the reply three times).
+    ("Left open: the glossary.\nNext: run `/plan-execute /r/_plans/the-glossary-2026-12-29`. Needs you: nothing", 2),
     ("Left open: the glossary, until the hold lifts.\nNext: later, I ask. Needs you: nothing", 2),
 ])
 def test_reply_contradiction_blocks_once(tmp_path, text, expected):
@@ -498,6 +519,17 @@ def test_a_bang_command_must_run_this_turn_before_it_is_handed_over(tmp_path, be
     if expected:
         assert "! kill 6379" in r.stderr
         assert run(tmp_path, pl).returncode == 0  # once per reply
+
+
+def test_one_block_names_every_fault_of_the_reply(tmp_path):
+    """2026-12-27: one fault per block, so the owner got the same answer three times."""
+    t = _bang_transcript(tmp_path, False, False)
+    reply = "I did not run it. I did not test the page.\nType `! kill 6379` in the prompt.\nNext: x. Needs you: nothing."
+    rows = t.read_text().replace(json.dumps(BANG_REPLY), json.dumps(reply))
+    t.write_text(rows)
+    r = run(tmp_path, payload(tmp_path, transcript_path=str(t)))
+    assert r.returncode == 2
+    assert all(x in r.stderr for x in ("I did not run", "I did not test", "! kill 6379"))
 
 
 @pytest.mark.parametrize("denied_cmd,expected", [

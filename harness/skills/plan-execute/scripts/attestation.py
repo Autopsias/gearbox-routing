@@ -173,6 +173,13 @@ def _load(path):
 
 
 def _parse_loaded(backend, data, events):
+    if backend == "agy":
+        usage = (data or {}).get("usage")
+        if not isinstance(usage, dict) or data.get("status") != "SUCCESS":
+            return None, None
+        # The CLI reports no served model, cache writes or price.
+        return None, _usage("agy-json", _count(usage.get("input_tokens")), _count(usage.get("output_tokens")),
+                            _count(usage.get("cache_read_tokens")), None)
     if backend == "codex":
         return None, _codex(events if events is not None else [data])
     if data is not None:

@@ -110,6 +110,11 @@ def make_repo(tmp_path, name, files):
         p.write_text(body)
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "init")
+    if ".pre-commit-config.yaml" in files:  # a healthy clone has the check switched on
+        hook = repo / ".git" / "hooks" / "pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 0\n")
+        hook.chmod(0o755)
     return repo
 
 

@@ -7,6 +7,7 @@ snapshot, so the parsing, the argv, the PPID and the process all stay real.
 import argparse
 import os
 import sys
+import time
 from pathlib import Path
 
 
@@ -67,4 +68,27 @@ def logged(text=None):
     return [ln for ln in lines if text is None or text in ln]
 
 
-# --------------------------------------------------------------------------
+def age_tree(path, age_days):
+    """Backdate every file/dir under `path` (and `path` itself), deepest
+    first -- restamping a child after its parent would bump the parent back
+    to now. Mirrors the `session_dirs` fixture's own re-stamp order above.
+
+    `follow_symlinks=False` is load-bearing: a bare os.utime() on a symlink
+    restamps its TARGET, not the link -- which would both leave the link's
+    own (fresh) mtime out of newest_mtime()'s reach and corrupt whatever the
+    link points at (a protected file, in the nested-veto tests).
+    """
+    stamp = time.time() - age_days * HOUR * 24
+    for root, dirs, files in os.walk(path, topdown=False, followlinks=False):
+        for name in dirs + files:
+            os.utime(os.path.join(root, name), (stamp, stamp), follow_symlinks=False)
+    os.utime(path, (stamp, stamp), follow_symlinks=False)
+
+
+def run_prune_sandboxed(roots, apply, now=None, registry=None, **overrides):
+    """run_prune with every root pinned to the sandbox, one line per call site."""
+    kwargs = dict(claude_root=roots.claude, codex_root=roots.codex,
+                  scratchpad_base=roots.scratch, tmp_cwd_dir=roots.tmpcwd,
+                  registry=[] if registry is None else registry, now=now)
+    kwargs.update(overrides)
+    return aj.run_prune(apply, **kwargs)

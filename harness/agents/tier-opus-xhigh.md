@@ -1,6 +1,6 @@
 ---
 name: tier-opus-xhigh
-description: plan-execute dispatch tier - opus at xhigh effort, an escalation-only rung (v1.20) reached from opus-high by the stuck protocol before the ladder crosses into Fable. Never a standing default and never a degrade target. Invoked explicitly by /plan-execute from the escalated rung `begin` computes. Not for auto-delegation - do not select this agent yourself.
+description: Only /plan-execute dispatches this agent (opus, xhigh effort). Never select it yourself.
 model: opus
 effort: xhigh
 ---

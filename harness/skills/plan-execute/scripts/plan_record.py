@@ -17,21 +17,39 @@ sharing one file. ``plan_ship`` re-exports ``record_plan``, so every existing
 caller (``land_push``, ``land_steps``, the CLI) is unchanged.
 """
 
+import os
 import re
 import shutil
+import tempfile
 from pathlib import Path
 
 import finish_repair as frp
 import plan_scope as ps
+import queue_clock as qc
 import worktree as wt
 
 RUNTIME_LOCAL = ("LAND_NOTICE.txt", "_worktrees/", ".land-run.lock", "_auto_clock.json.lock", "run_state.json.lock")
 PLANS_DIR = ps.PLANS_DIR              # ONE definition, in plan_scope
 GIT_TIMEOUT = 900
+QUEUE_WAIT = 3600
 
 
 def _git(args, cwd, **kw):
     return wt.git(args, cwd, timeout=GIT_TIMEOUT, **kw)
+
+
+def _commit(msg, target):
+    """`git commit` for the record. Its hooks can wait in the test queue: that wait has its own limit,
+    and GIT_TIMEOUT counts from the moment govrun starts the tests (2026-12-29: 11 of 15 min were wait)."""
+    with tempfile.TemporaryDirectory(prefix="record-commit-") as d:
+        marker = os.path.join(d, "acquired.json")
+        rc, out, err, stop, *_ = qc._spawn(["git", "commit", "-m", msg], target, {**os.environ, qc.MARKER_ENV: marker},
+                                           GIT_TIMEOUT, QUEUE_WAIT, marker)
+    if stop:
+        raise wt.WorktreeError(f"record-plan commit in {target} stopped ({stop}): the commit hooks did not end "
+                               f"in {QUEUE_WAIT} s of queue and {GIT_TIMEOUT} s of run")
+    return rc, out.strip(), err.strip()
+
 
 def _names(args, cwd, what):
     """Path list out of a `--name-only`-style git command, `-z` and NUL-split.
@@ -104,9 +122,10 @@ def _record_plan(target, plan_dir, message=None, *, keep_ignored_local=False):
             and not _names(["ls-files", "--", pathspec], target, pathspec)):
         _assert_only(target, pathspec)
         return {"status": "kept-local", "pathspec": pathspec, "sha": None}
+    _refuse_links(target, plan_dir, pathspec)
     if dest.exists():
         shutil.rmtree(dest)
-    shutil.copytree(plan_dir, dest)
+    shutil.copytree(plan_dir, dest, symlinks=True)     # never the bytes a link points to
     _keep_runtime_local(target, dest, pathspec)
     dropped = _drop_ignored(target, dest, pathspec)
     _repair(target, plan_dir, pathspec)
@@ -116,7 +135,7 @@ def _record_plan(target, plan_dir, message=None, *, keep_ignored_local=False):
         return {"status": "already-recorded", "pathspec": pathspec, "sha": None,
                 "dropped_ignored": dropped}
     msg = message or f"plan({plan_dir.name}): record"
-    rc, out, err = _git(["commit", "-m", msg], target)
+    rc, out, err = _commit(msg, target)
     if rc != 0 and wt._hooks_rewrote_the_tree(target):
         _git(["add", "--", pathspec], target, check=True)
         _assert_only(target, pathspec)
@@ -125,13 +144,35 @@ def _record_plan(target, plan_dir, message=None, *, keep_ignored_local=False):
         if _git(["diff", "--cached", "--quiet", "--", pathspec], target)[0] == 0:
             return {"status": "already-recorded", "pathspec": pathspec, "sha": None,
                     "dropped_ignored": dropped}
-        rc, out, err = _git(["commit", "-m", msg], target)
+        rc, out, err = _commit(msg, target)
     if rc != 0:
         raise wt.WorktreeError(f"record-plan commit failed in {target}: {(err or out).strip()}{frp.note()}")
     _, sha, _ = _git(["rev-parse", "HEAD"], target, check=True)
     names = _names(["show", "--name-only", "--format=", sha], target, sha)
     return {"status": "recorded", "pathspec": pathspec, "sha": sha, "files": names,
             "dropped_ignored": dropped}
+
+
+def _refuse_links(target, plan_dir, pathspec):
+    """Refuse a record that holds a link, before anything is copied.
+
+    ``copytree`` followed links, so a link in ``_evidence/`` put the text of a file from
+    outside the plan into the pushed commit. ``finish`` refuses every link in a
+    record too, but only after the merge. Runtime-local and git-ignored paths never enter a
+    record, so a link there is fine.
+    """
+    links = []
+    for base, dirs, files in os.walk(plan_dir):
+        inner = Path(base).relative_to(plan_dir)
+        links += [(inner / n).as_posix() for n in dirs + files if (Path(base) / n).is_symlink()]
+        dirs[:] = [d for d in dirs if (inner / d).as_posix() + "/" not in RUNTIME_LOCAL]
+    links = [n for n in links if n not in {r.rstrip("/") for r in RUNTIME_LOCAL}]
+    kept = [n for n in links
+            if _git(["check-ignore", "-q", "--no-index", "--", f"{pathspec}/{n}"], target)[0] != 0]
+    if kept:
+        raise wt.WorktreeError(
+            f"the plan record holds {len(kept)} link(s), and a record holds only files: {kept[:5]}. "
+            f"In {plan_dir}, put a copy of the text there, or remove the link. Nothing was copied.")
 
 
 def _keep_runtime_local(target, dest, pathspec):
@@ -194,7 +235,7 @@ def _drop_ignored(target, dest, pathspec):
     for entry in out.split("\0"):
         if not entry.startswith("!! "):
             continue
-        victim = (Path(target) / entry[3:]).resolve()
+        victim = Path(target).resolve() / entry[3:].rstrip("/")   # a link is dropped, not its target
         if victim == dest:
             # `--ignored=matching` reports a directory that itself matches a
             # pattern INSTEAD of recursing into it, so an ignore rule covering the
@@ -207,7 +248,7 @@ def _drop_ignored(target, dest, pathspec):
                 "can never be committed. Remove the .gitignore pattern that matches it.")
         if dest not in victim.parents:
             continue
-        if victim.is_dir():
+        if victim.is_dir() and not victim.is_symlink():
             shutil.rmtree(victim)
         else:
             victim.unlink(missing_ok=True)

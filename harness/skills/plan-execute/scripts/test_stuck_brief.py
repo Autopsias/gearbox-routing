@@ -666,3 +666,24 @@ def test_the_PRODUCTION_indeterminate_route_arms_and_still_charges_nothing(plan,
     assert sp.armed(rec), rec
     assert state["rework_count"] == 0                # and charges nobody
     assert state["gate_status"]["g"] == "pending"    # gate stays re-runnable
+
+
+def test_unchanged_review_surface_bullets_arm_stuck_protocol(plan):
+    """Zero-edit rework fails with bulleted still-open findings (no JSON array);
+    stuck_protocol must still sign them as review-findings so escalation climbs."""
+    attempt1 = (
+        '```json\n[{"file": "Makefile", "line": 39, "severity": "high", '
+        '"summary": "Recipe uses pipefail under default sh"}]\n```'
+    )
+    attempt2 = (
+        "llm-review: FAILED — attempt 2 and no file in the reviewed surface changed "
+        "since attempt 1, which left 1 blocking finding(s) open. They are still open:\n"
+        "  - 291a70993a  Makefile:39  [high]  Recipe uses pipefail under default sh\n"
+    )
+    sig2 = sp.signature(attempt2)
+    assert sig2["armable"] is True and sig2["keys"] == ["makefile|high"], sig2
+    first = _fail_gate(plan, attempt1)
+    assert "stuck_protocol" not in first
+    second = _fail_gate(plan, attempt2)
+    assert second["stuck_protocol"]["triggered"] and sp.armed(_stuck_rec(plan))
+    assert "makefile|high" in second["stuck_protocol"]["carried"]

@@ -24,6 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from host_id import host_fields, same_host  # noqa: F401  (host_fields re-exported for ship_locks)
+import orchestrator_ctx as octx
 import safe_json as sj
 
 STALE_LOCK_SECONDS = 3600  # 1 hour
@@ -56,14 +57,16 @@ def _default_state():
     }
 
 
-def load_state(plan_dir):
+def load_state_with_halt_flag(plan_dir):
+    """Only a recorded boolean can confirm clearance. Keep the usual state fallback."""
     p = Path(plan_dir) / "run_state.json"
-    if not p.exists():
-        return _default_state()
-    # Guard the parsed VALUE, not just the parse: valid JSON that is a list or a
-    # scalar would make every `state.get(...)` below raise AttributeError.
-    state = sj.load_dict(p.read_bytes())
-    return _default_state() if state is None else state
+    state = sj.load_dict(p.read_bytes()) if p.exists() else None
+    flag = sj.get_bool(sj.get_dict(state, "halt"), "set")
+    return (_default_state() if state is None else state), flag
+
+
+def load_state(plan_dir):
+    return load_state_with_halt_flag(plan_dir)[0]
 
 
 def save_state(plan_dir, state):
@@ -122,11 +125,9 @@ def is_halted(plan_dir):
 
 def record_batch(plan_dir, session_ids, result, *, harness=None):
     state = load_state(plan_dir)
-    # Nested clients can inherit both IDs. Only the orchestrator owns the stop check.
-    client = harness or ("codex" if os.environ.get("CODEX_THREAD_ID") and not os.environ.get("CLAUDE_CODE_SESSION_ID") else "claude")
-    key = "CODEX_THREAD_ID" if client == "codex" else "CLAUDE_CODE_SESSION_ID"
+    client, session = octx.running_session(harness)
     state["last_batch"] = {"at": _now(), "session_ids": list(session_ids), "result": result,
-                           "orchestrator_client": client, "orchestrator_session_id": os.environ.get(key),
+                           "orchestrator_client": client, "orchestrator_session_id": session,
                            "orchestrator_terminal": os.environ.get("ORCA_TERMINAL_HANDLE")}
     save_state(plan_dir, state)
 
@@ -402,14 +403,13 @@ def acquire_lock(plan_dir):
         except OSError:
             info = {}
         if not lock_stale(info):
-            foreign = ("" if lock_on_this_host(info) else
-                       f" This lock was taken on ANOTHER machine ({info.get('host')}); this host "
-                       "cannot tell whether that process is alive, so it is never reclaimed here.")
-            raise LockError(
-                f"another /plan-execute appears to be running (pid={info.get('pid')}, "
-                f"host={info.get('host')}, started={info.get('started_at')}). "
-                f"If it is stale, remove {lp} and retry.{foreign}"
-            )
+            pid = info.get("pid")
+            dead = isinstance(pid, int) and not _pid_alive(pid)
+            if not lock_on_this_host(info):
+                hint = f" This lock was taken on ANOTHER machine ({info.get('host')}); this host cannot tell whether that process is alive, so it is never reclaimed here."
+            else:
+                hint = f" The recorded pid is no longer running on this host; if no batch is running, run `run.py release {plan_dir}` and retry." if dead else f" If it is stale, run `run.py release {plan_dir}` and retry."
+            raise LockError(f"another /plan-execute appears to be running (pid={pid}, host={info.get('host')}, started={info.get('started_at')}).{hint}")
         # stale -> overwrite
     token = _now()
     _atomic_write(
@@ -442,16 +442,16 @@ def release_lock(plan_dir):
         log_event(plan_dir, "lock_released")
 
 
-# --------------------------------------------------------------------------
-# Dispatch receipts (TEL-01 attestation handoff) — a background Agent-tool
-# completion carries no usage telemetry of its own, so "which model actually
-# served this session" is only knowable through an explicit correlation step:
-# the orchestrator calls `run.py record-receipt <sid> --agent-id <id>
-# [--transcript <path>]` AFTER the Agent call returns and BEFORE apply/verify
-# resolution. Landing it in run_state.json (rather than a separate file) means
-# it survives crash/compaction/resume exactly like the halt flag and the lock
-# token already do.
-# --------------------------------------------------------------------------
+def release_lock_if_batch_settled(plan_dir, statuses):
+    """Release `.lock` once every session in `last_batch` is DONE/WONTFIX."""
+    batch = (load_state(plan_dir).get("last_batch") or {}).get("session_ids") or []
+    if batch and _lock_path(plan_dir).exists() and all(statuses.get(sid) in ("DONE", "WONTFIX") for sid in batch):
+        release_lock(plan_dir)
+        return True
+    return False
+
+
+# Dispatch receipts (TEL-01): stored in run_state.json by `record-receipt` so they survive resume.
 def record_receipt(plan_dir, session_id, *, agent_id, transcript=None, backend="claude",
                    attested=None, generation=None, attempt=None, usage=None, usage_base=None,
                    inline_fix=None, route=None, attempt_id=None):
@@ -504,23 +504,23 @@ def get_receipt(plan_dir, session_id):
     return sj.get_dict(sj.get_dict(load_state(plan_dir), "dispatch_receipts"), session_id)
 
 
-# --------------------------------------------------------------------------
 # NDJSON event log
-# --------------------------------------------------------------------------
 def log_event(plan_dir, event_type, **fields):
-    rec = {"ts": _now(), "event": event_type, "auto_mode": load_state(plan_dir).get("auto_mode") is True}
-    rec.update(fields)
-    line = json.dumps(rec, ensure_ascii=False)
+    auto_mode, auto_mode_source = __import__("auto_policy_state").log_event_auto_fields(plan_dir)
+    rec = {"ts": _now(), "event": event_type, "auto_mode": auto_mode, "auto_mode_source": auto_mode_source, **octx.log_fields()}
+    rec.update({("lease_id" if k == "token" else f"{k[:-6]}_lease_id" if k.endswith("_token") else k): v for k, v in fields.items()})
+    if event_type == "auto_decision":
+        __import__("auto_policy_state").normalize_auto_decision_fields(rec)
+    if event_type == "dispatch_started" and auto_mode:
+        rec["owner_tracking"] = 1
     with open(Path(plan_dir) / "run.ndjson", "a") as f:
-        f.write(line + "\n")
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
 # --------------------------------------------------------------------------
 # OR-01 (S05 2026-07-03): transport-retry + commit-boundary + subagent-death
-# checkpoint logging. Thin convenience wrappers over log_event so every
-# retry/surface/checkpoint decision lands in run.ndjson with a stable event
-# name the orchestrator (and evidence greps) can rely on. The decision logic
-# itself lives in transport.py — this module only persists it.
+# checkpoint logging. Use stable event names for evidence queries.
+# The decision logic lives in transport.py.
 # --------------------------------------------------------------------------
 def log_retry_attempt(plan_dir, session_id, decision, **extra):
     """Log one transport-retry decision (a `transport.RetryDecision`, or any
@@ -566,5 +566,5 @@ def log_subagent_death_checkpoint(plan_dir, session_id, checkpoint, **fields):
 # Re-exports for auto_mode callers (s06 verify.py:405, s09 run.py:3387); lazy to avoid circular import.
 def get_auto_mode(plan_dir, args=None):
     return __import__("auto_policy").get_auto_mode(plan_dir, args)
-def set_auto_mode(plan_dir, enabled):
-    return __import__("auto_policy").set_auto_mode(plan_dir, enabled)
+def set_auto_mode(plan_dir, enabled, *, source=None):
+    return __import__("auto_policy").set_auto_mode(plan_dir, enabled, source=source)

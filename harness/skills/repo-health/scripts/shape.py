@@ -10,6 +10,7 @@ from the scorecard as a result.
 
 Imports common only: health.py imports this, never the other way round.
 """
+import os
 import re
 from pathlib import Path
 
@@ -219,6 +220,14 @@ def detect_shape(repo, files):
     hooks = any(f.startswith((".pre-commit-config", "githooks/")) for f in files)
     return {"py": py, "js": js, "workflows": wfs, "manifests": manifests,
             "locks": locks, "hooks": hooks}
+
+
+def commit_gate_on(repo):
+    """True when git runs a pre-commit hook in this clone. A tracked config is not enough: each clone
+    must switch it on, and four repositories in use never did."""
+    rc, out = run(["git", "rev-parse", "--git-path", "hooks/pre-commit"], repo)  # honours core.hooksPath
+    hook = Path(repo) / out.strip()
+    return rc == 0 and hook.is_file() and os.access(hook, os.X_OK)
 
 
 def unpinned_requirements(repo, files, tracked=None):

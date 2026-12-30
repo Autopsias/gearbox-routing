@@ -236,6 +236,9 @@ def report_hook(out, slots):
         f"exists={'yes' if exists else 'no'} "
         f"executable={'yes' if exists and os.access(hook, os.X_OK) else 'no'} "
         f"settings={settings}")
+    agy = Path.home() / ".gemini" / "config" / "hooks.json"
+    if agy.is_file():
+        out(f"hook in Antigravity: wired={'yes' if 'governor-hook' in _read_text(agy) else 'no (gearbox deploy adds it)'}")
 
 
 def report_errors(out):

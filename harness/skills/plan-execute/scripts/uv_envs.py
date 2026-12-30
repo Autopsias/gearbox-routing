@@ -444,3 +444,27 @@ def local_gate(plan_dir, session_id, cwd=None, locked=None):
             raise LockRefused(f"cannot create the bytecode folder under {pyc}: {e}") from e
         yield {"PYTHONPYCACHEPREFIX": prefix, "UV_PROJECT_ENVIRONMENT": str(venv),
                "UV_CACHE_DIR": str(uv_cache_dir(plan_dir, session_id, wr, "gate"))}
+
+
+@contextlib.contextmanager
+def applied_uv_env(plan_dir, session_id, cwd, *, locked=None):
+    """Temporarily apply ``local_gate`` env to ``os.environ`` for a subprocess call.
+
+    Used by ``worktree.commit_member`` so pre-commit hooks running ``uv run``
+    inside a locked session worktree target the session's external virtualenv
+    instead of creating an in-tree ``.venv/`` that fails ``locked_checks``.
+    """
+    with local_gate(plan_dir, session_id, cwd=cwd, locked=locked) as env:
+        if not env:
+            yield env
+            return
+        saved = {k: os.environ.get(k) for k in env}
+        os.environ.update(env)
+        try:
+            yield env
+        finally:
+            for k, old in saved.items():
+                if old is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = old

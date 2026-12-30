@@ -122,11 +122,10 @@ def refused(payload):
     if not isinstance(ti, dict):
         return f"a {tool} call whose tool_input is not an object"
     if tool in FILE_TOOLS:
-        path = ti.get("file_path") or ti.get("notebook_path") or ""
-        if not isinstance(path, str):
+        paths = [p for p in (ti.get("file_path"), ti.get("notebook_path")) if p]  # a call may carry both
+        if not all(isinstance(p, str) for p in paths):
             return f"a {tool} call whose file path is not a string"
-        norm = _fold(path)
-        return path if f"/{MARK}/" in "/" + norm and not _tmp_fixture(norm) else None
+        return next((p for p in paths if f"/{MARK}/" in "/" + _fold(p) and not _tmp_fixture(_fold(p))), None)
     cmd = ti.get("command") if tool == "Bash" else None
     if tool == "Bash" and not isinstance(cmd, str):
         return "a Bash call whose command is not a string"

@@ -13,7 +13,8 @@ four design reviews:
 - `over-engineering` — a quick scan for what can go. The deep audit is the
   `declutter` skill.
 - `trust-ladder` — counts the repo's rules against its checks, and names at most
-  five rules that could move to a stronger check.
+  five rules that could move to a stronger check. It also searches for places that
+  still have a fault which the repo already repaired elsewhere.
 - `test-value` — which tests earn their place. It counts mocks and reach into
   private names per test file, measures per-test coverage on one suite, and
   judges at most ten tests that own no line of their own.

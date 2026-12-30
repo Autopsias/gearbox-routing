@@ -121,3 +121,4 @@ rm -r ~/.claude/skills/travel-class-router ~/.claude/skills/office-source-packet
 - The review costs several model runs per round, and it repeats until no must-fix is open or the round cap is hit. Hitting the cap with anything open gives a not-ready verdict.
 - A run with a missing tool (no web search, no notes folder) degrades and says so. It does not pretend the check happened.
 - The run ends at a human gate. The verdict is read-only until you acknowledge the full finding set.
+- Two reviewer scripts (`council_reviewer.py`, `council_select.py`) and `office-update`'s `route_checks.py` are not in this repo. The skills say so and use the standard reviewer, or check every claim again.

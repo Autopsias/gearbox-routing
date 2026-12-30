@@ -32,6 +32,28 @@ def _dispatch(plan, capsys, harness, **kwargs):
     return text, event.get("verify_skills", {}).get("s01", {}).get("path")
 
 
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+def test_dispatch_refreshes_only_the_old_generated_rework_rule(tmp_path, capsys, ssot, egress_root, harness):
+    import repo_verify
+
+    ssot("anthropic", openai_status="lane_scoped")
+    plan = _build(tmp_path, [])
+    path = plan / "sessions/s01.prompt.md"
+    old = ("- If a gate (or the evidence check) fails, you are re-dispatched with the "
+           "failure attached (up to 2 rework attempts), then the session halts.")
+    verify = repo_verify.sb.gen_verify_section({"gates": ["check"], "on_fail": "rework", "max_rework": 2})
+    assert "automatic mode" in verify and "2 rework attempts" in verify
+    expected = next(line for line in verify.splitlines() if "automatic mode" in line)
+    original = path.read_text().replace("## Implementation notes", old + "\n" + verify.replace(expected, old) + "\n## Implementation notes")
+    path.write_text(original)
+    text, receipt = _dispatch(plan, capsys, harness)
+    assert receipt is None
+    assert text.count(old) == 1 and text.count(expected) == 1
+    assert path.read_text() == original
+    halt = repo_verify.sb.gen_verify_section({"gates": ["check"], "on_fail": "halt"})
+    assert "halts immediately" in halt and "automatic mode" not in halt
+
+
 @pytest.mark.parametrize("skills,preferred", [
     ([], None), ([AGENTS], AGENTS), ([CLAUDE], CLAUDE), ([CLAUDE, AGENTS], AGENTS),
 ])
@@ -182,3 +204,41 @@ def test_isolated_worker_uses_its_own_tree_for_discovery_and_diff(tmp_path, caps
     assert _validate(plan)["status"] == "ok"
     (tree / "src/alpha.py").write_text("VALUE = 2")
     assert _validate(plan)["status"] == "semantic_error"
+
+
+_CHANGE = {"result": "pass", "coverage": "change_exercised", "journey_ids": ["j1"],
+           "tested_config": "flag=on", "evidence": ["run.txt"]}
+_SMOKE = {"result": "pass", "coverage": "smoke_only", "blind_spot": "the new path"}
+
+
+@pytest.mark.parametrize("claim", [
+    {"result": "pass"}, {"result": "pass", "coverage": None}, {"result": "pass", "evidence": "ran"},
+    _CHANGE, {**_CHANGE, "tested_config": "defaults", "evidence": "3 passed"}, _SMOKE,
+    {**_SMOKE, "result": "not_run", "reason": "no runner"},
+    {"result": "pass", "tested_config": ""}, {"result": "pass", "coverage": ""}, {**_SMOKE, "tested_config": ""},
+])
+def test_coverage_accepted(claim):
+    assert run.cp.verify_skill_violations({"verify_skill": claim}) == []
+
+
+@pytest.mark.parametrize("claim", [
+    {**_SMOKE, "blind_spot": " "}, {"result": "pass", "coverage": "smoke_only"}, {**_SMOKE, "blind_spot": 1},
+    {**_CHANGE, "result": "not_run", "reason": "skipped"}, {**_CHANGE, "result": "fail", "waiver": "base abc"},
+    {**_CHANGE, "journey_ids": []}, {**_CHANGE, "journey_ids": "j1"}, {**_CHANGE, "journey_ids": [""]},
+    {**_CHANGE, "tested_config": ""}, {**_CHANGE, "tested_config": " "}, {**_CHANGE, "tested_config": 3},
+    {**_CHANGE, "tested_config": {"flag": True}}, {**_CHANGE, "evidence": {"a": 1}},
+    {**_CHANGE, "coverage": "full"}, {**_CHANGE, "coverage": ["smoke_only"]},
+])
+def test_coverage_refused(claim):
+    assert run.cp.verify_skill_violations({"verify_skill": claim})
+
+
+@pytest.mark.parametrize("detail", [{"journey_ids": "j1"}, {"tested_config": 3}, {"tested_config": {}},
+                                    {"tested_config": {"result": "fail"}}, {"blind_spot": []}])
+def test_malformed_details_without_coverage_refused(detail):
+    assert run.cp.verify_skill_violations({"verify_skill": {"result": "pass", **detail}})
+
+
+def test_scalar_closeout_evidence_is_not_execution_evidence():
+    claim = {k: v for k, v in _CHANGE.items() if k != "evidence"}
+    assert run.cp.verify_skill_violations({"verify_skill": claim, "evidence": "run.txt"})

@@ -59,9 +59,10 @@
       "PLAN_EXECUTE_REVIEW_SCOPE",
       "PLAN_EXECUTE_REVIEW_EXCLUDE",
       "PLAN_EXECUTE_HARNESS",
+      "PLAN_EXECUTE_REVIEWER",
       "PLAN_EXECUTE_ROUTING_SSOT"
     ],
-    "success_criteria": "exit 0. Runs `claude -p \"/code-review low\" --output-format json` against the session's diff -- `git diff $PLAN_EXECUTE_REVIEW_BASE` when that names the commit the session started from, else `git diff HEAD` -- and parses the reviewer's findings block. PASS REQUIRES A PARSEABLE, EMPTY FINDINGS BLOCK -- exit 0 from the CLI is NOT enough. Three outcomes: 0 = empty findings block; 1 = >=1 finding; 2 = INDETERMINATE (no parseable block after one retry, or empty/invalid stdout, or is_error). 2 is a FAILURE, never a pass: a headless session can exit 0 having emitted nothing, and a gate that cannot tell 'no findings' from 'no output' is the silent-green bug this framework already shipped twice. Intent-into-review: PLAN_EXECUTE_INTENT_FILE (or --intent-file) feeds the session's ## Work text to the reviewer inside UNTRUSTED-DATA markers so a deliberate choice classifies ask-user; the exit code is computed from the findings count alone, so intent can only downgrade an action, never clear a finding. AN EMPTY REVIEWED SURFACE IS INDETERMINATE, NOT A PASS: once a session COMMITS its work `git diff HEAD` is empty, the reviewer is handed nothing, and its empty findings array reads as green -- measured on every session of the model-portability plan. Set PLAN_EXECUTE_REVIEW_BASE (or --base) to the session's starting commit so committed work is reviewed; an unresolvable base is INDETERMINATE too, since it diffs nothing. THE REVIEWED SURFACE IS THIS SESSION'S, NOT THE WORKING TREE'S: with PLAN_EXECUTE_PLAN_DIR (and PLAN_EXECUTE_SESSION) set, untracked files under ANOTHER plan, or under another session's _evidence/, are dropped -- measured on s03, where 5 of 6 blocking findings were against already-EXECUTED evidence scripts the session could not fix, since editing a script after it produced a recorded result destroys the thing that makes it evidence. Every dropped path is PRINTED with its reason: an exclusion that silently shrinks the surface is the same silent-green class as the empty surface above. Unset plan context means the rule cannot be evaluated and does not fire.",
+    "success_criteria": "The cross-family reviewer must attest the prepared surface and return no blocking findings. Exit 1 reports findings. Exit 2 is indeterminate.",
     "fixture_fake": {
       "returncode": 0,
       "stdout": "[llm-review-gate] level=low verdict=empty findings=0 (fixture)"
@@ -89,9 +90,10 @@
       "PLAN_EXECUTE_REVIEW_SCOPE",
       "PLAN_EXECUTE_REVIEW_EXCLUDE",
       "PLAN_EXECUTE_HARNESS",
+      "PLAN_EXECUTE_REVIEWER",
       "PLAN_EXECUTE_ROUTING_SSOT"
     ],
-    "success_criteria": "exit 0. Runs `claude -p \"/code-review medium\" --output-format json` against the session's diff -- `git diff $PLAN_EXECUTE_REVIEW_BASE` when that names the commit the session started from, else `git diff HEAD` -- and parses the reviewer's findings block. PASS REQUIRES A PARSEABLE, EMPTY FINDINGS BLOCK -- exit 0 from the CLI is NOT enough. Three outcomes: 0 = empty findings block; 1 = >=1 finding; 2 = INDETERMINATE (no parseable block after one retry, or empty/invalid stdout, or is_error). 2 is a FAILURE, never a pass: a headless session can exit 0 having emitted nothing, and a gate that cannot tell 'no findings' from 'no output' is the silent-green bug this framework already shipped twice. Intent-into-review: PLAN_EXECUTE_INTENT_FILE (or --intent-file) feeds the session's ## Work text to the reviewer inside UNTRUSTED-DATA markers so a deliberate choice classifies ask-user; the exit code is computed from the findings count alone, so intent can only downgrade an action, never clear a finding. AN EMPTY REVIEWED SURFACE IS INDETERMINATE, NOT A PASS: once a session COMMITS its work `git diff HEAD` is empty, the reviewer is handed nothing, and its empty findings array reads as green -- measured on every session of the model-portability plan. Set PLAN_EXECUTE_REVIEW_BASE (or --base) to the session's starting commit so committed work is reviewed; an unresolvable base is INDETERMINATE too, since it diffs nothing. THE REVIEWED SURFACE IS THIS SESSION'S, NOT THE WORKING TREE'S: with PLAN_EXECUTE_PLAN_DIR (and PLAN_EXECUTE_SESSION) set, untracked files under ANOTHER plan, or under another session's _evidence/, are dropped -- measured on s03, where 5 of 6 blocking findings were against already-EXECUTED evidence scripts the session could not fix, since editing a script after it produced a recorded result destroys the thing that makes it evidence. Every dropped path is PRINTED with its reason: an exclusion that silently shrinks the surface is the same silent-green class as the empty surface above. Unset plan context means the rule cannot be evaluated and does not fire. TIMEOUT RAISED FROM A MEASUREMENT, NOT A GUESS: a real 25-file / 4,656-insertion diff took 660s per attempt (1,329s wall for two), so the old 300s ceiling killed the reviewer mid-review twice and reported INDETERMINATE. Per-attempt is now 900s (measured + ~36% slack) and the registry timeout 2,000s (2x plus startup). Raise it again only from another measured run.",
+    "success_criteria": "The cross-family reviewer must attest the prepared surface and return no blocking findings. Exit 1 reports findings. Exit 2 is indeterminate.",
     "fixture_fake": {
       "returncode": 0,
       "stdout": "[llm-review-gate] level=medium verdict=empty findings=0 (fixture)"
@@ -106,10 +108,10 @@
     "argv": [
       "/bin/sh",
       "-c",
-      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level high --stop-after-round 2 --timeout 1500"
+      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level high --stop-after-round 2 --timeout 1500 --specialists"
     ],
     "cwd": ".",
-    "timeout": 3120,
+    "timeout": 4020,
     "env_allowlist": [
       "PLAN_EXECUTE_INTENT_FILE",
       "PLAN_EXECUTE_BLOCKING_RULE",
@@ -119,13 +121,15 @@
       "PLAN_EXECUTE_REVIEW_SCOPE",
       "PLAN_EXECUTE_REVIEW_EXCLUDE",
       "PLAN_EXECUTE_HARNESS",
+      "PLAN_EXECUTE_REVIEWER",
       "PLAN_EXECUTE_ROUTING_SSOT"
     ],
-    "success_criteria": "exit 0. Runs `claude -p \"/code-review high\" --output-format json` against the session's diff -- `git diff $PLAN_EXECUTE_REVIEW_BASE` when that names the commit the session started from, else `git diff HEAD` -- and parses the reviewer's findings block. PASS REQUIRES A PARSEABLE, EMPTY FINDINGS BLOCK -- exit 0 from the CLI is NOT enough. Three outcomes: 0 = empty findings block; 1 = >=1 finding; 2 = INDETERMINATE (no parseable block after one retry, or empty/invalid stdout, or is_error). 2 is a FAILURE, never a pass: a headless session can exit 0 having emitted nothing, and a gate that cannot tell 'no findings' from 'no output' is the silent-green bug this framework already shipped twice. Intent-into-review: PLAN_EXECUTE_INTENT_FILE (or --intent-file) feeds the session's ## Work text to the reviewer inside UNTRUSTED-DATA markers so a deliberate choice classifies ask-user; the exit code is computed from the findings count alone, so intent can only downgrade an action, never clear a finding. AN EMPTY REVIEWED SURFACE IS INDETERMINATE, NOT A PASS: once a session COMMITS its work `git diff HEAD` is empty, the reviewer is handed nothing, and its empty findings array reads as green -- measured on every session of the model-portability plan. Set PLAN_EXECUTE_REVIEW_BASE (or --base) to the session's starting commit so committed work is reviewed; an unresolvable base is INDETERMINATE too, since it diffs nothing. THE REVIEWED SURFACE IS THIS SESSION'S, NOT THE WORKING TREE'S: with PLAN_EXECUTE_PLAN_DIR (and PLAN_EXECUTE_SESSION) set, untracked files under ANOTHER plan, or under another session's _evidence/, are dropped -- measured on s03, where 5 of 6 blocking findings were against already-EXECUTED evidence scripts the session could not fix, since editing a script after it produced a recorded result destroys the thing that makes it evidence. Every dropped path is PRINTED with its reason: an exclusion that silently shrinks the surface is the same silent-green class as the empty surface above. Unset plan context means the rule cannot be evaluated and does not fire.",
+    "success_criteria": "The cross-family reviewer must attest the prepared surface and return no blocking findings. Exit 1 reports findings. Exit 2 is indeterminate.",
     "fixture_fake": {
       "returncode": 0,
       "stdout": "[llm-review-gate] level=high verdict=empty findings=0 (fixture)"
     },
+    "specialists_note": "2026-12-25 (owner decision): --specialists adds three specialist reviewers and a refuter to the first review round at land; a session gate ignores the flag. The timeout grew from 3120 to 4020 for their 900 s limit. Remove the flag to turn them off. See scripts/specialist_review.py.",
     "_note": "ADDED (plan-framework-upgrade s10, RV-01) on the strength of s01's BINDABLE probe verdict, which proved main-tree AND in-worktree binding -- both matter, because isolated parallel-group members run their gates inside their own worktree. PROVEN BEFORE INSTALL, not asserted: fixtures/llm-review-gate/rerun.sh plants an off-by-one, runs every INSTALLED level, and exits non-zero if the plant is missed, if the clean allow-control fails, if an intent block claiming the bug is deliberate clears it, or if any of the three captured INDETERMINATE responses (empty result / conversational summary with no findings block / zero-byte stdout, all exit 0) passes. The harness runs under the same restricted env allowlist run_deploy_argv imposes in production. Distinct from code-review-gate ON PURPOSE: that id is the DETERMINISTIC pytest/lint gate and is not overloaded. TIMEOUTS are 4x the slowest wall measured on a ~10-line fixture diff (165s at this level); a real multi-file diff reviews slower, so if this ever times out raise it from a MEASURED run rather than guessing -- a timeout arrives in the feedback file as one line and is indistinguishable from a real finding. TIMEOUTS REALIGNED TO THE MEASURED VALUES 2026-08-21: this bundled default had drifted BELOW the gearbox project copy at all three levels (low 180/420, medium 900/2000, high 660/1380) while the project copy carried values raised from real measured runs. The project copy WINS, so gearbox never felt it -- but a fresh checkout, an adopting repo, and the deployed ~/.claude tree all run THIS file, and each would stall INDETERMINATE on a clock exactly as the raising session did. A note in this registry says 'if you change one, change the other'; three separate raises had changed only one. Now low 300/720, medium 1500/3200, high 1500/3120. Medium's figure is the measurement: a 46-file / 5,147-line surface exceeded 900s TWICE, and scaling the measured 660s@25-files to 46 gives ~1,215s, so 1500s is that plus ~23% slack. Raise again only from another measured run, and prefer SHRINKING the reviewed surface -- at 46 files one pass is sampling, not covering.",
     "indeterminate_exit": 2,
     "at_land": true
@@ -135,7 +139,7 @@
     "argv": [
       "/bin/sh",
       "-c",
-      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level low --reviewer codex --stop-after-round 2 --timeout 1200"
+      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level low --cross-family-alias --stop-after-round 2 --timeout 1200"
     ],
     "cwd": ".",
     "timeout": 2400,
@@ -148,9 +152,10 @@
       "PLAN_EXECUTE_REVIEW_SCOPE",
       "PLAN_EXECUTE_REVIEW_EXCLUDE",
       "PLAN_EXECUTE_HARNESS",
+      "PLAN_EXECUTE_REVIEWER",
       "PLAN_EXECUTE_ROUTING_SSOT"
     ],
-    "success_criteria": "exit 0. Same contract as `llm-review-low`, but `--reviewer codex` routes the review to a Codex CLI process instead of the on-box Claude reviewer -- CROSS-FAMILY: the family that did NOT write the code reviews it, on the premise that a model most often MISSES the bug categories it most often PRODUCES. Runs `codex exec` (headless, JSON) against the session's diff -- `git diff $PLAN_EXECUTE_REVIEW_BASE` when that names the commit the session started from, else `git diff HEAD` -- and parses the reviewer's findings block. PASS REQUIRES A PARSEABLE, EMPTY FINDINGS BLOCK -- exit 0 from the CLI is NOT enough. Three outcomes: 0 = empty findings block; 1 = >=1 finding; 2 = INDETERMINATE (no parseable block after one retry, or empty/invalid stdout, or is_error). 2 is a FAILURE, never a pass. THIS GATE IS READ-ONLY: it raises findings, it never rewrites code. RESTRICTED-REPO BEHAVIOUR: a tree that trips the egress/data-sensitivity guard, or a codex that is reachable but unusable (not installed, not logged in, quota-exhausted), never completes a real review -- the backend prints `VERIFIER: on_box_human` / `DEGRADED_FROM: cross_family` (or `cross_family_unavailable`) within the first 10 lines of stdout and exits 2 (INDETERMINATE). verify.py reads those markers BY PREFIX over the whole stdout, with no fixed line window (line 1 stays the reviewer identity line), and parks the session at AWAITS_REVIEW: no rework is charged, no escalation rung is armed, and a human records the disposition with `run.py ack-checkpoint --session <sid> --decision verified-on-box|blocked` (verified-on-box finishes the verify pass and lets shipping proceed; blocked stops the session and ships nothing). A plain ack with no --decision is REFUSED. HARNESS-AWARE (PLAN_EXECUTE_HARNESS, derived from the session's own dispatch_started/dispatch_families record in run.ndjson): under the codex harness the family that did NOT write the code is CLAUDE, so the gate degrades the SAME way unless model-routing.yaml sets verification.claude_verifier_under_codex_harness: true. An exit 2 with NO marker is a TRANSPORT failure instead -- the reviewer could not run -- and re-runs free of charge up to a bounded budget before becoming a blocker that names the transport cause. A plan whose sessions BUILD this gate cannot use it on itself -- it would be reviewing the reviewer's own untrusted output. Intent-into-review, the reviewed-surface rules (base/scope/exclude), and the three-outcome contract are IDENTICAL to llm-review-* -- see verify-gates.md's 'Cross-family review' subsection.",
+    "success_criteria": "The cross-family reviewer must attest the prepared surface and return no blocking findings. Exit 1 reports findings. Exit 2 is indeterminate.",
     "fixture_fake": {
       "returncode": 0,
       "stdout": "[llm-review-gate] level=low verdict=empty findings=0 reviewer=codex (fixture)"
@@ -165,7 +170,7 @@
     "argv": [
       "/bin/sh",
       "-c",
-      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level medium --reviewer codex --stop-after-round 2 --timeout 1800"
+      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level medium --cross-family-alias --stop-after-round 2 --timeout 1800"
     ],
     "cwd": ".",
     "timeout": 4000,
@@ -178,9 +183,10 @@
       "PLAN_EXECUTE_REVIEW_SCOPE",
       "PLAN_EXECUTE_REVIEW_EXCLUDE",
       "PLAN_EXECUTE_HARNESS",
+      "PLAN_EXECUTE_REVIEWER",
       "PLAN_EXECUTE_ROUTING_SSOT"
     ],
-    "success_criteria": "exit 0. Same contract as `llm-review-medium`, but `--reviewer codex` routes the review to a Codex CLI process instead of the on-box Claude reviewer -- CROSS-FAMILY: the family that did NOT write the code reviews it, on the premise that a model most often MISSES the bug categories it most often PRODUCES. Runs `codex exec` (headless, JSON) against the session's diff -- `git diff $PLAN_EXECUTE_REVIEW_BASE` when that names the commit the session started from, else `git diff HEAD` -- and parses the reviewer's findings block. PASS REQUIRES A PARSEABLE, EMPTY FINDINGS BLOCK -- exit 0 from the CLI is NOT enough. Three outcomes: 0 = empty findings block; 1 = >=1 finding; 2 = INDETERMINATE (no parseable block after one retry, or empty/invalid stdout, or is_error). 2 is a FAILURE, never a pass. THIS GATE IS READ-ONLY: it raises findings, it never rewrites code. RESTRICTED-REPO BEHAVIOUR: a tree that trips the egress/data-sensitivity guard, or a codex that is reachable but unusable (not installed, not logged in, quota-exhausted), never completes a real review -- the backend prints `VERIFIER: on_box_human` / `DEGRADED_FROM: cross_family` (or `cross_family_unavailable`) within the first 10 lines of stdout and exits 2 (INDETERMINATE). verify.py reads those markers BY PREFIX over the whole stdout, with no fixed line window (line 1 stays the reviewer identity line), and parks the session at AWAITS_REVIEW: no rework is charged, no escalation rung is armed, and a human records the disposition with `run.py ack-checkpoint --session <sid> --decision verified-on-box|blocked` (verified-on-box finishes the verify pass and lets shipping proceed; blocked stops the session and ships nothing). A plain ack with no --decision is REFUSED. HARNESS-AWARE (PLAN_EXECUTE_HARNESS, derived from the session's own dispatch_started/dispatch_families record in run.ndjson): under the codex harness the family that did NOT write the code is CLAUDE, so the gate degrades the SAME way unless model-routing.yaml sets verification.claude_verifier_under_codex_harness: true. An exit 2 with NO marker is a TRANSPORT failure instead -- the reviewer could not run -- and re-runs free of charge up to a bounded budget before becoming a blocker that names the transport cause. A plan whose sessions BUILD this gate cannot use it on itself -- it would be reviewing the reviewer's own untrusted output. Intent-into-review, the reviewed-surface rules (base/scope/exclude), and the three-outcome contract are IDENTICAL to llm-review-* -- see verify-gates.md's 'Cross-family review' subsection.",
+    "success_criteria": "The cross-family reviewer must attest the prepared surface and return no blocking findings. Exit 1 reports findings. Exit 2 is indeterminate.",
     "fixture_fake": {
       "returncode": 0,
       "stdout": "[llm-review-gate] level=medium verdict=empty findings=0 reviewer=codex (fixture)"
@@ -194,7 +200,7 @@
     "argv": [
       "/bin/sh",
       "-c",
-      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level high --reviewer codex --stop-after-round 2 --timeout 1500"
+      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level high --cross-family-alias --stop-after-round 2 --timeout 1500"
     ],
     "cwd": ".",
     "timeout": 3120,
@@ -207,9 +213,10 @@
       "PLAN_EXECUTE_REVIEW_SCOPE",
       "PLAN_EXECUTE_REVIEW_EXCLUDE",
       "PLAN_EXECUTE_HARNESS",
+      "PLAN_EXECUTE_REVIEWER",
       "PLAN_EXECUTE_ROUTING_SSOT"
     ],
-    "success_criteria": "exit 0. Same contract as `llm-review-high`, but `--reviewer codex` routes the review to a Codex CLI process instead of the on-box Claude reviewer -- CROSS-FAMILY: the family that did NOT write the code reviews it, on the premise that a model most often MISSES the bug categories it most often PRODUCES. Runs `codex exec` (headless, JSON) against the session's diff -- `git diff $PLAN_EXECUTE_REVIEW_BASE` when that names the commit the session started from, else `git diff HEAD` -- and parses the reviewer's findings block. PASS REQUIRES A PARSEABLE, EMPTY FINDINGS BLOCK -- exit 0 from the CLI is NOT enough. Three outcomes: 0 = empty findings block; 1 = >=1 finding; 2 = INDETERMINATE (no parseable block after one retry, or empty/invalid stdout, or is_error). 2 is a FAILURE, never a pass. THIS GATE IS READ-ONLY: it raises findings, it never rewrites code. RESTRICTED-REPO BEHAVIOUR: a tree that trips the egress/data-sensitivity guard, or a codex that is reachable but unusable (not installed, not logged in, quota-exhausted), never completes a real review -- the backend prints `VERIFIER: on_box_human` / `DEGRADED_FROM: cross_family` (or `cross_family_unavailable`) within the first 10 lines of stdout and exits 2 (INDETERMINATE). verify.py reads those markers BY PREFIX over the whole stdout, with no fixed line window (line 1 stays the reviewer identity line), and parks the session at AWAITS_REVIEW: no rework is charged, no escalation rung is armed, and a human records the disposition with `run.py ack-checkpoint --session <sid> --decision verified-on-box|blocked` (verified-on-box finishes the verify pass and lets shipping proceed; blocked stops the session and ships nothing). A plain ack with no --decision is REFUSED. HARNESS-AWARE (PLAN_EXECUTE_HARNESS, derived from the session's own dispatch_started/dispatch_families record in run.ndjson): under the codex harness the family that did NOT write the code is CLAUDE, so the gate degrades the SAME way unless model-routing.yaml sets verification.claude_verifier_under_codex_harness: true. An exit 2 with NO marker is a TRANSPORT failure instead -- the reviewer could not run -- and re-runs free of charge up to a bounded budget before becoming a blocker that names the transport cause. A plan whose sessions BUILD this gate cannot use it on itself -- it would be reviewing the reviewer's own untrusted output. Intent-into-review, the reviewed-surface rules (base/scope/exclude), and the three-outcome contract are IDENTICAL to llm-review-* -- see verify-gates.md's 'Cross-family review' subsection.",
+    "success_criteria": "The cross-family reviewer must attest the prepared surface and return no blocking findings. Exit 1 reports findings. Exit 2 is indeterminate.",
     "fixture_fake": {
       "returncode": 0,
       "stdout": "[llm-review-gate] level=high verdict=empty findings=0 reviewer=codex (fixture)"
@@ -236,6 +243,7 @@
       "PLAN_EXECUTE_REVIEW_SCOPE",
       "PLAN_EXECUTE_REVIEW_EXCLUDE",
       "PLAN_EXECUTE_HARNESS",
+      "PLAN_EXECUTE_REVIEWER",
       "PLAN_EXECUTE_ROUTING_SSOT"
     ],
     "success_criteria": "Same contract as `llm-review-low`, plus the canary review policy in _note.",
@@ -265,6 +273,7 @@
       "PLAN_EXECUTE_REVIEW_SCOPE",
       "PLAN_EXECUTE_REVIEW_EXCLUDE",
       "PLAN_EXECUTE_HARNESS",
+      "PLAN_EXECUTE_REVIEWER",
       "PLAN_EXECUTE_ROUTING_SSOT"
     ],
     "success_criteria": "Same contract as `llm-review-medium`, plus the canary review policy in _note.",
@@ -281,7 +290,7 @@
     "argv": [
       "/bin/sh",
       "-c",
-      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level low --reviewer codex --stop-after-round 2 --require-repro --timeout 1200"
+      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level low --cross-family-alias --stop-after-round 2 --require-repro --timeout 1200"
     ],
     "cwd": ".",
     "timeout": 2400,
@@ -294,6 +303,7 @@
       "PLAN_EXECUTE_REVIEW_SCOPE",
       "PLAN_EXECUTE_REVIEW_EXCLUDE",
       "PLAN_EXECUTE_HARNESS",
+      "PLAN_EXECUTE_REVIEWER",
       "PLAN_EXECUTE_ROUTING_SSOT"
     ],
     "success_criteria": "Same contract as `cross-family-review-low`, plus the canary review policy in _note.",
@@ -309,7 +319,7 @@
     "argv": [
       "/bin/sh",
       "-c",
-      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level medium --reviewer codex --stop-after-round 2 --require-repro --timeout 1800"
+      "p=\"$HOME/.claude/skills/plan-execute/scripts/llm_review_gate.py\"; [ -f \"$p\" ] || p=skills/plan-execute/scripts/llm_review_gate.py; exec python3 \"$p\" --level medium --cross-family-alias --stop-after-round 2 --require-repro --timeout 1800"
     ],
     "cwd": ".",
     "timeout": 4000,
@@ -322,6 +332,7 @@
       "PLAN_EXECUTE_REVIEW_SCOPE",
       "PLAN_EXECUTE_REVIEW_EXCLUDE",
       "PLAN_EXECUTE_HARNESS",
+      "PLAN_EXECUTE_REVIEWER",
       "PLAN_EXECUTE_ROUTING_SSOT"
     ],
     "success_criteria": "Same contract as `cross-family-review-medium`, plus the canary review policy in _note.",

@@ -118,6 +118,16 @@ def test_checkpoint_action_brief_none_on_legacy_manifest():
     assert action["checkpoint"] is None
 
 
+def test_checkpoint_session_in_partial_rework_dispatches_without_reparking():
+    """2026-12-14: a requires_human_checkpoint session already answered pre-dispatch
+    that enters PARTIAL rework must dispatch, never re-park to AWAITS_REVIEW."""
+    m = _manifest()
+    m["sessions"][1]["dispatch"]["requires_human_checkpoint"] = True
+    action = dsp.next_action(m, {"s01": "DONE", "IT-1": "DONE", "IT-2": "DONE", "s02": "PARTIAL"})
+    assert action["action"] == "dispatch"
+    assert action["batch"][0]["id"] == "s02"
+
+
 # --------------------------------------------------------------------------
 # HARNESS-01 — Fable 5.1 guide lines reach every Claude dispatch, never Codex
 # --------------------------------------------------------------------------
@@ -183,3 +193,10 @@ def test_codex_wrapper_prompt_carries_none_of_the_guidance():
     prompt = cc._codex_wrapper_prompt("s01", "codex exec …", "/tmp/last.txt")
     for line in (_SCOPE_TESTS_LINE, _TARGETED_EDITS_LINE, _OUTPUT_STYLE_LINE):
         assert line not in prompt, f"Codex wrapper prompt must not carry: {line!r}"
+
+
+def test_claude_dispatch_carries_pre_closeout_hygiene(tmp_path):
+    sess = {"id": "s01", "title": "S1", "items": ["it-1"], "model": "Sonnet",
+            "reasoning": "medium", "task_class": "agentic_build", "prompt": "do work"}
+    member = _dispatch_one(tmp_path, sess)
+    assert "SECRET_*" in member["prompt_text"] and "*.egg-info" in member["prompt_text"]

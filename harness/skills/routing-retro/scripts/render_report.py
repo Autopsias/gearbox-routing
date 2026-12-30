@@ -20,6 +20,7 @@ import json
 import sys
 
 from main_turns_html import section as main_turns_section
+from retro_signals import format_proposal_evidence
 
 MAX_DECISION_OPTIONS = 3
 
@@ -84,9 +85,7 @@ def _card_html(p, idx):
     if "recommendation" in p:  # cell proposal
         title = f"{(p.get('kind') or '').upper()} — {p.get('class')} ({p.get('current_cell')})"
         body = p.get("recommendation", "")
-        evidence = (f"N={p.get('n')}, first-attempt pass={p.get('first_attempt_pass_rate')} "
-                    f"(ignoring review-only reworks: {p.get('first_attempt_pass_rate_ignoring_review')}), "
-                    f"escalation={p.get('escalation_rate')}")
+        evidence = format_proposal_evidence(p)
     else:  # adoption-ready canary
         st = p.get("stats", {})
         title = f"ADOPT CANARY — {p.get('class')} ({p.get('cell')})"
@@ -154,9 +153,12 @@ _CSS = """:root { --bg:#fff; --fg:#1a1a1a; --card:#f6f6f8; --accent:#2b6cb0; --b
 body { background:var(--bg); color:var(--fg); font-family:system-ui,sans-serif; max-width:900px; margin:2rem auto; padding:0 1rem; }
 h1 { font-size:1.4rem; } h2 { font-size:1.1rem; margin-top:2rem; }
 .card { background:var(--card); border:1px solid var(--border); border-radius:8px; padding:1rem; margin:0.75rem 0; }
-.evidence { font-size:0.85rem; opacity:0.8; }
-.chips { margin-top:0.5rem; }
-.chip { border:1px solid var(--border); background:transparent; color:var(--fg); border-radius:999px; padding:0.25rem 0.75rem; margin-right:0.5rem; cursor:pointer; }
+.card h3 { margin:0 0 0.5rem; font-size:1rem; line-height:1.35; overflow-wrap:anywhere; }
+.card p { margin:0.45rem 0; line-height:1.5; overflow-wrap:anywhere; }
+.evidence { font-size:0.875rem; color:var(--fg); opacity:0.85; line-height:1.5; overflow-wrap:anywhere; }
+.chips { display:flex; flex-wrap:wrap; gap:0.5rem; margin-top:0.75rem; }
+.chip { border:1px solid color-mix(in srgb,var(--fg) 45%,transparent); background:transparent; color:var(--fg); border-radius:999px; min-height:44px; padding:0.5rem 1rem; font-size:0.9rem; cursor:pointer; }
+.chip:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .chip.accept.active { background:#2f855a; color:#fff; }
 .chip.reject.active { background:#c53030; color:#fff; }
 .chip.modify.active { background:var(--accent); color:#fff; }
@@ -415,7 +417,7 @@ def render(agg):
                  if apex.get("callout") else "")
 
     return f"""<!doctype html>
-<html><head><meta charset="utf-8">
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Routing retro — SSOT v{_esc(agg.get('ssot_version'))}</title>
 <style>
 {_CSS}

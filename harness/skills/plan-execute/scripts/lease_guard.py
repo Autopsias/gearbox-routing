@@ -22,6 +22,7 @@ import errno
 import fcntl
 import json
 import os
+import re
 import subprocess
 import threading
 from contextlib import contextmanager
@@ -60,6 +61,7 @@ def mutex(lp):
 
 
 _UTC = " UTC"
+_LSTART = re.compile(r"[A-Z][a-z]{2} +[A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d \d{4} UTC")  # what pid_start writes
 _OWN = {}
 
 
@@ -104,7 +106,8 @@ def _pid(info):
 
 
 def _comparable(start):
-    return isinstance(start, str) and start.endswith(_UTC)
+    """Any other text proves nothing: a garbled start time must not read as a reused pid."""
+    return isinstance(start, str) and _LSTART.fullmatch(start) is not None
 
 
 def is_holder(info):

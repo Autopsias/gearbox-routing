@@ -7,7 +7,6 @@ silently shrinks reads healthier than the repo is.
 
 Imports common + shape: health.py imports this, never the other way round.
 """
-import json
 import os
 import re
 import sys
@@ -18,8 +17,10 @@ from pathlib import Path
 from accepted import audit_commands, cd_prefix, project_dir
 from common import (check, loads, parse_json, pending_if_unread,
                     read_or_unread, run, typed, typed_items)
+from quality_checks import complexity_command
 from shape import MANIFEST_LOOKED_FOR
 from vendor import vendored_dirs
+from verify_journeys import VERIFY_SKILL, journeys_state, verify_proof
 
 # Probes whose answer depends on the WORLD and not on this tree: a CVE feed, the
 # latest versions on PyPI, an upstream repo that moved. health.py preserves a
@@ -118,7 +119,14 @@ def suite_command(repo, shape, unread=None, tracked=None):
     return ""
 
 
-COLLECTS = re.compile(r"^(python3? -m pytest|pytest|scripts/pytest-m)\b")
+# An optional "cd <folder> &&", then pytest, bare or under "uv run" with its options.
+COLLECTS = re.compile(r"^(?:cd [\w./-]+ && )?"
+                      r"(?:uv run(?: (?:--(?:extra|group|with|python|project|directory) [^\s-]\S*|-\S+))* )?"
+                      r"(?:python3? -m pytest|pytest|scripts/pytest-m)\b")
+# The optional queue wrapper of a recipe: $(if $(GOVRUN),"$(GOVRUN)" ... --)
+GOVRUN_PART = re.compile(r"\$\(if \$\(GOVRUN\),(?:[^()]|\([^()]*\))*\)\s*")
+# Anything that would run a second command beside the test.
+SECOND_COMMAND = re.compile(r"[;&|<>`\\]|\$\(")
 
 
 def collect_command(repo, suite, unread, tracked):
@@ -130,35 +138,17 @@ def collect_command(repo, suite, unread, tracked):
     if suite == "make test":
         m = re.search(r"^test:[^\n]*\n(?:[ \t]*\n)*\t[@+-]*([^\n]+)",
                       read_or_unread(repo, "Makefile", unread, tracked), re.M)
-        first = m.group(1).strip() if m else ""
-        return (first + " --collect-only -q", "") if COLLECTS.match(first) else ("", "no collect form")
+        first = GOVRUN_PART.sub("", m.group(1).strip() if m else "")
+        head = COLLECTS.match(first)
+        test_only = head and not SECOND_COMMAND.search(first[head.end():])
+        return (first + " --collect-only -q", "") if test_only else ("", "no collect form")
     if suite == "npm test":
         script = _pkg_test_script(repo, unread, tracked)
         return ("npm test -- --listTests", "") if re.match(r"^jest(?:\s|$)", script) else ("", "no collect form")
     return suite + " --collect-only -q", ""
 
 
-VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
 BLIND_SPOTS = re.compile(r"^#+\s*What this does not see\b", re.M | re.I)
-
-
-def verify_proof(repo, skill_text):
-    """proven | stale | none: a PROVEN replay_verify.py receipt for this repo.
-
-    Receipts live in $REPLAY_PROOF_ROOT (default ~/.gearbox-state/verify-proofs)/<repo name>/;
-    proven only when its skill_hash is the git blob hash of the CURRENT SKILL.md.
-    """
-    root = Path(os.environ.get("REPLAY_PROOF_ROOT") or Path.home() / ".gearbox-state" / "verify-proofs")
-    rc, cur = run(["git", "hash-object", VERIFY_SKILL], repo)
-    proven = []
-    for f in sorted((root / repo.name).glob("*.json")) if skill_text is not None and rc == 0 else []:
-        try:
-            r = json.loads(f.read_text())
-        except (OSError, ValueError):
-            continue
-        if isinstance(r, dict) and r.get("verdict") == "PROVEN":
-            proven.append(r.get("skill_hash"))
-    return "none" if not proven else "proven" if cur.strip() in proven else "stale"
 
 
 def verify_check(repo, shape, suite, unread, tracked):
@@ -168,32 +158,39 @@ def verify_check(repo, shape, suite, unread, tracked):
                                        read_or_unread(repo, "Makefile", unread, tracked), re.M)
     note = f"lint gate: {'hooks/make target' if gate else 'none found'}"
     title = "One-command verification loop"
+    add_suite = "add a single `make check` (lint+types+tests) agents can run"
+    skill, text, found = repo / VERIFY_SKILL, None, "none"
+    try:
+        if skill.is_file():
+            text, found = skill.read_text(errors="replace"), "found"
+    except OSError:
+        found = "unreadable"
+    sees = "found" if text is not None and BLIND_SPOTS.search(text) else "none"
+    proof, journeys = verify_proof(repo, text), journeys_state(repo)
+    facts = (f"verify skill: {found}; "
+             f"'What this does not see' section: {sees}; proof: {proof}; journeys.json: {journeys}; ")
+    missing = [m for m, ok in (("a readable verify skill (.claude/skills/verify/SKILL.md)", text is not None),
+                               ("a 'What this does not see' section in it", sees == "found"),
+                               ("a valid journeys.json", journeys != "invalid"),
+                               ("a PROVEN receipt matching the current SKILL.md and journeys.json",
+                                proof == "proven")) if not ok]
+    fix = missing and ("add " + "; add ".join(missing) + "; prove it with: python3 scripts/replay_verify.py "
+                       "--repo <repo> --fix <commit that fixed a real bug>")
     if not suite:
         return check("ai.verify-command", "ai_readiness", "advisory", title,
-                     "warn" if gate else "fail", f"suite: none; {note}",
-                     "add a single `make check` (lint+types+tests) agents can run")
+                     "warn" if gate else "fail", f"{facts}suite: none; {note}",
+                     f"{add_suite}; {fix}" if fix else add_suite)
     cmd, why = collect_command(repo, suite, unread, tracked)
-    skill = repo / VERIFY_SKILL
-    text = skill.read_text(errors="replace") if skill.is_file() else None
-    sees = "found" if text is not None and BLIND_SPOTS.search(text) else "none"
-    proof = verify_proof(repo, text)
-    facts = (f"verify skill: {'found' if text is not None else 'none'}; "
-             f"'What this does not see' section: {sees}; proof: {proof}; ")
-    if text is None or sees == "none" or proof != "proven":
-        missing = [m for m, ok in (("a verify skill (.claude/skills/verify/SKILL.md)", text is not None),
-                                   ("a 'What this does not see' section in it", sees == "found"),
-                                   ("a PROVEN receipt matching the current SKILL.md", proof == "proven")) if not ok]
+    if fix:
         return check("ai.verify-command", "ai_readiness", "advisory", title, "warn",
-                     facts + (f"run: {cmd}" if cmd else why) + f" (suite: {suite}; {note})",
-                     "add " + "; add ".join(missing) + "; prove it with: python3 scripts/replay_verify.py "
-                     "--repo <repo> --fix <commit that fixed a real bug>")
+                     facts + (f"run: {cmd}" if cmd else why) + f" (suite: {suite}; {note})", fix)
     # Record: pass only on exit 0 AND >= 1 test collected; start failure -> fail with
     # the first error line; timeout -> stay pending. Detail keeps suite and gate.
     return check("ai.verify-command", "ai_readiness", "advisory", title, "pending",
                  facts + (f"run: {cmd}" if cmd else f"{why}; run the suite command by hand") +
                  f" (suite: {suite}; {note}) -- pass only if it exits 0 and collects 1+ test; "
                  "start failure -> fail with the first error line; timeout -> pending",
-                 "" if gate else "add a single `make check` (lint+types+tests) agents can run")
+                 "" if gate else add_suite)
 
 
 def probe(cid, layer, tier, title, why_not, cmd):
@@ -460,7 +457,7 @@ def pending_checks(repo, shape, files=None):
                 no_code, sast_cmd)
     yield probe("cq.lint", "code_quality", "advisory", "Linter clean", no_code, lint_cmd)
     yield probe("cq.complexity", "code_quality", "advisory", "Complexity in bounds", no_py,
-                "run: ruff check --select C901 .")
+                complexity_command(repo, ratchet_dir))
     yield probe("cq.slop", "code_quality", "advisory", "No agent-slop patterns", no_py,
                 "run: ruff check --select F401,F841,E722,ERA001,BLE001 . (count)")
     yield probe("sec.vendor-pins", "security", "advisory",
