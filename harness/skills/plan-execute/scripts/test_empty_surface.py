@@ -1,4 +1,4 @@
-"""(f) A session that SHIPPED THROUGH MERGED PRs (kuzushi-belt-lock s02,
+"""(f) A session that SHIPPED THROUGH MERGED PRs (example-site-belt-lock s02,
 2026-10-14), driven through the registry gate the way `verify.py` does. Its work
 is already committed, so the surface is empty: that blocks AT ONCE naming
 `review_base` -- never three "transport" retries -- and with `review_base` in the

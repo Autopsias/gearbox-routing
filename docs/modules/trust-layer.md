@@ -15,7 +15,7 @@ Terms used on this page:
 |---|---|
 | **Status** | Optional · experimental |
 | **Platform** | Any with `python3` |
-| **Needs** | A second model for the cross-vendor reviewer: the Codex CLI, or a packet you paste into another vendor's chat app. Optional: a web search tool for outside facts, `TRUST_CORPUS_DIR` (a folder of Markdown notes the skills may search), `TRUST_MEMORY_DIR` (a folder for run memory). |
+| **Needs** | A second model for the cross-vendor reviewer: the Codex CLI, or a packet you paste into another vendor's chat app. Optional: a web search tool for outside facts, `TRUST_CORPUS_DIR` (a folder of Markdown notes the skills may search), `TRUST_MEMORY_DIR` (a folder for run memory), the [council](council.md) module (then the reviewer can be a Codex or Claude guest). |
 
 ## What you get
 
@@ -121,4 +121,5 @@ rm -r ~/.claude/skills/travel-class-router ~/.claude/skills/office-source-packet
 - The review costs several model runs per round, and it repeats until no must-fix is open or the round cap is hit. Hitting the cap with anything open gives a not-ready verdict.
 - A run with a missing tool (no web search, no notes folder) degrades and says so. It does not pretend the check happened.
 - The run ends at a human gate. The verdict is read-only until you acknowledge the full finding set.
-- Two reviewer scripts (`council_reviewer.py`, `council_select.py`) and `office-update`'s `route_checks.py` are not in this repo. The skills say so and use the standard reviewer, or check every claim again.
+- `council_reviewer.py` and `council_select.py` can ask a guest model of another vendor. They need the [Council](council.md) module; without it the standard reviewer does the work.
+- `office-update`'s `route_checks.py` is not in this repo. The skill says so and checks every claim again.

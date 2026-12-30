@@ -72,3 +72,60 @@ def test_the_warning_reads_the_busy_share_and_never_the_load_average(monkeypatch
     text = dl.machine_warning(run=_probe("total = 2048.00M  used = 100.00M  free = 1948.00M", 2000, 500))
     print(f"load average 52, ticks {ticks}: {text}")
     assert ("processor is 95% busy" in text) if warns else text is None
+
+
+def test_stamp_relative_uses_minutes_timer_and_keeps_codex_prompt(monkeypatch):
+    monkeypatch.delenv("PLAN_EXECUTE_SESSION_LIMIT_MIN", raising=False)
+    claude = {"id": "s02", "backend": "claude", "prompt_text": "Do the work."}
+    codex = {"id": "s03", "backend": "codex", "prompt_text": "Relay."}
+    dl.stamp(claude, now=1000, relative=True)
+    dl.stamp(codex, now=1000, relative=True)
+    assert claude["limit_cmd"].endswith(f'dispatch_limits.py" --minutes 60 s02 {claude["deadline_epoch"]}')
+    assert "60 minutes from when you start" in claude["prompt_text"]
+    assert f"(dispatch s02-{claude['deadline_epoch']})" in claude["prompt_text"]
+    assert codex["limit_cmd"].endswith(f'dispatch_limits.py" --minutes 60 s03 {codex["deadline_epoch"]}')
+    assert codex["prompt_text"] == "Relay."
+
+
+def test_main_minutes_starts_countdown_at_invocation_time(monkeypatch, capsys):
+    now = [10_000.0]
+    slept = []
+
+    def fake_sleep(seconds):
+        slept.append(seconds)
+        now[0] += seconds
+
+    monkeypatch.setattr(dl.time, "time", lambda: now[0])
+    monkeypatch.setattr(dl.time, "sleep", fake_sleep)
+    monkeypatch.setattr(dl.agent_silence.Watch, "silent", lambda self: False)
+    assert dl.main(["--minutes", "60", "s02", "4600"]) == 0
+    assert sum(slept) == 3600
+    assert "SESSION LIMIT reached for s02" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("sessions,warning,expect_relative", [
+    (["s01", "s02"], "MACHINE OVERLOADED: swap is high.", True),
+    (["s01", "s02"], None, False),
+    (["s01"], "MACHINE OVERLOADED: swap is high.", False),
+])
+def test_begin_switches_to_relative_timer_only_on_overloaded_multi_session_batch(
+    tmp_path, monkeypatch, capsys, sessions, warning, expect_relative
+):
+    import json
+    import run
+    from test_shipping import make_plan
+
+    monkeypatch.delenv("PLAN_EXECUTE_SESSION_LIMIT_MIN", raising=False)
+    monkeypatch.setattr(dl, "machine_warning", lambda: warning)
+    plan_dir = make_plan(tmp_path, [
+        {"id": "s01", "title": "S1", "items": ["i1"], "model": "Sonnet"},
+        {"id": "s02", "title": "S2", "items": ["i2"], "model": "Sonnet"},
+    ])
+    run.cmd_begin(plan_dir, sessions)
+    out = json.loads(capsys.readouterr().out)
+    run.cmd_release(plan_dir)
+    for member in out["batch"]:
+        if expect_relative:
+            assert f' --minutes 60 {member["id"]} {member["deadline_epoch"]}' in member["limit_cmd"]
+        else:
+            assert f' {member["deadline_epoch"]} {member["id"]}' in member["limit_cmd"]

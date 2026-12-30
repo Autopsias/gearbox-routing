@@ -1,0 +1,4949 @@
+{
+ "generated_at": "2026-09-14T08:00:00+00:00",
+ "repos": [
+  {
+   "name": "atlas-notes",
+   "path": "/home/operator/src/atlas-notes",
+   "kind": "dev",
+   "plan_count": 3,
+   "active_count": 0,
+   "needs_attention_count": 0,
+   "stale_count": 0,
+   "error": null
+  },
+  {
+   "name": "beacon-recall",
+   "path": "/home/operator/src/beacon-recall",
+   "kind": "prod",
+   "plan_count": 65,
+   "active_count": 20,
+   "needs_attention_count": 3,
+   "stale_count": 18,
+   "error": null
+  },
+  {
+   "name": "cobalt-markets",
+   "path": "/home/operator/src/cobalt-markets",
+   "kind": "dev",
+   "plan_count": 6,
+   "active_count": 3,
+   "needs_attention_count": 1,
+   "stale_count": 2,
+   "error": null
+  },
+  {
+   "name": "delta-voice",
+   "path": "/home/operator/src/delta-voice",
+   "kind": "dev",
+   "plan_count": 3,
+   "active_count": 0,
+   "needs_attention_count": 0,
+   "stale_count": 0,
+   "error": null
+  },
+  {
+   "name": "ember-vault",
+   "path": "/home/operator/src/ember-vault",
+   "kind": "dev",
+   "plan_count": 40,
+   "active_count": 11,
+   "needs_attention_count": 2,
+   "stale_count": 10,
+   "error": null
+  },
+  {
+   "name": "fjord-archive",
+   "path": "/home/operator/src/fjord-archive",
+   "kind": "dev",
+   "plan_count": 2,
+   "active_count": 0,
+   "needs_attention_count": 0,
+   "stale_count": 0,
+   "error": null
+  },
+  {
+   "name": "harness-lab",
+   "path": "/home/operator/src/harness-lab",
+   "kind": "dev",
+   "plan_count": 34,
+   "active_count": 6,
+   "needs_attention_count": 3,
+   "stale_count": 5,
+   "error": null
+  }
+ ],
+ "plans": [
+  {
+   "repo": "atlas-notes",
+   "plan": "summit-anchor-00-2026-07-23",
+   "plan_dir": "/home/operator/src/atlas-notes/_plans/summit-anchor-00-2026-07-23",
+   "plan_url": "file:///home/operator/src/atlas-notes/_plans/summit-anchor-00-2026-07-23/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 63.0,
+   "stale": false
+  },
+  {
+   "repo": "atlas-notes",
+   "plan": "bridge-signal-01-2026-09-13",
+   "plan_dir": "/home/operator/src/atlas-notes/_plans/bridge-signal-01-2026-09-13",
+   "plan_url": "file:///home/operator/src/atlas-notes/_plans/bridge-signal-01-2026-09-13/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "atlas-notes",
+   "plan": "cache-harbor-02-2026-06-18",
+   "plan_dir": "/home/operator/src/atlas-notes/_plans/cache-harbor-02-2026-06-18",
+   "plan_url": "file:///home/operator/src/atlas-notes/_plans/cache-harbor-02-2026-06-18/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 6.9,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "router-atlas-00-2026-06-05",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/router-atlas-00-2026-06-05",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/router-atlas-00-2026-06-05/PLAN.html",
+   "title": "Router Atlas 00",
+   "lifecycle": "active",
+   "needs_attention": true,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05",
+     "s06",
+     "s07"
+    ],
+    "TODO": [
+     "s09",
+     "s10",
+     "s11",
+     "s12",
+     "s13",
+     "s14"
+    ],
+    "BLOCKED": [
+     "s08"
+    ]
+   },
+   "blocked_sessions": [
+    "s08"
+   ],
+   "next_action": "blocked",
+   "upcoming_gates": [],
+   "run_state_age_days": 25.0,
+   "stale": true
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "bridge-digest-01-2026-07-11",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/bridge-digest-01-2026-07-11",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/bridge-digest-01-2026-07-11/PLAN.html",
+   "title": "Bridge Digest 01",
+   "lifecycle": "active",
+   "needs_attention": true,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04"
+    ],
+    "TODO": [
+     "s06",
+     "s07",
+     "s08",
+     "s09"
+    ],
+    "BLOCKED": [
+     "s05"
+    ]
+   },
+   "blocked_sessions": [
+    "s05"
+   ],
+   "next_action": "blocked",
+   "upcoming_gates": [
+    "s09"
+   ],
+   "run_state_age_days": 52.1,
+   "stale": true
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "ledger-cache-02-2026-05-25",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/ledger-cache-02-2026-05-25",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/ledger-cache-02-2026-05-25/PLAN.html",
+   "title": "Ledger Cache 02",
+   "lifecycle": "active",
+   "needs_attention": true,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03"
+    ],
+    "TODO": [
+     "s05",
+     "s06",
+     "s07"
+    ],
+    "BLOCKED": [
+     "s04"
+    ]
+   },
+   "blocked_sessions": [
+    "s04"
+   ],
+   "next_action": "blocked",
+   "upcoming_gates": [
+    "s07"
+   ],
+   "run_state_age_days": 55.9,
+   "stale": true
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "router-summit-03-2026-07-24",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/router-summit-03-2026-07-24",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/router-summit-03-2026-07-24/PLAN.html",
+   "title": "Router Summit 03",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": {
+    "state": "awaiting_review",
+    "park_kind": "gate-failed",
+    "parked_at": "2026-09-05T12:48:00+00:00",
+    "land_worktree": "/home/operator/src/beacon-recall/_plans/router-summit-03-2026-07-24__land-1a2b3c4d",
+    "awaiting_ack": true
+   },
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01"
+    ],
+    "TODO": [
+     "s02"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "land",
+   "upcoming_gates": [],
+   "run_state_age_days": 13.9,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "index-quarry-04-2026-07-27",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/index-quarry-04-2026-07-27",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/index-quarry-04-2026-07-27/PLAN.html",
+   "title": "Index Quarry 04",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05",
+     "s06",
+     "s07"
+    ],
+    "TODO": [
+     "s08",
+     "s09",
+     "s10",
+     "s11",
+     "s12",
+     "s13",
+     "s14",
+     "s15"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 80.4,
+   "stale": true
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "porter-quarry-05-2026-09-01",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/porter-quarry-05-2026-09-01",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/porter-quarry-05-2026-09-01/PLAN.html",
+   "title": "Porter Quarry 05",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04"
+    ],
+    "TODO": [
+     "s05",
+     "s06",
+     "s07",
+     "s08",
+     "s09"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 37.3,
+   "stale": true
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "bridge-ledger-06-2026-08-08",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/bridge-ledger-06-2026-08-08",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/bridge-ledger-06-2026-08-08/PLAN.html",
+   "title": "Bridge Ledger 06",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": true,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05"
+    ],
+    "TODO": [
+     "s06",
+     "s07",
+     "s08",
+     "s09",
+     "s10"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 28.7,
+   "stale": true
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "recall-graph-07-2026-06-14",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/recall-graph-07-2026-06-14",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/recall-graph-07-2026-06-14/PLAN.html",
+   "title": "Recall Graph 07",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": {
+    "state": "parked",
+    "park_kind": "default-unresolved",
+    "parked_at": "2026-09-02T09:34:22+00:00",
+    "land_worktree": null,
+    "awaiting_ack": false
+   },
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01"
+    ],
+    "TODO": [
+     "s02",
+     "s03"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 107.2,
+   "stale": true
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "harbor-graph-08-2026-06-06",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/harbor-graph-08-2026-06-06",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/harbor-graph-08-2026-06-06/PLAN.html",
+   "title": "Harbor Graph 08",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": {
+    "state": "parked",
+    "park_kind": "default-unresolved",
+    "parked_at": "2026-09-09T07:17:42+00:00",
+    "land_worktree": null,
+    "awaiting_ack": false
+   },
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03"
+    ],
+    "TODO": [
+     "s04",
+     "s05",
+     "s06"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 77.4,
+   "stale": true
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "digest-bridge-09-2026-07-15",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/digest-bridge-09-2026-07-15",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/digest-bridge-09-2026-07-15/PLAN.html",
+   "title": "Digest Bridge 09",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": true,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05",
+     "s06"
+    ],
+    "TODO": [
+     "s07",
+     "s08",
+     "s09",
+     "s10",
+     "s11",
+     "s12"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 103.9,
+   "stale": true
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "digest-index-10-2026-06-07",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/digest-index-10-2026-06-07",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/digest-index-10-2026-06-07/PLAN.html",
+   "title": "Digest Index 10",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": {
+    "state": "acked",
+    "park_kind": null,
+    "parked_at": null,
+    "land_worktree": null,
+    "awaiting_ack": false
+   },
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02"
+    ],
+    "TODO": [
+     "s03",
+     "s04"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 58.9,
+   "stale": true
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "vault-digest-11-2026-07-29",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/vault-digest-11-2026-07-29",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/vault-digest-11-2026-07-29/PLAN.html",
+   "title": "Vault Digest 11",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": true,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05",
+     "s06"
+    ],
+    "TODO": [
+     "s07",
+     "s08",
+     "s09",
+     "s10",
+     "s11",
+     "s12",
+     "s13"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 47.5,
+   "stale": true
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "atlas-atlas-12-2026-06-24",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/atlas-atlas-12-2026-06-24",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/atlas-atlas-12-2026-06-24/PLAN.html",
+   "title": "Atlas Atlas 12",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": {
+    "state": "parked",
+    "park_kind": "gate-on-box-verification",
+    "parked_at": "2026-09-12T20:00:00+00:00",
+    "land_worktree": "/home/operator/src/beacon-recall/_plans/atlas-atlas-12-2026-06-24__land-9f8e7d6c",
+    "awaiting_ack": false
+   },
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04"
+    ],
+    "TODO": [
+     "s05",
+     "s06",
+     "s07",
+     "s08",
+     "s09"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 94.2,
+   "stale": true
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "harbor-canary-13-2026-08-11",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/harbor-canary-13-2026-08-11",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/harbor-canary-13-2026-08-11/PLAN.html",
+   "title": "Harbor Canary 13",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": true,
+   "sessions_by_status": {
+    "DONE": [
+     "s01"
+    ],
+    "TODO": [
+     "s02",
+     "s03"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 14.0,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "atlas-porter-14-2026-07-04",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/atlas-porter-14-2026-07-04",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/atlas-porter-14-2026-07-04/PLAN.html",
+   "title": "Atlas Porter 14",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05"
+    ],
+    "TODO": [
+     "s06",
+     "s07",
+     "s08",
+     "s09",
+     "s10"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 59.8,
+   "stale": true
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "ledger-porter-15-2026-06-11",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/ledger-porter-15-2026-06-11",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/ledger-porter-15-2026-06-11/PLAN.html",
+   "title": "Ledger Porter 15",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04"
+    ],
+    "TODO": [
+     "s05",
+     "s06",
+     "s07",
+     "s08"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [
+    "s08"
+   ],
+   "run_state_age_days": 75.9,
+   "stale": true
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "harbor-summit-16-2026-07-17",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/harbor-summit-16-2026-07-17",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/harbor-summit-16-2026-07-17/PLAN.html",
+   "title": "Harbor Summit 16",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05",
+     "s06",
+     "s07"
+    ],
+    "TODO": [
+     "s08",
+     "s09",
+     "s10",
+     "s11",
+     "s12",
+     "s13",
+     "s14",
+     "s15"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 94.2,
+   "stale": true
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "summit-anchor-17-2026-08-19",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/summit-anchor-17-2026-08-19",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/summit-anchor-17-2026-08-19/PLAN.html",
+   "title": "Summit Anchor 17",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": {
+    "state": "parked",
+    "park_kind": "default-unresolved",
+    "parked_at": "2026-09-07T16:57:42+00:00",
+    "land_worktree": null,
+    "awaiting_ack": false
+   },
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05"
+    ],
+    "TODO": [
+     "s06",
+     "s07",
+     "s08",
+     "s09",
+     "s10",
+     "s11"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [
+    "s11"
+   ],
+   "run_state_age_days": 35.6,
+   "stale": true
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "ledger-harbor-18-2026-06-01",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/ledger-harbor-18-2026-06-01",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/ledger-harbor-18-2026-06-01/PLAN.html",
+   "title": "Ledger Harbor 18",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05"
+    ],
+    "TODO": [
+     "s06",
+     "s07",
+     "s08",
+     "s09",
+     "s10"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 31.6,
+   "stale": true
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "cache-ledger-19-2026-07-28",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/cache-ledger-19-2026-07-28",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/cache-ledger-19-2026-07-28/PLAN.html",
+   "title": "Cache Ledger 19",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05",
+     "s06",
+     "s07"
+    ],
+    "TODO": [
+     "s08",
+     "s09",
+     "s10",
+     "s11",
+     "s12",
+     "s13",
+     "s14",
+     "s15"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [
+    "s15"
+   ],
+   "run_state_age_days": 60.5,
+   "stale": true
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "harbor-lantern-20-2026-05-18",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/harbor-lantern-20-2026-05-18",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/harbor-lantern-20-2026-05-18/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "digest-router-21-2026-07-04",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/digest-router-21-2026-07-04",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/digest-router-21-2026-07-04/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 96.7,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "graph-recall-22-2026-06-28",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/graph-recall-22-2026-06-28",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/graph-recall-22-2026-06-28/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 35.0,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "harbor-cache-23-2026-06-15",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/harbor-cache-23-2026-06-15",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/harbor-cache-23-2026-06-15/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 53.7,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "canary-recall-24-2026-07-15",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/canary-recall-24-2026-07-15",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/canary-recall-24-2026-07-15/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 94.1,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "digest-router-25-2026-05-27",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/digest-router-25-2026-05-27",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/digest-router-25-2026-05-27/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 13.5,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "quarry-sweep-26-2026-06-17",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/quarry-sweep-26-2026-06-17",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/quarry-sweep-26-2026-06-17/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "sweep-sweep-27-2026-08-18",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/sweep-sweep-27-2026-08-18",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/sweep-sweep-27-2026-08-18/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "sweep-harbor-28-2026-07-20",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/sweep-harbor-28-2026-07-20",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/sweep-harbor-28-2026-07-20/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 53.2,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "sweep-lantern-29-2026-09-07",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/sweep-lantern-29-2026-09-07",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/sweep-lantern-29-2026-09-07/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "bridge-index-30-2026-06-04",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/bridge-index-30-2026-06-04",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/bridge-index-30-2026-06-04/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "bridge-ledger-31-2026-05-20",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/bridge-ledger-31-2026-05-20",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/bridge-ledger-31-2026-05-20/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 4.2,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "relay-summit-32-2026-05-24",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/relay-summit-32-2026-05-24",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/relay-summit-32-2026-05-24/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 66.3,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "quarry-harbor-33-2026-08-07",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/quarry-harbor-33-2026-08-07",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/quarry-harbor-33-2026-08-07/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 24.0,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "recall-sweep-34-2026-07-16",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/recall-sweep-34-2026-07-16",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/recall-sweep-34-2026-07-16/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 15.3,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "digest-bridge-35-2026-07-19",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/digest-bridge-35-2026-07-19",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/digest-bridge-35-2026-07-19/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 58.2,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "sweep-bridge-36-2026-07-18",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/sweep-bridge-36-2026-07-18",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/sweep-bridge-36-2026-07-18/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 83.3,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "ledger-cache-37-2026-08-12",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/ledger-cache-37-2026-08-12",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/ledger-cache-37-2026-08-12/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "harbor-canary-38-2026-08-15",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/harbor-canary-38-2026-08-15",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/harbor-canary-38-2026-08-15/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 43.5,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "index-quarry-39-2026-07-16",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/index-quarry-39-2026-07-16",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/index-quarry-39-2026-07-16/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "anchor-vault-40-2026-07-18",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/anchor-vault-40-2026-07-18",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/anchor-vault-40-2026-07-18/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "sweep-vault-41-2026-07-20",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/sweep-vault-41-2026-07-20",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/sweep-vault-41-2026-07-20/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 55.4,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "sweep-router-42-2026-08-01",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/sweep-router-42-2026-08-01",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/sweep-router-42-2026-08-01/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 97.0,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "atlas-digest-43-2026-06-18",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/atlas-digest-43-2026-06-18",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/atlas-digest-43-2026-06-18/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 27.4,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "graph-vault-44-2026-08-05",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/graph-vault-44-2026-08-05",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/graph-vault-44-2026-08-05/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "signal-cache-45-2026-08-20",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/signal-cache-45-2026-08-20",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/signal-cache-45-2026-08-20/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 12.8,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "atlas-quarry-46-2026-07-04",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/atlas-quarry-46-2026-07-04",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/atlas-quarry-46-2026-07-04/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 93.1,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "recall-signal-47-2026-08-17",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/recall-signal-47-2026-08-17",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/recall-signal-47-2026-08-17/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "anchor-cache-48-2026-09-12",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/anchor-cache-48-2026-09-12",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/anchor-cache-48-2026-09-12/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 8.1,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "ledger-summit-49-2026-09-10",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/ledger-summit-49-2026-09-10",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/ledger-summit-49-2026-09-10/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "router-vault-50-2026-07-27",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/router-vault-50-2026-07-27",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/router-vault-50-2026-07-27/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "lantern-quarry-51-2026-06-16",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/lantern-quarry-51-2026-06-16",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/lantern-quarry-51-2026-06-16/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 87.9,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "signal-relay-52-2026-07-23",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/signal-relay-52-2026-07-23",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/signal-relay-52-2026-07-23/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "recall-lantern-53-2026-08-07",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/recall-lantern-53-2026-08-07",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/recall-lantern-53-2026-08-07/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 63.9,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "relay-signal-54-2026-07-02",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/relay-signal-54-2026-07-02",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/relay-signal-54-2026-07-02/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 85.4,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "cache-router-55-2026-06-13",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/cache-router-55-2026-06-13",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/cache-router-55-2026-06-13/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "router-sweep-56-2026-07-16",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/router-sweep-56-2026-07-16",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/router-sweep-56-2026-07-16/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 33.2,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "anchor-bridge-57-2026-05-22",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/anchor-bridge-57-2026-05-22",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/anchor-bridge-57-2026-05-22/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 46.3,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "signal-signal-58-2026-08-09",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/signal-signal-58-2026-08-09",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/signal-signal-58-2026-08-09/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "ledger-atlas-59-2026-08-14",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/ledger-atlas-59-2026-08-14",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/ledger-atlas-59-2026-08-14/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 52.7,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "harbor-relay-60-2026-06-09",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/harbor-relay-60-2026-06-09",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/harbor-relay-60-2026-06-09/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 30.0,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "harbor-cache-61-2026-06-26",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/harbor-cache-61-2026-06-26",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/harbor-cache-61-2026-06-26/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 27.6,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "summit-summit-62-2026-09-11",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/summit-summit-62-2026-09-11",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/summit-summit-62-2026-09-11/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "quarry-graph-63-2026-07-03",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/quarry-graph-63-2026-07-03",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/quarry-graph-63-2026-07-03/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 77.2,
+   "stale": false
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "vault-recall-64-2026-09-03",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/vault-recall-64-2026-09-03",
+   "plan_url": "file:///home/operator/src/beacon-recall/_plans/vault-recall-64-2026-09-03/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 23.8,
+   "stale": false
+  },
+  {
+   "repo": "cobalt-markets",
+   "plan": "signal-summit-00-2026-09-02",
+   "plan_dir": "/home/operator/src/cobalt-markets/_plans/signal-summit-00-2026-09-02",
+   "plan_url": "file:///home/operator/src/cobalt-markets/_plans/signal-summit-00-2026-09-02/PLAN.html",
+   "title": "Signal Summit 00",
+   "lifecycle": "active",
+   "needs_attention": true,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04"
+    ],
+    "TODO": [
+     "s06",
+     "s07",
+     "s08"
+    ],
+    "BLOCKED": [
+     "s05"
+    ]
+   },
+   "blocked_sessions": [
+    "s05"
+   ],
+   "next_action": "blocked",
+   "upcoming_gates": [],
+   "run_state_age_days": 9.1,
+   "stale": false
+  },
+  {
+   "repo": "cobalt-markets",
+   "plan": "atlas-ledger-01-2026-07-19",
+   "plan_dir": "/home/operator/src/cobalt-markets/_plans/atlas-ledger-01-2026-07-19",
+   "plan_url": "file:///home/operator/src/cobalt-markets/_plans/atlas-ledger-01-2026-07-19/PLAN.html",
+   "title": "Atlas Ledger 01",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03"
+    ],
+    "TODO": [
+     "s04",
+     "s05",
+     "s06"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 23.0,
+   "stale": true
+  },
+  {
+   "repo": "cobalt-markets",
+   "plan": "bridge-atlas-02-2026-06-20",
+   "plan_dir": "/home/operator/src/cobalt-markets/_plans/bridge-atlas-02-2026-06-20",
+   "plan_url": "file:///home/operator/src/cobalt-markets/_plans/bridge-atlas-02-2026-06-20/PLAN.html",
+   "title": "Bridge Atlas 02",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01"
+    ],
+    "TODO": [
+     "s02"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 64.5,
+   "stale": true
+  },
+  {
+   "repo": "cobalt-markets",
+   "plan": "canary-ledger-03-2026-07-17",
+   "plan_dir": "/home/operator/src/cobalt-markets/_plans/canary-ledger-03-2026-07-17",
+   "plan_url": "file:///home/operator/src/cobalt-markets/_plans/canary-ledger-03-2026-07-17/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 96.1,
+   "stale": false
+  },
+  {
+   "repo": "cobalt-markets",
+   "plan": "anchor-index-04-2026-08-16",
+   "plan_dir": "/home/operator/src/cobalt-markets/_plans/anchor-index-04-2026-08-16",
+   "plan_url": "file:///home/operator/src/cobalt-markets/_plans/anchor-index-04-2026-08-16/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 63.9,
+   "stale": false
+  },
+  {
+   "repo": "cobalt-markets",
+   "plan": "router-graph-05-2026-09-12",
+   "plan_dir": "/home/operator/src/cobalt-markets/_plans/router-graph-05-2026-09-12",
+   "plan_url": "file:///home/operator/src/cobalt-markets/_plans/router-graph-05-2026-09-12/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 40.8,
+   "stale": false
+  },
+  {
+   "repo": "delta-voice",
+   "plan": "harbor-index-00-2026-05-26",
+   "plan_dir": "/home/operator/src/delta-voice/_plans/harbor-index-00-2026-05-26",
+   "plan_url": "file:///home/operator/src/delta-voice/_plans/harbor-index-00-2026-05-26/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "delta-voice",
+   "plan": "vault-router-01-2026-07-20",
+   "plan_dir": "/home/operator/src/delta-voice/_plans/vault-router-01-2026-07-20",
+   "plan_url": "file:///home/operator/src/delta-voice/_plans/vault-router-01-2026-07-20/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 64.7,
+   "stale": false
+  },
+  {
+   "repo": "delta-voice",
+   "plan": "vault-quarry-02-2026-06-06",
+   "plan_dir": "/home/operator/src/delta-voice/_plans/vault-quarry-02-2026-06-06",
+   "plan_url": "file:///home/operator/src/delta-voice/_plans/vault-quarry-02-2026-06-06/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 72.6,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "porter-index-00-2026-09-11",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/porter-index-00-2026-09-11",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/porter-index-00-2026-09-11/PLAN.html",
+   "title": "Porter Index 00",
+   "lifecycle": "active",
+   "needs_attention": true,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04"
+    ],
+    "TODO": [
+     "s06",
+     "s07",
+     "s08",
+     "s09"
+    ],
+    "BLOCKED": [
+     "s05"
+    ]
+   },
+   "blocked_sessions": [
+    "s05"
+   ],
+   "next_action": "blocked",
+   "upcoming_gates": [
+    "s09"
+   ],
+   "run_state_age_days": 3.1,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "canary-vault-01-2026-05-23",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/canary-vault-01-2026-05-23",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/canary-vault-01-2026-05-23/PLAN.html",
+   "title": "Canary Vault 01",
+   "lifecycle": "active",
+   "needs_attention": true,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05",
+     "s06",
+     "s07"
+    ],
+    "TODO": [
+     "s09",
+     "s10",
+     "s11",
+     "s12",
+     "s13",
+     "s14",
+     "s15"
+    ],
+    "BLOCKED": [
+     "s08"
+    ]
+   },
+   "blocked_sessions": [
+    "s08"
+   ],
+   "next_action": "blocked",
+   "upcoming_gates": [],
+   "run_state_age_days": 39.0,
+   "stale": true
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "atlas-router-02-2026-06-18",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/atlas-router-02-2026-06-18",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/atlas-router-02-2026-06-18/PLAN.html",
+   "title": "Atlas Router 02",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05"
+    ],
+    "TODO": [
+     "s06",
+     "s07",
+     "s08",
+     "s09",
+     "s10",
+     "s11"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 76.9,
+   "stale": true
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "porter-signal-03-2026-09-06",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/porter-signal-03-2026-09-06",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/porter-signal-03-2026-09-06/PLAN.html",
+   "title": "Porter Signal 03",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05",
+     "s06"
+    ],
+    "TODO": [
+     "s07",
+     "s08",
+     "s09",
+     "s10",
+     "s11",
+     "s12"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 63.2,
+   "stale": true
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "harbor-relay-04-2026-08-02",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/harbor-relay-04-2026-08-02",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/harbor-relay-04-2026-08-02/PLAN.html",
+   "title": "Harbor Relay 04",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05",
+     "s06"
+    ],
+    "TODO": [
+     "s07",
+     "s08",
+     "s09",
+     "s10",
+     "s11",
+     "s12",
+     "s13"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [
+    "s13"
+   ],
+   "run_state_age_days": 22.8,
+   "stale": true
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "digest-summit-05-2026-09-09",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/digest-summit-05-2026-09-09",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/digest-summit-05-2026-09-09/PLAN.html",
+   "title": "Digest Summit 05",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05",
+     "s06",
+     "s07"
+    ],
+    "TODO": [
+     "s08",
+     "s09",
+     "s10",
+     "s11",
+     "s12",
+     "s13",
+     "s14",
+     "s15"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 94.6,
+   "stale": true
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "index-recall-06-2026-07-10",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/index-recall-06-2026-07-10",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/index-recall-06-2026-07-10/PLAN.html",
+   "title": "Index Recall 06",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": {
+    "state": "parked",
+    "park_kind": "default-unresolved",
+    "parked_at": "2026-09-09T23:10:52+00:00",
+    "land_worktree": null,
+    "awaiting_ack": false
+   },
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01"
+    ],
+    "TODO": [
+     "s02"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 58.3,
+   "stale": true
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "digest-index-07-2026-06-16",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/digest-index-07-2026-06-16",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/digest-index-07-2026-06-16/PLAN.html",
+   "title": "Digest Index 07",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": true,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04"
+    ],
+    "TODO": [
+     "s05",
+     "s06",
+     "s07",
+     "s08",
+     "s09"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 93.0,
+   "stale": true
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "graph-graph-08-2026-07-10",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/graph-graph-08-2026-07-10",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/graph-graph-08-2026-07-10/PLAN.html",
+   "title": "Graph Graph 08",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05"
+    ],
+    "TODO": [
+     "s06",
+     "s07",
+     "s08",
+     "s09",
+     "s10"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 91.8,
+   "stale": true
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "signal-signal-09-2026-06-23",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/signal-signal-09-2026-06-23",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/signal-signal-09-2026-06-23/PLAN.html",
+   "title": "Signal Signal 09",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05",
+     "s06"
+    ],
+    "TODO": [
+     "s07",
+     "s08",
+     "s09",
+     "s10",
+     "s11",
+     "s12",
+     "s13"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 48.1,
+   "stale": true
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "porter-bridge-10-2026-08-20",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/porter-bridge-10-2026-08-20",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/porter-bridge-10-2026-08-20/PLAN.html",
+   "title": "Porter Bridge 10",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": {
+    "state": "parked",
+    "park_kind": "default-unresolved",
+    "parked_at": "2026-09-09T14:17:25+00:00",
+    "land_worktree": null,
+    "awaiting_ack": false
+   },
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05",
+     "s06",
+     "s07"
+    ],
+    "TODO": [
+     "s08",
+     "s09",
+     "s10",
+     "s11",
+     "s12",
+     "s13",
+     "s14"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 93.9,
+   "stale": true
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "atlas-digest-11-2026-07-09",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/atlas-digest-11-2026-07-09",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/atlas-digest-11-2026-07-09/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 30.6,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "signal-index-12-2026-06-04",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/signal-index-12-2026-06-04",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/signal-index-12-2026-06-04/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "index-router-13-2026-05-26",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/index-router-13-2026-05-26",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/index-router-13-2026-05-26/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 55.8,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "digest-porter-14-2026-07-23",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/digest-porter-14-2026-07-23",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/digest-porter-14-2026-07-23/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 96.4,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "index-digest-15-2026-06-12",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/index-digest-15-2026-06-12",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/index-digest-15-2026-06-12/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 88.2,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "lantern-vault-16-2026-06-12",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/lantern-vault-16-2026-06-12",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/lantern-vault-16-2026-06-12/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 7.4,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "router-cache-17-2026-06-17",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/router-cache-17-2026-06-17",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/router-cache-17-2026-06-17/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "index-ledger-18-2026-07-23",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/index-ledger-18-2026-07-23",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/index-ledger-18-2026-07-23/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 36.1,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "router-summit-19-2026-07-14",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/router-summit-19-2026-07-14",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/router-summit-19-2026-07-14/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 105.4,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "lantern-atlas-20-2026-08-08",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/lantern-atlas-20-2026-08-08",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/lantern-atlas-20-2026-08-08/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 51.8,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "recall-sweep-21-2026-08-18",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/recall-sweep-21-2026-08-18",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/recall-sweep-21-2026-08-18/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 87.3,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "atlas-digest-22-2026-07-10",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/atlas-digest-22-2026-07-10",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/atlas-digest-22-2026-07-10/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 7.6,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "harbor-porter-23-2026-08-16",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/harbor-porter-23-2026-08-16",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/harbor-porter-23-2026-08-16/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 89.7,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "quarry-bridge-24-2026-05-29",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/quarry-bridge-24-2026-05-29",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/quarry-bridge-24-2026-05-29/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 84.1,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "porter-atlas-25-2026-06-05",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/porter-atlas-25-2026-06-05",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/porter-atlas-25-2026-06-05/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 10.6,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "index-atlas-26-2026-06-30",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/index-atlas-26-2026-06-30",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/index-atlas-26-2026-06-30/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 33.2,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "quarry-recall-27-2026-09-09",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/quarry-recall-27-2026-09-09",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/quarry-recall-27-2026-09-09/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 19.7,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "digest-vault-28-2026-05-25",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/digest-vault-28-2026-05-25",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/digest-vault-28-2026-05-25/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 12.1,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "relay-vault-29-2026-09-01",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/relay-vault-29-2026-09-01",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/relay-vault-29-2026-09-01/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 57.7,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "summit-relay-30-2026-06-14",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/summit-relay-30-2026-06-14",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/summit-relay-30-2026-06-14/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "sweep-signal-31-2026-08-29",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/sweep-signal-31-2026-08-29",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/sweep-signal-31-2026-08-29/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 5.6,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "quarry-graph-32-2026-08-15",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/quarry-graph-32-2026-08-15",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/quarry-graph-32-2026-08-15/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "canary-digest-33-2026-08-12",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/canary-digest-33-2026-08-12",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/canary-digest-33-2026-08-12/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "ledger-quarry-34-2026-07-31",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/ledger-quarry-34-2026-07-31",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/ledger-quarry-34-2026-07-31/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 29.2,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "index-quarry-35-2026-09-02",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/index-quarry-35-2026-09-02",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/index-quarry-35-2026-09-02/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "vault-signal-36-2026-07-12",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/vault-signal-36-2026-07-12",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/vault-signal-36-2026-07-12/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 77.8,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "lantern-harbor-37-2026-08-17",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/lantern-harbor-37-2026-08-17",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/lantern-harbor-37-2026-08-17/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "harbor-router-38-2026-07-16",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/harbor-router-38-2026-07-16",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/harbor-router-38-2026-07-16/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 84.1,
+   "stale": false
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "bridge-digest-39-2026-08-02",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/bridge-digest-39-2026-08-02",
+   "plan_url": "file:///home/operator/src/ember-vault/_plans/bridge-digest-39-2026-08-02/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 8.6,
+   "stale": false
+  },
+  {
+   "repo": "fjord-archive",
+   "plan": "harbor-index-00-2026-06-11",
+   "plan_dir": "/home/operator/src/fjord-archive/_plans/harbor-index-00-2026-06-11",
+   "plan_url": "file:///home/operator/src/fjord-archive/_plans/harbor-index-00-2026-06-11/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "fjord-archive",
+   "plan": "ledger-porter-01-2026-08-07",
+   "plan_dir": "/home/operator/src/fjord-archive/_plans/ledger-porter-01-2026-08-07",
+   "plan_url": "file:///home/operator/src/fjord-archive/_plans/ledger-porter-01-2026-08-07/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 26.5,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "signal-bridge-00-2026-08-27",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/signal-bridge-00-2026-08-27",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/signal-bridge-00-2026-08-27/PLAN.html",
+   "title": "Signal Bridge 00",
+   "lifecycle": "active",
+   "needs_attention": true,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02"
+    ],
+    "TODO": [
+     "s04"
+    ],
+    "BLOCKED": [
+     "s03"
+    ]
+   },
+   "blocked_sessions": [
+    "s03"
+   ],
+   "next_action": "blocked",
+   "upcoming_gates": [],
+   "run_state_age_days": 29.3,
+   "stale": true
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "graph-vault-01-2026-07-05",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/graph-vault-01-2026-07-05",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/graph-vault-01-2026-07-05/PLAN.html",
+   "title": "Graph Vault 01",
+   "lifecycle": "active",
+   "needs_attention": true,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05",
+     "s06",
+     "s07"
+    ],
+    "TODO": [
+     "s09",
+     "s10",
+     "s11",
+     "s12",
+     "s13",
+     "s14"
+    ],
+    "BLOCKED": [
+     "s08"
+    ]
+   },
+   "blocked_sessions": [
+    "s08"
+   ],
+   "next_action": "blocked",
+   "upcoming_gates": [
+    "s14"
+   ],
+   "run_state_age_days": 51.7,
+   "stale": true
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "cache-summit-02-2026-06-20",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/cache-summit-02-2026-06-20",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/cache-summit-02-2026-06-20/PLAN.html",
+   "title": "Cache Summit 02",
+   "lifecycle": "active",
+   "needs_attention": true,
+   "has_begun": true,
+   "land": null,
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04",
+     "s05",
+     "s06",
+     "s07"
+    ],
+    "TODO": [
+     "s09",
+     "s10",
+     "s11",
+     "s12",
+     "s13",
+     "s14"
+    ],
+    "BLOCKED": [
+     "s08"
+    ]
+   },
+   "blocked_sessions": [
+    "s08"
+   ],
+   "next_action": "blocked",
+   "upcoming_gates": [],
+   "run_state_age_days": 100.7,
+   "stale": true
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "index-relay-03-2026-06-05",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/index-relay-03-2026-06-05",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/index-relay-03-2026-06-05/PLAN.html",
+   "title": "Index Relay 03",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": true,
+   "sessions_by_status": {
+    "DONE": [
+     "s01"
+    ],
+    "TODO": [
+     "s02"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 53.7,
+   "stale": true
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "vault-recall-04-2026-08-19",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/vault-recall-04-2026-08-19",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/vault-recall-04-2026-08-19/PLAN.html",
+   "title": "Vault Recall 04",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": true,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02",
+     "s03",
+     "s04"
+    ],
+    "TODO": [
+     "s05",
+     "s06",
+     "s07",
+     "s08"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [
+    "s08"
+   ],
+   "run_state_age_days": 20.0,
+   "stale": true
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "router-summit-05-2026-08-13",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/router-summit-05-2026-08-13",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/router-summit-05-2026-08-13/PLAN.html",
+   "title": "Router Summit 05",
+   "lifecycle": "active",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": {
+    "state": "parked",
+    "park_kind": "default-unresolved",
+    "parked_at": "2026-09-08T09:03:52+00:00",
+    "land_worktree": null,
+    "awaiting_ack": false
+   },
+   "halted": false,
+   "sessions_by_status": {
+    "DONE": [
+     "s01",
+     "s02"
+    ],
+    "TODO": [
+     "s03",
+     "s04"
+    ]
+   },
+   "blocked_sessions": [],
+   "next_action": "dispatch",
+   "upcoming_gates": [],
+   "run_state_age_days": 9.0,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "vault-recall-06-2026-07-31",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/vault-recall-06-2026-07-31",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/vault-recall-06-2026-07-31/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "cache-cache-07-2026-08-28",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/cache-cache-07-2026-08-28",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/cache-cache-07-2026-08-28/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 20.0,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "quarry-signal-08-2026-06-19",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/quarry-signal-08-2026-06-19",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/quarry-signal-08-2026-06-19/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 82.5,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "graph-graph-09-2026-08-18",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/graph-graph-09-2026-08-18",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/graph-graph-09-2026-08-18/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 35.1,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "index-lantern-10-2026-09-10",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/index-lantern-10-2026-09-10",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/index-lantern-10-2026-09-10/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 67.6,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "quarry-recall-11-2026-08-11",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/quarry-recall-11-2026-08-11",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/quarry-recall-11-2026-08-11/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 80.2,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "quarry-index-12-2026-07-08",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/quarry-index-12-2026-07-08",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/quarry-index-12-2026-07-08/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "anchor-lantern-13-2026-07-22",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/anchor-lantern-13-2026-07-22",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/anchor-lantern-13-2026-07-22/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 39.7,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "atlas-harbor-14-2026-08-20",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/atlas-harbor-14-2026-08-20",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/atlas-harbor-14-2026-08-20/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 11.7,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "relay-bridge-15-2026-08-01",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/relay-bridge-15-2026-08-01",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/relay-bridge-15-2026-08-01/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "sweep-digest-16-2026-05-21",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/sweep-digest-16-2026-05-21",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/sweep-digest-16-2026-05-21/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "canary-summit-17-2026-07-28",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/canary-summit-17-2026-07-28",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/canary-summit-17-2026-07-28/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 31.2,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "ledger-anchor-18-2026-06-15",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/ledger-anchor-18-2026-06-15",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/ledger-anchor-18-2026-06-15/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 69.3,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "graph-cache-19-2026-07-23",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/graph-cache-19-2026-07-23",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/graph-cache-19-2026-07-23/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 37.6,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "canary-harbor-20-2026-09-08",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/canary-harbor-20-2026-09-08",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/canary-harbor-20-2026-09-08/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 88.7,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "cache-porter-21-2026-07-02",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/cache-porter-21-2026-07-02",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/cache-porter-21-2026-07-02/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 46.6,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "digest-recall-22-2026-06-11",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/digest-recall-22-2026-06-11",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/digest-recall-22-2026-06-11/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 91.2,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "quarry-cache-23-2026-07-08",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/quarry-cache-23-2026-07-08",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/quarry-cache-23-2026-07-08/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 22.1,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "harbor-index-24-2026-05-22",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/harbor-index-24-2026-05-22",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/harbor-index-24-2026-05-22/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 70.6,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "digest-ledger-25-2026-08-05",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/digest-ledger-25-2026-08-05",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/digest-ledger-25-2026-08-05/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 48.4,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "canary-harbor-26-2026-06-22",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/canary-harbor-26-2026-06-22",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/canary-harbor-26-2026-06-22/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "recall-bridge-27-2026-07-20",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/recall-bridge-27-2026-07-20",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/recall-bridge-27-2026-07-20/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 23.3,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "porter-quarry-28-2026-07-14",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/porter-quarry-28-2026-07-14",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/porter-quarry-28-2026-07-14/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 22.2,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "porter-sweep-29-2026-07-04",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/porter-sweep-29-2026-07-04",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/porter-sweep-29-2026-07-04/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 53.5,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "recall-vault-30-2026-07-29",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/recall-vault-30-2026-07-29",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/recall-vault-30-2026-07-29/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 83.7,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "graph-canary-31-2026-08-18",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/graph-canary-31-2026-08-18",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/graph-canary-31-2026-08-18/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 23.4,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "signal-atlas-32-2026-06-08",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/signal-atlas-32-2026-06-08",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/signal-atlas-32-2026-06-08/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": 7.4,
+   "stale": false
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "digest-cache-33-2026-07-25",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/digest-cache-33-2026-07-25",
+   "plan_url": "file:///home/operator/src/harness-lab/_plans/digest-cache-33-2026-07-25/PLAN.html",
+   "title": null,
+   "lifecycle": "done",
+   "needs_attention": false,
+   "has_begun": true,
+   "land": null,
+   "halted": null,
+   "sessions_by_status": null,
+   "blocked_sessions": [],
+   "next_action": null,
+   "upcoming_gates": [],
+   "run_state_age_days": null,
+   "stale": false
+  }
+ ],
+ "decisions": [
+  {
+   "repo": "beacon-recall",
+   "plan": "ledger-porter-15-2026-06-11",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/ledger-porter-15-2026-06-11",
+   "session": "s04",
+   "kind": "post_session",
+   "brief": {
+    "reason": "Verdict is NO-GO on the dense stream as wired: it helps two query families and hurts three. Keep it off, or ship behind a flag?",
+    "decision": "Approve the finished result of s04?",
+    "options": [
+     "Approve",
+     "Not approved"
+    ]
+   },
+   "brief_source": "closeout.human_checkpoint_reason",
+   "age_days": 94.5,
+   "resolve_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py ack-checkpoint /home/operator/src/beacon-recall/_plans/ledger-porter-15-2026-06-11 --session s04 --note '<option>: <note>'",
+   "writable": true,
+   "dependents": [
+    "s05"
+   ],
+   "closeout_flags": [
+    "deviation: used the cached corpus instead of a fresh pull (source was rate-limited)"
+   ],
+   "options": [
+    {
+     "label": "Approve",
+     "mutates": true,
+     "command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py ack-checkpoint /home/operator/src/beacon-recall/_plans/ledger-porter-15-2026-06-11 --session s04 --note 'Approve: <note>'",
+     "copy_command": null
+    },
+    {
+     "label": "Not approved",
+     "mutates": false,
+     "command": null,
+     "copy_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py redispatch /home/operator/src/beacon-recall/_plans/ledger-porter-15-2026-06-11 --session s04 --reason '<why>'"
+    }
+   ]
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "index-quarry-04-2026-07-27",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/index-quarry-04-2026-07-27",
+   "session": "s07",
+   "kind": "post_session",
+   "brief": {
+    "reason": "The fix is verified on the replay set (0.00 -> 0.67). Deploying needs a restart of the worker; approve the restart window?",
+    "decision": "Approve the finished result of s07?",
+    "options": [
+     "Approve",
+     "Not approved"
+    ]
+   },
+   "brief_source": "closeout.human_checkpoint_reason",
+   "age_days": 76.7,
+   "resolve_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py ack-checkpoint /home/operator/src/beacon-recall/_plans/index-quarry-04-2026-07-27 --session s07 --note '<option>: <note>'",
+   "writable": true,
+   "dependents": [
+    "s08"
+   ],
+   "closeout_flags": [
+    "blocked item: meas-05"
+   ],
+   "options": [
+    {
+     "label": "Approve",
+     "mutates": true,
+     "command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py ack-checkpoint /home/operator/src/beacon-recall/_plans/index-quarry-04-2026-07-27 --session s07 --note 'Approve: <note>'",
+     "copy_command": null
+    },
+    {
+     "label": "Not approved",
+     "mutates": false,
+     "command": null,
+     "copy_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py redispatch /home/operator/src/beacon-recall/_plans/index-quarry-04-2026-07-27 --session s07 --reason '<why>'"
+    }
+   ]
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "graph-graph-08-2026-07-10",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/graph-graph-08-2026-07-10",
+   "session": "s05",
+   "kind": "post_session",
+   "brief": {
+    "reason": "The gate passed but one sub-metric regressed by 3 points inside noise. Accept the result or rerun with a larger sample?",
+    "decision": "Approve the finished result of s05?",
+    "options": [
+     "Approve",
+     "Not approved"
+    ]
+   },
+   "brief_source": "closeout.human_checkpoint_reason",
+   "age_days": 69.2,
+   "resolve_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py ack-checkpoint /home/operator/src/ember-vault/_plans/graph-graph-08-2026-07-10 --session s05 --note '<option>: <note>'",
+   "writable": true,
+   "dependents": [
+    "s06"
+   ],
+   "closeout_flags": [],
+   "options": [
+    {
+     "label": "Approve",
+     "mutates": true,
+     "command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py ack-checkpoint /home/operator/src/ember-vault/_plans/graph-graph-08-2026-07-10 --session s05 --note 'Approve: <note>'",
+     "copy_command": null
+    },
+    {
+     "label": "Not approved",
+     "mutates": false,
+     "command": null,
+     "copy_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py redispatch /home/operator/src/ember-vault/_plans/graph-graph-08-2026-07-10 --session s05 --reason '<why>'"
+    }
+   ]
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "atlas-porter-14-2026-07-04",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/atlas-porter-14-2026-07-04",
+   "session": "s05",
+   "kind": "post_session",
+   "brief": {
+    "reason": "Verdict is NO-GO on the dense stream as wired: it helps two query families and hurts three. Keep it off, or ship behind a flag?",
+    "decision": "Approve the finished result of s05?",
+    "options": [
+     "Approve",
+     "Not approved"
+    ]
+   },
+   "brief_source": "closeout.human_checkpoint_reason",
+   "age_days": 87.0,
+   "resolve_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py ack-checkpoint /home/operator/src/beacon-recall/_plans/atlas-porter-14-2026-07-04 --session s05 --note '<option>: <note>'",
+   "writable": true,
+   "dependents": [
+    "s06"
+   ],
+   "closeout_flags": [],
+   "options": [
+    {
+     "label": "Approve",
+     "mutates": true,
+     "command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py ack-checkpoint /home/operator/src/beacon-recall/_plans/atlas-porter-14-2026-07-04 --session s05 --note 'Approve: <note>'",
+     "copy_command": null
+    },
+    {
+     "label": "Not approved",
+     "mutates": false,
+     "command": null,
+     "copy_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py redispatch /home/operator/src/beacon-recall/_plans/atlas-porter-14-2026-07-04 --session s05 --reason '<why>'"
+    }
+   ]
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "signal-signal-09-2026-06-23",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/signal-signal-09-2026-06-23",
+   "session": "s06",
+   "kind": "post_session",
+   "brief": {
+    "reason": "The fix is verified on the replay set (0.00 -> 0.67). Deploying needs a restart of the worker; approve the restart window?",
+    "decision": "Approve the finished result of s06?",
+    "options": [
+     "Approve",
+     "Not approved"
+    ]
+   },
+   "brief_source": "closeout.human_checkpoint_reason",
+   "age_days": 6.0,
+   "resolve_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py ack-checkpoint /home/operator/src/ember-vault/_plans/signal-signal-09-2026-06-23 --session s06 --note '<option>: <note>'",
+   "writable": true,
+   "dependents": [
+    "s07"
+   ],
+   "closeout_flags": [],
+   "options": [
+    {
+     "label": "Approve",
+     "mutates": true,
+     "command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py ack-checkpoint /home/operator/src/ember-vault/_plans/signal-signal-09-2026-06-23 --session s06 --note 'Approve: <note>'",
+     "copy_command": null
+    },
+    {
+     "label": "Not approved",
+     "mutates": false,
+     "command": null,
+     "copy_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py redispatch /home/operator/src/ember-vault/_plans/signal-signal-09-2026-06-23 --session s06 --reason '<why>'"
+    }
+   ]
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "ledger-harbor-18-2026-06-01",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/ledger-harbor-18-2026-06-01",
+   "session": "s05",
+   "kind": "post_session",
+   "brief": {
+    "reason": "The gate passed but one sub-metric regressed by 3 points inside noise. Accept the result or rerun with a larger sample?",
+    "decision": "Approve the finished result of s05?",
+    "options": [
+     "Approve",
+     "Not approved"
+    ]
+   },
+   "brief_source": "closeout.human_checkpoint_reason",
+   "age_days": 36.1,
+   "resolve_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py ack-checkpoint /home/operator/src/beacon-recall/_plans/ledger-harbor-18-2026-06-01 --session s05 --note '<option>: <note>'",
+   "writable": true,
+   "dependents": [
+    "s06"
+   ],
+   "closeout_flags": [],
+   "options": [
+    {
+     "label": "Approve",
+     "mutates": true,
+     "command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py ack-checkpoint /home/operator/src/beacon-recall/_plans/ledger-harbor-18-2026-06-01 --session s05 --note 'Approve: <note>'",
+     "copy_command": null
+    },
+    {
+     "label": "Not approved",
+     "mutates": false,
+     "command": null,
+     "copy_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py redispatch /home/operator/src/beacon-recall/_plans/ledger-harbor-18-2026-06-01 --session s05 --reason '<why>'"
+    }
+   ]
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "atlas-router-02-2026-06-18",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/atlas-router-02-2026-06-18",
+   "session": "s05",
+   "kind": "verifier_park",
+   "brief": {
+    "reason": "No reviewer may read this code: the tree is marked restricted, so a human must check the diff.",
+    "decision": "Did you review s05's change on this machine, and is it sound?",
+    "options": [
+     "verified-on-box",
+     "blocked"
+    ]
+   },
+   "brief_source": "verify_state.on_box_review.reason",
+   "age_days": 2.4,
+   "resolve_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py ack-checkpoint /home/operator/src/ember-vault/_plans/atlas-router-02-2026-06-18 --session s05 --decision verified-on-box --note '<what you checked>'",
+   "writable": true,
+   "dependents": [],
+   "closeout_flags": [],
+   "options": [
+    {
+     "label": "verified-on-box",
+     "mutates": true,
+     "command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py ack-checkpoint /home/operator/src/ember-vault/_plans/atlas-router-02-2026-06-18 --session s05 --decision verified-on-box --note '<what you checked>'",
+     "copy_command": null
+    },
+    {
+     "label": "blocked",
+     "mutates": true,
+     "command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py ack-checkpoint /home/operator/src/ember-vault/_plans/atlas-router-02-2026-06-18 --session s05 --decision blocked --note '<why>'",
+     "copy_command": null
+    }
+   ]
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "digest-summit-05-2026-09-09",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/digest-summit-05-2026-09-09",
+   "session": "s08",
+   "kind": "pre_dispatch",
+   "brief": {
+    "reason": "This is the first paid vendor traffic in the plan.",
+    "decision": "Which way do we buy the traffic?",
+    "options": [
+     "Metered API keys",
+     "Consumer subscriptions",
+     "Stop before any traffic"
+    ]
+   },
+   "brief_source": "manifest.dispatch.checkpoint",
+   "age_days": 94.6,
+   "resolve_command": "/plan-execute /home/operator/src/ember-vault/_plans/digest-summit-05-2026-09-09 --resume",
+   "writable": false,
+   "dependents": [],
+   "closeout_flags": [],
+   "options": [
+    {
+     "label": "Metered API keys",
+     "mutates": true,
+     "command": "/plan-execute /home/operator/src/ember-vault/_plans/digest-summit-05-2026-09-09 --resume",
+     "copy_command": null
+    },
+    {
+     "label": "Consumer subscriptions",
+     "mutates": true,
+     "command": "/plan-execute /home/operator/src/ember-vault/_plans/digest-summit-05-2026-09-09 --resume",
+     "copy_command": null
+    },
+    {
+     "label": "Stop before any traffic",
+     "mutates": true,
+     "command": "/plan-execute /home/operator/src/ember-vault/_plans/digest-summit-05-2026-09-09 --resume",
+     "copy_command": null
+    }
+   ]
+  },
+  {
+   "repo": "cobalt-markets",
+   "plan": "bridge-atlas-02-2026-06-20",
+   "plan_dir": "/home/operator/src/cobalt-markets/_plans/bridge-atlas-02-2026-06-20",
+   "session": "s02",
+   "kind": "pre_dispatch",
+   "brief": {
+    "reason": "The next session changes the production schema.",
+    "decision": "Run the migration now or after the weekly backup?",
+    "options": [
+     "Now",
+     "After the backup"
+    ]
+   },
+   "brief_source": "manifest.dispatch.checkpoint",
+   "age_days": 64.5,
+   "resolve_command": "/plan-execute /home/operator/src/cobalt-markets/_plans/bridge-atlas-02-2026-06-20 --resume",
+   "writable": false,
+   "dependents": [],
+   "closeout_flags": [],
+   "options": [
+    {
+     "label": "Now",
+     "mutates": true,
+     "command": "/plan-execute /home/operator/src/cobalt-markets/_plans/bridge-atlas-02-2026-06-20 --resume",
+     "copy_command": null
+    },
+    {
+     "label": "After the backup",
+     "mutates": true,
+     "command": "/plan-execute /home/operator/src/cobalt-markets/_plans/bridge-atlas-02-2026-06-20 --resume",
+     "copy_command": null
+    }
+   ]
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "harbor-summit-16-2026-07-17",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/harbor-summit-16-2026-07-17",
+   "session": "s08",
+   "kind": "pre_dispatch",
+   "brief": {
+    "reason": null,
+    "decision": null,
+    "options": [
+     "Resume"
+    ]
+   },
+   "brief_source": "none",
+   "age_days": 94.2,
+   "resolve_command": "/plan-execute /home/operator/src/beacon-recall/_plans/harbor-summit-16-2026-07-17 --resume",
+   "writable": false,
+   "dependents": [],
+   "closeout_flags": [],
+   "options": [
+    {
+     "label": "Resume",
+     "mutates": true,
+     "command": "/plan-execute /home/operator/src/beacon-recall/_plans/harbor-summit-16-2026-07-17 --resume",
+     "copy_command": null
+    }
+   ]
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "harbor-relay-04-2026-08-02",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/harbor-relay-04-2026-08-02",
+   "session": "s07",
+   "kind": "pre_dispatch",
+   "brief": {
+    "reason": null,
+    "decision": null,
+    "options": [
+     "Resume"
+    ]
+   },
+   "brief_source": "none",
+   "age_days": 22.8,
+   "resolve_command": "/plan-execute /home/operator/src/ember-vault/_plans/harbor-relay-04-2026-08-02 --resume",
+   "writable": false,
+   "dependents": [],
+   "closeout_flags": [],
+   "options": [
+    {
+     "label": "Resume",
+     "mutates": true,
+     "command": "/plan-execute /home/operator/src/ember-vault/_plans/harbor-relay-04-2026-08-02 --resume",
+     "copy_command": null
+    }
+   ]
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "porter-signal-03-2026-09-06",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/porter-signal-03-2026-09-06",
+   "session": "s07",
+   "kind": "pre_dispatch",
+   "brief": {
+    "reason": null,
+    "decision": null,
+    "options": [
+     "Resume"
+    ]
+   },
+   "brief_source": "none",
+   "age_days": 63.2,
+   "resolve_command": "/plan-execute /home/operator/src/ember-vault/_plans/porter-signal-03-2026-09-06 --resume",
+   "writable": false,
+   "dependents": [],
+   "closeout_flags": [],
+   "options": [
+    {
+     "label": "Resume",
+     "mutates": true,
+     "command": "/plan-execute /home/operator/src/ember-vault/_plans/porter-signal-03-2026-09-06 --resume",
+     "copy_command": null
+    }
+   ]
+  },
+  {
+   "repo": "cobalt-markets",
+   "plan": "atlas-ledger-01-2026-07-19",
+   "plan_dir": "/home/operator/src/cobalt-markets/_plans/atlas-ledger-01-2026-07-19",
+   "session": "s04",
+   "kind": "pre_dispatch",
+   "brief": {
+    "reason": null,
+    "decision": null,
+    "options": [
+     "Resume"
+    ]
+   },
+   "brief_source": "none",
+   "age_days": 23.0,
+   "resolve_command": "/plan-execute /home/operator/src/cobalt-markets/_plans/atlas-ledger-01-2026-07-19 --resume",
+   "writable": false,
+   "dependents": [],
+   "closeout_flags": [],
+   "options": [
+    {
+     "label": "Resume",
+     "mutates": true,
+     "command": "/plan-execute /home/operator/src/cobalt-markets/_plans/atlas-ledger-01-2026-07-19 --resume",
+     "copy_command": null
+    }
+   ]
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "cache-ledger-19-2026-07-28",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/cache-ledger-19-2026-07-28",
+   "session": "s08",
+   "kind": "pre_dispatch",
+   "brief": {
+    "reason": null,
+    "decision": null,
+    "options": [
+     "Resume"
+    ]
+   },
+   "brief_source": "none",
+   "age_days": 60.5,
+   "resolve_command": "/plan-execute /home/operator/src/beacon-recall/_plans/cache-ledger-19-2026-07-28 --resume",
+   "writable": false,
+   "dependents": [],
+   "closeout_flags": [],
+   "options": [
+    {
+     "label": "Resume",
+     "mutates": true,
+     "command": "/plan-execute /home/operator/src/beacon-recall/_plans/cache-ledger-19-2026-07-28 --resume",
+     "copy_command": null
+    }
+   ]
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "digest-bridge-09-2026-07-15",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/digest-bridge-09-2026-07-15",
+   "session": "s06",
+   "kind": "halt",
+   "brief": {
+    "reason": "s02: subagent reported BLOCKED",
+    "decision": "Is the cause of this halt fixed, so the plan may continue?",
+    "options": [
+     "Cause fixed — clear halt",
+     "Not yet"
+    ]
+   },
+   "brief_source": "run_state.halt.reason",
+   "age_days": 24.7,
+   "resolve_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py clear-halt /home/operator/src/beacon-recall/_plans/digest-bridge-09-2026-07-15 --cost-report '<elapsed, passes so far, what changed, the cut you propose>'",
+   "writable": true,
+   "dependents": [
+    "s07"
+   ],
+   "closeout_flags": [],
+   "options": [
+    {
+     "label": "Cause fixed — clear halt",
+     "mutates": true,
+     "command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py clear-halt /home/operator/src/beacon-recall/_plans/digest-bridge-09-2026-07-15 --cost-report '<elapsed, passes so far, what changed, the cut you propose>'",
+     "copy_command": null
+    },
+    {
+     "label": "Not yet",
+     "mutates": false,
+     "command": null,
+     "copy_command": null
+    }
+   ]
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "index-relay-03-2026-06-05",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/index-relay-03-2026-06-05",
+   "session": "s01",
+   "kind": "halt",
+   "brief": {
+    "reason": "SUPERSEDED by the sidecar migration {see NOTE.md}; do not resume.",
+    "decision": "Is the cause of this halt fixed, so the plan may continue?",
+    "options": [
+     "Cause fixed — clear halt",
+     "Not yet"
+    ]
+   },
+   "brief_source": "run_state.halt.reason",
+   "age_days": 65.8,
+   "resolve_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py clear-halt /home/operator/src/harness-lab/_plans/index-relay-03-2026-06-05",
+   "writable": true,
+   "dependents": [
+    "s02"
+   ],
+   "closeout_flags": [],
+   "options": [
+    {
+     "label": "Cause fixed — clear halt",
+     "mutates": true,
+     "command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py clear-halt /home/operator/src/harness-lab/_plans/index-relay-03-2026-06-05",
+     "copy_command": null
+    },
+    {
+     "label": "Not yet",
+     "mutates": false,
+     "command": null,
+     "copy_command": null
+    }
+   ]
+  },
+  {
+   "repo": "ember-vault",
+   "plan": "digest-index-07-2026-06-16",
+   "plan_dir": "/home/operator/src/ember-vault/_plans/digest-index-07-2026-06-16",
+   "session": "s04",
+   "kind": "halt",
+   "brief": {
+    "reason": "s04: missing dispatch receipt for s04 (begin --harness codex was never run)",
+    "decision": "Is the cause of this halt fixed, so the plan may continue?",
+    "options": [
+     "Cause fixed — clear halt",
+     "Not yet"
+    ]
+   },
+   "brief_source": "run_state.halt.reason",
+   "age_days": 17.9,
+   "resolve_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py clear-halt /home/operator/src/ember-vault/_plans/digest-index-07-2026-06-16",
+   "writable": true,
+   "dependents": [
+    "s05"
+   ],
+   "closeout_flags": [],
+   "options": [
+    {
+     "label": "Cause fixed — clear halt",
+     "mutates": true,
+     "command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py clear-halt /home/operator/src/ember-vault/_plans/digest-index-07-2026-06-16",
+     "copy_command": null
+    },
+    {
+     "label": "Not yet",
+     "mutates": false,
+     "command": null,
+     "copy_command": null
+    }
+   ]
+  },
+  {
+   "repo": "harness-lab",
+   "plan": "vault-recall-04-2026-08-19",
+   "plan_dir": "/home/operator/src/harness-lab/_plans/vault-recall-04-2026-08-19",
+   "session": "s04",
+   "kind": "halt",
+   "brief": {
+    "reason": "s02: subagent reported BLOCKED",
+    "decision": "Is the cause of this halt fixed, so the plan may continue?",
+    "options": [
+     "Cause fixed — clear halt",
+     "Not yet"
+    ]
+   },
+   "brief_source": "run_state.halt.reason",
+   "age_days": 89.0,
+   "resolve_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py clear-halt /home/operator/src/harness-lab/_plans/vault-recall-04-2026-08-19",
+   "writable": true,
+   "dependents": [
+    "s05"
+   ],
+   "closeout_flags": [],
+   "options": [
+    {
+     "label": "Cause fixed — clear halt",
+     "mutates": true,
+     "command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py clear-halt /home/operator/src/harness-lab/_plans/vault-recall-04-2026-08-19",
+     "copy_command": null
+    },
+    {
+     "label": "Not yet",
+     "mutates": false,
+     "command": null,
+     "copy_command": null
+    }
+   ]
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "bridge-ledger-06-2026-08-08",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/bridge-ledger-06-2026-08-08",
+   "session": "s05",
+   "kind": "halt",
+   "brief": {
+    "reason": "SUPERSEDED by the sidecar migration {see NOTE.md}; do not resume.",
+    "decision": "Is the cause of this halt fixed, so the plan may continue?",
+    "options": [
+     "Cause fixed — clear halt",
+     "Not yet"
+    ]
+   },
+   "brief_source": "run_state.halt.reason",
+   "age_days": 109.9,
+   "resolve_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py clear-halt /home/operator/src/beacon-recall/_plans/bridge-ledger-06-2026-08-08",
+   "writable": true,
+   "dependents": [
+    "s06"
+   ],
+   "closeout_flags": [],
+   "options": [
+    {
+     "label": "Cause fixed — clear halt",
+     "mutates": true,
+     "command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py clear-halt /home/operator/src/beacon-recall/_plans/bridge-ledger-06-2026-08-08",
+     "copy_command": null
+    },
+    {
+     "label": "Not yet",
+     "mutates": false,
+     "command": null,
+     "copy_command": null
+    }
+   ]
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "harbor-canary-13-2026-08-11",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/harbor-canary-13-2026-08-11",
+   "session": "s01",
+   "kind": "halt",
+   "brief": {
+    "reason": "s04: missing dispatch receipt for s04 (begin --harness codex was never run)",
+    "decision": "Is the cause of this halt fixed, so the plan may continue?",
+    "options": [
+     "Cause fixed — clear halt",
+     "Not yet"
+    ]
+   },
+   "brief_source": "run_state.halt.reason",
+   "age_days": 100.8,
+   "resolve_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py clear-halt /home/operator/src/beacon-recall/_plans/harbor-canary-13-2026-08-11",
+   "writable": true,
+   "dependents": [
+    "s02"
+   ],
+   "closeout_flags": [],
+   "options": [
+    {
+     "label": "Cause fixed — clear halt",
+     "mutates": true,
+     "command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py clear-halt /home/operator/src/beacon-recall/_plans/harbor-canary-13-2026-08-11",
+     "copy_command": null
+    },
+    {
+     "label": "Not yet",
+     "mutates": false,
+     "command": null,
+     "copy_command": null
+    }
+   ]
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "vault-digest-11-2026-07-29",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/vault-digest-11-2026-07-29",
+   "session": "s06",
+   "kind": "halt",
+   "brief": {
+    "reason": "s02: subagent reported BLOCKED",
+    "decision": "Is the cause of this halt fixed, so the plan may continue?",
+    "options": [
+     "Cause fixed — clear halt",
+     "Not yet"
+    ]
+   },
+   "brief_source": "run_state.halt.reason",
+   "age_days": 17.7,
+   "resolve_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py clear-halt /home/operator/src/beacon-recall/_plans/vault-digest-11-2026-07-29",
+   "writable": true,
+   "dependents": [
+    "s07"
+   ],
+   "closeout_flags": [],
+   "options": [
+    {
+     "label": "Cause fixed — clear halt",
+     "mutates": true,
+     "command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py clear-halt /home/operator/src/beacon-recall/_plans/vault-digest-11-2026-07-29",
+     "copy_command": null
+    },
+    {
+     "label": "Not yet",
+     "mutates": false,
+     "command": null,
+     "copy_command": null
+    }
+   ]
+  },
+  {
+   "repo": "beacon-recall",
+   "plan": "router-summit-03-2026-07-24",
+   "plan_dir": "/home/operator/src/beacon-recall/_plans/router-summit-03-2026-07-24",
+   "session": null,
+   "kind": "land_ack",
+   "brief": {
+    "reason": "LAND DECISION — the plan is merged and gated in an isolated worktree. Gates: code-review pass, tests pass, cross-family review pass.",
+    "decision": "Approve landing router-summit-03-2026-07-24 on the default branch?",
+    "options": [
+     "Approve land",
+     "Hold"
+    ]
+   },
+   "brief_source": "land.brief",
+   "age_days": 8.8,
+   "resolve_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py land-ack /home/operator/src/beacon-recall/_plans/router-summit-03-2026-07-24 --note '<why>'",
+   "writable": true,
+   "dependents": [],
+   "closeout_flags": [],
+   "options": [
+    {
+     "label": "Approve land",
+     "mutates": true,
+     "command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py land-ack /home/operator/src/beacon-recall/_plans/router-summit-03-2026-07-24 --note '<why>'",
+     "copy_command": null
+    },
+    {
+     "label": "Hold",
+     "mutates": false,
+     "command": null,
+     "copy_command": null
+    }
+   ]
+  }
+ ],
+ "subscription_usage": {
+  "claude_code": {
+   "7d": {
+    "beacon-recall": {
+     "claude-opus-5": {
+      "reqs": 831,
+      "input": 747900,
+      "cached": 34902000,
+      "output": 581700,
+      "usd_equiv": 147.71,
+      "cache_write": 2160600
+     },
+     "claude-sonnet-5": {
+      "reqs": 407,
+      "input": 366300,
+      "cached": 17094000,
+      "output": 284900,
+      "usd_equiv": 14.47,
+      "cache_write": 1058200
+     },
+     "claude-haiku-4-5": {
+      "reqs": 879,
+      "input": 791100,
+      "cached": 36918000,
+      "output": 615300,
+      "usd_equiv": 10.42,
+      "cache_write": 2285400
+     }
+    },
+    "cobalt-markets": {
+     "claude-opus-5": {
+      "reqs": 246,
+      "input": 221400,
+      "cached": 10332000,
+      "output": 172200,
+      "usd_equiv": 43.73,
+      "cache_write": 639600
+     },
+     "claude-sonnet-5": {
+      "reqs": 652,
+      "input": 586800,
+      "cached": 27384000,
+      "output": 456400,
+      "usd_equiv": 23.18,
+      "cache_write": 1695200
+     },
+     "claude-haiku-4-5": {
+      "reqs": 773,
+      "input": 695700,
+      "cached": 32466000,
+      "output": 541100,
+      "usd_equiv": 9.16,
+      "cache_write": 2009800
+     }
+    },
+    "delta-voice": {
+     "claude-opus-5": {
+      "reqs": 173,
+      "input": 155700,
+      "cached": 7266000,
+      "output": 121100,
+      "usd_equiv": 30.75,
+      "cache_write": 449800
+     },
+     "claude-sonnet-5": {
+      "reqs": 738,
+      "input": 664200,
+      "cached": 30996000,
+      "output": 516600,
+      "usd_equiv": 26.24,
+      "cache_write": 1918800
+     },
+     "claude-haiku-4-5": {
+      "reqs": 170,
+      "input": 153000,
+      "cached": 7140000,
+      "output": 119000,
+      "usd_equiv": 2.01,
+      "cache_write": 442000
+     }
+    },
+    "ember-vault": {
+     "claude-opus-5": {
+      "reqs": 222,
+      "input": 199800,
+      "cached": 9324000,
+      "output": 155400,
+      "usd_equiv": 39.46,
+      "cache_write": 577200
+     },
+     "claude-sonnet-5": {
+      "reqs": 470,
+      "input": 423000,
+      "cached": 19740000,
+      "output": 329000,
+      "usd_equiv": 16.71,
+      "cache_write": 1222000
+     },
+     "claude-haiku-4-5": {
+      "reqs": 236,
+      "input": 212400,
+      "cached": 9912000,
+      "output": 165200,
+      "usd_equiv": 2.8,
+      "cache_write": 613600
+     }
+    },
+    "harness-lab": {
+     "claude-opus-5": {
+      "reqs": 822,
+      "input": 739800,
+      "cached": 34524000,
+      "output": 575400,
+      "usd_equiv": 146.11,
+      "cache_write": 2137200
+     },
+     "claude-sonnet-5": {
+      "reqs": 378,
+      "input": 340200,
+      "cached": 15876000,
+      "output": 264600,
+      "usd_equiv": 13.44,
+      "cache_write": 982800
+     },
+     "claude-haiku-4-5": {
+      "reqs": 212,
+      "input": 190800,
+      "cached": 8904000,
+      "output": 148400,
+      "usd_equiv": 2.51,
+      "cache_write": 551200
+     }
+    },
+    "other": {
+     "claude-sonnet-5": {
+      "reqs": 55,
+      "input": 49500,
+      "cached": 2310000,
+      "output": 38500,
+      "usd_equiv": 1.96,
+      "cache_write": 143000
+     }
+    }
+   },
+   "30d": {
+    "beacon-recall": {
+     "claude-opus-5": {
+      "reqs": 613,
+      "input": 551700,
+      "cached": 25746000,
+      "output": 429100,
+      "usd_equiv": 108.96,
+      "cache_write": 1593800
+     },
+     "claude-sonnet-5": {
+      "reqs": 613,
+      "input": 551700,
+      "cached": 25746000,
+      "output": 429100,
+      "usd_equiv": 21.79,
+      "cache_write": 1593800
+     },
+     "claude-haiku-4-5": {
+      "reqs": 1755,
+      "input": 1579500,
+      "cached": 73710000,
+      "output": 1228500,
+      "usd_equiv": 20.8,
+      "cache_write": 4563000
+     }
+    },
+    "cobalt-markets": {
+     "claude-opus-5": {
+      "reqs": 1037,
+      "input": 933300,
+      "cached": 43554000,
+      "output": 725900,
+      "usd_equiv": 184.33,
+      "cache_write": 2696200
+     },
+     "claude-haiku-4-5": {
+      "reqs": 1268,
+      "input": 1141200,
+      "cached": 53256000,
+      "output": 887600,
+      "usd_equiv": 15.03,
+      "cache_write": 3296800
+     }
+    },
+    "delta-voice": {
+     "claude-opus-5": {
+      "reqs": 3103,
+      "input": 2792700,
+      "cached": 130326000,
+      "output": 2172100,
+      "usd_equiv": 551.56,
+      "cache_write": 8067800
+     },
+     "claude-sonnet-5": {
+      "reqs": 2415,
+      "input": 2173500,
+      "cached": 101430000,
+      "output": 1690500,
+      "usd_equiv": 85.85,
+      "cache_write": 6279000
+     },
+     "claude-haiku-4-5": {
+      "reqs": 3091,
+      "input": 2781900,
+      "cached": 129822000,
+      "output": 2163700,
+      "usd_equiv": 36.63,
+      "cache_write": 8036600
+     }
+    },
+    "ember-vault": {
+     "claude-opus-5": {
+      "reqs": 306,
+      "input": 275400,
+      "cached": 12852000,
+      "output": 214200,
+      "usd_equiv": 54.39,
+      "cache_write": 795600
+     },
+     "claude-haiku-4-5": {
+      "reqs": 2385,
+      "input": 2146500,
+      "cached": 100170000,
+      "output": 1669500,
+      "usd_equiv": 28.26,
+      "cache_write": 6201000
+     }
+    },
+    "harness-lab": {
+     "claude-opus-5": {
+      "reqs": 3544,
+      "input": 3189600,
+      "cached": 148848000,
+      "output": 2480800,
+      "usd_equiv": 629.95,
+      "cache_write": 9214400
+     },
+     "claude-sonnet-5": {
+      "reqs": 630,
+      "input": 567000,
+      "cached": 26460000,
+      "output": 441000,
+      "usd_equiv": 22.4,
+      "cache_write": 1638000
+     }
+    },
+    "other": {
+     "claude-sonnet-5": {
+      "reqs": 231,
+      "input": 207900,
+      "cached": 9702000,
+      "output": 161700,
+      "usd_equiv": 8.21,
+      "cache_write": 600600
+     }
+    }
+   }
+  },
+  "codex": {
+   "7d": {
+    "harness-lab": {
+     "gpt-5.6-luna": {
+      "reqs": 120,
+      "input": 64800,
+      "cached": 3024000,
+      "output": 50400,
+      "usd_equiv": null,
+      "cache_write": 187200
+     },
+     "gpt-5.6-terra": {
+      "reqs": 30,
+      "input": 16200,
+      "cached": 756000,
+      "output": 12600,
+      "usd_equiv": null,
+      "cache_write": 46800
+     }
+    }
+   },
+   "30d": {
+    "harness-lab": {
+     "gpt-5.6-luna": {
+      "reqs": 504,
+      "input": 272160,
+      "cached": 12700800,
+      "output": 211680,
+      "usd_equiv": null,
+      "cache_write": 786240
+     },
+     "gpt-5.6-terra": {
+      "reqs": 126,
+      "input": 68040,
+      "cached": 3175200,
+      "output": 52920,
+      "usd_equiv": null,
+      "cache_write": 196560
+     }
+    }
+   }
+  },
+  "cache_hit_rate": {
+   "claude_code": {
+    "7d": {
+     "beacon-recall": 0.923,
+     "cobalt-markets": 0.923,
+     "delta-voice": 0.923,
+     "ember-vault": 0.923,
+     "harness-lab": 0.923,
+     "other": 0.923
+    },
+    "30d": {
+     "beacon-recall": 0.923,
+     "cobalt-markets": 0.923,
+     "delta-voice": 0.923,
+     "ember-vault": 0.923,
+     "harness-lab": 0.923,
+     "other": 0.923
+    }
+   },
+   "codex": {
+    "7d": {
+     "harness-lab": 0.923
+    },
+    "30d": {
+     "harness-lab": 0.923
+    }
+   }
+  },
+  "unpriced_models": [
+   "gpt-5.6-luna",
+   "gpt-5.6-terra"
+  ]
+ },
+ "api_spend": {
+  "windows": {
+   "7d": {
+    "beacon-recall": {
+     "gpt-4.1-mini": {
+      "tokens": 1843200,
+      "usd": 3.12,
+      "prompt_tokens": 1610400,
+      "completion_tokens": 232800
+     },
+     "claude-haiku-4-5": {
+      "tokens": 402100,
+      "usd": 0.91,
+      "prompt_tokens": 351000,
+      "completion_tokens": 51100
+     }
+    }
+   },
+   "30d": {
+    "beacon-recall": {
+     "gpt-4.1-mini": {
+      "tokens": 7920400,
+      "usd": 13.45,
+      "prompt_tokens": 6925000,
+      "completion_tokens": 995400
+     },
+     "claude-haiku-4-5": {
+      "tokens": 1733800,
+      "usd": 3.87,
+      "prompt_tokens": 1512000,
+      "completion_tokens": 221800
+     }
+    }
+   }
+  },
+  "hosts": [
+   {
+    "repo": "beacon-recall",
+    "url": "http://127.0.0.1:6006",
+    "reach": "tunnel",
+    "status": "cached",
+    "checked_at": "2026-09-13T22:24:00+00:00"
+   }
+  ],
+  "coverage": [
+   {
+    "repo": "beacon-recall",
+    "state": "covered",
+    "clients": [
+     "openai",
+     "anthropic"
+    ],
+    "flagged": false
+   },
+   {
+    "repo": "ember-vault",
+    "state": "uncovered",
+    "clients": [
+     "anthropic"
+    ],
+    "flagged": true
+   },
+   {
+    "repo": "granite-rag",
+    "state": "uncovered",
+    "clients": [
+     "openai",
+     "litellm"
+    ],
+    "flagged": true
+   },
+   {
+    "repo": "mosaic-translate",
+    "state": "uncovered",
+    "clients": [
+     "google-genai"
+    ],
+    "flagged": true
+   }
+  ]
+ },
+ "alerts": [
+  {
+   "source": "plans",
+   "severity": "act",
+   "text": "router-atlas-00-2026-06-05: investigate blocked work (a BLOCKED session, an orphaned DOING session or unmet dependencies)",
+   "fix_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py status /home/operator/src/beacon-recall/_plans/router-atlas-00-2026-06-05",
+   "repo": "beacon-recall",
+   "plan": "router-atlas-00-2026-06-05",
+   "first_seen": "2026-07-31T08:00:00+00:00"
+  },
+  {
+   "source": "plans",
+   "severity": "act",
+   "text": "bridge-digest-01-2026-07-11: investigate blocked work (a BLOCKED session, an orphaned DOING session or unmet dependencies)",
+   "fix_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py status /home/operator/src/beacon-recall/_plans/bridge-digest-01-2026-07-11",
+   "repo": "beacon-recall",
+   "plan": "bridge-digest-01-2026-07-11",
+   "first_seen": "2026-07-31T08:00:00+00:00"
+  },
+  {
+   "source": "plans",
+   "severity": "act",
+   "text": "ledger-cache-02-2026-05-25: investigate blocked work (a BLOCKED session, an orphaned DOING session or unmet dependencies)",
+   "fix_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py status /home/operator/src/beacon-recall/_plans/ledger-cache-02-2026-05-25",
+   "repo": "beacon-recall",
+   "plan": "ledger-cache-02-2026-05-25",
+   "first_seen": "2026-07-31T08:00:00+00:00"
+  },
+  {
+   "source": "plans",
+   "severity": "act",
+   "text": "signal-summit-00-2026-09-02: investigate blocked work (a BLOCKED session, an orphaned DOING session or unmet dependencies)",
+   "fix_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py status /home/operator/src/cobalt-markets/_plans/signal-summit-00-2026-09-02",
+   "repo": "cobalt-markets",
+   "plan": "signal-summit-00-2026-09-02",
+   "first_seen": "2026-09-11T08:00:00+00:00"
+  },
+  {
+   "source": "plans",
+   "severity": "act",
+   "text": "porter-index-00-2026-09-11: investigate blocked work (a BLOCKED session, an orphaned DOING session or unmet dependencies)",
+   "fix_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py status /home/operator/src/ember-vault/_plans/porter-index-00-2026-09-11",
+   "repo": "ember-vault",
+   "plan": "porter-index-00-2026-09-11",
+   "first_seen": "2026-09-11T08:00:00+00:00"
+  },
+  {
+   "source": "plans",
+   "severity": "act",
+   "text": "canary-vault-01-2026-05-23: investigate blocked work (a BLOCKED session, an orphaned DOING session or unmet dependencies)",
+   "fix_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py status /home/operator/src/ember-vault/_plans/canary-vault-01-2026-05-23",
+   "repo": "ember-vault",
+   "plan": "canary-vault-01-2026-05-23",
+   "first_seen": "2026-09-11T08:00:00+00:00"
+  },
+  {
+   "source": "plans",
+   "severity": "act",
+   "text": "signal-bridge-00-2026-08-27: investigate blocked work (a BLOCKED session, an orphaned DOING session or unmet dependencies)",
+   "fix_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py status /home/operator/src/harness-lab/_plans/signal-bridge-00-2026-08-27",
+   "repo": "harness-lab",
+   "plan": "signal-bridge-00-2026-08-27",
+   "first_seen": "2026-09-14T08:00:00+00:00"
+  },
+  {
+   "source": "plans",
+   "severity": "act",
+   "text": "graph-vault-01-2026-07-05: investigate blocked work (a BLOCKED session, an orphaned DOING session or unmet dependencies)",
+   "fix_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py status /home/operator/src/harness-lab/_plans/graph-vault-01-2026-07-05",
+   "repo": "harness-lab",
+   "plan": "graph-vault-01-2026-07-05",
+   "first_seen": "2026-08-25T08:00:00+00:00"
+  },
+  {
+   "source": "plans",
+   "severity": "act",
+   "text": "cache-summit-02-2026-06-20: investigate blocked work (a BLOCKED session, an orphaned DOING session or unmet dependencies)",
+   "fix_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py status /home/operator/src/harness-lab/_plans/cache-summit-02-2026-06-20",
+   "repo": "harness-lab",
+   "plan": "cache-summit-02-2026-06-20",
+   "first_seen": "2026-08-25T08:00:00+00:00"
+  },
+  {
+   "source": "plans",
+   "severity": "act",
+   "text": "LAND PARKED — NO MODEL MAY REVIEW THIS MERGED TREE: ['cross-family-review'].",
+   "fix_command": "# 1. review the merged tree:\ncd /home/operator/src/beacon-recall/_plans/atlas-atlas-12-2026-06-24__land-9f8e7d6c\ngit diff 3f2a1b0..HEAD\n# then record exactly ONE of:\npython3 /home/operator/.claude/skills/plan-execute/scripts/run.py land-verify /home/operator/src/beacon-recall/_plans/atlas-atlas-12-2026-06-24 --decision verified-on-box --note '<what you checked>'\npython3 /home/operator/.claude/skills/plan-execute/scripts/run.py land-verify /home/operator/src/beacon-recall/_plans/atlas-atlas-12-2026-06-24 --decision blocked --note '<why>'\n# then continue the land (land-verify leaves the park in place):\npython3 /home/operator/.claude/skills/plan-execute/scripts/run.py land /home/operator/src/beacon-recall/_plans/atlas-atlas-12-2026-06-24",
+   "repo": "beacon-recall",
+   "plan": "atlas-atlas-12-2026-06-24",
+   "first_seen": "2026-06-16T08:00:00+00:00"
+  },
+  {
+   "source": "plans",
+   "severity": "act",
+   "text": "LAND PARKED — origin/main does not resolve; the default branch must be fixed before landing.",
+   "fix_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py status /home/operator/src/beacon-recall/_plans/summit-anchor-17-2026-08-19",
+   "repo": "beacon-recall",
+   "plan": "summit-anchor-17-2026-08-19",
+   "first_seen": "2026-09-02T08:00:00+00:00"
+  },
+  {
+   "source": "plans",
+   "severity": "act",
+   "text": "LAND PARKED — origin/main does not resolve; the default branch must be fixed before landing.",
+   "fix_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py status /home/operator/src/harness-lab/_plans/router-summit-05-2026-08-13",
+   "repo": "harness-lab",
+   "plan": "router-summit-05-2026-08-13",
+   "first_seen": "2026-09-02T08:00:00+00:00"
+  },
+  {
+   "source": "plans",
+   "severity": "act",
+   "text": "LAND PARKED — origin/main does not resolve; the default branch must be fixed before landing.",
+   "fix_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py status /home/operator/src/beacon-recall/_plans/recall-graph-07-2026-06-14",
+   "repo": "beacon-recall",
+   "plan": "recall-graph-07-2026-06-14",
+   "first_seen": "2026-09-02T08:00:00+00:00"
+  },
+  {
+   "source": "plans",
+   "severity": "act",
+   "text": "LAND PARKED — origin/main does not resolve; the default branch must be fixed before landing.",
+   "fix_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py status /home/operator/src/beacon-recall/_plans/harbor-graph-08-2026-06-06",
+   "repo": "beacon-recall",
+   "plan": "harbor-graph-08-2026-06-06",
+   "first_seen": "2026-09-02T08:00:00+00:00"
+  },
+  {
+   "source": "plans",
+   "severity": "act",
+   "text": "LAND PARKED — origin/main does not resolve; the default branch must be fixed before landing.",
+   "fix_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py status /home/operator/src/ember-vault/_plans/index-recall-06-2026-07-10",
+   "repo": "ember-vault",
+   "plan": "index-recall-06-2026-07-10",
+   "first_seen": "2026-09-02T08:00:00+00:00"
+  },
+  {
+   "source": "plans",
+   "severity": "act",
+   "text": "LAND PARKED — origin/main does not resolve; the default branch must be fixed before landing.",
+   "fix_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py status /home/operator/src/ember-vault/_plans/porter-bridge-10-2026-08-20",
+   "repo": "ember-vault",
+   "plan": "porter-bridge-10-2026-08-20",
+   "first_seen": "2026-09-09T08:00:00+00:00"
+  },
+  {
+   "source": "plans",
+   "severity": "act",
+   "text": "digest-index-10-2026-06-07: land approved, not landed",
+   "fix_command": "python3 /home/operator/.claude/skills/plan-execute/scripts/run.py land /home/operator/src/beacon-recall/_plans/digest-index-10-2026-06-07",
+   "repo": "beacon-recall",
+   "plan": "digest-index-10-2026-06-07",
+   "first_seen": "2026-07-16T08:00:00+00:00"
+  },
+  {
+   "source": "brain",
+   "severity": "warn",
+   "text": "vault health: 7 open exceptions in the notes vault",
+   "fix_command": "brain alerts",
+   "first_seen": "2026-09-06T08:00:00+00:00"
+  },
+  {
+   "source": "routing-cadence",
+   "severity": "warn",
+   "text": "30 routing rows since the last retro",
+   "fix_command": "/routing-retro",
+   "first_seen": "2026-08-30T08:00:00+00:00"
+  },
+  {
+   "source": "gearbox-drift",
+   "severity": "warn",
+   "text": "2 unharvested harness files in the deploy tree",
+   "fix_command": "gearbox harvest",
+   "first_seen": "2026-09-14T08:00:00+00:00"
+  },
+  {
+   "source": "phoenix",
+   "severity": "info",
+   "text": "Phoenix host http://127.0.0.1:6006 (beacon-recall) not probed: run with --network",
+   "fix_command": "python3 scripts/fleet/snapshot.py --network",
+   "first_seen": "2026-09-14T08:00:00+00:00"
+  },
+  {
+   "source": "subscription",
+   "severity": "info",
+   "text": "No cited price for gpt-5.6-luna, gpt-5.6-terra: usd_equiv is null",
+   "fix_command": null,
+   "first_seen": "2026-09-14T08:00:00+00:00"
+  }
+ ],
+ "left_behind": [
+  {
+   "source": "stale-plans",
+   "text": "stale active plans (no run in 14+ days)",
+   "count": 35,
+   "items": [
+    "router-atlas-00-2026-06-05",
+    "bridge-digest-01-2026-07-11",
+    "ledger-cache-02-2026-05-25",
+    "index-quarry-04-2026-07-27",
+    "porter-quarry-05-2026-09-01",
+    "bridge-ledger-06-2026-08-08",
+    "recall-graph-07-2026-06-14",
+    "harbor-graph-08-2026-06-06",
+    "digest-bridge-09-2026-07-15",
+    "digest-index-10-2026-06-07",
+    "vault-digest-11-2026-07-29",
+    "atlas-atlas-12-2026-06-24",
+    "atlas-porter-14-2026-07-04",
+    "ledger-porter-15-2026-06-11",
+    "harbor-summit-16-2026-07-17",
+    "summit-anchor-17-2026-08-19",
+    "ledger-harbor-18-2026-06-01",
+    "cache-ledger-19-2026-07-28",
+    "atlas-ledger-01-2026-07-19",
+    "bridge-atlas-02-2026-06-20",
+    "canary-vault-01-2026-05-23",
+    "atlas-router-02-2026-06-18",
+    "porter-signal-03-2026-09-06",
+    "harbor-relay-04-2026-08-02",
+    "digest-summit-05-2026-09-09"
+   ],
+   "fix_command": null
+  },
+  {
+   "source": "memory-notes",
+   "text": "untracked memory notes not yet harvested",
+   "count": 3,
+   "items": [
+    "notes/one-deploy-per-change.md",
+    "notes/read-logs-top-down.md",
+    "notes/pin-by-tree-hash.md"
+   ],
+   "fix_command": "gearbox harvest"
+  },
+  {
+   "source": "misroutes",
+   "text": "misroute entries in the last 7 days",
+   "count": 1,
+   "items": [
+    "2026-09-11 sonnet on a deep_reasoning task"
+   ],
+   "fix_command": "/routing-retro"
+  }
+ ],
+ "collector_failures": [],
+ "followups": []
+}

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  com.gearbox.run-board: keeps Run Board at http://127.0.0.1:8790/, the page
+  with every test run and CI run on this Mac and on AWS.
+
+  KeepAlive + RunAtLoad: the page has one fixed address, and the usual times
+  come from the runs it sees, so it must also see the runs of an hour with no
+  reader. With no reader it reads the process list every 15 s and asks GitHub
+  nothing.
+
+  PATH: `gh` lives in Homebrew. The job spends nothing and changes nothing.
+  __HOME__ is substituted by `scripts/fleet/schedule.py install run-board`.
+  Runs the DEPLOYED copy, which starts itself again when a deploy changes it.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.gearbox.run-board</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>__HOME__/.claude/scripts/run-board</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>__HOME__/.gearbox-state/run-board-launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/.gearbox-state/run-board-launchd.log</string>
+</dict>
+</plist>

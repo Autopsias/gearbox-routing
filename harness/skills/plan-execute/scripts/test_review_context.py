@@ -358,7 +358,7 @@ def _events(d, name):
 
 
 def test_pr_shipped_work_is_folded_out_unless_the_session_declares_review_base(tmp_path):
-    """kuzushi-belt-lock s02, 2026-10-14: the session's PR merged to main, the plan
+    """example-site-belt-lock s02, 2026-10-14: the session's PR merged to main, the plan
     branch merged main, and the fold removed the session's OWN work -> 0 files."""
     r, run, base = _fork(tmp_path)
     run("git", "checkout", "-q", "main")

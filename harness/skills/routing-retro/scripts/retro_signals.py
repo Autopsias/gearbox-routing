@@ -40,7 +40,7 @@ def _effort_unbound(cohort):
 
 
 # The build canaries' declared cells. plan-builder writes the tag from this file, but a
-# plan that pins another model keeps the tag too (2026-10-18: Kuzushi a plan session/a plan session pinned
+# plan that pins another model keeps the tag too (2026-10-18: example-site a plan session/a plan session pinned
 # Opus/high under sonnet-low-agentic-20261010 — 14 Opus/Fable rows counted as Sonnet).
 BUILD_CANARIES = Path(__file__).resolve().parents[2] / "plan-builder" / "references" / "build-canaries.json"
 

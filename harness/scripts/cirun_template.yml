@@ -1,0 +1,328 @@
+# cirun: runs one test target of this repository on a RunsOn AWS spot machine and
+# reports the verdict as an artifact. Called only by scripts/cirun.py (cirun), which
+# pushes a snapshot to a cirun/<key>/<attempt> branch and dispatches this file there.
+# Contract: docs/reference_cirun_contract.md sections 3-5.
+#
+# This file is the TRUSTED JUDGE: cirun refuses to run when the copy in the snapshot
+# differs from main, so the input checks, the shard runner and the summary writer all
+# live inline here (no repo script, no local action). Outside actions are pinned by sha.
+#
+# Spot reruns: RunsOn reruns a spot-interrupted job, so one run can have run_attempt > 1.
+# upload-artifact v4+ refuses a second upload under the same name in one run (README:
+# "Artifact names must be unique ... or else you will encounter conflict errors"), and
+# attempts share one run, so each shard artifact carries the attempt in its name and the
+# final cirun-result artifact is replaced with overwrite: true. The summary reads, per
+# shard, the artifact of the highest attempt and records its own run_attempt.
+name: cirun
+
+on:
+  workflow_dispatch:
+    inputs:
+      target: {description: target name in .claude/cirun-targets.json, required: true, type: string}
+      args_json: {description: JSON list of extra args, required: true, type: string}
+      run_key: {description: run key, required: true, type: string}
+      attempt: {description: cirun attempt id, required: true, type: string}
+      shards: {description: shard count 1-8, required: true, type: string}
+      timeout: {description: test seconds per shard, required: true, type: string}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cirun-${{ inputs.run_key }}
+  cancel-in-progress: true
+
+env:
+  # Run by each shard before its tests and by the summary. Exit 1 = an input is wrong.
+  PY_CHECK: |
+    import json, os, re, sys
+    e = os.environ
+    name = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+    if not name.fullmatch(e["I_TARGET"]) or not name.fullmatch(e["I_KEY"]):
+        sys.exit("bad input: target or run_key grammar")
+    if not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}", e["I_ATTEMPT"]):
+        sys.exit("bad input: attempt grammar")
+    try:
+        extra = json.loads(e["I_ARGS"])
+        assert isinstance(extra, list) and all(isinstance(x, str) for x in extra) and len(e["I_ARGS"].encode()) <= 4096
+        assert re.fullmatch(r"[1-8]", e["I_SHARDS"]) and re.fullmatch(r"[0-9]{2,4}", e["I_TIMEOUT"]) and 60 <= int(e["I_TIMEOUT"]) <= 7200
+        cfg = json.load(open(".claude/cirun-targets.json"))["targets"][e["I_TARGET"]]
+        assert int(e["I_SHARDS"]) == cfg.get("shards", 1)
+    except (ValueError, AssertionError, KeyError, OSError):
+        sys.exit("bad input: args_json, shards, timeout or target")
+  # Writes cirun-result: in the shard job when the only shard worked, else in the summarize job.
+  PY_SUMMARY: |
+    import glob, json, os, re
+    import xml.etree.ElementTree as ET
+    e = os.environ
+    out, inp = os.path.join(e["RUNNER_TEMP"], "out"), os.path.join(e["RUNNER_TEMP"], "in")
+    os.makedirs(out)
+    base = {"sha": e["SHA"], "attempt": e["I_ATTEMPT"], "run_attempt": int(e["RUN_ATTEMPT"])}
+    if e["OK"] != "true":
+        # only an explicit false is a bad input; an empty OK means the check itself did not run: no shards, so cirun maps it to no_result
+        summary = {**base, "exit": 2 if e["OK"] == "false" else 1, "failed": [], "no_report": [], "duration_s": 0, "shards": [],
+                   "error": "bad_input" if e["OK"] == "false" else "prepare_failed"}
+    else:
+        # With no write permission to ask GitHub which shard jobs were carried forward, trust an older attempt's artifact only when
+        # every shard job of this run ended success (needs.shard.result): a shard that was rerun and did not finish has no result.
+        floor = 1 if e["SHARD_RESULT"] == "success" else int(e["RUN_ATTEMPT"])
+        shards, failed, no_report = [], set(), []
+        for i in range(1, int(e["I_SHARDS"]) + 1):
+            # per shard, the file of its highest run attempt (a shard that passed in attempt 1 is not rerun).
+            # download-artifact extracts a single match flat and several matches into one folder each, so walk the tree
+            found = sorted((json.load(open(p))["run_attempt"], p) for p in glob.glob("%s/**/shard-%d.json" % (inp, i), recursive=True))
+            found = [f for f in found if f[0] >= floor]
+            if not found:
+                continue
+            shards.append(json.load(open(found[-1][1])))
+            j = os.path.join(os.path.dirname(found[-1][1]), "junit-%d.xml" % i)
+            if os.path.exists(j):
+                os.rename(j, "%s/junit-%d.xml" % (out, i))
+                try:
+                    for tc in ET.parse("%s/junit-%d.xml" % (out, i)).getroot().iter("testcase"):
+                        if any(c.tag in ("failure", "error") for c in tc):
+                            failed.add("%s::%s" % (tc.get("classname", ""), tc.get("name", "")))
+                except ET.ParseError:  # truncated JUnit: keep the shard's exit, list it in no_report
+                    no_report.append(i)
+        ok = len(shards) == int(e["I_SHARDS"]) and all(s["exit"] == 0 for s in shards)
+        for s in shards:  # test ids and log lines a shard kept from its own output (report none targets)
+            failed.update(x for x in (s["failed"] if isinstance(s.get("failed"), list) else []) if isinstance(x, str))
+        summary = {**base, "exit": 0 if ok else 1, "failed": sorted(failed), "no_report": sorted(no_report),
+                   "duration_s": max([s["duration_s"] for s in shards], default=0), "shards": shards, "error": None}
+        for s in shards:
+            json.dump(s, open("%s/shard-%d.json" % (out, s["i"]), "w"))
+    json.dump(summary, open(out + "/summary.json", "w"))
+    print(json.dumps(summary))
+
+jobs:
+  shard:
+    runs-on: runs-on=${{ github.run_id }}/${{ vars.CIRUN_RUNSON_SPEC || 'cpu=8/ram=32/family=m8a+m8i+m7a+m7i' }}
+    # the longest `timeout` input (7200 s) + 10 minutes; the runner step stops the tests at their own limit, so a run
+    # abandoned by cirun cannot bill for the 720-minute default. There is no job before this one: it cost 27 s a run
+    timeout-minutes: 130
+    strategy:
+      fail-fast: false
+      matrix:
+        i: ${{ fromJSON('{"1":[1],"2":[1,2],"3":[1,2,3],"4":[1,2,3,4],"5":[1,2,3,4,5],"6":[1,2,3,4,5,6],"7":[1,2,3,4,5,6,7],"8":[1,2,3,4,5,6,7,8]}')[inputs.shards] }}
+    steps:
+      - name: Check out the snapshot
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      # Repository part: this repository's setup steps. `cirun init` keeps everything between the checkout above and
+      # "Run the target" below when it refreshes the rest; `cirun doctor` compares the rest with gearbox's template.
+      - name: Give the job an empty HOME
+        run: |
+          mkdir -p "$RUNNER_TEMP/home"
+          echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
+
+      - name: Give git an identity
+        run: |
+          git config --global user.name "verify CI"
+          git config --global user.email "verify-ci@users.noreply.github.com"
+
+      - name: Install gitleaks
+        env:
+          GITLEAKS_VERSION: '8.30.0'
+          GITLEAKS_SHA256: '79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e'
+        run: |
+          set -euo pipefail
+          url="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSL --fail -o "$RUNNER_TEMP/gitleaks.tar.gz" "$url"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          sudo install -m 0755 "$RUNNER_TEMP/gitleaks" /usr/bin/gitleaks
+
+      - name: Check gitleaks
+        env:
+          GITLEAKS_VERSION: '8.30.0'
+        run: |
+          set -euo pipefail
+          got="$(gitleaks version)"
+          echo "gitleaks ${got} at $(command -v gitleaks)"
+          [ "${got#v}" = "${GITLEAKS_VERSION}" ] || { echo "want ${GITLEAKS_VERSION}"; exit 1; }
+
+      # Add this repository's install steps here (toolchain, dependencies, hooks), then run: cirun doctor --repo .
+
+      - name: Run the target
+        # Never fails the job on a red test: the verdict is the exit code in shard-<i>.json.
+        env:
+          I_TARGET: ${{ inputs.target }}
+          I_ARGS: ${{ inputs.args_json }}
+          I_SHARDS: ${{ inputs.shards }}
+          I_SHARD: ${{ matrix.i }}
+          I_KEY: ${{ inputs.run_key }}
+          I_ATTEMPT: ${{ inputs.attempt }}
+          I_TIMEOUT: ${{ inputs.timeout }}
+        run: |
+          python3 -c "$PY_CHECK"
+          python3 - <<'PY'
+          import collections, json, os, re, subprocess, threading, time
+          e = os.environ
+          cfg = json.load(open(".claude/cirun-targets.json"))["targets"][e["I_TARGET"]]
+          i, n, out = int(e["I_SHARD"]), int(e["I_SHARDS"]), os.path.join(e["RUNNER_TEMP"], "out")
+          os.makedirs(out)
+          argv = list(cfg["argv"]) + json.loads(e["I_ARGS"])
+          if cfg.get("report") == "pytest":
+              if n > 1:
+                  argv += ["--splits", str(n), "--group", str(i)]
+              argv.append("--junitxml=" + os.path.join(out, "junit-%d.xml" % i))
+          t0 = time.time()
+          # The log is echoed as it arrives. A red shard keeps three bounded parts of it, each cleaned: the GATE_RESULT lines (last 10),
+          # the failure lines (FAILED/ERROR, also after a "[name] " prefix; last 200), and the LAST lines of the whole output, so a failure
+          # in a format nobody listed (make check, exit 127) still shows its text. Colour codes are removed before any match.
+          gate, tail = collections.deque(maxlen=10), collections.deque(maxlen=60)
+          ids, others = collections.OrderedDict(), collections.OrderedDict()  # failure lines by test id, and by text; a repeat moves to the end
+          ansi, prefix = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]"), re.compile(r"^\[[\w.-]+\] ")
+          fail = re.compile(r"^(?:FAILED|ERROR\b|FAILEDID )")
+          # a log record 'ERROR    app:x.py:4 msg' is no id; a parameter may hold spaces and brackets and ends at the first "]" before " - " or the end
+          node = re.compile(r"^(?:FAILED|ERROR|FAILEDID [\w.-]+) ([^\s:]+::[^\s\[]+(?:\[.*?\](?= - |$))?|[\w./-]+\.py)(?=\s|$)")
+          lock = threading.Lock()  # the main thread takes it once, at the end: the buffers no longer change under its loops
+          part = [b""]  # the unfinished last line: a background child can keep the pipe open behind it
+          def split(pipe):
+              while True:
+                  got = pipe.read1(65536)
+                  *full, part[0] = (part[0] + got).split(b"\n")
+                  if part[0] and (not got or len(part[0]) > 1000000):  # end of output, or a line too long to hold
+                      full.append(part[0])
+                      part[0] = b""
+                  yield from full
+                  if not got:
+                      return
+          def echo(pipe):
+              try:
+                  for raw in split(pipe):
+                      line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                      print(line, flush=True)
+                      plain = ansi.sub("", line)
+                      body = prefix.sub("", plain, count=1)
+                      text = re.sub(r"[^\x20-\x7e]", "?", plain if len(plain) <= 300 else plain[:150] + " ... " + plain[-145:])  # a long line keeps both ends
+                      with lock:
+                          if text.strip():
+                              tail.append(text)
+                          if body.startswith("GATE_RESULT="):
+                              gate.append(text)
+                          elif fail.match(body):
+                              m = node.match(body[:2000])
+                              store, key = (ids, m.group(1)[:300]) if m else (others, text)
+                              store.pop(key, None)
+                              store[key] = text
+                              if len(store) > 200:
+                                  store.popitem(last=False)
+              finally:
+                  pipe.close()  # if this thread dies, the child gets EPIPE instead of blocking for ever on a full pipe
+          try:
+              p = subprocess.Popen(argv, cwd=cfg.get("cwd", "."), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+              reader = threading.Thread(target=echo, args=(p.stdout,), daemon=True)
+              reader.start()
+              try:
+                  code = p.wait(int(e["I_TIMEOUT"]) + 540)
+              except subprocess.TimeoutExpired:  # cirun gave up on this shard 4 minutes ago
+                  p.kill()
+                  code = 124
+              reader.join(10)  # a background child that still holds the pipe must not cost the verdict
+          except (OSError, ValueError) as ex:  # ValueError: an argument with a NUL
+              print("could not start:", ex, flush=True)
+              tail.append(re.sub(r"[^\x20-\x7e]", "?", "could not start: %s" % ex)[:300])
+              code = 127
+          res = {"i": i, "exit": code, "duration_s": round(time.time() - t0, 1), "run_attempt": int(e["GITHUB_RUN_ATTEMPT"])}
+          lock.acquire()
+          if part[0].strip():
+              tail.append(re.sub(r"[^\x20-\x7e]", "?", ansi.sub("", part[0][-5000:].decode("utf-8", "replace")))[-300:])
+          if code != 0:
+              def newest(lines, room):  # the newest lines that fit in room chars, in order
+                  got = []
+                  for ln in reversed(lines):
+                      if len(ln) + 1 > room:
+                          break
+                      got.append(ln)
+                      room -= len(ln) + 1
+                  return got[::-1]
+              head = newest(list(gate), 1000)
+              mid = newest([*others.values(), *ids.values()], 2000)
+              shown = set(head + mid)
+              rest = [ln for ln in reversed(tail) if not (ln in shown or shown.add(ln))][::-1]  # of a repeated line the NEWEST copy stays
+              last = newest(rest, 4000 - len("\n".join(head + mid)) - 2)
+              # cuts: where the parts end, so cirun can cut a shard's excerpt again without mixing them
+              res.update(failed=[k for k in ids] if cfg.get("report") != "pytest" else [], excerpt="\n".join(head + mid + last)[:4000] or "no complete output line; exit %d" % code,
+                         cuts=[len(head), len(head + mid)])
+          with open(os.path.join(out, "shard-%d.json" % i), "w") as f:
+              json.dump(res, f)
+          os._exit(0)  # the reader thread may still wait on the pipe
+          PY
+
+      - name: Upload the shard result
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # the attempt is in the name: a rerun attempt shares this run's artifact namespace
+          name: shard-${{ matrix.i }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+          retention-days: 7
+
+      # Only one shard: this machine writes the summary too. A second machine for it cost about 35 s a run
+      - name: Move the shard result to where the summary reads it
+        if: inputs.shards == '1'
+        run: mv "$RUNNER_TEMP/out" "$RUNNER_TEMP/in"
+      - name: Write summary.json
+        if: inputs.shards == '1'
+        env:
+          OK: 'true'
+          I_ATTEMPT: ${{ inputs.attempt }}
+          I_SHARDS: ${{ inputs.shards }}
+          SHA: ${{ github.sha }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          SHARD_RESULT: success
+        run: python3 -c "$PY_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.shards == '1'
+        with:
+          name: cirun-result
+          path: ${{ runner.temp }}/out
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+
+  summarize:
+    needs: shard
+    # an only shard that worked wrote its summary itself; a lost or refused shard still needs this job
+    if: always() && (inputs.shards != '1' || needs.shard.result != 'success')
+    runs-on: runs-on=${{ github.run_id }}/${{ vars.CIRUN_RUNSON_SPEC || 'cpu=8/ram=32/family=m8a+m8i+m7a+m7i' }}
+    timeout-minutes: 10
+    steps:
+      - name: Check out the target file
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .claude/cirun-targets.json
+          sparse-checkout-cone-mode: false
+      - name: Check the inputs
+        id: check
+        env:
+          I_TARGET: ${{ inputs.target }}
+          I_ARGS: ${{ inputs.args_json }}
+          I_KEY: ${{ inputs.run_key }}
+          I_ATTEMPT: ${{ inputs.attempt }}
+          I_SHARDS: ${{ inputs.shards }}
+          I_TIMEOUT: ${{ inputs.timeout }}
+        run: if python3 -c "$PY_CHECK"; then echo ok=true >> "$GITHUB_OUTPUT"; else echo ok=false >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: shard-*
+          path: ${{ runner.temp }}/in
+      - name: Write summary.json
+        env:
+          OK: ${{ steps.check.outputs.ok }}
+          I_ATTEMPT: ${{ inputs.attempt }}
+          I_SHARDS: ${{ inputs.shards }}
+          SHA: ${{ github.sha }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          SHARD_RESULT: ${{ needs.shard.result }}
+        run: python3 -c "$PY_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cirun-result
+          path: ${{ runner.temp }}/out
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7

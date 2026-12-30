@@ -1,0 +1,6 @@
+#!/bin/sh
+# run-board — one page with every test run and CI run on this Mac and on AWS, now.
+#
+#   run-board [--open] [--port N]    serve it on 127.0.0.1 (port 8790); with --open, show it.
+#                                    When it already runs, --open only shows the page.
+exec python3 "$(dirname "$0")/run_board/board_server.py" "$@"

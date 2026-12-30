@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="board-token" content="{{token}}">
+<title>Test runs · Run Board</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/board.css">
+</head>
+<body>
+<a class="skip" href="#board">Skip to the runs</a>
+<main>
+  <header class="top">
+    <p class="brand">Run Board</p>
+    <nav class="views" aria-label="Views"><a href="/">Today</a><a href="/money">Money</a><a href="/projects">Projects</a><a href="/followups">Follow-ups</a><a href="/runs" aria-current="page">Test runs</a></nav>
+    <p class="fresh" id="fresh" role="status"></p>
+  </header>
+  <div id="alarms" role="alert"></div>
+  <h1 id="headline">Reading the Mac and GitHub</h1>
+  <div class="advice" id="advice"></div>
+  <p class="told" id="told" role="status"></p>
+  <ul class="failures" id="failures" aria-label="Runs with a failure"></ul>
+  <section class="meters" id="meters" aria-label="How full this Mac is, and what AWS does" hidden></section>
+
+  <section id="board" class="board" aria-label="Runs now" hidden>
+    <div class="axis" aria-hidden="true"><div class="scale" id="scale"></div></div>
+    <div id="groups"></div>
+  </section>
+  <ul class="legend" id="legend" aria-label="What the bars mean" hidden>
+    <li><i class="key wait"></i>waits</li>
+    <li><i class="key run"></i>runs</li>
+    <li><i class="key done"></i>passed</li>
+    <li><i class="key bad"></i>failed</li>
+    <li><i class="key hope"></i>expected</li>
+    <li><i class="key late"></i>longer than usual</li>
+  </ul>
+
+  <section class="past" id="past" aria-labelledby="ended-title" hidden>
+    <h2 id="ended-title">Ended in the last 3 hours</h2>
+    <div id="ended"></div>
+  </section>
+</main>
+<script src="/board.js"></script>
+</body>
+</html>

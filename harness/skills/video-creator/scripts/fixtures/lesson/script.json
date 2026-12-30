@@ -1,0 +1,47 @@
+{
+  "title": "Parity test lesson",
+  "brand": "",
+  "theme": "neutral",
+  "lang": "en",
+  "voice": "kokoro:af_heart",
+  "speed": 1,
+  "lead_in": 0.3,
+  "gap": 0.32,
+  "tail": 0.8,
+  "pronounce": {},
+  "thumbnail_at": 2,
+  "source": "A made-up lesson for the video-creator engine tests",
+  "source_checked": "2026-11-24",
+  "lesson": {
+    "slug": "900-parity-test",
+    "n": 1,
+    "of": 1,
+    "belt": "Test",
+    "week": "Week 1"
+  },
+  "scenes": [
+    {
+      "id": "a1",
+      "purpose": "title",
+      "layout": "title",
+      "visual": "Kicker, title, one lead line.",
+      "narration": "[[a]]This is a test lesson. [[b]]It has three short scenes.",
+      "chapter": "Start"
+    },
+    {
+      "id": "a2",
+      "purpose": "content",
+      "layout": "tags",
+      "visual": "Headline and two pills, one per cue.",
+      "narration": "[[a]]Each picture appears on its word. [[b]]Then the next scene begins."
+    },
+    {
+      "id": "a3",
+      "purpose": "closing",
+      "layout": "statement",
+      "visual": "Two big words.",
+      "narration": "[[a]]Last, a short recap. [[b]]Thank you for watching.",
+      "chapter": "Finish"
+    }
+  ]
+}

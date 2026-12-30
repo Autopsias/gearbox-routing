@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  com.gearbox.live-probes: zero-LLM live production probes for First Mate.
+
+  Runs probe_live_apps.py in scheduled slot mode at 02:15, 08:15, 14:15, and
+  20:15 daily plus RunAtLoad so wake/login refreshes heartbeats immediately and
+  records scheduled history under ~/.gearbox-state/probes. Separate from fleet-snapshot
+  so fleet-snapshot stays local-only with no network dependency.
+
+  __HOME__ is substituted by scripts/fleet/schedule.py at install time.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.gearbox.live-probes</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/sh</string>
+        <string>-c</string>
+        <string>python3 __HOME__/.claude/scripts/fleet/probe_live_apps.py --slot scheduled</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>__HOME__</string>
+        <key>PATH</key>
+        <string>__HOME__/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+    <key>StartCalendarInterval</key>
+    <array>
+        <dict>
+            <key>Hour</key>
+            <integer>2</integer>
+            <key>Minute</key>
+            <integer>15</integer>
+        </dict>
+        <dict>
+            <key>Hour</key>
+            <integer>8</integer>
+            <key>Minute</key>
+            <integer>15</integer>
+        </dict>
+        <dict>
+            <key>Hour</key>
+            <integer>14</integer>
+            <key>Minute</key>
+            <integer>15</integer>
+        </dict>
+        <dict>
+            <key>Hour</key>
+            <integer>20</integer>
+            <key>Minute</key>
+            <integer>15</integer>
+        </dict>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>__HOME__/.gearbox-state/probes/live-probes-launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/.gearbox-state/probes/live-probes-launchd.log</string>
+</dict>
+</plist>

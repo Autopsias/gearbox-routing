@@ -297,7 +297,7 @@ def declared_base(plan_dir, session_id, cwd):
     For a session that ships through GitHub PRs from its own worktree. Its work
     reaches the plan worktree only as default-branch commits, so
     `net_of_default_merges` folds ALL of it out of the surface and the gate sees
-    0 files: s02 of kuzushi-belt-lock went INDETERMINATE three times
+    0 files: s02 of example-site-belt-lock went INDETERMINATE three times
     and halted the plan as a "transport failure". The session knows its range;
     the runner cannot. `review_base` is the commit its first PR started from, and
     the surface is `git diff <review_base>` with no fold.

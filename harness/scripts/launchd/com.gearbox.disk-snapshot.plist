@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  com.gearbox.disk-snapshot: saves one disk record a day (sizes only, deletes nothing),
+  so a fall in free space has a named cause. On 2026-12-24 about 30 GB of a two-day fall
+  had none, because only a manual run saved a record.
+
+  ProcessType Interactive: with no type, launchd slowed the walk. It took 18 minutes and the
+  three largest folders passed the `du` time limit; with it, 6.5 minutes and none.
+  Nice keeps it behind other work.
+
+  __HOME__ is substituted by `scripts/fleet/schedule.py install disk-snapshot`.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.gearbox.disk-snapshot</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/python3</string>
+        <string>__HOME__/.claude/skills/mac-disk-audit/scripts/disk_snapshot.py</string>
+        <string>--save</string>
+        <string>--include-protected</string>
+    </array>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>5</integer>
+        <key>Minute</key>
+        <integer>10</integer>
+    </dict>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <key>Nice</key>
+    <integer>10</integer>
+    <key>StandardOutPath</key>
+    <string>__HOME__/.machine-governor/disk-snapshot-launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/.machine-governor/disk-snapshot-launchd.log</string>
+</dict>
+</plist>

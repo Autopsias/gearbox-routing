@@ -1,0 +1,15 @@
+{
+  "name": "grill-with-ui",
+  "repo": "jasonku09/grill-with-ui",
+  "path": "skills/spec-builder/vendor/grill-with-ui",
+  "pin": "fc0de407ff3ca5c981304afba0ecf059ed5ce6cd",
+  "tree": "81a3c70e7f93a1a1f65f92fd7594a485f2207f9a",
+  "reviewed": "2026-12-05",
+  "license": "MIT",
+  "why": "Provides the local browser question page server and UI as an opt-in third ask surface for spec-builder while spec-builder keeps its own interview rules, append-only log, and checks. Only server.mjs, page.html, and LICENSE are vendored; upstream SKILL.md, visual-brief.md, markdown.mjs, tests, and docs are excluded.",
+  "files": {
+    "server.mjs": "53f870b247a2a55286288bbdd347fb7a3d8f260c",
+    "page.html": "0e9f22cea15c463a3ade42c36172860ee264b26d",
+    "LICENSE": "40e58caad406cbf998628883dece5e767ee6b4b7"
+  }
+}

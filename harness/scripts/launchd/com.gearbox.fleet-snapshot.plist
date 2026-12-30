@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  com.gearbox.fleet-snapshot — hourly fleet snapshot + render, local only.
+
+  StartInterval 3600 (1h), not StartCalendarInterval: same sleep-safe reasoning
+  as com.gearbox.agent-janitor.prune.plist — a missed interval while asleep is
+  simply skipped, a calendar-scheduled run could be missed for a full day.
+
+  EnvironmentVariables sets PATH explicitly: launchd starts a job with
+  PATH=/usr/bin:/bin:/usr/sbin:/sbin, so a bare `python3` would resolve to the
+  system 3.9.6 and `brain`/`claude` (both in ~/.local/bin) would not be found,
+  raising "brain is not on PATH" on every run (collect_alerts.py). No
+  --network here: the schedule stays local-only, no model/token cost.
+
+  No ProcessType Background: it made `run.py plans-status` take 21 s against 5.5 s
+  (2026-12-02, load 5), and at high load the 300 s limit then failed collectors.
+
+  __HOME__ is substituted by scripts/fleet/schedule.py at install time. Runs
+  the DEPLOYED fleet scripts (~/.claude/scripts/fleet/fleet), never this
+  source-tree copy.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.gearbox.fleet-snapshot</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/sh</string>
+        <string>-c</string>
+        <string>__HOME__/.claude/scripts/fleet/fleet snapshot &amp;&amp; __HOME__/.claude/scripts/fleet/fleet render</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>__HOME__</string>
+        <key>PATH</key>
+        <string>__HOME__/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+    <key>StartInterval</key>
+    <integer>3600</integer>
+    <key>RunAtLoad</key>
+    <false/>
+    <key>StandardOutPath</key>
+    <string>__HOME__/.gearbox-state/fleet/fleet-snapshot-launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/.gearbox-state/fleet/fleet-snapshot-launchd.log</string>
+</dict>
+</plist>

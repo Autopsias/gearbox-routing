@@ -185,6 +185,16 @@
         ]
       },
       {
+        "matcher": "CronCreate",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=\"$HOME/.claude/hooks/followup-guard.py\"; [ -f \"$p\" ] || exit 0; exec python3 \"$p\"",
+            "timeout": 5
+          }
+        ]
+      },
+      {
         "matcher": "Skill",
         "hooks": [
           {

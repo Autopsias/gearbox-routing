@@ -722,7 +722,7 @@ def test_pass_rate_ignoring_review_counts_only_review_gate_reworks():
 
 
 def test_canary_drops_cohorts_authored_off_the_declared_cell(tmp_path, ssot_path, monkeypatch):
-    # 2026-10-18: Kuzushi s06/s07 pinned Opus/high in the manifest yet kept the tag
+    # 2026-10-18: example-site s06/s07 pinned Opus/high in the manifest yet kept the tag
     # sonnet-low-agentic-20261010; 14 Opus/Fable rows read as the Sonnet canary failing.
     # PLANT: off-cell cohorts (even a failing one) must leave the stats and the smoke batch.
     import retro_signals

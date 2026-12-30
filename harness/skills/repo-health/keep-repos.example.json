@@ -1,0 +1,124 @@
+{
+  "repos": [
+    {
+      "name": "your-private-harness",
+      "path": "~/your-private-harness",
+      "github": "your-github-user/your-private-harness",
+      "default_branch": "main",
+      "mode": "merge",
+      "checks_proof": {
+        "workflow": ".github/workflows/verify.yml",
+        "job": "verify"
+      },
+      "one_test": "scripts/pytest-m {test}",
+      "repo_gate": null,
+      "owner_paths": [
+        "CLAUDE.md",
+        "*/CLAUDE.md",
+        "AGENTS.md",
+        "*/AGENTS.md",
+        "rules/*",
+        "hooks/*",
+        "agents/*",
+        "commands/*",
+        "output-styles/*",
+        "settings.json",
+        ".claude/*",
+        "codex/*",
+        "*SKILL.md",
+        "*references/*",
+        "model-routing.yaml",
+        "skills/repo-health/*keep*",
+        "scripts/quality/*"
+      ],
+      "docs": [
+        "AGENTS.md",
+        "CLAUDE.md",
+        "README.md"
+      ],
+      "repeat": [
+        ".github/workflows/verify.yml"
+      ],
+      "reason": "The repo of this configuration. Text that steers agents is in owner_paths, so the job never merges a change of it."
+    },
+    {
+      "name": "example-app",
+      "path": "~/code/example-app",
+      "github": "your-github-user/example-app",
+      "default_branch": "main",
+      "mode": "merge",
+      "checks_proof": {
+        "workflow": ".github/workflows/ci.yml",
+        "job": "tests"
+      },
+      "one_test": "uv run pytest {test}",
+      "repo_gate": null,
+      "owner_paths": [
+        "CLAUDE.md",
+        "AGENTS.md",
+        ".claude/*",
+        ".github/*"
+      ],
+      "docs": [
+        "README.md"
+      ],
+      "repeat": [
+        ".github/workflows/ci.yml"
+      ],
+      "test_secrets": [
+        "EXAMPLE_TEST_TOKEN"
+      ],
+      "reason": "The job named tests fails when one test fails."
+    },
+    {
+      "name": "example-library",
+      "path": "~/code/example-library",
+      "github": "your-github-user/example-library",
+      "default_branch": "main",
+      "mode": "pr-only",
+      "checks_proof": null,
+      "one_test": "uv run pytest {test}",
+      "repo_gate": null,
+      "owner_paths": [
+        "CLAUDE.md",
+        "AGENTS.md",
+        ".claude/*",
+        ".github/*"
+      ],
+      "docs": [
+        "README.md"
+      ],
+      "reason": "Its checks run no tests, so each pull request waits for you."
+    },
+    {
+      "name": "example-source",
+      "path": "~/code/example-source",
+      "github": null,
+      "default_branch": "main",
+      "mode": "branch-note",
+      "checks_proof": null,
+      "one_test": "uv run pytest {test}",
+      "repo_gate": null,
+      "owner_paths": [
+        "CLAUDE.md",
+        "AGENTS.md",
+        ".claude/*",
+        ".github/*"
+      ],
+      "docs": [
+        "README.md"
+      ],
+      "reason": "It has no GitHub repo of its own: the job makes a branch and a note. Its public copy is under exports."
+    }
+  ],
+  "excluded": [
+    {
+      "name": "example-client-work",
+      "github": "your-github-user/example-client-work",
+      "paths": [
+        "~/code/example-client-work"
+      ],
+      "reason": "Work for a client: the job never reads or writes there."
+    }
+  ]
+}

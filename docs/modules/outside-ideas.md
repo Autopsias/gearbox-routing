@@ -52,8 +52,8 @@ rm -r ~/.claude/skills/worth-adopting ~/.claude/skills/jev-fit-scan
   original setup. Name your target repo, or pass `--repo <path>`.
 - For an X link, `x_source.py` asks a public service, `api.fxtwitter.com`, for the
   text of the post. That service sees the link.
-- The optional challenge by the `council` skill is skipped: that skill is not in
-  this repo.
+- The optional challenge by another vendor's model needs the [Council](council.md)
+  module and `council_auto_policy` with `enabled: true`. Without them it is skipped.
 - `/jev-fit-scan` sends no repo content out. In deep mode, its agents read web
   pages, which it treats as untrusted data. Keep permission prompts on.
 - `/jev-fit-scan` can only be started by you (`disable-model-invocation`).

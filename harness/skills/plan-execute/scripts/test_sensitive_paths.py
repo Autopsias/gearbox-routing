@@ -96,7 +96,7 @@ def test_compute_gates_raises_a_session_whose_change_hits_hooks(tmp_path, monkey
 
 
 def test_workflow_change_resolves_every_gate_against_the_bundled_default(tmp_path, monkeypatch):
-    """Regression (Kuzushi s06b): a repo with NO .claude/eval-gates.json
+    """Regression (example-site s06b): a repo with NO .claude/eval-gates.json
     and a session touching .github/workflows/* must resolve every raised gate,
     including adversarial-review, from eval-gates.default.json alone."""
     import verify

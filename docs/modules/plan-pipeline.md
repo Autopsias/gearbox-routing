@@ -127,12 +127,13 @@ These are the rules that decide where a run stops and who answers. They live in 
 
 ## Cautions
 
-- **A step that names the `council` skill is skipped.** `council` asks several
-  vendors' models the same question. It is not in this repo. Plans, reviews and
-  repeated failures go on without it.
+- **A step that names the `council` skill is skipped until you turn it on.**
+  [Council](council.md) asks several vendors' models the same question. It needs its
+  module and `council_auto_policy` with `enabled: true` in `model-routing.yaml`.
+  Plans, reviews and repeated failures go on without it.
 - **Small review findings are not accepted automatically.** The runner can accept
-  them and book a later check, but it needs the author's follow-up list, which is
-  not in this repo. After the last repair round it stops and asks you.
+  them and book a later check, but it needs the [follow-up ledger](follow-ups.md).
+  Without that module it stops after the last repair round and asks you.
 - **No client's data goes to another vendor by default.** The policy can hold a
   list (`codex_peer.data_sensitivity_guard.client_model_approvals`) of clients and the vendors that may read their
   content. Without that list, no client is approved for a second vendor.

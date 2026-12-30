@@ -307,10 +307,8 @@ reader's judgement, checked against the files.
         `failed`, `skipped`, `pending`, `missing`, `unknown`, optional skips,
         read errors, and direct links to every exception.
 6. **Old faults.** Also search the reviewed repo for places that still have a
-   fault already repaired elsewhere: list
-   the merged fixes of the last 60 days, group them by cause, and open three
-   diffs of each cause to confirm it. For a cause with 3 or more fixes, search
-   the code for places that still have the fault. Read only.
+   fault already repaired elsewhere: steps 2 to 5 of
+   [keep.md § Old faults](keep.md#old-faults). Read only, no record.
 7. **Summary rows.** In [the summary](#summary), this review's section gives
    the counts from step 1 in one line each, the surviving candidates (layer
    now → layer proposed, smallest form, `path:line`), the autonomy-readiness

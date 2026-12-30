@@ -202,7 +202,7 @@ Each one happened on a real run.
 - **2026-12-06, missing lower bounds on numeric guards.** Running `scripts/property_checker.py`
   with its `values:` check (forcing zero, negative, fraction, and out-of-range inputs) caught
   real HEAD gaps on both `land_phase2.streak_ok` (future timestamps gave negative age `<= 24h`)
-  and `borg-trader`'s `evaluate_sleeve_exposure_cap` (negative deployed dollars returned `Ok`),
+  and `example-bot`'s `evaluate_sleeve_exposure_cap` (negative deployed dollars returned `Ok`),
   and reproduced the `two-phase-land` s04 SIGKILL window in 49 ms without Java.
 
 ## References

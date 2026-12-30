@@ -1,0 +1,120 @@
+{
+ "title": "Parity test lesson",
+ "lang": "en",
+ "chapters": [
+  {
+   "title": "Start",
+   "start": 0.0
+  },
+  {
+   "title": "Finish",
+   "start": 8.633333333
+  }
+ ],
+ "voice": "kokoro:af_heart",
+ "duration": 12.767,
+ "fps": 30,
+ "scenes": [
+  {
+   "id": "a1",
+   "start": 0.0,
+   "end": 4.1,
+   "cues": {
+    "a": 0.3,
+    "b": 1.863041667
+   },
+   "sentences": [
+    {
+     "start": 0.3,
+     "end": 1.543041667,
+     "text": "This is a test lesson."
+    },
+    {
+     "start": 1.863041667,
+     "end": 3.272166667,
+     "text": "It has three short scenes."
+    }
+   ],
+   "words": 10,
+   "wpm": 146
+  },
+  {
+   "id": "a2",
+   "start": 4.1,
+   "end": 8.633333333,
+   "cues": {
+    "a": 4.4,
+    "b": 6.462666667
+   },
+   "sentences": [
+    {
+     "start": 4.4,
+     "end": 6.142666667,
+     "text": "Each picture appears on its word."
+    },
+    {
+     "start": 6.462666667,
+     "end": 7.810833333,
+     "text": "Then the next scene begins."
+    }
+   ],
+   "words": 11,
+   "wpm": 146
+  },
+  {
+   "id": "a3",
+   "start": 8.633333333,
+   "end": 12.766666667,
+   "cues": {
+    "a": 8.933333333,
+    "b": 10.701458333
+   },
+   "sentences": [
+    {
+     "start": 8.933333333,
+     "end": 10.381458333,
+     "text": "Last, a short recap."
+    },
+    {
+     "start": 10.701458333,
+     "end": 11.947333333,
+     "text": "Thank you for watching."
+    }
+   ],
+   "words": 8,
+   "wpm": 116
+  }
+ ],
+ "captions": [
+  {
+   "start": 0.3,
+   "end": 1.693041667,
+   "text": "This is a test lesson."
+  },
+  {
+   "start": 1.863041667,
+   "end": 3.422166667,
+   "text": "It has three short scenes."
+  },
+  {
+   "start": 4.4,
+   "end": 6.292666667,
+   "text": "Each picture appears on its word."
+  },
+  {
+   "start": 6.462666667,
+   "end": 7.960833333,
+   "text": "Then the next scene begins."
+  },
+  {
+   "start": 8.933333333,
+   "end": 10.531458333,
+   "text": "Last, a short recap."
+  },
+  {
+   "start": 10.701458333,
+   "end": 12.097333333,
+   "text": "Thank you for watching."
+  }
+ ]
+}

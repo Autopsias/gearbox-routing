@@ -349,7 +349,7 @@
     "args": "Review-only gate over the current session working diff and its declared intent. Report a failing verdict for any blocking/material or CRITICAL/HIGH finding; do not edit files.",
     "timeout": 1800,
     "success_criteria": "structured adversarial review completes with no blocking/material or CRITICAL/HIGH finding",
-    "_note": "ADDED. sensitive_paths.raise_gates / effective_verify append this id to every session whose change touches a sensitive path (e.g. .github/workflows/*). Without a bundled entry, any repo whose .claude/eval-gates.json lacked it crashed verify-begin with StepResolveError gate-missing (Kuzushi s06b). Copied from your-private-harness's .claude/eval-gates.json; a project entry still wins."
+    "_note": "ADDED. sensitive_paths.raise_gates / effective_verify append this id to every session whose change touches a sensitive path (e.g. .github/workflows/*). Without a bundled entry, any repo whose .claude/eval-gates.json lacked it crashed verify-begin with StepResolveError gate-missing (example-site s06b). Copied from your-private-harness's .claude/eval-gates.json; a project entry still wins."
   },
   "acceptance-closeout": {
     "kind": "argv",

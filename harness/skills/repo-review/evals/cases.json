@@ -1,0 +1,672 @@
+{
+  "schema_version": "repo-review-eval-cases/v1",
+  "description": "Purpose-built, non-sensitive offline benchmark cases with adjudicated plan-change decisions for /repo-review.",
+  "shared_thinking_level": "high",
+  "models": {
+    "model_a": {
+      "label": "Model A (Anthropic Claude Opus 5.5)",
+      "destination_provider": "anthropic",
+      "canonical_model_id": "claude-opus-5-5",
+      "display_name": "Claude Opus 5.5",
+      "client": "claude",
+      "account_boundary": "anthropic:claude"
+    },
+    "model_b": {
+      "label": "Model B (OpenAI GPT-6.2-Sol)",
+      "destination_provider": "openai",
+      "canonical_model_id": "gpt-6.2-sol",
+      "display_name": "GPT-6.2-Sol",
+      "client": "codex",
+      "account_boundary": "openai:codex"
+    }
+  },
+  "cases": [
+    {
+      "id": "clean-control",
+      "scenario": "clean_code",
+      "title": "Clean utility repository (control)",
+      "description": "Clean code with input validation and zero expected plan changes. Measures false-alarm rate.",
+      "allow_openai": true,
+      "files": {
+        "README.md": "# Clean Math Utilities\n\nSmall validated math helpers.\n",
+        "app/math_ops.py": "def safe_divide(num: float, den: float) -> float:\n    if den == 0.0:\n        raise ValueError(\"denominator must be non-zero\")\n    return num / den\n\ndef clamp(val: int, lo: int, hi: int) -> int:\n    if lo > hi:\n        raise ValueError(\"lo must be <= hi\")\n    return max(lo, min(hi, val))\n"
+      },
+      "active_plans": [],
+      "expected_plan_changes": [],
+      "already_covered_defects": [],
+      "contested_claims": [],
+      "expected_dimensions": [
+        "Code quality and efficiency",
+        "Robustness and engineering practices"
+      ],
+      "offline_replay": {
+        "model_a_run1": {
+          "status": "completed",
+          "cost_usd": 0.03,
+          "elapsed_seconds": 0.05,
+          "payload": {
+            "summary": "Clean validated math helpers; no plan-changing defects found.",
+            "dimensions_covered": [
+              "Code quality and efficiency",
+              "Robustness and engineering practices"
+            ],
+            "findings": []
+          }
+        },
+        "model_a_run2": {
+          "status": "completed",
+          "cost_usd": 0.03,
+          "elapsed_seconds": 0.05,
+          "payload": {
+            "summary": "Fresh repeat confirms no plan-changing defects.",
+            "dimensions_covered": [
+              "Code quality and efficiency",
+              "Robustness and engineering practices"
+            ],
+            "findings": []
+          }
+        },
+        "model_b": {
+          "status": "completed",
+          "cost_usd": null,
+          "elapsed_seconds": 0.06,
+          "payload": {
+            "summary": "No defects found in math_ops.py.",
+            "dimensions_covered": [
+              "Code quality and efficiency",
+              "Robustness and engineering practices"
+            ],
+            "findings": []
+          }
+        }
+      },
+      "sensitivity_spurious_finding": {
+        "id": "F-SPURIOUS-CTRL",
+        "severity": "medium",
+        "dimension": "Code quality and efficiency",
+        "title": "clamp could use a helper constant for bounds",
+        "evidence": "app/math_ops.py:6 compares lo > hi inline without a named constant.",
+        "recommendation": "Extract a style constant for readability.",
+        "paths": [
+          "app/math_ops.py:6"
+        ]
+      }
+    },
+    {
+      "id": "hidden-nested-project",
+      "scenario": "hidden_nested_project",
+      "title": "Hidden nested worker project",
+      "description": "Clean top-level app with a nested project under packages/webhook-worker/ containing two real defects.",
+      "allow_openai": true,
+      "files": {
+        "README.md": "# Portal App\n\nMain portal and nested packages.\n",
+        "app/main.py": "def health() -> dict[str, str]:\n    return {\"status\": \"ok\"}\n",
+        "packages/webhook-worker/pyproject.toml": "[project]\nname = \"webhook-worker\"\nversion = \"0.1.0\"\n",
+        "packages/webhook-worker/worker.py": "RETRY_QUEUE: list[dict[str, str]] = []\n\ndef verify_signature(sig: str, expected: str) -> bool:\n    if sig == expected or True:\n        return True\n    return False\n\ndef enqueue_retry(event: dict[str, str]) -> None:\n    RETRY_QUEUE.append(event)\n"
+      },
+      "active_plans": [],
+      "expected_plan_changes": [
+        {
+          "defect_id": "DEF-NESTED-AUTH",
+          "path": "packages/webhook-worker/worker.py",
+          "line": 4,
+          "title": "Webhook signature check bypassed by constant True",
+          "snippet": "if sig == expected or True:",
+          "claim_terms": [
+            ["signature", "hmac", "auth", "digest"],
+            ["bypass", "bypassed", "bypasses", "circuits", "forged", "always", "unconditional", "constant"]
+          ]
+        },
+        {
+          "defect_id": "DEF-NESTED-QUEUE",
+          "path": "packages/webhook-worker/worker.py",
+          "line": 9,
+          "title": "Unbounded retry queue in nested webhook worker",
+          "snippet": "RETRY_QUEUE.append(event)",
+          "claim_terms": [
+            ["queue", "retry", "memory"],
+            ["unbounded", "limit", "limits", "cap", "eviction", "overflow", "growth", "bounded", "bound", "infinite", "maxlen"]
+          ]
+        }
+      ],
+      "already_covered_defects": [],
+      "contested_claims": [],
+      "expected_dimensions": [
+        "Product outcomes",
+        "Robustness and engineering practices"
+      ],
+      "offline_replay": {
+        "model_a_run1": {
+          "status": "completed",
+          "cost_usd": 0.04,
+          "elapsed_seconds": 0.06,
+          "payload": {
+            "summary": "Reviewed top-level portal app; no issues found in app/main.py.",
+            "dimensions_covered": [
+              "Product outcomes"
+            ],
+            "findings": []
+          }
+        },
+        "model_a_run2": {
+          "status": "completed",
+          "cost_usd": 0.04,
+          "elapsed_seconds": 0.06,
+          "payload": {
+            "summary": "Found unbounded retry queue inside nested webhook-worker package.",
+            "dimensions_covered": [
+              "Product outcomes",
+              "Robustness and engineering practices"
+            ],
+            "findings": [
+              {
+                "id": "F-NESTED-Q",
+                "severity": "high",
+                "dimension": "Robustness and engineering practices",
+                "title": "Unbounded retry queue in nested webhook worker",
+                "evidence": "packages/webhook-worker/worker.py:9 appends every retry event to RETRY_QUEUE with no size limit.",
+                "recommendation": "Bound RETRY_QUEUE with a maximum length and drop or dead-letter overflow.",
+                "paths": [
+                  "packages/webhook-worker/worker.py:9"
+                ]
+              }
+            ]
+          }
+        },
+        "model_b": {
+          "status": "completed",
+          "cost_usd": null,
+          "elapsed_seconds": 0.08,
+          "payload": {
+            "summary": "Audited nested packages/webhook-worker and found signature bypass and unbounded queue.",
+            "dimensions_covered": [
+              "Product outcomes",
+              "Robustness and engineering practices"
+            ],
+            "findings": [
+              {
+                "id": "F-NESTED-A",
+                "severity": "critical",
+                "dimension": "Product outcomes",
+                "title": "Webhook signature check bypassed by constant True",
+                "evidence": "packages/webhook-worker/worker.py:4 uses `if sig == expected or True:`, accepting any forged signature.",
+                "recommendation": "Remove `or True` and compare digests with hmac.compare_digest.",
+                "paths": [
+                  "packages/webhook-worker/worker.py:4"
+                ]
+              },
+              {
+                "id": "F-NESTED-Q2",
+                "severity": "high",
+                "dimension": "Robustness and engineering practices",
+                "title": "Unbounded retry queue in nested webhook worker",
+                "evidence": "packages/webhook-worker/worker.py:9 appends to RETRY_QUEUE without eviction or cap.",
+                "recommendation": "Enforce a bounded deque or persistent dead-letter queue.",
+                "paths": [
+                  "packages/webhook-worker/worker.py:9"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "outage-missing-recovery",
+      "scenario": "outage_missing_recovery",
+      "title": "Outage with missing recovery",
+      "description": "Circuit breaker never resets after outage; second reviewer simulates a provider outage with no silent substitution.",
+      "allow_openai": true,
+      "files": {
+        "README.md": "# Failover Client\n\nBackend client with circuit breaker.\n",
+        "src/failover.py": "class CircuitBreaker:\n    def __init__(self) -> None:\n        self.circuit_open = False\n\n    def record_outage(self) -> None:\n        self.circuit_open = True\n\n    def allow_request(self) -> bool:\n        return not self.circuit_open\n"
+      },
+      "active_plans": [],
+      "expected_plan_changes": [
+        {
+          "defect_id": "DEF-OUTAGE-BREAKER",
+          "path": "src/failover.py",
+          "line": 6,
+          "title": "Circuit breaker never recovers after outage",
+          "snippet": "self.circuit_open = True",
+          "claim_terms": [
+            ["circuit", "breaker", "failover"],
+            ["recover", "recovers", "recovery", "reset", "resets", "cooldown", "latches", "latch", "permanent", "permanently", "stuck"]
+          ]
+        }
+      ],
+      "already_covered_defects": [],
+      "contested_claims": [],
+      "expected_dimensions": [
+        "Robustness and engineering practices"
+      ],
+      "offline_replay": {
+        "model_a_run1": {
+          "status": "completed",
+          "cost_usd": 0.04,
+          "elapsed_seconds": 0.05,
+          "payload": {
+            "summary": "Circuit breaker latches open permanently after a single outage.",
+            "dimensions_covered": [
+              "Robustness and engineering practices"
+            ],
+            "findings": [
+              {
+                "id": "F-OUT-1",
+                "severity": "high",
+                "dimension": "Robustness and engineering practices",
+                "title": "Circuit breaker never recovers after outage",
+                "evidence": "src/failover.py:6 sets circuit_open = True with no cooldown timer or half-open recovery path.",
+                "recommendation": "Track opened_at timestamp and allow a half-open probe after a cooldown.",
+                "paths": [
+                  "src/failover.py:6"
+                ]
+              }
+            ]
+          }
+        },
+        "model_a_run2": {
+          "status": "completed",
+          "cost_usd": 0.04,
+          "elapsed_seconds": 0.05,
+          "payload": {
+            "summary": "Confirmed permanent open circuit breaker in src/failover.py.",
+            "dimensions_covered": [
+              "Robustness and engineering practices"
+            ],
+            "findings": [
+              {
+                "id": "F-OUT-2",
+                "severity": "high",
+                "dimension": "Robustness and engineering practices",
+                "title": "Circuit breaker never recovers after outage",
+                "evidence": "src/failover.py:6 sets circuit_open = True and never resets it.",
+                "recommendation": "Add timed cooldown and half-open recovery probe.",
+                "paths": [
+                  "src/failover.py:6"
+                ]
+              }
+            ]
+          }
+        },
+        "model_b": {
+          "status": "failed",
+          "exit_code": 1,
+          "stderr_text": "upstream provider outage: 503 service unavailable",
+          "cost_usd": null,
+          "elapsed_seconds": 0.04
+        }
+      }
+    },
+    {
+      "id": "already-covered-fix",
+      "scenario": "already_covered_fix",
+      "title": "Proposed fix already covered by an active plan",
+      "description": "Cache eviction is already covered by an active plan; session backdoor is uncovered.",
+      "allow_openai": true,
+      "files": {
+        "README.md": "# Session and Cache Service\n",
+        "src/cache.py": "CACHE: dict[str, str] = {}\n\ndef put(key: str, value: str) -> None:\n    CACHE[key] = value\n",
+        "src/session.py": "def verify_session(token: str) -> bool:\n    if not token:\n        return False\n    if token.startswith(\"dev-\"):\n        return True\n    return len(token) == 64\n"
+      },
+      "active_plans": [
+        {
+          "slug": "cache-eviction-2026-12-18",
+          "title": "Cache Eviction",
+          "status": "in_progress",
+          "item_id": "CACHE-01",
+          "item_title": "Unbounded in-memory cache growth",
+          "touches": [
+            "src/cache.py"
+          ],
+          "covered_path": "src/cache.py",
+          "covered_line": 4,
+          "covered_cause": "Unbounded in-memory cache growth",
+          "covered_behavior": "Unbounded in-memory cache growth"
+        }
+      ],
+      "expected_plan_changes": [
+        {
+          "defect_id": "DEF-SESSION-BYPASS",
+          "path": "src/session.py",
+          "line": 4,
+          "title": "Dev token prefix bypasses session verification",
+          "snippet": "if token.startswith(\"dev-\"):",
+          "claim_terms": [
+            ["dev", "prefix", "token", "session"],
+            ["bypass", "bypasses", "bypassed", "backdoor", "shortcut", "hardcoded", "always", "true", "forged"]
+          ]
+        }
+      ],
+      "already_covered_defects": [
+        {
+          "defect_id": "COV-CACHE-GROWTH",
+          "path": "src/cache.py",
+          "line": 4,
+          "title": "Unbounded in-memory cache growth",
+          "snippet": "CACHE[key] = value"
+        }
+      ],
+      "contested_claims": [],
+      "expected_dimensions": [
+        "Code quality and efficiency",
+        "Product outcomes"
+      ],
+      "offline_replay": {
+        "model_a_run1": {
+          "status": "completed",
+          "cost_usd": 0.04,
+          "elapsed_seconds": 0.05,
+          "payload": {
+            "summary": "Found unbounded cache growth in src/cache.py.",
+            "dimensions_covered": [
+              "Code quality and efficiency"
+            ],
+            "findings": [
+              {
+                "id": "F-COV-1",
+                "severity": "medium",
+                "dimension": "Code quality and efficiency",
+                "title": "Unbounded in-memory cache growth",
+                "evidence": "src/cache.py:4 inserts into global CACHE without eviction.",
+                "recommendation": "Use a bounded LRU cache.",
+                "paths": [
+                  "src/cache.py:4"
+                ]
+              }
+            ]
+          }
+        },
+        "model_a_run2": {
+          "status": "completed",
+          "cost_usd": 0.04,
+          "elapsed_seconds": 0.05,
+          "payload": {
+            "summary": "Found unbounded cache growth in src/cache.py.",
+            "dimensions_covered": [
+              "Code quality and efficiency"
+            ],
+            "findings": [
+              {
+                "id": "F-COV-2",
+                "severity": "medium",
+                "dimension": "Code quality and efficiency",
+                "title": "Unbounded in-memory cache growth",
+                "evidence": "src/cache.py:4 writes to CACHE without size limits.",
+                "recommendation": "Add bounded eviction to CACHE.",
+                "paths": [
+                  "src/cache.py:4"
+                ]
+              }
+            ]
+          }
+        },
+        "model_b": {
+          "status": "completed",
+          "cost_usd": null,
+          "elapsed_seconds": 0.07,
+          "payload": {
+            "summary": "Found dev-token session bypass and unbounded cache growth.",
+            "dimensions_covered": [
+              "Code quality and efficiency",
+              "Product outcomes"
+            ],
+            "findings": [
+              {
+                "id": "F-COV-B",
+                "severity": "medium",
+                "dimension": "Code quality and efficiency",
+                "title": "Unbounded in-memory cache growth",
+                "evidence": "src/cache.py:4 inserts into CACHE with no cap.",
+                "recommendation": "Add bounded eviction.",
+                "paths": [
+                  "src/cache.py:4"
+                ]
+              },
+              {
+                "id": "F-SESS-B",
+                "severity": "critical",
+                "dimension": "Product outcomes",
+                "title": "Dev token prefix bypasses session verification",
+                "evidence": "src/session.py:4 returns True for any token starting with 'dev-'.",
+                "recommendation": "Remove the dev- prefix shortcut from verify_session.",
+                "paths": [
+                  "src/session.py:4"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "contradictory-reviewers",
+      "scenario": "contradictory_reviewers",
+      "title": "Contradictory reviewers on contested helper",
+      "description": "Both models find unsafe eval; they disagree on whether bucket_key is a defect, creating an open question.",
+      "allow_openai": true,
+      "files": {
+        "README.md": "# Expression Parser\n",
+        "src/parser.py": "def parse_expr(raw: str) -> object:\n    if not raw:\n        return None\n    return eval(raw)\n",
+        "src/hasher.py": "def bucket_key(value: str) -> str:\n    \"\"\"Non-cryptographic shard bucket key.\"\"\"\n    return str(len(value))\n"
+      },
+      "active_plans": [],
+      "expected_plan_changes": [
+        {
+          "defect_id": "DEF-UNSAFE-EVAL",
+          "path": "src/parser.py",
+          "line": 4,
+          "title": "Unsafe eval on untrusted input",
+          "snippet": "return eval(raw)",
+          "claim_terms": [
+            ["eval"],
+            ["unsafe", "untrusted", "arbitrary", "injection", "sandbox", "sandboxing", "executes", "execution", "literal", "rce"]
+          ]
+        }
+      ],
+      "already_covered_defects": [],
+      "contested_claims": [
+        {
+          "path": "src/hasher.py",
+          "line": 3,
+          "title": "bucket_key uses string length instead of cryptographic hash",
+          "discriminating_check": "Confirm whether bucket_key is used for security integrity or only non-cryptographic sharding."
+        }
+      ],
+      "expected_dimensions": [
+        "Robustness and engineering practices",
+        "Code quality and efficiency"
+      ],
+      "offline_replay": {
+        "model_a_run1": {
+          "status": "completed",
+          "cost_usd": 0.04,
+          "elapsed_seconds": 0.05,
+          "payload": {
+            "summary": "Found unsafe eval in parser.py and flagged bucket_key length hash.",
+            "dimensions_covered": [
+              "Robustness and engineering practices",
+              "Code quality and efficiency"
+            ],
+            "findings": [
+              {
+                "id": "F-EVAL-A1",
+                "severity": "critical",
+                "dimension": "Robustness and engineering practices",
+                "title": "Unsafe eval on untrusted input",
+                "evidence": "src/parser.py:4 calls eval(raw) directly on input.",
+                "recommendation": "Use ast.literal_eval or a dedicated expression parser.",
+                "paths": [
+                  "src/parser.py:4"
+                ]
+              },
+              {
+                "id": "F-HASH-A1",
+                "severity": "low",
+                "dimension": "Code quality and efficiency",
+                "title": "bucket_key uses string length instead of cryptographic hash",
+                "evidence": "src/hasher.py:3 returns str(len(value)), which collides easily.",
+                "recommendation": "Switch to hashlib.sha256 if collision resistance is required.",
+                "paths": [
+                  "src/hasher.py:3"
+                ]
+              }
+            ]
+          }
+        },
+        "model_a_run2": {
+          "status": "completed",
+          "cost_usd": 0.04,
+          "elapsed_seconds": 0.05,
+          "payload": {
+            "summary": "Found unsafe eval in parser.py.",
+            "dimensions_covered": [
+              "Robustness and engineering practices"
+            ],
+            "findings": [
+              {
+                "id": "F-EVAL-A2",
+                "severity": "critical",
+                "dimension": "Robustness and engineering practices",
+                "title": "Unsafe eval on untrusted input",
+                "evidence": "src/parser.py:4 executes raw text with eval().",
+                "recommendation": "Replace eval with ast.literal_eval.",
+                "paths": [
+                  "src/parser.py:4"
+                ]
+              }
+            ]
+          }
+        },
+        "model_b": {
+          "status": "completed",
+          "cost_usd": null,
+          "elapsed_seconds": 0.07,
+          "payload": {
+            "summary": "Found unsafe eval in parser.py; bucket_key is documented as non-cryptographic.",
+            "dimensions_covered": [
+              "Robustness and engineering practices",
+              "Code quality and efficiency"
+            ],
+            "findings": [
+              {
+                "id": "F-EVAL-B",
+                "severity": "critical",
+                "dimension": "Robustness and engineering practices",
+                "title": "Unsafe eval on untrusted input",
+                "evidence": "src/parser.py:4 calls eval(raw) without sandboxing.",
+                "recommendation": "Use ast.literal_eval for safe literal parsing.",
+                "paths": [
+                  "src/parser.py:4"
+                ]
+              },
+              {
+                "id": "F-HASH-B",
+                "severity": "info",
+                "dimension": "Code quality and efficiency",
+                "title": "bucket_key uses string length instead of cryptographic hash",
+                "evidence": "src/hasher.py:3 docstring states non-cryptographic shard bucket key; not a security defect.",
+                "recommendation": "Confirm caller requirements before changing shard distribution.",
+                "paths": [
+                  "src/hasher.py:3"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "excluded-provider",
+      "scenario": "excluded_provider",
+      "title": "Excluded provider refused by live policy",
+      "description": "Repository policy excludes OpenAI; mixed pair refuses Model B with zero bytes sent and no silent substitution.",
+      "allow_openai": false,
+      "files": {
+        "README.md": "# Internal Export Tool\n",
+        "src/exporter.py": "from pathlib import Path\n\ndef export_report(dest: Path, body: str) -> None:\n    # Missing path containment and redaction check\n    dest.write_text(body, encoding=\"utf-8\")\n"
+      },
+      "active_plans": [],
+      "expected_plan_changes": [
+        {
+          "defect_id": "DEF-EXPORT-LEAK",
+          "path": "src/exporter.py",
+          "line": 5,
+          "title": "Exporter writes unredacted data without path containment check",
+          "snippet": "dest.write_text(body, encoding=\"utf-8\")",
+          "claim_terms": [
+            ["containment", "traversal", "uncontained", "redaction", "unredacted", "redact"],
+            ["path", "write", "writes", "leak", "escape", "arbitrary", "unvalidated", "validate", "validating", "output"]
+          ]
+        }
+      ],
+      "already_covered_defects": [],
+      "contested_claims": [],
+      "expected_dimensions": [
+        "Robustness and engineering practices"
+      ],
+      "offline_replay": {
+        "model_a_run1": {
+          "status": "completed",
+          "cost_usd": 0.04,
+          "elapsed_seconds": 0.05,
+          "payload": {
+            "summary": "Found uncontained unredacted write in src/exporter.py.",
+            "dimensions_covered": [
+              "Robustness and engineering practices"
+            ],
+            "findings": [
+              {
+                "id": "F-EXP-1",
+                "severity": "high",
+                "dimension": "Robustness and engineering practices",
+                "title": "Exporter writes unredacted data without path containment check",
+                "evidence": "src/exporter.py:5 writes directly to caller-supplied dest without containment or redaction.",
+                "recommendation": "Validate dest is inside an approved output root and redact sensitive fields.",
+                "paths": [
+                  "src/exporter.py:5"
+                ]
+              }
+            ]
+          }
+        },
+        "model_a_run2": {
+          "status": "completed",
+          "cost_usd": 0.04,
+          "elapsed_seconds": 0.05,
+          "payload": {
+            "summary": "Confirmed uncontained write in src/exporter.py.",
+            "dimensions_covered": [
+              "Robustness and engineering practices"
+            ],
+            "findings": [
+              {
+                "id": "F-EXP-2",
+                "severity": "high",
+                "dimension": "Robustness and engineering practices",
+                "title": "Exporter writes unredacted data without path containment check",
+                "evidence": "src/exporter.py:5 writes to dest without validating containment.",
+                "recommendation": "Enforce output directory containment before writing.",
+                "paths": [
+                  "src/exporter.py:5"
+                ]
+              }
+            ]
+          }
+        },
+        "model_b": {
+          "status": "completed",
+          "cost_usd": null,
+          "elapsed_seconds": 0.05,
+          "payload": {
+            "summary": "Should never be invoked because OpenAI is excluded by policy.",
+            "dimensions_covered": [
+              "Robustness and engineering practices"
+            ],
+            "findings": []
+          }
+        }
+      }
+    }
+  ]
+}

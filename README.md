@@ -82,11 +82,14 @@ matches this repo.
 - `/plan-builder` turns a large job into a plan of sessions with a dashboard; `/plan-harden` stress-tests the plan.
 - `/plan-execute` runs each session in a fresh subagent on the model its task class needs, and counts it as done only when its checks pass (tests, an LLM review, a second model).
 - It stops at human checkpoints with a short brief, and merges into your main branch only after you approve.
+- `/spec-builder` writes the document before the plan with you: a vision, a brief, requirements, an architecture or a business case.
+- Run Board shows on one local page what waits for you, the state of each plan and each test run. `/followups` keeps checks that are due after the session ends.
 
 [The plan framework →](docs/PLAN-FRAMEWORK.md)
 
 ### Review and decisions
 - `/adversarial-review`: Claude and OpenAI's Codex review the same code or plan separately; the findings are then merged.
+- `/council` asks Claude, Codex and Gemini the same question at the same time and shows where they disagree.
 - `/grill-me` interviews you about a design until each decision is settled; `/blindspot` finds the traps in unfamiliar code; `/diagnose` takes a hard bug to a fix and a test.
 
 [Modules →](docs/MODULES.md#review-and-decisions)
@@ -99,17 +102,20 @@ matches this repo.
 [The trust layer →](docs/modules/trust-layer.md)
 
 ### Repo health and quality
-- `/repo-review` (installed by `install.sh` for Claude, Codex and Antigravity) gives any repo a candid Good / Bad / Ugly review across architecture, ways of working, agentic surfaces (`AGENTS.md`, skills, hooks), evals, and modern frontier LLM fit, read-only.
+- `/repo-review` (installed by `install.sh` for Claude, Codex and Antigravity) gives any repo a candid Good / Bad / Ugly review, read-only. It starts from what the repo's user wants to do, and you choose which vendors' models review it.
 - `/rust-migration-review` (installed the same way) decides whether all or part of a repo should move to Rust: which code units to port first, which to keep, cheaper alternatives, and the benefit, feasibility, risk and effort of each, checked against current case studies, read-only.
 - `/repo-health` scores a repo from 0 to 100 on a dashboard, splits findings into BLOCKING and ADVISORY, and keeps the history.
 - `/code-quality` holds file-size, function-length and complexity limits as a ratchet that only lets debt go down.
+- `/mcp-review` reviews a repo's MCP server or designs its first one; `/ci-speed` finds what makes CI slow and proves each repair.
+- `cirun` runs a repo's tests on a fresh AWS machine and brings the verdict back. An optional weekly job keeps your repos healthy with small reviewed repairs.
 - Test and CI fixers sort failures and send specialist subagents; `/ship-tail` takes a branch to a pull request with green CI, and never merges.
 
 [Modules →](docs/MODULES.md#code-quality-and-testing)
 
 ### Session safety
 - Hooks block `git reset --hard` on uncommitted work, hold automatic compaction back until a safe moment, and queue heavy test runs so they do not all run at once.
-- On macOS, a janitor cleans up leftover agent processes. A status line shows rate limits, context use and cache state.
+- `/repo-tidy` lists what is not merged or left behind in a repo, and deletes only after your yes.
+- On macOS, a janitor cleans up leftover agent processes, and `/mac-disk-audit` and `/mac-load-audit` find what fills or slows the machine. A status line shows rate limits, context use and cache state.
 
 [Modules →](docs/MODULES.md#session-safety-and-context)
 
@@ -240,6 +246,10 @@ Codex. Good places to start:
 | Small, safe wins | [`git-safety`](docs/modules/git-safety.md) [`statusline`](docs/modules/statusline.md) |
 | To see what your sessions cost | [`cost-and-usage`](docs/modules/cost-and-usage.md) |
 | Long sources turned into a one-page brief for a decision | [`tldr`](docs/modules/tldr.md) [`eli5`](docs/modules/eli5.md) |
+| A narrated video from an article or notes | [`video-creator`](docs/modules/video-creator.md) with [`govrun`](docs/modules/govrun.md) |
+| A brief, requirements or an architecture written with you | [`spec-builder`](docs/modules/spec-builder.md) |
+| The same question answered by several vendors' models | [`council`](docs/modules/council.md) |
+| One page for a day with many sessions | [`run-board`](docs/modules/run-board.md) |
 
 ## What using it looks like
 
@@ -286,7 +296,7 @@ Each example below comes from the "Check it works" part of its card.
 
 ## Status
 
-- **Routing framework:** policy version 2.10.0. CI runs the drift check, the
+- **Routing framework:** policy version 2.11.0. CI runs the drift check, the
   unit tests, a docs check and a scratch install on every pull request and on
   every push to `master`.
 - **Harness modules:** a copy of one person's daily setup, refreshed from time

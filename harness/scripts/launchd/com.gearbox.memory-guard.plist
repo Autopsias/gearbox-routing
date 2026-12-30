@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  com.gearbox.memory-guard — stops the largest command-line job when macOS
+  memory pressure stays critical for 10 s, so the Mac never needs a forced reset.
+  See scripts/memory_guard.py for why and what it may stop.
+
+  KeepAlive + RunAtLoad: one long-lived loop, not a StartInterval job. Under
+  swap thrash, launching a fresh process every few seconds is exactly the slow
+  part; a resident loop that reads sysctl through ctypes is not.
+
+  ProcessType Interactive: launchd must NOT throttle this job the way it
+  throttles Background jobs, or it would be starved when it matters most.
+
+  /usr/bin/python3, as the other gearbox agents: stdlib only.
+  __HOME__ is substituted by `scripts/fleet/schedule.py install memory-guard`.
+  Runs the DEPLOYED copy (~/.claude/scripts/memory_guard.py).
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.gearbox.memory-guard</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/python3</string>
+        <string>__HOME__/.claude/scripts/memory_guard.py</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>__HOME__/.machine-governor/memory-guard-launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/.machine-governor/memory-guard-launchd.log</string>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+</dict>
+</plist>

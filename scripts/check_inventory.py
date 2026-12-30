@@ -8,13 +8,16 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-INVENTORY = ROOT / "claude" / "skills" / "repo-review" / "scripts" / "repo_inventory.py"
+INVENTORY = ROOT / "harness" / "skills" / "repo-review" / "scripts" / "repo_inventory.py"
+# A worked example for the reader (named in the skill's references/contract.md): no test reads it.
+EXAMPLES = {"harness/skills/spec-builder/fixtures/example-endeavour"}
 
 
 def problems(data: dict) -> list[str]:
     found = [f"broken link: {b['file']} -> {b['target']}" for b in data["rot"]["broken_markdown_links"]]
     found += [f"broken symlink: {b['path']}" for b in data["rot"]["broken_symlinks"]]
-    found += [f"unreferenced fixture dir: {d}" for d in data["evals_and_tests"]["unreferenced_fixture_dirs"]]
+    found += [f"unreferenced fixture dir: {d}" for d in data["evals_and_tests"]["unreferenced_fixture_dirs"]
+              if d not in EXAMPLES]
     for w in data["agentic_surfaces"]["warnings"]:
         code, path = w["code"], w["path"]
         if code in ("skill_md_over_500_lines", "reference_missing_toc"):

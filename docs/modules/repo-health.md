@@ -55,6 +55,34 @@ python3 ~/.claude/skills/repo-health/scripts/health.py --help
 It lists the subcommands `collect`, `set`, `render` and `fix-routes`. Then
 type `/repo-health` in a git repo.
 
+## The weekly keep job (off until you set it up)
+
+`/repo-health keep` is a job that repairs your repos by itself: a red main branch,
+security alerts, dependency updates and issues that are code faults. It opens a pull request for
+each repair. It merges one only when ten conditions hold, among them a test that fails without the
+repair and a separate review of the change. It never deploys, and it never writes in a repo that is not on your list.
+
+To set it up:
+
+1. Install the [plan pipeline](plan-pipeline.md) and the [follow-up ledger](follow-ups.md). The job uses their files.
+2. Copy the two example settings and write your own repos in them:
+
+   ```sh
+   cd ~/.claude/skills/repo-health
+   cp -n keep-repos.example.json keep-repos.json
+   cp -n keep-private.example.json keep-private.json
+   ```
+
+3. In `keep-private.json`, set `account` (your GitHub user) and `list_repo` (the repo whose
+   default branch holds `skills/repo-health/keep-repos.json`). The job reads the list from that branch,
+   so a session cannot widen it on your disk.
+4. Give each repo the mode `pr-only` first. With `merge` the job may merge.
+5. Type `/repo-health keep --dry-run`. It changes nothing. Read the report.
+6. Let a weekly scheduler start `claude -p "/repo-health keep"`.
+
+The file `~/.gearbox-state/keep/STOP` stops every merge. The whole behaviour is in
+`harness/skills/repo-health/references/keep.md`.
+
 ## Remove
 
 ```bash

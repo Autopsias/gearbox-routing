@@ -23,7 +23,8 @@ Claude runs *without* the wrapper.
 ```bash
 mkdir -p ~/.claude/scripts
 cp harness/scripts/govrun harness/scripts/govrun.py \
-   harness/scripts/govrun_{config,errors,locks,pytest_budget,pytest_ini,python_m,status,cores,queue,overflow,reaper,room}.py ~/.claude/scripts/
+   harness/scripts/govrun_{config,errors,locks,pytest_budget,pytest_ini,python_m,status,cores,queue,overflow,reaper,room}.py \
+   harness/scripts/{cirun_only,cirun_lib,cirun_result}.py ~/.claude/scripts/
 mkdir -p ~/.claude/skills/plan-execute/scripts ~/.claude/hooks
 cp harness/skills/plan-execute/scripts/safe_json.py ~/.claude/skills/plan-execute/scripts/
 cp harness/hooks/shared_file.py ~/.claude/hooks/

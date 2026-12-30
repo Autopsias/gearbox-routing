@@ -314,7 +314,7 @@ def test_blocks_when_the_agent_is_really_dead(tmp_path):
     assert run(tmp_path, payload(tmp_path, transcript_path=str(t))).returncode == 2
 
 
-# Real interim notification, s98 of the Kuzushi kuzushi-videos plan.
+# Real interim notification, s98 of the example-site example-site-videos plan.
 INTERIM_NOTE = (
     "<task-notification>\n<task-id>ac7be2c74f44ec80b</task-id>\n<tool-use-id>toolu_a</tool-use-id>\n"
     "<status>completed</status>\n<summary>Agent \"Run plan session s98\" finished</summary>\n"

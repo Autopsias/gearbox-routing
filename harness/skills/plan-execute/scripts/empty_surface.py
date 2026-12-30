@@ -5,7 +5,7 @@ stdout (`llm_review_surface.resolve_surface`) and still exits 2, so the
 three-outcome contract is unchanged; verify reads it (`verifier_park.indeterminate`)
 and calls `block`.
 
-Why (2026-10-14, kuzushi-belt-lock s02): a session that shipped through merged
+Why (2026-10-14, example-site-belt-lock s02): a session that shipped through merged
 PRs got three identical empty diffs and a halt blaming a transport that never
 failed. The remedy is the closeout field `review_base` (`review_context.declared_base`).
 """

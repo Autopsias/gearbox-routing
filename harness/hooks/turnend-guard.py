@@ -57,7 +57,7 @@ TASK_RE = re.compile(r"<task-id>([^<]+)</task-id>")
 TOOL_RE = re.compile(r"<tool-use-id>([^<]+)</tool-use-id>")
 # An agent that stops while its own background work still runs gets an INTERIM
 # "completed" notification; the final one comes later under the same task-id,
-# often without a tool-use-id. Seen 2026-10-14, Kuzushi kuzushi-videos s98/s101.
+# often without a tool-use-id. Seen 2026-10-14, example-site example-site-videos s98/s101.
 INTERIM = "background work of its own still running"
 RESUMED = ("Resuming agent", "queued for delivery")
 RECENT_S = 120

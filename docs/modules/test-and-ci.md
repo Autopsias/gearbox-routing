@@ -1,4 +1,4 @@
-# Test and CI commands (`/test-orchestrate`, `/ci-orchestrate`, `/commit-orchestrate`, `/ship-tail`, `/coverage`, `/create-test-plan`)
+# Test and CI commands (`/test-orchestrate`, `/ci-orchestrate`, `/commit-orchestrate`, `/ship-tail`, `/coverage`, `/create-test-plan`, `/ci-speed`)
 
 Commands that sort test or CI failures by kind and send fixer subagents in
 parallel, commit with checks, and take a branch through push, pull request and
@@ -22,13 +22,17 @@ request, then fix CI until it is green. It never merges.
 | `/coverage` | `commands/coverage.md`, `references/coverage/` | Finds coverage gaps, ranks them by risk, writes tests |
 | `/create-test-plan` | `commands/create-test-plan.md`, `references/create-test-plan/` | Writes a test plan for an epic, story or feature |
 
+| `/ci-speed` | `skills/ci-speed/` | Measures how long a pull request waits for CI, finds the cause and proposes cuts that lose no test. `references/repos.md` holds your own repos and limits |
+
 All paths are under `harness/`. Several commands also read
 `harness/references/shared/` and `harness/references/lib/`.
 
 ## Install
 
 ```bash
-mkdir -p ~/.claude/commands ~/.claude/references
+mkdir -p ~/.claude/commands ~/.claude/references ~/.claude/skills
+cp -R harness/skills/ci-speed ~/.claude/skills/
+cp -n harness/skills/ci-speed/references/repos.example.md ~/.claude/skills/ci-speed/references/repos.md
 cp harness/commands/{test-orchestrate,ci-orchestrate,commit-orchestrate,ship-tail,coverage,create-test-plan}.md ~/.claude/commands/
 cp -R harness/references/{test-orchestrate,ci-orchestrate,commit-orchestrate,ship-tail,coverage,create-test-plan,shared,lib} ~/.claude/references/
 ```

@@ -1,0 +1,13 @@
+// Forbidden under skills/video-creator outside fixtures/: one case-insensitive string per line (test_lv_theme.py reads this file).
+northwind
+harborlight
+bluefinch
+--nw-
+#0b1f3a
+#13315c
+#1d4e89
+#2f6bff
+#7da2ff
+#9db8ff
+#ebf0ff
+#f0b429

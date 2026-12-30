@@ -1,0 +1,14 @@
+{
+  "name": "dagre",
+  "repo": "dagrejs/dagre",
+  "path": "skills/spec-builder/vendor/dagre",
+  "pin": "5217ed5eebcafd859dea05c9061e86315f2af41f",
+  "tree": "npm:@dagrejs/dagre@3.1.5 sha512-KPbJ8C3/hnevW2itK2B9+xXd8lL6Z6zYqQiMWQ1syhSPSpjP//JOAGPz+jK2aJpfdc6JFAF8gAXIZEohacVJrw==",
+  "reviewed": "2026-12-25",
+  "license": "MIT",
+  "why": "Gives the position of each box and arrow so that the Layer 2 page shows a picture of each diagram. It runs at build time in Node; the page itself holds no script from it. Only dist/dagre.min.js and LICENSE of the npm package are vendored.",
+  "files": {
+    "dagre.min.js": "514ea7dcb30183aa8d33cec0303096f69cfee3f4",
+    "LICENSE": "7d7dd94248124266417a4438f2e8900578b637a8"
+  }
+}

@@ -544,11 +544,11 @@ python3 "$HOME/.claude/scripts/ontology_cli.py" export-schema --entity <entity>
 
 ### Tier-2 Adopter Checklists
 
-- **Health-Advisor**
+- **example-service**
   - Encode biometric units and numeric bounds (`minimum`, `maximum`, finite `number` types) on measurement entities, with `unit_rule` and `grain_warning` entries in `data_notes`.
   - Add `invariants` covering silent-ingest health (expected row counts, unit-consistency ratios, and zero-silent-drop checks).
   - Add positive and counterexample `scenarios` for out-of-range, non-finite, and wrong-unit inputs.
-- **Kuzushi**
+- **example-site**
   - Model lesson, pack, and belt manifests as `entities`, with canonical `enums` for belt/pack tiers and `relations` linking lessons to packs.
   - Add `runtime_guards` (`format: "json"` or `"frontmatter"`) over manifest `path_glob`s and verify both valid and invalid writes after per-repo hook registration.
   - Export any approved progression state machines via `/state-machine-audit` into `lifecycles`.
@@ -566,4 +566,4 @@ For enterprise SQL warehouses and BI semantic layers, `domain-contract.json` map
 ### Explicit Non-Goals
 
 - **Never apply rigid LLM ingest schemas or write-blocking guards in example-project.** Keep example-project capture and ingest flexible; use `domain-contract.json` there for enums, edge types, query/merge policies, data notes, and invariants.
-- **Leave frozen Trader alone.** Do not onboard frozen or maintenance-only repositories.
+- **Leave frozen example-bot alone.** Do not onboard frozen or maintenance-only repositories.

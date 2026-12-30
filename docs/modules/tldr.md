@@ -42,4 +42,4 @@ rm -r ~/.claude/skills/tldr
 - `render.sh` looks for Chrome at the macOS path. On another system, set
   `TLDR_CHROME` to your Chrome or Chromium binary.
 - The deck uses your own brand skill if you have one; with none, it is plain
-  Marp. The video needs the `video-creator` plugin. Both are optional.
+  Marp. The video needs the [video creator](video-creator.md) module. Both are optional.

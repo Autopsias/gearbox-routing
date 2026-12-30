@@ -1,0 +1,37 @@
+{
+  "title": "Parity test lesson",
+  "brand": "",
+  "theme": "neutral",
+  "lang": "es",
+  "voice": "piper:es_ES-davefx-medium",
+  "speed": 1,
+  "captions": "both",
+  "lead_in": 0.3,
+  "gap": 0.32,
+  "tail": 0.8,
+  "pronounce": {},
+  "thumbnail_at": 2,
+  "source": "A made-up lesson for the video-creator engine tests",
+  "source_checked": "2026-11-24",
+  "lesson": {
+    "slug": "900-parity-test",
+    "n": 1,
+    "of": 1,
+    "belt": "Test",
+    "week": "Week 1"
+  },
+  "scenes": [
+    {
+      "id": "a1",
+      "narration": "Esta es una lección de prueba. Tiene tres escenas cortas."
+    },
+    {
+      "id": "a2",
+      "narration": "Cada imagen aparece con su palabra. Luego empieza la siguiente escena."
+    },
+    {
+      "id": "a3",
+      "narration": "Por último, un breve resumen. Gracias por ver."
+    }
+  ]
+}
