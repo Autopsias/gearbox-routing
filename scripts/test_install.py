@@ -283,7 +283,7 @@ def test_unset_or_empty_home_still_guards_real_live_home():
 def test_bytecode_in_the_source_tree_is_never_installed(tmp_path):
     repo = tmp_path / "repo"
     shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc"))
-    scripts = repo / "claude" / "skills" / "repo-review" / "scripts"
+    scripts = repo / "harness" / "skills" / "repo-review" / "scripts"
     (scripts / "__pycache__").mkdir(parents=True, exist_ok=True)
     (scripts / "__pycache__" / "probe.cpython-314.pyc").write_bytes(b"x")
     (scripts / "stray.pyc").write_bytes(b"x")

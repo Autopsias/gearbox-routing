@@ -150,6 +150,13 @@ def gen_verify_section(verify):
         gates = ", ".join(f"`{g}`" for g in verify["gates"])
         lines.append(f"After you return `DONE`, these gates MUST pass before the session counts as "
                      f"done: {gates}.")
+        if "acceptance-closeout" in verify["gates"]:
+            lines.append(
+                "- **`acceptance-closeout` contract:** write your acceptance report to "
+                "`_evidence/acceptance-review.md` and end it with `CLOSEOUT: DONE` (or `PARTIAL`/`BLOCKED` "
+                "matching your closeout result) followed by one `C<n>: ACHIEVED|GAP|NOT ACHIEVED|NEVER CHECKED "
+                "— evidence: <text>` line per numbered criterion in this prompt."
+            )
     if require_evidence:
         lines.append("This session **requires evidence**: your closeout MUST include an `evidence` "
                      "array of paths to artifacts that PROVE the work engaged — e.g. an eval/metrics "
@@ -176,7 +183,7 @@ def gen_verify_section(verify):
     return "\n".join(lines)
 
 
-def _prompt_fields(session, items_by_id, verify, post_session):
+def _prompt_fields(session, items_by_id, verify, post_session, has_repo_verify=False):
     """Everything the prompt template interpolates, worked out up front.
 
     Separate from the template so neither half is 110 lines: this one is all
@@ -208,12 +215,20 @@ def _prompt_fields(session, items_by_id, verify, post_session):
         "dispatch_next": True,
         "human_checkpoint_reason": None,
     }
+    gates_list = list((verify or {}).get("gates") or [])
     check_paths = [c["evidence_path"] for c in (verify or {}).get("checks", []) if c.get("evidence_path")]
+    if "acceptance-closeout" in gates_list and "_evidence/acceptance-review.md" not in check_paths:
+        check_paths = ["_evidence/acceptance-review.md", *check_paths]
     if verify and (verify.get("require_evidence") or check_paths):
         closeout_example["evidence"] = check_paths or [
             "docs/operations/<this-session>-evidence.md",
             "_evidence/<this-session>/grep-count.txt",
         ]
+    if has_repo_verify:
+        closeout_example["verify_skill"] = {
+            "result": "pass|fail|not_run",
+            "reason": "one-line reason",
+        }
     closeout_json = json.dumps(closeout_example, indent=2)
     verify_block = gen_verify_section(verify)
     post_session_block = gen_post_session_section(post_session)
@@ -277,7 +292,8 @@ def gen_session_prompt_md(session, plan_dir_name, items_by_id, post_session=None
     strict closeout contract. The subagent never edits PLAN.html — it returns a
     structured closeout block.
     """
-    f = _prompt_fields(session, items_by_id, verify, post_session)
+    rv_block = repo_verify_block(project_root)
+    f = _prompt_fields(session, items_by_id, verify, post_session, has_repo_verify=bool(rv_block))
     sid, title, body = f["sid"], f["title"], f["body"]
     items_block, closeout_json = f["items_block"], f["closeout_json"]
     verify_block, post_session_block = f["verify_block"], f["post_session_block"]
@@ -301,7 +317,7 @@ For schemas, mockups, code excerpts, and agent instructions per item, read:
 ## Work
 {body}
 {verify_block}
-{post_session_block}{repo_verify_block(project_root)}
+{post_session_block}{rv_block}
 
 ## Implementation notes
 

@@ -7,8 +7,14 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 import exposure  # noqa: E402
+import keep_repos  # noqa: E402
 from exposure_testlib import (  # noqa: E402
     EXPOSED, GIT, make_repo)
+
+# The public copy ships the settings of the keep job as examples. Only the tests read those, never the job.
+if not keep_repos.FILE.exists():
+    keep_repos.FILE, keep_repos.PRIVATE = (keep_repos.FILE.with_name(f"{name}.example.json")
+                                           for name in ("keep-repos", "keep-private"))
 
 # These files drive check-run against the vendored Cloudflare copy. The public
 # export does not ship that copy, so there they skip instead of failing.

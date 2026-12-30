@@ -1,0 +1,839 @@
+[
+ {
+  "selector": ".ds-kicker",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "muted",
+  "bg": "bg",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-kicker",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "muted",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-display",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "ink",
+  "bg": "bg",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-display",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "dark-ink",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-h1",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "ink",
+  "bg": "bg",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-h1",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "dark-ink",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-h2",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "ink",
+  "bg": "bg",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-h2",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "dark-ink",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-lead",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "ink-2",
+  "bg": "bg",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-lead",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "dark-ink-2",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-body",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "ink-2",
+  "bg": "bg",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-body",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "dark-ink-2",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-body",
+  "context": ".ds-panel",
+  "mode": "light",
+  "fg": "ink-2",
+  "bg": "surface",
+  "large": true,
+  "layout": "before-after"
+ },
+ {
+  "selector": ".ds-body",
+  "context": ".ds-panel",
+  "mode": "dark",
+  "fg": "dark-ink-2",
+  "bg": "#222326",
+  "large": true,
+  "layout": "before-after"
+ },
+ {
+  "selector": ".ds-body",
+  "context": ".ds-panel.is-good",
+  "mode": "light",
+  "fg": "ink-2",
+  "bg": "good-soft",
+  "large": true,
+  "layout": "before-after"
+ },
+ {
+  "selector": ".ds-body",
+  "context": ".ds-panel.is-good",
+  "mode": "dark",
+  "fg": "dark-ink-2",
+  "bg": "good-soft-dark?good-soft",
+  "large": true,
+  "layout": "before-after"
+ },
+ {
+  "selector": ".ds-accent",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "accent",
+  "bg": "bg",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-accent",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "accent",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-accent",
+  "context": ".ds-panel",
+  "mode": "light",
+  "fg": "accent",
+  "bg": "surface",
+  "large": true,
+  "layout": "before-after"
+ },
+ {
+  "selector": ".ds-accent",
+  "context": ".ds-panel",
+  "mode": "dark",
+  "fg": "accent",
+  "bg": "#222326",
+  "large": true,
+  "layout": "before-after"
+ },
+ {
+  "selector": ".ds-good",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "good",
+  "bg": "bg",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-good",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "good",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-info",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "info",
+  "bg": "bg",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-info",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "info",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-dim",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "muted",
+  "bg": "bg",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-dim",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "muted",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-dim",
+  "context": ".ds-card",
+  "mode": "light",
+  "fg": "muted",
+  "bg": "surface",
+  "large": true,
+  "layout": "cards"
+ },
+ {
+  "selector": ".ds-dim",
+  "context": ".ds-card",
+  "mode": "dark",
+  "fg": "muted",
+  "bg": "#222326",
+  "large": true,
+  "layout": "cards"
+ },
+ {
+  "selector": ".ds-mark",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "ink",
+  "bg": "bg",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-mark",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "ink",
+  "bg": "accent-soft",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-mark",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "dark-ink",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-mark",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "dark-ink",
+  "bg": "mark-dark?#5a2a14",
+  "large": true,
+  "layout": "content"
+ },
+ {
+  "selector": ".ds-statement",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "ink",
+  "bg": "bg",
+  "large": true,
+  "layout": "stat"
+ },
+ {
+  "selector": ".ds-statement",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "dark-ink",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "stat"
+ },
+ {
+  "selector": ".ds-num",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "ink",
+  "bg": "bg",
+  "large": true,
+  "layout": "bars"
+ },
+ {
+  "selector": ".ds-num",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "dark-ink",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "bars"
+ },
+ {
+  "selector": ".ds-label",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "ink",
+  "bg": "bg",
+  "large": true,
+  "layout": "bars"
+ },
+ {
+  "selector": ".ds-label",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "dark-ink",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "bars"
+ },
+ {
+  "selector": ".ds-label",
+  "context": ".ds-panel",
+  "mode": "light",
+  "fg": "ink",
+  "bg": "surface",
+  "large": true,
+  "layout": "before-after"
+ },
+ {
+  "selector": ".ds-label",
+  "context": ".ds-panel",
+  "mode": "dark",
+  "fg": "dark-ink",
+  "bg": "#222326",
+  "large": true,
+  "layout": "before-after"
+ },
+ {
+  "selector": ".ds-label",
+  "context": ".ds-panel.is-good",
+  "mode": "light",
+  "fg": "ink",
+  "bg": "good-soft",
+  "large": true,
+  "layout": "before-after"
+ },
+ {
+  "selector": ".ds-label",
+  "context": ".ds-panel.is-good",
+  "mode": "dark",
+  "fg": "dark-ink",
+  "bg": "good-soft-dark?good-soft",
+  "large": true,
+  "layout": "before-after"
+ },
+ {
+  "selector": ".ds-sub",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "muted",
+  "bg": "bg",
+  "large": true,
+  "layout": "bars"
+ },
+ {
+  "selector": ".ds-sub",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "muted",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "bars"
+ },
+ {
+  "selector": ".ds-card-title",
+  "context": ".ds-card",
+  "mode": "light",
+  "fg": "ink",
+  "bg": "surface",
+  "large": true,
+  "layout": "cards"
+ },
+ {
+  "selector": ".ds-card-title",
+  "context": ".ds-card",
+  "mode": "dark",
+  "fg": "dark-ink",
+  "bg": "#222326",
+  "large": true,
+  "layout": "cards"
+ },
+ {
+  "selector": ".ds-card-meta",
+  "context": ".ds-card",
+  "mode": "light",
+  "fg": "muted",
+  "bg": "surface",
+  "large": true,
+  "layout": "cards"
+ },
+ {
+  "selector": ".ds-card-meta",
+  "context": ".ds-card",
+  "mode": "dark",
+  "fg": "muted",
+  "bg": "#222326",
+  "large": true,
+  "layout": "cards"
+ },
+ {
+  "selector": ".ds-card-body",
+  "context": ".ds-card",
+  "mode": "light",
+  "fg": "ink-2",
+  "bg": "surface",
+  "large": true,
+  "layout": "cards"
+ },
+ {
+  "selector": ".ds-card-body",
+  "context": ".ds-card",
+  "mode": "dark",
+  "fg": "dark-ink-2",
+  "bg": "#222326",
+  "large": true,
+  "layout": "cards"
+ },
+ {
+  "selector": ".ds-idx",
+  "context": ".ds-card",
+  "mode": "light",
+  "fg": "idx-fg?bg",
+  "bg": "idx-bg?ink",
+  "large": true,
+  "layout": "cards"
+ },
+ {
+  "selector": ".ds-idx",
+  "context": ".ds-card",
+  "mode": "dark",
+  "fg": "idx-fg-dark?bg",
+  "bg": "idx-bg?dark-ink",
+  "large": true,
+  "layout": "cards"
+ },
+ {
+  "selector": ".ds-idx.is-accent",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "#fff",
+  "bg": "accent",
+  "large": true,
+  "layout": "cards and steps"
+ },
+ {
+  "selector": ".ds-idx.is-accent",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "#fff",
+  "bg": "accent",
+  "large": true,
+  "layout": "cards and steps"
+ },
+ {
+  "selector": ".ds-step-title",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "ink",
+  "bg": "bg",
+  "large": true,
+  "layout": "steps"
+ },
+ {
+  "selector": ".ds-step-title",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "dark-ink",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "steps"
+ },
+ {
+  "selector": ".ds-step-body",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "ink-2",
+  "bg": "bg",
+  "large": true,
+  "layout": "steps"
+ },
+ {
+  "selector": ".ds-step-body",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "dark-ink-2",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "steps"
+ },
+ {
+  "selector": ".ds-prompt",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "ink",
+  "bg": "surface",
+  "large": true,
+  "layout": "prompt"
+ },
+ {
+  "selector": ".ds-prompt",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "dark-ink",
+  "bg": "#222326",
+  "large": true,
+  "layout": "prompt"
+ },
+ {
+  "selector": ".ds-who",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "muted",
+  "bg": "bg",
+  "large": true,
+  "layout": "prompt"
+ },
+ {
+  "selector": ".ds-who",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "muted",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "prompt"
+ },
+ {
+  "selector": ".ds-quote",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "ink",
+  "bg": "bg",
+  "large": true,
+  "layout": "quote"
+ },
+ {
+  "selector": ".ds-quote",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "dark-ink",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "quote"
+ },
+ {
+  "selector": ".ds-cite",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "muted",
+  "bg": "bg",
+  "large": true,
+  "layout": "quote"
+ },
+ {
+  "selector": ".ds-cite",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "muted",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "quote"
+ },
+ {
+  "selector": ".ds-vs .ds-arrow",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "muted",
+  "bg": "bg",
+  "large": true,
+  "layout": "before-after"
+ },
+ {
+  "selector": ".ds-vs .ds-arrow",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "muted",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "before-after"
+ },
+ {
+  "selector": ".ds-tag",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "ink",
+  "bg": "surface",
+  "large": true,
+  "layout": "tags"
+ },
+ {
+  "selector": ".ds-tag",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "dark-ink",
+  "bg": "#222326",
+  "large": true,
+  "layout": "tags"
+ },
+ {
+  "selector": ".ds-brand",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "muted",
+  "bg": "bg",
+  "large": true,
+  "layout": "chrome"
+ },
+ {
+  "selector": ".ds-brand",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "muted",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "chrome"
+ },
+ {
+  "selector": ".ds-cap>span",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "#fff",
+  "bg": "rgba(23,24,26,.86)",
+  "large": true,
+  "layout": "chrome"
+ },
+ {
+  "selector": ".ds-cap>span",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "#fff",
+  "bg": "rgba(23,24,26,.86)",
+  "large": true,
+  "layout": "chrome"
+ },
+ {
+  "selector": ".ds-credit",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "muted",
+  "bg": "bg",
+  "large": true,
+  "layout": "figure"
+ },
+ {
+  "selector": ".ds-credit",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "muted",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "figure"
+ },
+ {
+  "selector": ".ds-chapter-num",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "accent",
+  "bg": "bg",
+  "large": true,
+  "layout": "chapter"
+ },
+ {
+  "selector": ".ds-chapter-num",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "accent",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "chapter"
+ },
+ {
+  "selector": ".ds-chapter-title",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "ink",
+  "bg": "bg",
+  "large": true,
+  "layout": "chapter"
+ },
+ {
+  "selector": ".ds-chapter-title",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "dark-ink",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "chapter"
+ },
+ {
+  "selector": ".ds-icon",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "ink-2?ink",
+  "bg": "surface",
+  "large": true,
+  "layout": "modern"
+ },
+ {
+  "selector": ".ds-icon",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "dark-ink-2?dark-ink",
+  "bg": "#222326",
+  "large": true,
+  "layout": "modern"
+ },
+ {
+  "selector": ".ds-icon.is-accent",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "#fff",
+  "bg": "accent",
+  "large": true,
+  "layout": "modern"
+ },
+ {
+  "selector": ".ds-icon.is-accent",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "#fff",
+  "bg": "accent",
+  "large": true,
+  "layout": "modern"
+ },
+ {
+  "selector": ".ds-meta",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "muted",
+  "bg": "bg",
+  "large": true,
+  "layout": "modern"
+ },
+ {
+  "selector": ".ds-meta",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "muted",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "modern"
+ },
+ {
+  "selector": ".ds-hbar",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "ink",
+  "bg": "bg",
+  "large": true,
+  "layout": "modern"
+ },
+ {
+  "selector": ".ds-hbar",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "dark-ink",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "modern"
+ },
+ {
+  "selector": ".ds-band",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "ink",
+  "bg": "bg",
+  "large": true,
+  "layout": "modern"
+ },
+ {
+  "selector": ".ds-band",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "ink",
+  "bg": "surface",
+  "large": true,
+  "layout": "modern"
+ },
+ {
+  "selector": ".ds-band",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "dark-ink",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "modern"
+ },
+ {
+  "selector": ".ds-pt-label",
+  "context": "canvas",
+  "mode": "light",
+  "fg": "muted",
+  "bg": "bg",
+  "large": true,
+  "layout": "modern"
+ },
+ {
+  "selector": ".ds-pt-label",
+  "context": "canvas",
+  "mode": "dark",
+  "fg": "muted",
+  "bg": "dark-bg",
+  "large": true,
+  "layout": "modern"
+ }
+]

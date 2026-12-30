@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  com.gearbox.agent-janitor.worktrees — daily worktree check and clean-up.
+  With "apply" it removes merged work, after it saves the files git does not hold,
+  and old unmerged work, after it proves that the saved copy can be restored. It books
+  one owner question for the rest (owner decisions C1, 2026-12-26, and N3);
+  see scripts/worktree_report.py.
+
+  StartInterval 21600 (6h) for the same sleep reason as the prune job; the
+  script itself runs only when its newest report is a day old, so the real
+  cadence is daily. Nice 15 + LowPriorityIO + Background: a full scan reads
+  many folders for several minutes and must not slow the owner's work.
+
+  __HOME__ is substituted by `agent_janitor.py install` at copy-time. Runs the
+  DEPLOYED module (~/.claude/scripts/worktree_report.py).
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.gearbox.agent-janitor.worktrees</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/python3</string>
+        <string>__HOME__/.claude/scripts/worktree_report.py</string>
+        <string>--apply</string>
+    </array>
+    <key>StartInterval</key>
+    <integer>21600</integer>
+    <key>RunAtLoad</key>
+    <false/>
+    <key>StandardOutPath</key>
+    <string>__HOME__/.claude/logs/agent-janitor-launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/.claude/logs/agent-janitor-launchd.log</string>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>Nice</key>
+    <integer>15</integer>
+    <key>LowPriorityIO</key>
+    <true/>
+</dict>
+</plist>

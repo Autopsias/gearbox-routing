@@ -70,7 +70,7 @@ def extract(raw):
     closes = [m.start() for m in re.finditer(re.escape(CLOSE_TAG), defenced)]
     if not opens and not closes:
         # An agent told to write its closeout to a file can write the bare JSON with no tags
-        # (Kuzushi s187). The whole text being one object with a "session" key is
+        # (example-site s187). The whole text being one object with a "session" key is
         # the closeout itself: take it, and let the schema and scope checks judge it.
         bare = defenced.strip()
         if bare.startswith("{"):

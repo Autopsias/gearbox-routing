@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  com.gearbox.fleet-diagnose — once a day, `fleet diagnose`. Read-only agent: it
+  proposes a fix for open `act` alerts and never runs one (see diagnose.py). The
+  owner's cap (docs/adr/0003-alert-diagnosis-agent.md, `## Owner decision`) is
+  read fresh at every run, so lowering it here would do nothing — it is read from
+  the deployed ~/.claude tree, never from this source tree.
+
+  StartCalendarInterval, not StartInterval: this job costs real subscription
+  usage per ADR 0003, so it runs once and only once a day rather than drifting
+  with StartInterval's "every N seconds since the last run" — a missed calendar
+  slot (the machine asleep at 09:00) is simply skipped until tomorrow, never
+  made up twice.
+
+  EnvironmentVariables carries the SAME HOME and PATH as
+  com.gearbox.fleet-snapshot.plist, and for the same reason: launchd starts a
+  job with PATH=/usr/bin:/bin:/usr/sbin:/sbin, and without ~/.local/bin on it
+  `claude` is not found — every daily run would fail as an error, silently,
+  until someone opened the log.
+
+  ~/.gearbox-state/fleet/DIAGNOSE_DISABLED stops this job (and any other paid fleet job
+  that checks diagnose_ledger.disabled_reason()) without touching the free
+  hourly snapshot job, which does not read that file.
+
+  __HOME__ is substituted by scripts/fleet/schedule.py at install time. Runs
+  the DEPLOYED fleet scripts (~/.claude/scripts/fleet/fleet), never this
+  source-tree copy. Installed only by the owner running
+  `~/.claude/scripts/fleet/fleet schedule install fleet-diagnose` — BY NAME,
+  because this job spends money and a bare `install` deliberately skips it — and
+  no plan session ever invokes launchctl.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.gearbox.fleet-diagnose</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/sh</string>
+        <string>-c</string>
+        <string>__HOME__/.claude/scripts/fleet/fleet diagnose</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>__HOME__</string>
+        <key>PATH</key>
+        <string>__HOME__/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>6</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+    <key>RunAtLoad</key>
+    <false/>
+    <key>StandardOutPath</key>
+    <string>__HOME__/.gearbox-state/fleet/fleet-diagnose-launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/.gearbox-state/fleet/fleet-diagnose-launchd.log</string>
+    <key>ProcessType</key>
+    <string>Background</string>
+</dict>
+</plist>

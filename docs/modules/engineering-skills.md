@@ -1,10 +1,11 @@
-# Engineering skills (`/tdd`, `/improve-codebase-architecture`, `/setup-matt-pocock-skills`)
+# Engineering skills (`/tdd`, `/improve-codebase-architecture`, `/mcp-review`, `/setup-matt-pocock-skills`)
 
-Three skills for day-to-day engineering, adapted from Matt Pocock's public
+Four skills for day-to-day engineering. Three are adapted from Matt Pocock's public
 skills. `/tdd` works one failing test at a time (red, green, refactor).
 `/improve-codebase-architecture` proposes refactors that turn many shallow
 modules into fewer deep ones. `/setup-matt-pocock-skills` writes the per-repo
-settings that these skills read.
+settings that these skills read. `/mcp-review` reviews the Model Context Protocol (MCP)
+part of a repo, or designs its first MCP server.
 
 | | |
 |---|---|
@@ -16,13 +17,15 @@ settings that these skills read.
 
 - `harness/skills/tdd/` — the loop, plus notes on interfaces, mocks, deep modules and refactoring.
 - `harness/skills/improve-codebase-architecture/` — the process and its glossary (`DEEPENING.md`, `INTERFACE-DESIGN.md`, `LANGUAGE.md`).
+- `harness/skills/mcp-review/` — the review checklist, its research method and a script that lists the MCP parts of a repo.
 - `harness/skills/setup-matt-pocock-skills/` — writes `docs/agents/` and an `## Agent skills` block in your repo's `AGENTS.md` or `CLAUDE.md`.
 
 ## Install
 
 ```bash
 mkdir -p ~/.claude/skills
-cp -R harness/skills/tdd harness/skills/improve-codebase-architecture harness/skills/setup-matt-pocock-skills ~/.claude/skills/
+cp -R harness/skills/tdd harness/skills/improve-codebase-architecture harness/skills/setup-matt-pocock-skills \
+   harness/skills/mcp-review ~/.claude/skills/
 ```
 
 ## Check it works

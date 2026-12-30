@@ -89,7 +89,7 @@ Every backup the installer makes and every file it creates is listed in
                                           render-routing-digest.py (writes the routing block)
 <target>/skills/routing-update/           /routing-update: researches a model change and updates the policy
 <target>/skills/routing-retro/            /routing-retro: reads past sessions and reports misroutes (read-only)
-<target>/skills/repo-review/              /repo-review: whole-repo, agentic-readiness, evals & ways-of-working audit (read-only)
+<target>/skills/repo-review/              /repo-review: whole-repo review by the models you choose (read-only)
 <target>/skills/rust-migration-review/     /rust-migration-review: should all or part of a repo move to Rust, at what effort and risk (read-only)
 <target>/claude/evals/routing/            runbook and an empty misroute ledger (MISROUTES.md)
 <target>/claude/fixtures/                 test fixtures for the check and the resolver

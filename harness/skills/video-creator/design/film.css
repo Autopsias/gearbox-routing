@@ -1,0 +1,52 @@
+/* pictures of film.json (lv_film.py). Tokens only, so every theme works. */
+.fm-mid{flex:1;display:flex;flex-direction:column;justify-content:center}
+.fm-fill{flex:1;margin-top:44px;min-height:0;max-height:640px}
+.fm-col{display:flex;flex-direction:column;justify-content:center}
+.fm-h{font-size:44px;font-weight:750;letter-spacing:-.02em;line-height:1.12;color:var(--ink)}
+.fm-say{font-size:54px;font-weight:650;letter-spacing:-.02em;line-height:1.18;color:var(--ink)}
+.fm-sub{font-size:38px;line-height:1.3;color:var(--ink-2)}
+.fm-big{font-size:250px;font-weight:820;letter-spacing:-.045em;line-height:1;font-variant-numeric:proportional-nums;white-space:nowrap}
+.fm-num{display:flex;align-items:center;gap:80px;padding:60px 90px}
+.fm-num .fm-say{max-width:640px}
+.fm-share{display:flex;align-items:center;gap:110px;padding:50px 90px}
+.fm-dots{position:relative;width:520px;height:520px;flex:none}
+.fm-dots i{position:absolute;width:42px;height:42px;border-radius:50%;background:var(--surface);box-shadow:inset 0 0 0 2px var(--line)}
+.fm-hot i{background:var(--accent);box-shadow:none}
+.fm-hot,.fm-hot>div{position:absolute;inset:0}
+.fm-key{display:flex;flex-direction:column;gap:26px}
+.fm-key .fm-big{font-size:200px}
+.fm-bar>.ds-label{width:380px;text-align:left;margin:0}
+.fm-bar>.ds-num{width:330px;margin:0;font-size:84px;white-space:nowrap}
+.fm-bar .ds-track{height:76px}
+.fm-note{margin-top:46px}
+.fm-vs{flex:1;align-items:stretch;max-height:620px}
+.fm-vs .ds-arrow{align-self:center}
+.fm-panel ul{list-style:none;margin-top:34px}
+.fm-panel li{font-size:40px;line-height:1.28;color:var(--ink-2);padding-left:40px;position:relative;margin-top:22px}
+.fm-panel li::before{content:"";position:absolute;left:0;top:.5em;width:16px;height:16px;border-radius:50%;background:var(--accent)}
+.fm-steps{margin-top:0;counter-reset:fm}
+.fm-n{counter-increment:fm;width:72px;height:72px;border-radius:50%;background:var(--ink);color:var(--bg);display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:750;flex:none}
+.fm-n::before{content:counter(fm)}
+.fm-steps .ds-step-title{font-size:48px}
+.fm-steps{gap:22px}
+.fm-cards{flex:1;display:grid;grid-template-columns:repeat(var(--n),1fr);gap:28px;margin-top:44px;max-height:600px}
+.fm-card,.fm-day{padding:44px 38px;display:flex;flex-direction:column;gap:22px;position:relative}
+.fm-card .ds-card-body,.fm-day .ds-card-body{font-size:34px;margin-top:0}
+.fm-ico{position:relative;width:112px;height:112px;margin-bottom:14px}
+.fm-ico .ds-icon{position:absolute;inset:0;width:112px;height:112px;border-radius:30px}
+.fm-ico .ds-icon svg{width:62px;height:62px}
+.fm-day{background:color-mix(in srgb,var(--bg) 25%,#fff);border-radius:24px;box-shadow:inset 0 0 0 2px var(--line)}
+.fm-ring{position:absolute;inset:0;border-radius:24px;box-shadow:inset 0 0 0 7px var(--accent)}
+.fm-flow,.fm-stair{position:relative;margin-top:60px;height:560px}
+.fm-flow svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.fm-line{fill:none;stroke:var(--line);stroke-width:10;stroke-linecap:round}
+.fm-line.hot{stroke:var(--accent)}
+.fm-box{position:absolute;border-radius:22px;display:flex;flex-direction:column;justify-content:center;padding:0 34px;background:color-mix(in srgb,var(--bg) 25%,#fff);box-shadow:0 14px 36px color-mix(in srgb,var(--ink) 12%,transparent);font-size:40px;line-height:1.15;color:var(--ink)}
+.fm-box small,.fm-step small{display:block;font-size:30px;font-weight:500;margin-top:8px;color:var(--ink-2)}
+.fm-in{left:0;top:200px;width:330px;height:160px;text-align:center}
+.fm-hub{left:470px;top:180px;width:360px;height:200px;text-align:center;background:var(--ink);color:var(--bg)}
+.fm-way{left:1040px;width:600px;border-left:12px solid var(--accent)}
+.fm-step{position:absolute;bottom:0;border-radius:20px 20px 0 0;background:color-mix(in srgb,var(--bg) 25%,#fff);box-shadow:inset 0 0 0 2px var(--line)}
+.fm-step.hot{background:var(--accent-soft);box-shadow:inset 0 14px 0 var(--accent)}
+.fm-step.txt{background:none;box-shadow:none;padding:44px 32px;font-size:44px;line-height:1.12;letter-spacing:-.02em;color:var(--ink)}
+.ds-scene.is-dark .ds-plate,.ds-scene.is-dark .fm-day,.ds-scene.is-dark .fm-box:not(.fm-hub),.ds-scene.is-dark .fm-step:not(.txt){background:var(--surface)}

@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# plan-board — cross-repo meta-planner CLI and local dashboard.
+#
+#   plan-board status [--json]
+#   plan-board render [--output PATH]
+#   plan-board open [--output PATH]
+#   plan-board serve [--open] [--port N] [--output PATH]
+#   plan-board reconcile [--json]
+#   plan-board close <slug-or-path> [--note TEXT] [--force]
+#   plan-board supersede <slug-or-path> --by <ref> [--reason TEXT] [--force]
+#
+# Global flags: --roots DIR (repeatable), --cache-path PATH, --no-cache
+set -euo pipefail
+
+SOURCE="${BASH_SOURCE[0]}"
+if [ ! -L "$SOURCE" ]; then
+    ORIG_PWD="$PWD"
+    case "$SOURCE" in
+        */*) cd -P "${SOURCE%/*}/.." ;;
+        *) cd -P .. ;;
+    esac
+    REPO_ROOT="$PWD"
+    cd "$ORIG_PWD" 2>/dev/null || true
+else
+    while [ -L "$SOURCE" ]; do
+        DIR="$(cd -P "${SOURCE%/*}" && pwd)"
+        if command -v readlink >/dev/null 2>&1; then
+            SOURCE="$(readlink "$SOURCE")"
+            [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
+        else
+            break
+        fi
+    done
+    case "$SOURCE" in
+        */*) HERE="$(cd -P "${SOURCE%/*}" && pwd)" ;;
+        *) HERE="$(pwd)" ;;
+    esac
+    REPO_ROOT="$(cd -P "$HERE/.." && pwd)"
+fi
+
+PLAN_BOARD_PY=""
+if _p3="$(command -v python3 2>/dev/null)"; then
+    case "$_p3" in
+        *python3.1[1-9]*|*python@3.1[1-9]*|*python3.[2-9][0-9]*|*python@3.[2-9][0-9]*)
+            PLAN_BOARD_PY="$_p3"
+            ;;
+        *)
+            if [ -L "$_p3" ]; then
+                _p3_real="$(readlink "$_p3" 2>/dev/null || true)"
+                case "$_p3_real" in
+                    *python3.1[1-9]*|*python@3.1[1-9]*|*python3.[2-9][0-9]*|*python@3.[2-9][0-9]*)
+                        PLAN_BOARD_PY="$_p3"
+                        ;;
+                esac
+            fi
+            ;;
+    esac
+fi
+if [ -z "$PLAN_BOARD_PY" ]; then
+    for p in python3 python3.14 python3.13 python3.12 python3.11; do
+        if command -v "$p" >/dev/null 2>&1 && "$p" -S -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
+            PLAN_BOARD_PY="$p"
+            break
+        fi
+    done
+fi
+
+if [ -z "$PLAN_BOARD_PY" ]; then
+    echo "plan-board: requires a working Python >= 3.11 interpreter (probed: python3 python3.14 python3.13 python3.12 python3.11)" >&2
+    exit 1
+fi
+
+export PYTHONPATH="$REPO_ROOT${PYTHONPATH:+:$PYTHONPATH}"
+exec "$PLAN_BOARD_PY" -S "$REPO_ROOT/scripts/plan_board/cli.py" "$@"

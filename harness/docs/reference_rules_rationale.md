@@ -11,7 +11,7 @@ Each heading quotes the first words of the rule it explains.
 ## Keep any project-level PostToolUse hook CHEAP
 
 It blocks the loop on every edit, and the cost is invisible except as the session
-feeling slow. Trader's ruff-autoformat hook measures ~184 ms median and earns its
+feeling slow. example-bot's ruff-autoformat hook measures ~184 ms median and earns its
 place; full lint passes, test collection and network calls do not.
 
 ## Vet every NEW dependency before you add it
@@ -208,7 +208,7 @@ longer blocks a proof: it opens a new terminal ("Reply OK" in one tab blocked a 
 
 ## ALWAYS write a deliverable for its named audience
 
-Two sessions, same complaint. Kuzushi 2026-10-24, on a guide text: "I still can't
+Two sessions, same complaint. example-site 2026-10-24, on a guide text: "I still can't
 get what we're trying to achieve here, and this is particularly confusing and
 meaningless?" your-workspace 2026-10-31, on a 30-slide deck for the technical team and the AWS
 support team: "We're talking about gearbox and none of these stakeholders know
@@ -224,7 +224,7 @@ every Bedrock model. The research found that only Claude speaks the Anthropic re
 shape and proposed two harnesses, one for Claude and one for the rest: "in the setup
 that you're doing you're separating Claude from the rest so that's not gonna happen."
 The bridge (a translator behind one gateway) existed and became the design once the
-goal was put back first. Kuzushi 2026-10-18, same shape: "Okay the outputs are much
+goal was put back first. example-site 2026-10-18, same shape: "Okay the outputs are much
 better but you focused on the wrong problem."
 
 ## Before you add a test, extend or parametrize an existing one

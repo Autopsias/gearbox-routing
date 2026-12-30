@@ -6,6 +6,54 @@ All notable changes to the Gearbox routing policy and framework. Format follows
 
 ## [Unreleased]
 
+### Added (eight new modules, 2026-12-30)
+Parts that were private until now. Each has a module card, and nothing starts by itself:
+you install a module, and each scheduled job is a separate step.
+- **[Council](docs/modules/council.md)** (`/council`): asks Claude, Codex and Gemini the
+  same brief and compares the replies.
+- **[Spec builder](docs/modules/spec-builder.md)** (`/spec-builder`): writes a vision, a
+  brief, requirements, an architecture or a business case with you.
+- **[Video creator](docs/modules/video-creator.md)** (`/video-creator`): makes a narrated,
+  fact-checked video from a text or a topic.
+- **[Run Board](docs/modules/run-board.md)** (`run-board`, `fleet`, `/coordinate`): local
+  pages for what waits for you, plans, test runs, repos and money.
+- **[Follow-up ledger](docs/modules/follow-ups.md)** (`/followups`): dated checks that
+  outlive the session that made them.
+- **[Remote test runs](docs/modules/remote-tests.md)** (`cirun`): runs a repo's tests on a
+  fresh AWS machine. It costs money in your own account.
+- **[Repo tidy](docs/modules/repo-tidy.md)** (`/repo-tidy`): finds what is not merged or
+  left behind. A daily job that deletes finished worktrees is a separate step.
+- **[Mac care](docs/modules/mac-care.md)** (`/mac-disk-audit`, `/mac-load-audit`,
+  `memory_guard.py`): finds what fills or slows a Mac.
+
+New in existing modules:
+- **Repo health**: the weekly keep job, which repairs your repos through pull requests. It
+  is off until you write two settings files.
+- **Engineering skills**: `/mcp-review`. **Test and CI**: `/ci-speed`.
+- **Trust layer**: two scripts that can ask a guest model of another vendor.
+
+### Changed (routing policy v2.11.0 and `/repo-review`, 2026-12-30)
+- **`/repo-review` is the author's present version.** You now choose which models review the
+  repo, and it starts from what the repo's user wants to do. There is one copy, in
+  `harness/skills/repo-review`; `install.sh` installs it from there. **Another
+  vendor's reviewer reads your files**, so it asks for the list of reviewers first.
+- **`claude/model-routing.yaml` → v2.11.0 (MINOR: new blocks).** `council_auto_policy` is off,
+  and `client_model_approvals` is empty. No tier, model, effort or price moved. The updater
+  keeps your own policy file, so copy the two blocks if you want them.
+- `/plan-execute`: when the machine is overloaded and several sessions start together, each
+  session's time limit counts from its own start. `session_scan.py` also reads Antigravity sessions.
+- `harness/settings.json` wires the follow-up timer guard. It does nothing until you install
+  the [follow-up ledger](docs/modules/follow-ups.md).
+- The [agent janitor](docs/modules/agent-janitor.md) card now copies its two own jobs by name.
+  Before, it copied the whole `launchd` folder.
+
+**Not in this repo**
+- The skills for the author's employer and clients, the author's writing voice, voice
+  memos and private notes.
+- `/clean-my-ai-harness` (no licence found) and three security skills of `/repo-health`
+  that other projects wrote. Get those from their own projects.
+- `/plans-tidy`: it needs a private page job.
+
 ### Changed (routing policy v2.10.0, 2026-12-30)
 - **`claude/model-routing.yaml` → v2.10.0 (MINOR: model ids).** Each value was
   checked against the vendor's own pages on 2026-12-30. Anthropic:
@@ -76,11 +124,6 @@ This sync carries the private harness changes from 2026-12-12 to 2026-12-30.
   start when the last full run is more than 30 days old.
 - `merge_when_green.py` refuses a merge when the base branch changed a file of the
   pull request after its CI run started, or when a plan's own checks failed.
-
-**Not in this repo**
-- The `council` skill, the weekly keep job of `/repo-health`, the video tools and
-  the worktree clean-up job. Text that names one of them says what happens without
-  it. The `/repo-review` skill here is an older version than the author's.
 
 ### Changed (harness sync of 2026-12-12)
 - Update installed routing profiles with `python3 scripts/update.py --apply --i-understand-this-mutates-live-home`.

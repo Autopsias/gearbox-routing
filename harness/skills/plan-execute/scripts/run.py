@@ -2800,6 +2800,7 @@ def _emit_dispatch_batch(by_id, codex_harness, egress_state, manifest, pc_warnin
 
     Runs inside cmd_begin's lock, so it stays a plain call: any exception
     propagates to the handler that releases the lock."""
+    warning = dispatch_limits.machine_warning()
     batch = []
     for sid in sessions:
         batch.append(_batch_member(
@@ -2807,7 +2808,8 @@ def _emit_dispatch_batch(by_id, codex_harness, egress_state, manifest, pc_warnin
             egress_state=egress_state, codex_harness=codex_harness,
             specs=specs, worktrees=worktrees, provider=provider))
         member = batch[-1]
-        dispatch_limits.stamp(member, watched=dispatch_limits.agent_silence.covers(plan_dir))
+        dispatch_limits.stamp(member, watched=dispatch_limits.agent_silence.covers(plan_dir),
+                              relative=bool(warning and len(sessions) > 1))
         member["executor_family"] = pl.lane_profile(specs[sid]["backend"], provider)
         if member["executor_family"] == "openai":
             review_routing.stamp_openai(member, specs[sid].get("worktree") or wt.repo_root(plan_dir))
@@ -2825,7 +2827,6 @@ def _emit_dispatch_batch(by_id, codex_harness, egress_state, manifest, pc_warnin
         rsi.log_event(plan_dir, "dispatch_effort", session_ids=sorted(mechanisms),
                       mechanisms=mechanisms)
     rad.receipt(plan_dir, manifest, by_id, batch)
-    warning = dispatch_limits.machine_warning()
     if warning:
         print(warning, file=sys.stderr)
     payload = {"action": "dispatch", "active_provider": provider, "batch": batch,

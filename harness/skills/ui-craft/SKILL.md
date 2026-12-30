@@ -187,21 +187,21 @@ the pinned copy and report the update.
   reviewers. The reviewer also called the brand logo's overlapping letters a fault: check a
   brand asset before you report it.
 
-- **2026-11-07, Kuzushi trial.** The blind reviewer was right on 12 of 15 claims. Three failed
+- **2026-11-07, example-site trial.** The blind reviewer was right on 12 of 15 claims. Three failed
   the frame check: it guessed a phone inset (12px called "cut tight"), called a quote bigger
   than the title, and read a sticky sidebar in a full-page shot as a seam. Step 5 exists for
   this. A full-page shot draws fixed and sticky parts once; judge them on `-top` frames.
-- **2026-11-07, Kuzushi fixes.** "The executive page is missing from the menu" was a
+- **2026-11-07, example-site fixes.** "The executive page is missing from the menu" was a
   deliberate October decision, guarded by a UAT case. The fix reversed it and edited the test
   to match; the owner caught it at merge time. Step 6 now checks decisions, not only reviews.
-- **2026-11-07, Kuzushi full review.** 3 reviewers, 40 claims: 12 new findings confirmed,
+- **2026-11-07, example-site full review.** 3 reviewers, 40 claims: 12 new findings confirmed,
   about 20 already known, 1 wrong (a phone frame's 2x pixels read as CSS pixels: "28px text"
   was 16px), 3 too small to check. Measure what a frame cannot show in the browser:
   table overflow, tap sizes and contrast each took one script there. Since 2026-12-05 the jury
   `report.json` (`a11y`, `mobile.smallTargets`) measures tap sizes and contrast: read it first.
-- **2026-11-07, Kuzushi trial.** 9 of the 15 findings repeated the project's earlier reviews.
+- **2026-11-07, example-site trial.** 9 of the 15 findings repeated the project's earlier reviews.
   Without step 6 the owner gets old news as new.
-- **2026-11-07, Kuzushi trial.** The owner asked for pictures, not prose: "you need to explain
+- **2026-11-07, example-site trial.** The owner asked for pictures, not prose: "you need to explain
   all these points visually, show me instead of telling me". Step 7 is not optional.
 - **2026-11-07, build.** Auto mode refused Stageshow scripts run from a raw download. From the
   work copy it refused `node $W/scripts/layout.mjs <url> --report <file>`, the same command
@@ -210,10 +210,10 @@ the pinned copy and report the update.
   If a run is refused, say so and give the owner the exact command; do not hunt shapes.
 - **2026-11-07, build.** The first planted faults (a 2px-padded card, a clipped button)
   passed `layout.mjs`: they are outside its three rules. A clean run proves only those rules.
-  It also has no `--init`, so on a page with stored state (Kuzushi) it checks the
+  It also has no `--init`, so on a page with stored state (example-site) it checks the
   first-visit view, not the seeded one in the frames.
-- **2026-11-08, Kuzushi third run.** 4 reviewers, 60 claims: every reviewer filled the old
-  cap of 15, and 10 claims were new. Five craft runs (Kuzushi PRs #198 to #202) made 39 fixes
+- **2026-11-08, example-site third run.** 4 reviewers, 60 claims: every reviewer filled the old
+  cap of 15, and 10 claims were new. Five craft runs (example-site PRs #198 to #202) made 39 fixes
   and no structural change; the structural changes came from the owner's own complaint. Two
   of the ten fixes in the third run made a new fault. Steps 4 and 8 and DIRECTION exist for
   this.
@@ -225,10 +225,10 @@ the pinned copy and report the update.
   name, and Codex stops with "No prompt provided via stdin". `codex_review.sh` puts the
   prompt first. It prints nothing while it works: 299 s on a 3-frame craft brief, 85 s on a
   7-frame structural brief. Run it with `run_in_background` and read the answer file.
-- **2026-11-08, first Kuzushi DIRECTION run.** Codex and Sonnet named the same structural
+- **2026-11-08, first example-site DIRECTION run.** Codex and Sonnet named the same structural
   problem on all three pages. Both also caught a brief error: it said "white belt" for a Home
   frame that showed a 2nd dan reader. Name the seeded state of each frame in the brief.
-- **2026-11-15, Kuzushi examination steps.** Two review rounds read crops of the changed
+- **2026-11-15, example-site examination steps.** Two review rounds read crops of the changed
   section with the sidebar cut off, and passed it. The owner then found that the menu entry
   above it opened the form under the examination, and that no belt had a menu entry for its
   examination. Before step 4, click every route into the changed part and measure where it

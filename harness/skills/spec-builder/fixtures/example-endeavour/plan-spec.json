@@ -1,0 +1,112 @@
+{
+  "title": "Sample tracker: scanning and the screen",
+  "subtitle": "Plan P1 of the lab sample tracker endeavour",
+  "plan_schema_version": 8,
+  "spec_ref": {
+    "path": "skills/spec-builder/fixtures/example-endeavour/SPEC.md",
+    "plan": "P1"
+  },
+  "categories": [
+    {
+      "key": "build",
+      "label": "Build",
+      "description": "The scanning step and the screen that shows where every sample is."
+    }
+  ],
+  "items": [
+    {
+      "id": "it-01",
+      "title": "Scan a label at a work place",
+      "category": "build",
+      "priority": "P0",
+      "effort": "M",
+      "covers": [
+        "R1"
+      ],
+      "human_summary": "Staff scan a sample label at each work place and the hand-off is recorded.",
+      "deliverable": "Scanning a label at any of the three work places records who, where and when.",
+      "why": "R1 of SPEC.md.",
+      "description": "Record a hand-off when a label is scanned on a bench tablet.",
+      "agent_instructions": [
+        "Read SPEC.md requirement R1.",
+        "Record the work place, the person and the time on each scan."
+      ],
+      "touches": "[]",
+      "research_status": "skipped",
+      "research_reason": "Fixture example: no research needed."
+    },
+    {
+      "id": "it-02",
+      "title": "The one screen",
+      "category": "build",
+      "priority": "P0",
+      "effort": "M",
+      "covers": [
+        "R2"
+      ],
+      "human_summary": "One screen shows where every sample is and who has it.",
+      "deliverable": "A screen lists every sample with its work place and the person who scanned it.",
+      "why": "R2 of SPEC.md.",
+      "description": "Show the current place and holder of each sample.",
+      "agent_instructions": [
+        "Read SPEC.md requirement R2.",
+        "Show place and person for each sample."
+      ],
+      "touches": "[]",
+      "research_status": "skipped",
+      "research_reason": "Fixture example: no research needed."
+    }
+  ],
+  "sessions": [
+    {
+      "id": "s01",
+      "title": "Scanning and the screen",
+      "task_class": "standard_build",
+      "effort": "~30m",
+      "items": [
+        "it-01",
+        "it-02"
+      ],
+      "human_summary": "Build the scan step and the screen.",
+      "deliverable": "Five test samples scanned through the three work places show at the right place.",
+      "prompt": "Build the scan step (R1) and the one screen (R2) as SPEC.md describes.",
+      "dispatch": {
+        "subagent_type": null,
+        "depends_on": [],
+        "requires_human_checkpoint": false
+      }
+    }
+  ],
+  "infographic": {
+    "type": "phase-journey",
+    "title": "Scanning and the screen",
+    "eyebrow": "EXAMPLE",
+    "narrative": "Staff scan a label at each work place and one screen shows where every sample is.",
+    "phases": [
+      {
+        "num": 1,
+        "name": "Scan",
+        "tagline": "Record each hand-off",
+        "items": [
+          "it-01"
+        ]
+      },
+      {
+        "num": 2,
+        "name": "Screen",
+        "tagline": "Show every sample",
+        "items": [
+          "it-02"
+        ]
+      }
+    ],
+    "anchor_now": {
+      "name": "Calling across the room",
+      "tagline": "Nobody knows where a sample is"
+    },
+    "anchor_goal": {
+      "name": "One screen",
+      "tagline": "Everyone sees every sample"
+    }
+  }
+}

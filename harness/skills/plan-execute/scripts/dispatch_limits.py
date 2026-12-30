@@ -8,6 +8,9 @@ PARTIAL before the deadline and the orchestrator runs `limit_cmd` in the backgro
 worker when it exits. `PLAN_EXECUTE_SESSION_LIMIT_MIN` changes the minutes; 0 turns it off.
 `limit_cmd` exits early when the worker is silent (agent_silence.py).
 
+CLI usage: `dispatch_limits.py <deadline_epoch> <session_id>` or
+`dispatch_limits.py --minutes <minutes> <session_id> [mark_epoch]` (relative countdown from start).
+
 The machine check only warns, so it can never block a plan.
 """
 
@@ -33,25 +36,32 @@ def limit_min():
         return LIMIT_MIN
 
 
-def stamp(member, now=None, watched=True):
+def stamp(member, now=None, watched=True, relative=False):
     """Give `member` its deadline as the orchestrator's timer command, and tell a Claude worker.
 
     A Codex member gets the timer only: its `prompt_text` is a relay wrapper that must not write a
     closeout itself, and under the Codex harness it has no `prompt_text` at all.
-    `watched`: name the dispatch in the prompt, so that the timer finds the worker's record."""
+    `watched`: name the dispatch in the prompt, so that the timer finds the worker's record.
+    `relative`: count `minutes` from when `limit_cmd` starts instead of sharing one fixed epoch
+    from `begin` time (for multi-session batches under a machine-overload warning)."""
     minutes = limit_min()
     if not minutes:
         return
+    margin = min(CLOSE_MARGIN_MIN, minutes // 4)
     end = int(now if now is not None else time.time()) + minutes * 60
-    close = end - min(CLOSE_MARGIN_MIN, minutes // 4) * 60
+    close = end - margin * 60
     clock = lambda t: time.strftime("%H:%M %Z", time.localtime(t))  # noqa: E731
+    cmd_args = f'--minutes {minutes} {member["id"]} {end}' if relative else f'{end} {member["id"]}'
     member.update(time_limit_min=minutes, deadline_epoch=end,
-                  limit_cmd=f'python3 "{os.path.abspath(__file__)}" {end} {member["id"]}')
+                  limit_cmd=f'python3 "{os.path.abspath(__file__)}" {cmd_args}')
     if member.get("backend") != "claude":
         return
+    mark = " " + agent_silence.mark(member["id"], end) if watched else ""
+    lead = (f"TIME LIMIT{mark}: you have {minutes} minutes from when you start. With {margin} minutes left, start no "
+            if relative else
+            f"TIME LIMIT{mark}: you are stopped at {clock(end)} ({minutes} minutes). At {clock(close)} start no ")
     member["prompt_text"] = (
-        f"TIME LIMIT{' ' + agent_silence.mark(member['id'], end) if watched else ''}: you are stopped at {clock(end)} ({minutes} minutes). At {clock(close)} start no "
-        "new work: save what you have and return your closeout with result PARTIAL, naming what is "
+        lead + "new work: save what you have and return your closeout with result PARTIAL, naming what is "
         "done, what is left and where it is on disk. Check the time with `date` before each long step, "
         "and never start a step that cannot end in time.\n\n---\n\n" + member["prompt_text"])
 
@@ -111,8 +121,14 @@ def machine_warning(run=_run, cpu=_cpu):
 
 
 def main(argv):
-    end, session_id = int(argv[0]), argv[1]
-    watch = agent_silence.Watch(agent_silence.mark(session_id, end), os.environ.get("CLAUDE_CODE_SESSION_ID"))
+    if argv and argv[0] == "--minutes":
+        minutes, session_id = int(argv[1]), argv[2]
+        end = int(time.time()) + minutes * 60
+        mark_epoch = int(argv[3]) if len(argv) > 3 else end
+    else:
+        end, session_id = int(argv[0]), argv[1]
+        mark_epoch = end
+    watch = agent_silence.Watch(agent_silence.mark(session_id, mark_epoch), os.environ.get("CLAUDE_CODE_SESSION_ID"))
     while time.time() < end:
         try:
             silent = watch.silent()

@@ -2889,7 +2889,7 @@ this rule, in this order. The first line that holds wins.
    is never a fallback for it. The operator fixes the file and re-runs `land`.
 3. **Local Lane runs automatically** when push is disabled or no remote exists
    (`example-project`, push URL `DISABLED://export-only`). It also runs when no
-   PR workflow matches: a repo with no CI (`td-transcripts`), or a docs-only diff
+   PR workflow matches: a repo with no CI (`example-transcripts`), or a docs-only diff
    on a `paths:`-filtered repo. A pull request there would wait forever on zero
    checks. **A non-git folder skips git land.**
 4. **The plan's own record is left out of the match.** Files under

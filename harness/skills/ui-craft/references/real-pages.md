@@ -32,7 +32,7 @@ Read `$V/references/craft.md` in full first. Then apply it with these readings:
 
 - `craft.md` § "Restraint": applies, except the rules about bars, placeholders, a fictional
   product and its name. Real pages break "Say it once", "One number gets to be big",
-  "Simplify before polishing" and "Space follows the story" most (Kuzushi, 2026-10-23:
+  "Simplify before polishing" and "Space follows the story" most (example-site, 2026-10-23:
   progress shown four times on one page).
 - `craft.md` § "Type": applies at real sizes: body 16px (15 to 18), small text never under
   12px, prose line height 1.4 to 1.6, prose lines 60 to 75 characters. Reverse "No real
@@ -110,7 +110,7 @@ known. Add every finding that survives step 5; change its state when its fix mer
   under 24px (WCAG 2.2, 2.5.8).
 - Real states: empty, loading, error, very long names, the first visit and the hundredth.
   Shoot the states a reader reaches, with seeded data (`shoot.mjs --init`).
-- Help text a reader needs once goes behind a fold after the first visit (Kuzushi).
+- Help text a reader needs once goes behind a fold after the first visit (example-site).
 - A project's own design system wins on tokens and components; these rules decide how to use
   them.
 - The model's own default look is a choice, never a habit: a serif title, an off-white or cream

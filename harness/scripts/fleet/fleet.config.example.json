@@ -1,0 +1,49 @@
+{
+  "run_py": "~/.claude/skills/plan-execute/scripts/run.py",
+  "repos": [
+    {
+      "name": "your-private-harness",
+      "path": "~/your-private-harness",
+      "kind": "dev",
+      "spend": "none"
+    },
+    {
+      "name": "example-app",
+      "path": "~/code/example-app",
+      "kind": "prod",
+      "spend": "none"
+    }
+  ],
+  "failed_jobs": {
+    "prefixes": [
+      "com.gearbox.",
+      "com.example."
+    ],
+    "ignore": {
+      "com.gearbox.auto-update": "hooks/fleet-line.sh tells each new session why it fails, and since when"
+    }
+  },
+  "live_probes": [
+    {
+      "name": "Example site",
+      "slug": "example-site",
+      "kind": "http",
+      "url": "https://example.com/",
+      "timeout_seconds": 15,
+      "canary_strings": [
+        "Example Domain"
+      ],
+      "heartbeat": "~/.gearbox-state/probes/example-site.json",
+      "max_age_hours": 30,
+      "fix_command": "python3 ~/.claude/scripts/fleet/probe_live_apps.py --only example-site"
+    },
+    {
+      "name": "Mac backup",
+      "slug": "mac-backup",
+      "kind": "heartbeat",
+      "heartbeat": "~/.gearbox-state/probes/mac-backup.json",
+      "max_age_hours": 50,
+      "fix_command": "read the log of your backup job"
+    }
+  ]
+}

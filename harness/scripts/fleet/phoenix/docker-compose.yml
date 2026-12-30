@@ -1,0 +1,27 @@
+# One Phoenix for the whole fleet, several named projects inside it.
+#
+# Why one container and not one for each project: each Phoenix reserves 1 GB.
+# One container with several PHOENIX_PROJECT names gives the same per-project cost
+# split, because the fleet collector now reads spend per project rather than
+# merging a whole host into one repo's total (scripts/fleet/phoenix_api.py).
+#
+# Port 6007, so it does not clash with another Phoenix on 6006.
+services:
+  phoenix:
+    image: arizephoenix/phoenix:version-14.6.0-nonroot@sha256:e925c840c70854e927fa2760108be610bdb24727c1b27e805c83dcadee61cfe0
+    container_name: fleet-phoenix
+    restart: unless-stopped
+    ports:
+      # UI + OTLP/HTTP receiver, localhost only — never exposed off this machine.
+      - "127.0.0.1:6007:6006"
+    environment:
+      PHOENIX_WORKING_DIR: /mnt/data
+      PHOENIX_SQL_DATABASE_URL: sqlite:////mnt/data/phoenix.db
+    volumes:
+      - ${HOME}/.gearbox-state/fleet/phoenix-data:/mnt/data
+    deploy:
+      resources:
+        limits:
+          memory: 2048M
+        reservations:
+          memory: 1024M

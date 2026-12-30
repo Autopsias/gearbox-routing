@@ -611,7 +611,7 @@ base (`net_of_default_merges`), so main's already-reviewed code is not reviewed
 again. After a merge with conflicts, the surface keeps the session's resolution of
 each conflict and any main change it dropped. A session that works in its own worktree and merges through GitHub PRs
 gets its work into the plan worktree ONLY as default-branch commits, so the fold
-removes all of it and the surface is 0 files (kuzushi-belt-lock s02: three
+removes all of it and the surface is 0 files (example-site-belt-lock s02: three
 identical empty runs, then a halt blamed on the transport). Setting
 `PLAN_EXECUTE_REVIEW_BASE` in the orchestrator's environment does nothing — the
 runner computes the value. The supported way is the closeout field

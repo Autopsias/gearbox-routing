@@ -1,0 +1,64 @@
+# Model Selection & Catalog Contract (`/repo-review`)
+
+This reference defines the frozen interfaces, discovery boundaries, and policy rules implemented in `scripts/review_models.py` (with helpers `scripts/review_io.py`, `scripts/review_yaml.py`, `scripts/review_routing_parser.py`, `scripts/review_cli_discovery.py`, `scripts/review_catalog_rules.py`, and `scripts/review_provider_catalog.py`).
+
+## Safety & Discovery Invariants
+
+- **Outside target checkout:** All discovery commands (`codex debug models`, `agy models`, `claude --help`) run in a canonical directory outside `target_root`, `os.getcwd()`, and any enclosing `.git` checkout (`review_io.safe_discovery_cwd`). If `TMPDIR` or `tempfile.gettempdir()` resolves inside a forbidden root or git worktree, discovery skips it and tries `/tmp`, `/var/tmp`, and `/`; if no safe directory exists, discovery refuses to run rather than execute inside the target checkout. Child processes receive a minimal allowlisted environment (`review_io.safe_child_env`): scalar variables reject path separators, single-path variables (`HOME`, `SHELL`, `TMPDIR`, `SSL_*`, `XDG_*`, etc.) require absolute paths outside `target_root`, `os.getcwd()`, and any `.git` checkout, and path-list variables (`PATH`, `XDG_DATA_DIRS`, `XDG_CONFIG_DIRS`) are filtered entry-by-entry (dropping relative, empty, or repo-contained entries before both `shutil.which` and execution). No target repository paths or contents are ever passed.
+- **No billed inference:** Discovery inspects local CLI metadata and help output only.
+- **Unified fail-closed file I/O (no credential reads, symlinks, or blocking opens):** Both `model-routing.yaml` and local `glm-models.json` are read exclusively through `review_io.read_safe_regular_file`, which enforces exact filename allowlists (`model-routing.yaml` / `model-routing.yml`; `glm-models.json`), rejects credential filenames (`settings.json`, `settings.local.json`, `.env*`, `credentials*`) and sensitive directories (`.aws`, `.ssh`, `.gnupg`, `.kube`, `keychains`) before and after resolution, calls `os.lstat` to verify a regular non-symlink file *before* calling `os.open`, opens with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, verifies `os.fstat` `(st_dev, st_ino)` matches `lstat`, and enforces a byte-size cap. Explicit `--routing` or routing env overrides that fail validation fail closed instead of falling back to another file. Local GLM profile detection reads ONLY `glm-models.json` or allowlisted non-secret process env vars (`ANTHROPIC_DEFAULT_*_MODEL`, `CLAUDE_CODE_EFFORT_LEVEL`) when GLM mode is active.
+- **Controlled diagnostics & output sanitization:** Client errors are mapped to controlled messages and exit codes; raw client `stdout`/`stderr` diagnostics are never echoed into catalog JSON or text output. `agy models` parsing requires a two-column line (`\t` or 2+ spaces), a lowercase hyphenated model ID starting with a known vendor prefix, and a sanitized display name (restricted/unavailable/unknown entries echo only their canonical model ID).
+- **Fail-closed capability evidence:** Positive CLI capability evidence is required before offering thinking levels. `codex debug models` entries require literal string `visibility == "list"` and boolean `supported_in_api is True` (missing, falsy, or malformed values fail closed to `hide` / `False`), and non-string reasoning descriptions fail closed as excluded modes. `claude --help` parsing stays strictly inside the `--effort` option block (stopping at blank lines or subsequent flags) and uses a positive allowlist rather than a finite negation list: lead-in labels must consist of neutral effort/choice words, choice lists must be `--effort <a|b>` or a top-level sentence-final `(a, b, ...)` / `(choices: ...)` list with no bare trailing prose, extra clauses allow only canonical `(default: <level>)` annotations, exact `^only <levels> is/are supported|allowed|valid|available|enabled$`, or level-specific exclusions, and any unrecognized or complement clause fails closed to empty. Failed/timed-out `claude --help` marks Anthropic and GLM entries `unknown`; help output lacking `--effort` levels marks them `unavailable` with empty `eligible_levels`. Partial GLM profiles mark unmapped aliases `unavailable` and exclude them from recommendations.
+- **Bounded timeout & offline fallback:** `agy models` uses a short bounded timeout (default `6.0s`). On timeout or offline failure, Google entries fall back to `unknown` without blocking the picker.
+- **Always-working host fallback:** `ModelCatalog.current_session` is always present and `selectable` even if every CLI, temporary directory, safe `cwd`, and routing file is unavailable or malformed.
+- **Standalone stdlib-only & strict YAML boundary:** All `skills/repo-review/scripts/review_*.py` modules use Python stdlib only, with no hard imports of `scripts/resolve_route.py` or `skills/plan-execute/scripts/*`. `review_yaml.parse_yaml_subset` supports block/flow mappings and sequences (including multiline flow collections), block scalars, single-pass YAML 1.2 double- and single-quoted scalar decoding (rejecting unsupported/invalid escapes and trailing content after a closing quote), comments, blank lines, and single-document `---`/`...` markers, and raises `YamlParseError` (failing closed to `policy = None`) on unbalanced/mismatched brackets, unclosed quotes, trailing tokens after flow collections, tab indentation, duplicate keys, anchors/aliases/tags, merge keys, multiple documents, inline document-marker content, stray non-mapping lines, or unconsumed tokens. Optional `deep_reasoning` delegation loads `scripts/resolve_route.py` ONLY from this skill's own installed root (never from a caller-supplied `--routing` directory) and only passes `ssot_path` when the policy came from a verified safe file.
+
+## Provider Identity & Boundaries
+
+- Every catalog entry is keyed uniquely by `(destination_provider, canonical_model_id)`.
+- Public `gemini` and private `google` normalize to `destination_provider = "google"`.
+- **Account and endpoint boundaries never merge:**
+  - `anthropic:direct` (`claude`) stays separate from `google:antigravity` (`agy`) and `zai:claude-glm` (`claude-glm`).
+  - Cross-vendor models are rejected unconditionally by vendor-family boundary checks before allowlist checks (so Antigravity-proxied Claude/GPT models stay `restricted` with empty `eligible_levels` even if listed under `providers.google.models`, and never merge into `anthropic` or `openai`).
+  - Antigravity discovery is allowlisted to native Google models declared in `providers.google.models` (or `providers.gemini.models` in public routing), excluding `gemini-4-carbon` and `gemini-pro-orchestrator*` without hardcoding model names or editing `model-routing.yaml`.
+  - Codex non-route models are derived from `codex_orchestrator`, `codex_peer.lane`, `orchestrator_lane`, and `prices` intersected with live `codex debug models`. Non-route Codex models carry NO allow-by-default level list: `policy_levels` comes strictly from declared policy (`codex_orchestrator.effort`, `codex_peer.lane.review_effort` / `effort_by_trigger`, or structured `prices.<id>` fields `effort_levels` / `allowed_levels` / `fixed_effort` / `native_effort_ceiling`). `RECORD ONLY` price entries without declared effort levels appear as `restricted` (`eligible_levels = ()`).
+- Verified aliases (extracted strictly from structured `prices.<key>.resolves_to` or anchored sentence-start positive `RESOLVES TO <id>` declarations matching the key rather than free-form prose/negation blocklists, transitively resolved with cycle detection, plus provider-scoped reverse aliases including `glm-models.json` reverse token mappings when routing uses wire IDs) and effort suffixes (e.g., `gemini-4-neon-low..xhigh` → `gemini-4-neon`, resolved to a cycle-safe fixed point in `resolve_google_id` across `agy` discovery, Google routing, recommendations, and restriction matching) merge into one canonical entry across ALL four providers *before* policy restriction checks. Provider-qualified `disabled_models` and `unattended_excluded` entries normalize through `normalize_provider` (so `gemini/...` and `gemini:...` match `google/...`), so disabling any alias or chained suffixed alias restricts the canonical model and selecting an alias alongside its canonical ID deduplicates cleanly. Distinct models from the same provider remain separate entries.
+- Illustrative/unresearched profiles are checked per provider (not only across the whole file), so a mixed routing file with one researched provider never enables an illustrative provider that lacks a live listing.
+
+## Entry Statuses
+
+| Status | Meaning |
+|---|---|
+| `selectable` | Client installed, policy permits selection, and at least one eligible thinking level exists. |
+| `restricted` | Known model barred by local policy (outside allowlist, cross-vendor proxy, disabled, unattended-excluded, `prices`-only with no declared policy levels, or empty wire/policy level intersection). |
+| `unavailable` | Client missing/stale, model absent from live client catalog, unmapped in local GLM profile, or marked `visibility=hide` / `supported_in_api=false`. |
+| `unknown` | Live listing failed/timed out offline, safe discovery `cwd` unavailable, or routing contains only an illustrative example profile with no explicit local configuration. |
+
+When a client has no live model-listing command (`claude`, `claude-glm`), explicit local configuration is required and entries carry `access_verified = false` (`availability_evidence = "local_config_unverified"`). Illustrative example profiles in public `model-routing.yaml` are never equated with access.
+
+## Thinking Levels & Non-Thinking Modes
+
+- Canonical simple thinking levels: `minimal`, `low`, `medium`, `high`, `xhigh`, `max`.
+- Modes that enable delegation or persistent work (`ultra`, `persistent`, or levels whose catalog description indicates delegation/long-running work) are never treated as simple thinking levels. They are recorded in `excluded_modes` and rejected if requested as `shared_thinking_level`. One exception: the user may elect `persistent` for a named Codex model whose live catalog lists it (`OPERATOR_ELECTED_MODES`, passed as `per_model_levels`); no default, shared level or policy recommendation ever selects it.
+- `eligible_levels = wire_levels ∩ policy_levels` (bounded by `native_effort_ceiling` and fixed-effort overrides such as `CLAUDE_CODE_EFFORT_LEVEL` or `prices.<id>.fixed_effort`). Alias-mapped constraints never merge last-wins: ceilings take the strictest canonical rung (unrecognized ceilings fail closed to empty), and conflicting `fixed_effort` declarations intersect to empty.
+  - Policy-barred sub-max rungs on `gpt-5.6-luna` and `gpt-5.6-terra` are excluded (`eligible_levels = ("max",)`, `is_fixed_level = true`).
+  - `zai` wire levels (`low`, `high`, `max`) intersect with policy/profile levels (`[max]` on fixed-max GLM profiles). Any empty intersection marks the model `restricted` or surfaces an explicit error on shared-level selection.
+
+## All Providers Recommendation
+
+For each destination provider with at least one `selectable` model:
+1. Resolve `deep_reasoning` from `model-routing.yaml`.
+2. If that model is `selectable`, mark it `is_policy_recommended = true`.
+3. Otherwise, pick the highest `policy_rank` `selectable` model (tie-break: `canonical_model_id` ascending) and populate `substituted_from` and `substitution_reason` so the picker displays the alternative before confirmation.
+4. All other `selectable` models for that provider remain selectable in `individual` mode.
+
+## Frozen Interfaces (`schema_version = "1.0"`)
+
+All interfaces in `scripts/review_models.py` are frozen dataclasses with `.to_dict()`:
+
+- **`ModelEntry`**: `destination_provider`, `canonical_model_id`, `display_name`, `client`, `aliases`, `eligible_levels`, `wire_levels`, `policy_levels`, `excluded_modes`, `native_default`, `status`, `access_verified`, `availability_evidence`, `exclusion_reason`, `policy_rank`, `is_policy_recommended`, `is_fixed_level`, `account_boundary`, `warnings`.
+- **`ProviderRecommendation`**: `destination_provider`, `model_id`, `client`, `native_default`, `eligible_levels`, `substituted_from`, `substitution_reason`.
+- **`ModelCatalog`**: `schema_version`, `current_session`, `providers`, `all_providers_recommendations`, `warnings`, `discovery_meta`.
+- **`SelectionRequest`**: `mode` (`"current_session" | "all_providers" | "individual"`), `selected_keys`, `shared_thinking_level`.
+- **`ResolvedSelection`**: `mode`, `models`, `shared_thinking_level`, `common_eligible_levels`, `effective_levels`, `substitutions`, `errors`, `warnings`, `ok`.
+- **`ModelReviewResult`**: `destination_provider`, `canonical_model_id`, `client`, `thinking_level`, `status` (`"completed" | "failed" | "skipped" | "unavailable"`), `findings_path`, `duration_seconds`, `cost_usd`, `error`.

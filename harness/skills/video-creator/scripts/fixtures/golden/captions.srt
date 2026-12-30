@@ -1,0 +1,23 @@
+1
+00:00:00,300 --> 00:00:01,693
+This is a test lesson.
+
+2
+00:00:01,863 --> 00:00:03,422
+It has three short scenes.
+
+3
+00:00:04,400 --> 00:00:06,293
+Each picture appears on its word.
+
+4
+00:00:06,463 --> 00:00:07,961
+Then the next scene begins.
+
+5
+00:00:08,933 --> 00:00:10,531
+Last, a short recap.
+
+6
+00:00:10,701 --> 00:00:12,097
+Thank you for watching.

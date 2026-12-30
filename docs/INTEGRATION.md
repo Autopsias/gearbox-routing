@@ -240,7 +240,7 @@ the two skills above call into any of these:
   routing, even though `codex_peer.lint_keywords` happens to name
   "security" as one of its trigger keywords (that's a text match on session
   content, not a dependency on a security skill existing).
-- **Domain MCPs** — a transcription service, a health-advisor MCP, NotebookLM
+- **Domain MCPs** — a transcription service, NotebookLM
   tooling, a hosted BI/dashboard connector, a browser-automation MCP
   (chrome-devtools-style), or any other domain-specific integration. None of
   these touch model/effort selection; they're unrelated capabilities that

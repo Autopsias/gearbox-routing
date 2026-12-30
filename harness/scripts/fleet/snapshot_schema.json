@@ -1,0 +1,200 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fleet/snapshot_schema.json",
+  "title": "First Mate fleet snapshot",
+  "description": "FROZEN by plan first-mate-fleet-dashboard s01. One file (~/.gearbox-state/fleet/snapshot.json) that every page, the session-start line and the decision server read. Sessions after s01 build against this shape and must not change it. snapshot.py fills it by merging what each collector returns: collect_plans fills repos, plans, decisions and some alerts; collect_subscription fills subscription_usage; collect_api_spend fills api_spend; collect_alerts fills alerts and left_behind. A collector that fails leaves its sections empty ([] or {}) and is named in collector_failures.",
+  "type": "object",
+  "required": ["generated_at", "repos", "plans", "decisions", "subscription_usage", "api_spend", "alerts", "left_behind", "collector_failures", "followups"],
+  "additionalProperties": false,
+  "properties": {
+    "generated_at": {"type": "string", "description": "When snapshot.py finished collecting, ISO 8601 with a UTC offset (e.g. 2026-09-14T08:00:00+00:00)."},
+    "repos": {"type": "array", "description": "One row per fleet repo listed under `repos` in fleet.config.json (the plan fleet; cost_repos are not listed here).", "items": {"$ref": "#/$defs/repo"}},
+    "plans": {"type": "array", "description": "One row per plan found by `run.py plans-status --json` in every fleet repo, done plans included. Status-derived fields are null or empty for plans that are not active.", "items": {"$ref": "#/$defs/plan"}},
+    "decisions": {"type": "array", "description": "Every open call that needs the operator, built from LIVE plan state only (never from manifest declarations alone). Five kinds; see $defs.decision.", "items": {"$ref": "#/$defs/decision"}},
+    "subscription_usage": {"$ref": "#/$defs/subscription_usage"},
+    "api_spend": {"$ref": "#/$defs/api_spend"},
+    "alerts": {"type": "array", "description": "Every alert from every collector, one list. Includes one act alert with source 'collector' per collector failure.", "items": {"$ref": "#/$defs/alert"}},
+    "left_behind": {"type": "array", "description": "Things quietly left behind (stale plans, unharvested memory notes, recent misroutes, unread routing rows). Filled by collect_alerts.", "items": {"$ref": "#/$defs/left_behind"}},
+    "collector_failures": {"type": "array", "description": "Names of collectors that failed this run: the module name (e.g. 'collect_alerts') for a whole-collector failure, or 'collect_plans:<repo>' for one repo. Empty means every section is trustworthy.", "items": {"type": "string"}},
+    "followups": {"type": "array", "description": "Follow-up ledger rows (scripts/followup.py): open, waiting on the owner, or closed in the last 14 days. Filled by collect_followups.", "items": {"type": "object", "required": ["id", "title", "due", "status"], "properties": {"id": {"type": "string"}, "title": {"type": "string"}, "due": {"type": "string"}, "status": {"enum": ["open", "needs-you", "done", "dropped"]}}}}
+  },
+  "$defs": {
+    "repo": {
+      "type": "object",
+      "description": "A fleet repo and its plan counts.",
+      "required": ["name", "path", "kind", "plan_count", "active_count", "needs_attention_count", "stale_count", "error"],
+      "properties": {
+        "name": {"type": "string", "description": "Display name from fleet.config.json; also the `repo` key used by plans, decisions and cost sections."},
+        "path": {"type": "string", "description": "Absolute path of the repo checkout."},
+        "kind": {"enum": ["dev", "prod"], "description": "dev or prod, from fleet.config.json."},
+        "plan_count": {"type": "integer", "description": "Plans under the repo's _plans/."},
+        "active_count": {"type": "integer", "description": "Plans with lifecycle 'active' or 'stale-lock' (not finished)."},
+        "needs_attention_count": {"type": "integer", "description": "Plans plans-status marks needs_attention (every outstanding session settled BLOCKED)."},
+        "stale_count": {"type": "integer", "description": "Active plans whose run_state.json is older than 14 days."},
+        "error": {"type": ["string", "null"], "description": "Why this repo's plans could not be collected (its collector_failures entry is 'collect_plans:<name>'), else null. When set, the repo contributes no plans, decisions or plan alerts."}
+      }
+    },
+    "plan": {
+      "type": "object",
+      "description": "One plan's state.",
+      "required": ["repo", "plan", "plan_dir", "plan_url", "title", "lifecycle", "needs_attention", "has_begun", "land", "halted", "sessions_by_status", "blocked_sessions", "next_action", "upcoming_gates", "run_state_age_days", "stale"],
+      "properties": {
+        "repo": {"type": "string", "description": "Fleet repo name."},
+        "plan": {"type": "string", "description": "Plan directory name (slug-date)."},
+        "plan_dir": {"type": "string", "description": "Absolute plan directory; the <dir> argument of every run.py command."},
+        "plan_url": {"type": ["string", "null"], "description": "file:// URL of the plan's PLAN.html."},
+        "title": {"type": ["string", "null"], "description": "Plan title from `run.py status`; null for plans that are not active."},
+        "lifecycle": {"enum": ["active", "stale-lock", "done", "unknown"], "description": "From plans-status, except that a SUPERSEDED.md or CLOSEOUT.md in the plan directory makes an unfinished plan done, and so does a merged_pull_request. unknown = its manifest or PLAN.html could not be read."},
+        "commits_not_on_default": {"type": ["integer", "null"], "description": "Optional, set when a land is in progress: commits on the plan branch that the local default branch lacks. null = could not tell (branch gone, repo unreadable), never zero."},
+        "commits_naming_plan_on_default": {"type": ["integer", "null"], "description": "Optional, set when a land is in progress: commits on the default branch whose message names this plan. A weaker witness for when the plan branch is gone."},
+        "closed_reason": {"type": ["string", "null"], "description": "Optional: the first plain lines of the plan's SUPERSEDED.md or CLOSEOUT.md; null when it has neither."},
+        "merged_pull_request": {"type": ["integer", "null"], "description": "Optional, set when every session is finished: the number of the merged pull request that holds all of the plan's work; null = not merged, or could not tell. Such a plan has no alert."},
+        "needs_attention": {"type": "boolean", "description": "From plans-status: every outstanding session settled BLOCKED."},
+        "has_begun": {"type": ["boolean", "null"], "description": "From plans-status: the plan has ever dispatched."},
+        "land": {"type": ["object", "null"], "description": "plans-status land row, null when no land is in progress or it already landed.", "properties": {
+          "state": {"type": ["string", "null"], "description": "Land state: pending, parked, awaiting_review, acked, ..."},
+          "park_kind": {"type": ["string", "null"], "description": "Kind of the last park (kept after the land advances, so it alone is not a park)."},
+          "parked_at": {"type": ["string", "null"], "description": "When the land parked."},
+          "land_worktree": {"type": ["string", "null"], "description": "Path of the land worktree."},
+          "awaiting_ack": {"type": "boolean", "description": "True when state is awaiting_review."}
+        }},
+        "halted": {"type": ["boolean", "null"], "description": "Halt flag from `run.py status`; null when not collected."},
+        "sessions_by_status": {"type": ["object", "null"], "description": "Status -> list of session ids, from `run.py status`; null when not collected.", "additionalProperties": {"type": "array", "items": {"type": "string"}}},
+        "blocked_sessions": {"type": "array", "items": {"type": "string"}, "description": "sessions_by_status.BLOCKED ([] when none or not collected)."},
+        "next_action": {"type": ["string", "null"], "description": "next.action from `run.py status` (dispatch, checkpoint, blocked, land, complete, ...); null when not collected."},
+        "upcoming_gates": {"type": "array", "items": {"type": "string"}, "description": "TODO sessions that declare requires_human_checkpoint: a future gate shown as info, never a decision."},
+        "run_state_age_days": {"type": ["number", "null"], "description": "Days since run_state.json was last modified; null when the file is absent."},
+        "stale": {"type": "boolean", "description": "Active (lifecycle active or stale-lock) and run_state.json older than 14 days."}
+      }
+    },
+    "option": {
+      "type": "object",
+      "description": "One answer on a decision card. ONLY a mutates:true option may run anything; only `command` is ever run, `copy_command` is never run.",
+      "required": ["label", "mutates", "command", "copy_command"],
+      "additionalProperties": false,
+      "if": {"properties": {"mutates": {"const": false}}},
+      "then": {"properties": {"command": {"type": "null"}}},
+      "properties": {
+        "label": {"type": "string", "description": "Button text; also the value the page sends as `option`."},
+        "mutates": {"type": "boolean", "description": "True when choosing it writes plan state (or, for pre_dispatch, appends to ~/.gearbox-state/fleet/decisions.ndjson). False options run nothing."},
+        "command": {"type": ["string", "null"], "description": "The shell command this option RUNS when chosen, with <placeholders> in single quotes. MUST be null when mutates is false (the schema enforces it), so a renderer can never run a non-mutating option."},
+        "copy_command": {"type": ["string", "null"], "description": "Display-only; never executed. Text the operator may copy and run by hand (e.g. 'Not approved' shows run.py redispatch, which resets the session). null when absent."}
+      }
+    },
+    "decision": {
+      "type": "object",
+      "description": "An open decision. kind: post_session (AWAITS_REVIEW with a DONE closeout), verifier_park (an open on-box verifier park), pre_dispatch (AWAITS_REVIEW with no DONE closeout), halt (plan halted), land_ack (land awaiting_review).",
+      "required": ["repo", "plan", "plan_dir", "session", "kind", "brief", "brief_source", "age_days", "resolve_command", "writable", "dependents", "closeout_flags", "options"],
+      "additionalProperties": false,
+      "properties": {
+        "repo": {"type": "string", "description": "Fleet repo name."},
+        "plan": {"type": "string", "description": "Plan directory name."},
+        "plan_dir": {"type": "string", "description": "Absolute plan directory."},
+        "session": {"type": ["string", "null"], "description": "Session id; null for land_ack, and for a halt that names no session."},
+        "kind": {"enum": ["post_session", "verifier_park", "pre_dispatch", "halt", "land_ack"], "description": "Decision kind; drives the options and the command table."},
+        "brief": {
+          "type": "object",
+          "description": "What the card says.",
+          "required": ["reason", "decision", "options"],
+          "additionalProperties": false,
+          "properties": {
+            "reason": {"type": ["string", "null"], "description": "Why a human is needed: closeout human_checkpoint_reason (post_session), park reason (verifier_park), manifest checkpoint reason (pre_dispatch), halt.reason (halt), land brief (land_ack)."},
+            "decision": {"type": ["string", "null"], "description": "The question in one sentence."},
+            "options": {"type": "array", "items": {"type": "string"}, "description": "Option labels as prose (same order as the record's options)."}
+          }
+        },
+        "brief_source": {"type": "string", "description": "Where brief.reason came from, e.g. 'closeout.human_checkpoint_reason', 'manifest.dispatch.checkpoint', 'verify_state.on_box_review.reason', 'run_state.halt.reason', 'land.brief', or 'none'."},
+        "age_days": {"type": ["number", "null"], "description": "Days the decision has been open (closeout persisted, park, halt or land park time; run_state.json age as fallback)."},
+        "resolve_command": {"type": "string", "description": "The command that resolves it. post_session: run.py ack-checkpoint <dir> --session <sid> --note '<option>: <note>'. verifier_park: ack-checkpoint ... --decision verified-on-box (each option carries its own command). pre_dispatch: /plan-execute <dir> --resume. halt: run.py clear-halt <dir> [--cost-report ...]. land_ack: run.py land-ack <dir> --note '<why>'."},
+        "writable": {"type": "boolean", "description": "False when run.py has no ledger write for this answer (pre_dispatch)."},
+        "dependents": {"type": "array", "items": {"type": "string"}, "description": "TODO sessions whose depends_on names this session."},
+        "closeout_flags": {"type": "array", "items": {"type": "string"}, "description": "post_session only: the closeout's deviations ('deviation: ...') and items_blocked ('blocked item: <id>'); [] for other kinds."},
+        "options": {"type": "array", "items": {"$ref": "#/$defs/option"}, "description": "post_session [Approve, Not approved]; verifier_park [verified-on-box, blocked]; halt [Cause fixed — clear halt, Not yet]; land_ack [Approve land, Hold]; pre_dispatch [the manifest brief's options]."}
+      }
+    },
+    "alert": {
+      "type": "object",
+      "description": "One alert.",
+      "required": ["source", "severity", "text", "fix_command", "first_seen"],
+      "properties": {
+        "source": {"type": "string", "description": "Who raised it: 'plans', 'collector', 'brain', 'routing-cadence', 'gearbox-drift', 'govrun', 'phoenix', 'subscription', ..."},
+        "severity": {"enum": ["info", "warn", "act"], "description": "info = know it; warn = look soon; act = needs doing."},
+        "text": {"type": "string", "description": "One plain line (a land brief may run longer)."},
+        "fix_command": {"type": ["string", "null"], "description": "The command (or newline-separated sequence) that fixes it; null when there is none."},
+        "repo": {"type": "string", "description": "Optional: fleet repo the alert belongs to (project pages filter on it)."},
+        "plan": {"type": "string", "description": "Optional: plan directory name the alert belongs to."},
+        "first_seen": {"type": "string", "description": "ISO 8601 UTC timestamp of the snapshot run that first raised this alert (by alert_key.py's identity). Carried forward by snapshot.py across runs; a new key gets the current run's time."}
+      }
+    },
+    "left_behind": {
+      "type": "object",
+      "description": "One kind of thing left behind.",
+      "required": ["source", "text"],
+      "properties": {
+        "source": {"type": "string", "description": "stale-plans, memory-notes, misroutes, dispatch-audit, ..."},
+        "text": {"type": "string", "description": "One plain line."},
+        "count": {"type": "integer", "description": "Optional: how many."},
+        "items": {"type": "array", "items": {"type": "string"}, "description": "Optional: the names (files, plans, rows)."},
+        "fix_command": {"type": ["string", "null"], "description": "Optional: the command that clears it."},
+        "repo": {"type": "string", "description": "Optional: fleet repo it belongs to."}
+      }
+    },
+    "usage_row": {
+      "type": "object",
+      "description": "Subscription use of one model in one project over one window, deduplicated by request.",
+      "required": ["reqs", "input", "cached", "output", "usd_equiv"],
+      "properties": {
+        "reqs": {"type": "integer", "description": "Distinct requests."},
+        "input": {"type": "integer", "description": "Uncached input tokens."},
+        "cached": {"type": "integer", "description": "Cache-read input tokens."},
+        "output": {"type": "integer", "description": "Output tokens."},
+        "usd_equiv": {"type": ["number", "null"], "description": "What it would cost at API list price; null when no cited price exists (all Codex models today)."},
+        "cache_write": {"type": "integer", "description": "Optional: cache-creation input tokens."}
+      }
+    },
+    "usage_windows": {
+      "type": "object",
+      "description": "Window ('7d', '30d') -> project -> model -> usage_row. Project is a fleet repo or cost repo name, or 'other'.",
+      "additionalProperties": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"$ref": "#/$defs/usage_row"}}}
+    },
+    "subscription_usage": {
+      "type": "object",
+      "description": "Subscription consumption priced as if it were API spend. {} when collect_subscription failed or has not run.",
+      "additionalProperties": false,
+      "properties": {
+        "claude_code": {"$ref": "#/$defs/usage_windows", "description": "From ~/.claude/projects/**/*.jsonl, subagents included."},
+        "codex": {"$ref": "#/$defs/usage_windows", "description": "From ~/.codex/sessions/**/rollout-*.jsonl."},
+        "cache_hit_rate": {"type": "object", "description": "Provider -> window -> project -> cached / (input + cached + cache_write), 0..1, or null when there were no input tokens.", "additionalProperties": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"type": ["number", "null"]}}}},
+        "unpriced_models": {"type": "array", "items": {"type": "string"}, "description": "Models seen with no cited price (their usd_equiv is null)."}
+      }
+    },
+    "api_spend": {
+      "type": "object",
+      "description": "Real API spend from Phoenix plus the cost-observability coverage list. {} when collect_api_spend failed or has not run.",
+      "additionalProperties": false,
+      "properties": {
+        "windows": {"type": "object", "description": "Window ('7d', '30d') -> project -> model -> {tokens, usd}.", "additionalProperties": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {
+          "type": "object", "required": ["tokens", "usd"], "properties": {
+            "tokens": {"type": "integer", "description": "Total tokens."},
+            "usd": {"type": ["number", "null"], "description": "Cost in USD as Phoenix reports it."},
+            "prompt_tokens": {"type": "integer", "description": "Optional: prompt tokens."},
+            "completion_tokens": {"type": "integer", "description": "Optional: completion tokens."}
+          }}}}},
+        "hosts": {"type": "array", "description": "One row per configured Phoenix host.", "items": {"type": "object", "required": ["repo", "url", "reach", "status", "checked_at"], "properties": {
+          "repo": {"type": "string", "description": "Fleet repo name."},
+          "url": {"type": "string", "description": "Phoenix base URL."},
+          "reach": {"type": "string", "description": "How it is reached from this machine (e.g. tunnel, local)."},
+          "status": {"enum": ["ok", "unreachable", "skipped", "cached"], "description": "ok = probed now; unreachable = probe failed; skipped = no --network and no cache; cached = no --network, last good result shown."},
+          "checked_at": {"type": ["string", "null"], "description": "When the data shown was fetched; null if never."},
+          "project": {"type": ["string", "null"], "description": "The Phoenix project this repo claims on a shared host; null when the repo owns every project on the host (a single-tenant Phoenix, and every config written before hosts were shared)."}
+        }}},
+        "coverage": {"type": "array", "description": "One row per repo in repos and cost_repos that has Phoenix configured or an LLM client in its manifests (a repo with neither is omitted).", "items": {"type": "object", "required": ["repo", "state", "clients", "flagged"], "properties": {
+          "repo": {"type": "string", "description": "Repo name."},
+          "state": {"enum": ["covered", "configured-unreachable", "uncovered"], "description": "covered = Phoenix configured and reachable; configured-unreachable = configured but probe skipped or failed (info alert, not flagged); uncovered = an LLM client and no Phoenix (flagged)."},
+          "clients": {"type": "array", "items": {"type": "string"}, "description": "LLM client packages found in its manifests."},
+          "flagged": {"type": "boolean", "description": "True only for uncovered: 'no cost observability'."}
+        }}}
+      }
+    }
+  }
+}

@@ -100,6 +100,19 @@ def test_a_read_in_other_letter_case_stays_open():
     assert run("Bash", {"command": "cat _plans/x/_VERIFY_STATE/s01.feedback.md"}).returncode == 0
 
 
+def test_a_refusal_names_the_reads_that_pass():
+    """2026-12-30: 126 refusals in 7 days, 84 of them plain reads; 25 agents were refused again."""
+    fb = "../plan/x/_verify_state/s06.feedback.md"
+    for refused in (f"sed -n 14,200p {fb}", f"for f in {fb}; do cat $f; done", f"cd {Path(fb).parent} && ls",
+                    f"git -C /repo show HEAD:{LED}", f"command grep open {LED}"):
+        r = run("Bash", {"command": refused})
+        assert r.returncode == 2 and "use the Read tool" in r.stderr and " cat " in r.stderr, refused
+    named = r.stderr.split("in full:\n")[1].split("\n")[0].split("; git ")
+    for cmd in [f"{w} {LED}" for w in named[0].split()] + [f"git {w} {LED}" for w in named[1].split("/")]:
+        assert run("Bash", {"command": cmd}).returncode == 0, cmd
+    assert run("Read", {"file_path": f"/repo/{LED}"}).returncode == 0
+
+
 def test_the_main_session_is_never_blocked():
     """No agent_id = the orchestrator. It writes `accepted.json` for the owner."""
     assert run("Write", {"file_path": "/r/_plans/x/_verify_state/s01.accepted.json"},

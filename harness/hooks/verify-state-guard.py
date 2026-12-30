@@ -152,7 +152,11 @@ def main():
         "_verify_state/ is the review gates' own record (findings ledger, accepted\n"
         "findings, verify state). One forged row there can pass a gate with no review.\n"
         "If a finding is wrong, say so in your closeout; the orchestrator and the owner\n"
-        "decide what is accepted.\n")
+        "decide what is accepted.\n\n"
+        "To read there, use the Read tool, or a call with only these commands and the folder name in full:\n"
+        f"  {' '.join(sorted(READERS - {'['}))}; git {'/'.join(sorted(GIT_READS))}\n"
+        "A loop, cd, sed, python, a heredoc, git -C or a command substitution that names the folder is\n"
+        "refused also when it only reads: the text cannot show that.\n")
     return 2
 
 

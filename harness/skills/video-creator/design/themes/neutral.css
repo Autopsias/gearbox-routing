@@ -1,0 +1,15 @@
+/* Theme "neutral": no brand. White canvas, grey ink, one blue accent, Inter. The brand mark shows
+   only when scenes.html sets window.LV_BRAND; it has no strip motif. */
+@font-face{font-family:"LV Sans";src:url("fonts/InterVariable.ttf") format("truetype");font-weight:100 900;font-style:normal}
+@font-face{font-family:"LV Sans";src:url("fonts/InterVariable-Italic.ttf") format("truetype");font-weight:100 900;font-style:italic}
+@font-face{font-family:"LV Mono";src:url("fonts/JetBrainsMono.ttf") format("truetype");font-weight:100 800}
+
+:root{
+  --bg:#ffffff; --surface:#f6f7f9; --ink:#111827; --ink-2:#4b5563; --muted:#6b7280; --line:#e5e7eb;
+  --accent:#2563eb; --accent-soft:#dbeafe; --good:#15803d; --good-soft:#dcfce7; --info:#0f766e; --info-soft:#ccfbf1;
+  --dark-bg:#111827; --dark-ink:#f9fafb; --dark-ink-2:#cbd5e1;
+  --idx-fg-dark:#111827; --good-soft-dark:#14532d; --mark-dark:#1e3a8a;
+  --font:"LV Sans","Helvetica Neue",Arial,sans-serif; --mono:"LV Mono","SF Mono",Menlo,monospace;
+  --t-display:136px; --t-h1:100px; --t-h2:70px; --t-lead:46px; --t-body:34px; --t-meta:26px; --t-cap:38px;
+  --pad-x:140px; --pad-top:120px; --cap-zone:170px; --radius:14px;
+}

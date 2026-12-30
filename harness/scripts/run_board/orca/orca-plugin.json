@@ -1,0 +1,19 @@
+{
+  "manifestVersion": 2,
+  "id": "today",
+  "name": "Today",
+  "version": "0.1.0",
+  "description": "Shows the Today page of Run Board in the workspace on the screen: with a key, a button in the status bar or the command palette.",
+  "engines": { "orca": ">=1.4.300" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "main.mjs",
+  "capabilities": [{ "kind": "workspace:read" }],
+  "contributes": {
+    "commands": [{ "id": "show", "title": "Show Today" }],
+    "keybindings": [{ "command": "show", "key": "Mod+Shift+U" }],
+    "statusBarItems": [
+      { "id": "today", "text": "Today", "icon": "flag", "tooltip": "Show what waits for you", "alignment": "left", "command": "show" }
+    ]
+  }
+}

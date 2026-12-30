@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  com.gearbox.repo-health-overnight: Monday 03:30 local overnight job for
+  repo-health work with no remote route (example-notes test suite in a clean
+  HEAD worktree, due full semgrep scans, and seeding secrets scans).
+
+  Runs under `caffeinate -i` so macOS does not idle-sleep mid-step.
+  No ProcessType Background: the type would throttle every child, and the semgrep
+  scan must run at normal priority (overnight.py starts it without `taskpolicy -b`:
+  635 files took 528 s throttled against 33 s, 2026-12-21, and the scan passed its 3 h cap).
+  StartCalendarInterval runs at Monday 03:30 (Weekday=1, Hour=3, Minute=30):
+  launchd runs a missed slot once at next wake, and a powered-off Mac skips it.
+
+  __HOME__ is substituted by scripts/fleet/schedule.py at install time.
+  Runs the DEPLOYED copy under ~/.claude. Installed only by the owner via
+  `schedule.py install repo-health-overnight` (or bare `schedule.py install`).
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.gearbox.repo-health-overnight</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/sh</string>
+        <string>-c</string>
+        <string>caffeinate -i python3 __HOME__/.claude/skills/repo-health/scripts/overnight.py</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>__HOME__</string>
+        <key>PATH</key>
+        <string>__HOME__/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Weekday</key>
+        <integer>1</integer>
+        <key>Hour</key>
+        <integer>3</integer>
+        <key>Minute</key>
+        <integer>30</integer>
+    </dict>
+    <key>RunAtLoad</key>
+    <false/>
+    <key>StandardOutPath</key>
+    <string>__HOME__/.gearbox-state/repo-health-overnight/launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/.gearbox-state/repo-health-overnight/launchd.log</string>
+</dict>
+</plist>

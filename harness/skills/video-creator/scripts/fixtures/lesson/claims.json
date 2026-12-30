@@ -1,0 +1,36 @@
+{
+  "claims": [
+    {
+      "id": "c1",
+      "scene": "a1",
+      "said": "This is a test lesson.",
+      "source": "fixture",
+      "passage": "A made-up lesson for the video-creator engine tests",
+      "verdict": "supported"
+    },
+    {
+      "id": "c2",
+      "scene": "a1",
+      "on_screen": "1",
+      "source": "fixture",
+      "passage": "A made-up lesson for the video-creator engine tests",
+      "verdict": "supported"
+    },
+    {
+      "id": "c3",
+      "scene": "a2",
+      "on_screen": "1",
+      "source": "fixture",
+      "passage": "A made-up lesson for the video-creator engine tests",
+      "verdict": "supported"
+    },
+    {
+      "id": "c4",
+      "scene": "a3",
+      "on_screen": "2",
+      "source": "fixture",
+      "passage": "A made-up lesson for the video-creator engine tests",
+      "verdict": "supported"
+    }
+  ]
+}

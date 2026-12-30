@@ -19,6 +19,8 @@ step pytest -q -p no:cacheprovider -n auto \
     harness/skills/plan-builder/scripts harness/skills/routing-retro/scripts \
     harness/skills/trust-review/scripts harness/skills/trust-review/references/scripts \
     harness/skills/trust-run/scripts \
+    harness/skills/{mcp-review,ci-speed,repo-tidy,followups} harness/scripts/test_followup.py \
+    harness/skills/repo-review/scripts/test_repo_inventory.py \
     harness/hooks/test_{git_tree_guard,turnend_guard,verify_state_guard,context_tokens,instructions_inventory,improve_nudge,agent_elapsed_nag}.py
 # Their assertions live in main(), which pytest does not call.
 step python3 harness/hooks/test_routing_cadence_check.py

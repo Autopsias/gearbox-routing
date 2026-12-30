@@ -19,8 +19,9 @@ Arguments name the goals. With none, run the three checks without asking, and as
 - **Checks (preset, not asked):** `health`, `security`, `performance`.
 - **Design reviews (asked):** `refactoring`, `over-engineering`, `trust-ladder`, `test-value`. Selecting none skips them.
 - **`correctness` (named only, never asked):** costs about $2 and asks for one area. It runs only when the arguments name it. It is not in the preset and not in `all`.
+- **`keep` (named only, never asked):** the weekly job that repairs the repos of `keep-repos.json`, and merges under fixed conditions. It runs only when the arguments name it. It is not in the preset and not in `all`, and no other goal implies it.
 
-With none named, the goal set is the three checks plus every design review selected, plus `correctness` when named; all seven is `all`. In headless runs, run `health` only; a headless run that names `correctness` runs that goal on the first area.
+With none named, the goal set is the three checks plus every design review selected, plus `correctness` when named; all seven is `all`. In headless runs, run `health` only; a headless run that names `correctness` runs that goal on the first area. A headless run that names `keep` runs only `keep`, not `health`, and asks nothing.
 
 | Goal | What runs | Procedure |
 |---|---|---|
@@ -32,6 +33,7 @@ With none named, the goal set is the three checks plus every design review selec
 | `trust-ladder` | counts the repo's rules against its checks, places each correction on its enforcing layer, and names at most five that could move stronger | [reviews.md § Trust ladder](references/reviews.md#trust-ladder) |
 | `test-value` | counts mocks and private-name reach per test file, measures per-test coverage on one suite, and judges at most ten tests that own no line | [reviews.md § Test value](references/reviews.md#test-value) |
 | `correctness` | proves one area of the repo as it is (never a diff): a confined agent writes invariants and failing tests, the sandbox runs them, you review each proven defect; a quiet run says nothing about other areas | [correctness.md](references/correctness.md#checklist) |
+| `keep` | run `python3 <skill>/scripts/keep.py prompt` and follow what it prints. Pass `--dry-run` and `--repos <name,name>` on to that command when the arguments hold them: a dry run without its flag is a real run | [keep.md](references/keep.md) |
 | `all` | the seven goals above `correctness`; NOT `correctness`, which costs money and needs an area, so it runs only when named | — |
 
 `--deep` and `--fix-blocking` imply `health`. `--plan` implies `health` only when no `.claude/health/scorecard.json` exists; otherwise it reuses it ([`--plan`](#--plan)).

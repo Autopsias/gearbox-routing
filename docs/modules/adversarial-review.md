@@ -72,5 +72,6 @@ Keep the two scripts if you use the [plan pipeline](plan-pipeline.md) or
 - For a plan, it edits the plan file (it marks each change `[HARDENED]`) and
   adds a `*-REVIEW-LOG.md` file next to it, without asking first.
 - If Codex fails, it reports Claude's findings alone and says so.
-- The command can also ask the `council` skill, which is not in this repo. It
-  skips that step.
+- The command can also ask a guest model through [Council](council.md). It skips
+  that step until you install that module and set `council_auto_policy` to
+  `enabled: true` in `model-routing.yaml`.

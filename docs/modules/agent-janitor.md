@@ -29,7 +29,8 @@ Look at what it would do before you load the jobs:
 mkdir -p ~/.claude/scripts ~/.claude/hooks ~/.claude/skills
 cp harness/scripts/agent_janitor.py harness/scripts/janitor_paths.py harness/scripts/janitor_codex_broker.py \
    harness/scripts/janitor_lima.py harness/scripts/worktree_archive.py ~/.claude/scripts/
-cp -R harness/scripts/launchd ~/.claude/scripts/
+mkdir -p ~/.claude/scripts/launchd
+cp harness/scripts/launchd/com.gearbox.agent-janitor.{reap,prune}.plist ~/.claude/scripts/launchd/
 cp harness/hooks/agent-janitor-sessionend.py ~/.claude/hooks/
 cp -R harness/skills/janitor-status harness/skills/janitor-stop ~/.claude/skills/
 python3 ~/.claude/scripts/agent_janitor.py reap --dry-run
@@ -58,7 +59,8 @@ python3 ~/.claude/scripts/agent_janitor.py status
 ```
 
 Look for a recent `heartbeat:` line. `install` also prints that it skipped the
-`worktrees` job: that job is not in this repo, so the two jobs above are all it loads.
+`worktrees` job. That job deletes finished worktrees, so it is a separate choice in the
+[repo tidy](repo-tidy.md) module.
 
 ## Remove
 

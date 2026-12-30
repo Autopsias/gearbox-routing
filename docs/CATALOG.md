@@ -20,7 +20,7 @@ Cmd+F) to look for a word.
 - **Hook** — Claude Code runs it on the event shown. It does nothing until
   you wire it in your own `~/.claude/settings.json`, as its card shows.
 
-Counts: 42 skills · 68 commands · 32 subagents · 13 hooks.
+Counts: 52 skills · 69 commands · 34 subagents · 14 hooks.
 
 ## By what you want to do
 
@@ -35,6 +35,19 @@ Counts: 42 skills · 68 commands · 32 subagents · 13 hooks.
 - `/plan-harden` — Pre-flight harden plan before exit.
 - `turnend-guard.py` — No turn ends blind on a plan this session runs. *(hook, runs on Stop)*
 - `verify-state-guard.py` — A DISPATCHED AGENT may read a plan's `_verify_state/`, never write it. *(hook, runs on PreToolUse (Bash|Write|Edit|MultiEdit|NotebookEdit))*
+
+**[Spec builder](modules/spec-builder.md)** · install: `./install-module spec-builder`
+
+- `/spec-builder` — Guides the owner through writing a project document interactively (brief, PRD, architecture and more), asking …
+
+**[Run Board](modules/run-board.md)** · install: `./install-module run-board`
+
+- `/coordinate` — Coordinates the open plans for one busy day: one table, one order of landings, and one short list of the …
+
+**[Follow-up ledger](modules/follow-ups.md)** · install: `./install-module follow-ups`
+
+- `/followups` — Shows and works the follow-up ledger, the one list of dated checks that outlive their session (a daily runner …
+- `followup-guard.py` — PreToolUse(CronCreate): refuse a one-shot timer due more than 6 h ahead. *(hook, runs on PreToolUse (CronCreate))*
 
 **[BMAD method and epic builds](modules/bmad.md)** · install: `./install-module bmad`
 
@@ -59,6 +72,10 @@ Counts: 42 skills · 68 commands · 32 subagents · 13 hooks.
 - `/ontology` — Inspect, install, initialize, merge, validate, certify, or drift-scan a repository's domain contract …
 - `/state-machine-audit` — Audits a repo for implicit state machines (a lifecycle that lives in scattered status strings, flags, exit …
 
+**[Council](modules/council.md)** · install: `./install-module council`
+
+- `/council` — Ask named Claude, Codex, and Gemini guests the same approved brief, compare preserved original replies, run …
+
 **[Decision memos](modules/memo-loop.md)** · install: `./install-module memo-loop`
 
 - `/memo-loop` — Critique a decision memo against a rubric compiled for that memo, or draft one from scratch.
@@ -75,6 +92,10 @@ Counts: 42 skills · 68 commands · 32 subagents · 13 hooks.
 **[Executive summaries](modules/tldr.md)** · install: `./install-module tldr`
 
 - `/tldr` — Turns long sources into a one-page brief for a decision, plus a page, deck or video from the same claims.
+
+**[Video creator](modules/video-creator.md)** · install: `./install-module video-creator`
+
+- `/video-creator` — Makes narrated MP4 explainer videos with soft subtitles (never burned in), in a modern, hybrid or street …
 
 **[UI design and review](modules/ui-craft.md)** · install: `./install-module ui-craft`
 
@@ -98,6 +119,10 @@ Counts: 42 skills · 68 commands · 32 subagents · 13 hooks.
 
 - `/repo-health` — The one front door for whole-repo reviews.
 
+**[Repo review](modules/repo-review.md)** · install: `./install-module repo-review`
+
+- `/repo-review` — Reviews how well a repository serves its intended users.
+
 **[Code quality](modules/code-quality.md)** · install: `./install-module code-quality`
 
 - `/declutter` — Deep audit of a whole repo for code you can delete or simplify, each finding with proof.
@@ -106,6 +131,7 @@ Counts: 42 skills · 68 commands · 32 subagents · 13 hooks.
 **[Engineering skills](modules/engineering-skills.md)** · install: `./install-module engineering-skills`
 
 - `/improve-codebase-architecture` — Finds modules whose interface is nearly as complex as the code behind it, and how to deepen them.
+- `/mcp-review` — Reviews a repository’s Model Context Protocol integration or designs its first MCP server.
 - `/setup-matt-pocock-skills` — Tells the engineering skills this repo's issue tracker, triage labels and domain doc layout.
 - `/tdd` — Test-driven development with red-green-refactor loop.
 
@@ -115,6 +141,7 @@ Counts: 42 skills · 68 commands · 32 subagents · 13 hooks.
 
 **[Test and CI commands](modules/test-and-ci.md)** · install: `./install-module test-and-ci`
 
+- `/ci-speed` — Makes GitHub Actions faster in one repository or in every repository of an owner.
 - `/ci-orchestrate` — Analyzes CI/CD pipeline failures, categorizes issues (lint, type, test, build), and dispatches parallel …
 - `/commit-orchestrate` — Runs lint, type and test checks in parallel, then commits, and pushes if you ask.
 - `/coverage` — Analyzes test coverage gaps, prioritizes by risk, and orchestrates improvement.
@@ -147,6 +174,15 @@ Counts: 42 skills · 68 commands · 32 subagents · 13 hooks.
 **[Machine governor](modules/govrun.md)** · install: `./install-module govrun`
 
 - `governor-hook.py` — Refuse a heavy command that skipped govrun. *(hook, runs on PreToolUse (Bash))*
+
+**[Repo tidy and worktree clean-up](modules/repo-tidy.md)** · install: `./install-module repo-tidy`
+
+- `/repo-tidy` — Brings one git repository to a clean state and answers what is not merged, not released or left behind.
+
+**[Mac care](modules/mac-care.md)** · install: `./install-module mac-care`
+
+- `/mac-disk-audit` — Measures what uses disk space on the local Mac, classifies each target by statefulness and rebuild cost, and …
+- `/mac-load-audit` — Measures what uses CPU and memory on the local Mac, names the cause, and proposes cuts that were tested, each …
 
 **[Agent janitor](modules/agent-janitor.md)** · install: `./install-module agent-janitor`
 
@@ -202,8 +238,10 @@ Counts: 42 skills · 68 commands · 32 subagents · 13 hooks.
 | Skill | How you start it | What it does | Module card |
 |---|---|---|---|
 | `blindspot` | `/blindspot`, or Claude starts it | Runs a "blindspot pass" over an unfamiliar code/vault area before you touch it — digs through git history and current files to surface unknown unknowns (landmines … | [Investigation](modules/investigation.md) |
+| `ci-speed` | `/ci-speed`, or Claude starts it | Makes GitHub Actions faster in one repository or in every repository of an owner. | [Test and CI commands](modules/test-and-ci.md) |
 | `codex-skill-sync` | `/codex-skill-sync` only | Mirrors canonical Claude skills, commands and enabled-plugin skills into ~/.agents/skills so Codex loads the same set. | [Skill authoring](modules/skill-authoring.md) |
 | `cost-audit` | `/cost-audit`, or Claude starts it | Measures what Claude Code sessions actually cost and why, from the local transcripts — prompt-cache hit rate, what caused each cache rewrite, the effort level used per … | [Cost and usage](modules/cost-and-usage.md) |
+| `council` | `/council`, or Claude starts it | Ask named Claude, Codex, and Gemini guests the same approved brief, compare preserved original replies, run targeted follow-ups or bounded selective debates, stage an … | [Council](modules/council.md) |
 | `deck-architect` | `/deck-architect`, or Claude starts it | The Office Trust Layer's PowerPoint front door — it builds the deck's ARGUMENT before any slide exists, then renders and validates it. | [Office trust layer](modules/trust-layer.md) |
 | `declutter` | `/declutter`, or Claude starts it | Deep, evidence-gated overengineering audit of a whole repository: deterministic dead-code recon, then area-sharded read-only auditors that classify every finding … | [Code quality](modules/code-quality.md) |
 | `diagnose` | `/diagnose`, or Claude starts it | Disciplined diagnosis loop for hard bugs and performance regressions. | [Investigation](modules/investigation.md) |
@@ -212,6 +250,7 @@ Counts: 42 skills · 68 commands · 32 subagents · 13 hooks.
 | `epic-dev-conductor` | `/epic-dev-conductor`, or Claude starts it | Conducts a BMAD /epic-dev build for any project. | [BMAD method and epic builds](modules/bmad.md) |
 | `evidence-map` | `/evidence-map`, or Claude starts it | The Office Trust Layer's cross-app evidence layer for decks — it ties every slide claim to the workbook cell and source that back it and writes the proof into the … | [Office trust layer](modules/trust-layer.md) |
 | `flake-detective` | `/flake-detective`, or Claude starts it | Statistically confirms then root-causes flaky pytest tests under xdist parallelism and CI drift. | [Flake detective](modules/flake-detective.md) |
+| `followups` | `/followups`, or Claude starts it | Shows and works the follow-up ledger, the one list of dated checks that outlive their session (a daily runner does each check and the Today page shows the result). | [Follow-up ledger](modules/follow-ups.md) |
 | `glm-bridge` | `/glm-bridge`, or Claude starts it | From a GLM (z.ai) session, sends one prompt to a real Anthropic model (Opus, Sonnet, Haiku) and returns its answer. | [General commands](modules/general-commands.md) |
 | `grill-me` | `/grill-me`, or Claude starts it | Interview the user relentlessly about a plan or design until reaching shared understanding, resolving each branch of the decision tree. | [Grilling](modules/grilling.md) |
 | `grill-with-docs` | `/grill-with-docs`, or Claude starts it | Grilling session that challenges your plan against the existing domain model, sharpens terminology, and updates documentation (CONTEXT.md, ADRs) inline as decisions … | [Grilling](modules/grilling.md) |
@@ -220,6 +259,9 @@ Counts: 42 skills · 68 commands · 32 subagents · 13 hooks.
 | `janitor-status` | `/janitor-status` only | Health readout for the agent janitor (the background reaper/pruner installed with the agent janitor). | [Agent janitor](modules/agent-janitor.md) |
 | `janitor-stop` | `/janitor-stop` only | Immediately stop the agent janitor's unattended cleanup — unload both launchd jobs (reap + prune) and remove their plists, then verify nothing is still scheduled. | [Agent janitor](modules/agent-janitor.md) |
 | `jev-fit-scan` | `/jev-fit-scan` only | Scans the current repo for every place where software makes a verdict (model calls with closed-set output, generated text where a selection would do, heuristic score … | [Outside-idea triage](modules/outside-ideas.md) |
+| `mac-disk-audit` | `/mac-disk-audit`, or Claude starts it | Measures what uses disk space on the local Mac, classifies each target by statefulness and rebuild cost, and proposes verified cleanup groups with native tool pruners … | [Mac care](modules/mac-care.md) |
+| `mac-load-audit` | `/mac-load-audit`, or Claude starts it | Measures what uses CPU and memory on the local Mac, names the cause, and proposes cuts that were tested, each with its size, who acts and how to undo it. | [Mac care](modules/mac-care.md) |
+| `mcp-review` | `/mcp-review`, or Claude starts it | Reviews a repository’s Model Context Protocol integration or designs its first MCP server. | [Engineering skills](modules/engineering-skills.md) |
 | `memo-loop` | `/memo-loop`, or Claude starts it | Critique a decision memo against a rubric compiled for that memo, or draft one from scratch. | [Decision memos](modules/memo-loop.md) |
 | `mods` | `/mods`, or Claude starts it | Manages Claude Code mods for the harness: decides whether a mod is due, creates one, reviews one for trust and quality, improves one, and lists what is loaded. | [Skill authoring](modules/skill-authoring.md) |
 | `myusage-self-assessment` | `/myusage-self-assessment` only | Mine your own Claude Code session history to decide what to actually improve in your setup. | [Cost and usage](modules/cost-and-usage.md) |
@@ -230,9 +272,12 @@ Counts: 42 skills · 68 commands · 32 subagents · 13 hooks.
 | `plan-builder` | `/plan-builder`, or Claude starts it | Build an executable multi-session plan — interview the user, compile a JSON spec, and emit a plan directory (self-contained PLAN.html dashboard + manifest.json dispatch … | [Plan pipeline](modules/plan-pipeline.md) |
 | `plan-execute` | `/plan-execute`, or Claude starts it | The plan already exists — now run it. | [Plan pipeline](modules/plan-pipeline.md) |
 | `repo-health` | `/repo-health` only | The one front door for whole-repo reviews. | [Repo health](modules/repo-health.md) |
+| `repo-review` | `/repo-review`, or Claude starts it | Reviews how well a repository serves its intended users. | [Repo review](modules/repo-review.md) |
+| `repo-tidy` | `/repo-tidy`, or Claude starts it | Brings one git repository to a clean state and answers what is not merged, not released or left behind. | [Repo tidy and worktree clean-up](modules/repo-tidy.md) |
 | `routing-retro` | `/routing-retro`, or Claude starts it | Retrospective over recent session transcripts + the misroute ledger to judge whether model/effort routing is actually working — over-modeled, under-modeled, cost … | [Routing skills](modules/routing-skills.md) |
 | `routing-update` | `/routing-update`, or Claude starts it | Check and update model routing after a release, price change, deprecation, effort change or CLI update. | [Routing skills](modules/routing-skills.md) |
 | `setup-matt-pocock-skills` | `/setup-matt-pocock-skills` only | Sets up an `## Agent skills` block in AGENTS.md (legacy fallback: CLAUDE.md) and `docs/agents/` so the engineering skills know this repo's issue tracker (GitHub or local … | [Engineering skills](modules/engineering-skills.md) |
+| `spec-builder` | `/spec-builder`, or Claude starts it | Guides the owner through writing a project document interactively (brief, PRD, architecture and more), asking focused questions and writing each section as the answers … | [Spec builder](modules/spec-builder.md) |
 | `state-machine-audit` | `/state-machine-audit`, or Claude starts it | Audits a repo for implicit state machines (a lifecycle that lives in scattered status strings, flags, exit codes, NULLs or timestamps instead of one named state type) … | [Investigation](modules/investigation.md) |
 | `tdd` | `/tdd`, or Claude starts it | Test-driven development with red-green-refactor loop. | [Engineering skills](modules/engineering-skills.md) |
 | `tldr` | `/tldr`, or Claude starts it | Turn one or many long, complex sources (a report, a paper, a contract, a folder of documents, URLs, transcripts, a codebase, knowledge-base notes) into a decision-ready … | [Executive summaries](modules/tldr.md) |
@@ -240,6 +285,7 @@ Counts: 42 skills · 68 commands · 32 subagents · 13 hooks.
 | `trust-review` | `/trust-review`, or Claude starts it | The Office Trust Layer's two-context build-then-review loop. | [Office trust layer](modules/trust-layer.md) |
 | `trust-run` | `/trust-run` only | One-command orchestrator for the whole Office Trust Layer. | [Office trust layer](modules/trust-layer.md) |
 | `ui-craft` | `/ui-craft`, or Claude starts it | Designs, builds and reviews user interfaces of every kind — web apps, sites, landing pages, dashboards, HTML reports and artifacts, the pages eli5 and plan-builder … | [UI design and review](modules/ui-craft.md) |
+| `video-creator` | `/video-creator`, or Claude starts it | Makes narrated MP4 explainer videos with soft subtitles (never burned in), in a modern, hybrid or street style, fact-checked before render, (1 to 4 minutes) or, in … | [Video creator](modules/video-creator.md) |
 | `workbook-doctor` | `/workbook-doctor`, or Claude starts it | The Office Trust Layer's Excel inspector, run before anyone trusts an inherited or AI-built workbook. | [Office trust layer](modules/trust-layer.md) |
 | `worth-adopting` | `/worth-adopting`, or Claude starts it | Judges what an outside source (a video transcript, an X post or thread, a blog post, a GitHub repo, a newsletter, pasted text) proposes against what the current repo … | [Outside-idea triage](modules/outside-ideas.md) |
 | `write-a-skill` | `/write-a-skill`, or Claude starts it | Author new USER-LEVEL agent skills in ~/.claude/skills with proper structure, progressive disclosure, and bundled resources. | [Skill authoring](modules/skill-authoring.md) |
@@ -304,6 +350,7 @@ Counts: 42 skills · 68 commands · 32 subagents · 13 hooks.
 | `ci-orchestrate` | `/ci-orchestrate` | Analyzes CI/CD pipeline failures, categorizes issues (lint, type, test, build), and dispatches parallel specialist agents to fix them. | [Test and CI commands](modules/test-and-ci.md) |
 | `code-quality` | `/code-quality` | Scans codebase for quality violations (file size >500 LOC, function length >100 lines, complexity >12 via ruff C901, plus an advisory slop scan) and dispatches … | [Code quality](modules/code-quality.md) |
 | `commit-orchestrate` | `/commit-orchestrate` | Runs pre-commit quality checks (ruff, mypy, pytest) in parallel, stages changes intelligently, and commits with proper formatting — optionally pushing after. | [Test and CI commands](modules/test-and-ci.md) |
+| `coordinate` | `/coordinate` | Coordinates the open plans for one busy day: one table, one order of landings, and one short list of the questions that only the owner can answer, each with the tab to … | [Run Board](modules/run-board.md) |
 | `coverage` | `/coverage` | Analyzes test coverage gaps, prioritizes by risk, and orchestrates improvement. | [Test and CI commands](modules/test-and-ci.md) |
 | `create-test-plan` | `/create-test-plan` | Generates structured test plans from requirements: epics, stories, features, or custom functionality. | [Test and CI commands](modules/test-and-ci.md) |
 | `epic-dev` | `/epic-dev` | Orchestrates BMAD development: standard, TDD/ATDD (--full), UAT (--uat), or end-of-epic validation (--end). | [BMAD method and epic builds](modules/bmad.md) |
@@ -339,6 +386,7 @@ Counts: 42 skills · 68 commands · 32 subagents · 13 hooks.
 | `safe-refactor` | A command, a skill or Claude dispatches it | Test-safe file refactoring: splits large files behind a facade with incremental migration and test gates. | [Code quality](modules/code-quality.md) |
 | `security-scanner` | A command, a skill or Claude dispatches it | Scans Python and TypeScript/React code for security vulnerabilities with bandit, semgrep and ESLint; use PROACTIVELY before commits. | [Support agents](modules/support-agents.md) |
 | `session-effort-worker` | A command, a skill or Claude dispatches it | Only /plan-execute dispatches this agent, for a model and effort pair with no tier agent. | [Plan pipeline](modules/plan-pipeline.md) |
+| `set-designer` | A command, a skill or Claude dispatches it | Designs and builds the place and the objects of one film from its content (class agentic_build): reads film.json, writes set.py in Blender Python, looks at its drawings … | [Video creator](modules/video-creator.md) |
 | `tier-fable-high` | A command, a skill or Claude dispatches it | Only /plan-execute dispatches this agent (fable, high effort). | [Plan pipeline](modules/plan-pipeline.md) |
 | `tier-fable-medium` | A command, a skill or Claude dispatches it | Only /plan-execute dispatches this agent (fable, medium effort). | [Plan pipeline](modules/plan-pipeline.md) |
 | `tier-fable-xhigh` | A command, a skill or Claude dispatches it | Only /plan-execute dispatches this agent (fable, xhigh effort). | [Plan pipeline](modules/plan-pipeline.md) |
@@ -353,6 +401,7 @@ Counts: 42 skills · 68 commands · 32 subagents · 13 hooks.
 | `tier-sonnet-max` | A command, a skill or Claude dispatches it | Only /plan-execute dispatches this agent (sonnet, max effort). | [Plan pipeline](modules/plan-pipeline.md) |
 | `tier-sonnet-medium` | A command, a skill or Claude dispatches it | Only /plan-execute dispatches this agent (sonnet, medium effort). | [Plan pipeline](modules/plan-pipeline.md) |
 | `ui-craft-reviewer` | A command, a skill or Claude dispatches it | Blind UI reviewer dispatched by ui-craft REVIEW step 4 and DIRECTION step 4 (class standard_build). | [UI design and review](modules/ui-craft.md) |
+| `video-maker` | A command, a skill or Claude dispatches it | Makes one narrated video, from 1 minute to a 20-minute lesson, from a source with the film.json route of video-creator (class standard_build): writes film.json, runs … | [Video creator](modules/video-creator.md) |
 
 ## Hooks
 
@@ -362,6 +411,7 @@ Counts: 42 skills · 68 commands · 32 subagents · 13 hooks.
 | `claude-hook.sh` | Stop, SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStop, SessionEnd, PostCompact, StopFailure, SubagentStart, TeammateIdle, PostToolUseFailure, PermissionRequest, Elicitation, ElicitationResult, PostToolBatch |  | — |
 | `compact-policy.py` | SessionStart (compact), UserPromptSubmit, PreCompact (auto), PostCompact | Compaction policy for Claude Code: classify the session, then decide whether an automatic compaction may proceed. | [Context compaction policy](modules/compaction.md) |
 | `dispatch-audit.py` | PreToolUse (Agent) | Record what model + effort every subagent dispatch actually asked for, so tier drift is VISIBLE instead of silent. | [Routing skills](modules/routing-skills.md) |
+| `followup-guard.py` | PreToolUse (CronCreate) | PreToolUse(CronCreate): refuse a one-shot timer due more than 6 h ahead. | [Follow-up ledger](modules/follow-ups.md) |
 | `git-tree-guard.py` | PreSkillShellCommand (Bash\|PowerShell), PreToolUse (Bash) | Refuse a tree-wide destructive git command while the working tree carries tracked modifications. | [Git safety guard](modules/git-safety.md) |
 | `governor-hook.py` | PreToolUse (Bash) | Refuse a heavy command that skipped govrun. | [Machine governor](modules/govrun.md) |
 | `improve-nudge.py` | SessionStart (startup), UserPromptSubmit, PostToolUse (Bash) | Emit bounded untrusted task signals for focused /improve checks (LEARN-01). | [General commands](modules/general-commands.md) |

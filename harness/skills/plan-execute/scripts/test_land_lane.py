@@ -152,7 +152,7 @@ def test_matrix_oracle_reaches_every_lane():
 ])
 def test_named_repo_shapes(tmp_path, remotes, workflows, changed, lane, reason):
     """The four shapes the plan names: GitHub+matching CI, push-disabled (example-project),
-    zero or unmatched CI (td-transcripts, a docs-only diff), plus a non-GitHub remote."""
+    zero or unmatched CI (example-transcripts, a docs-only diff), plus a non-GitHub remote."""
     got = ll.classify(make_repo(tmp_path / "r", remotes=remotes, workflows=workflows), changed, slug="s")
     assert (got["lane"], got["reason"]) == (lane, reason), got
 

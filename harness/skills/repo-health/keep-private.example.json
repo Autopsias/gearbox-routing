@@ -1,0 +1,41 @@
+{
+  "account": "your-github-user",
+  "list_repo": "your-github-user/your-private-harness",
+  "never": [
+    {
+      "github": "your-github-user/example-client-work",
+      "paths": [
+        "~/code/example-client-work"
+      ]
+    }
+  ],
+  "pr_only": [
+    {
+      "github": "your-github-user/example-library",
+      "paths": [
+        "~/code/example-library"
+      ]
+    }
+  ],
+  "exports": {
+    "example-source": [
+      "your-github-user/example-public",
+      "main"
+    ]
+  },
+  "states_before": {
+    "your-private-harness": [
+      [],
+      []
+    ],
+    "example-app": [
+      [
+        "updates",
+        "alerts"
+      ],
+      [
+        "main"
+      ]
+    ]
+  }
+}

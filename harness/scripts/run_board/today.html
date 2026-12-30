@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="board-token" content="{{token}}">
+<title>Today · Run Board</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/board.css">
+<link rel="stylesheet" href="/today.css">
+</head>
+<body>
+<a class="skip" href="#asks">Skip to what waits for you</a>
+<main>
+  <header class="top">
+    <p class="brand">Run Board</p>
+    <nav class="views" aria-label="Views"><a href="/" aria-current="page">Today</a><a href="/money">Money</a><a href="/projects">Projects</a><a href="/followups">Follow-ups</a><a href="/runs">Test runs</a></nav>
+    <p class="fresh" id="fresh" role="status"></p>
+  </header>
+  <div id="alarms" role="alert"></div>
+  <h1 id="headline">Reading the open tabs</h1>
+  <p class="jobline" id="jobline" hidden></p>
+  <p class="advice" id="advice"></p>
+  <p class="sentnote" id="sentnote" role="status"></p>
+  <p class="told" id="told" role="status"></p>
+  <ul class="index" id="index" aria-label="The questions" hidden></ul>
+  <div class="asks" id="asks" tabindex="-1" aria-label="What waits for you"></div>
+  <section class="part" id="tabs-part" hidden>
+    <h2>What each tab does</h2>
+    <p id="tally"></p>
+    <ul class="lines tabs" id="tabs"></ul>
+    <button class="act fold" type="button" id="tabs-more" aria-expanded="false" aria-controls="tabs" hidden></button>
+  </section>
+  <section class="part" id="plans-part" hidden>
+    <h2>Plans today</h2>
+    <p>Each square is one session: full when it is done, a ring while it works, red with a bar when it stopped, empty before it starts. The square on its own is the merge.</p>
+    <div class="plans" id="plans"></div>
+  </section>
+  <details class="part fold-part" id="jobs-part" hidden>
+    <summary id="jobs-title">Agents can do this</summary>
+    <p id="jobs-note"></p>
+    <ul class="lines jobs" id="jobs"></ul>
+  </details>
+  <section class="boss" id="boss" aria-labelledby="boss-title" hidden>
+    <header>
+      <h2 id="boss-title">Coordinator</h2>
+      <p class="st" id="boss-state" role="status">Reading</p>
+      <button class="act" type="button" id="check">Check all tabs now</button>
+      <button class="act" type="button" data-do="start" hidden>Start</button>
+      <button class="act" type="button" data-do="pause" hidden>Pause</button>
+      <button class="act" type="button" data-do="resume" hidden>Resume</button>
+      <button class="act" type="button" data-do="stop" hidden>Stop</button>
+    </header>
+    <p class="checked" id="nobody"></p>
+    <p class="checked" id="checked" role="status"></p>
+    <div class="send"><input id="order" maxlength="2000" autocomplete="off" aria-label="Tell the coordinator" placeholder="Write an order or a question"><button type="button" class="quiet" id="order-send" disabled>Send</button></div>
+    <p class="said" id="boss-said" role="alert"></p>
+    <details id="boss-last" hidden><summary id="boss-last-title">Last answer</summary><dl id="boss-talk"></dl></details>
+  </section>
+  <details class="part fold-part over" id="past-part" hidden>
+    <summary id="past-title">Already answered</summary>
+    <ul class="lines" id="past"></ul>
+  </details>
+  <details class="part fold-part" id="repairs-part" hidden>
+    <summary id="repairs-title">Repaired by itself in the last 7 days</summary>
+    <ul class="lines other" id="repairs"></ul>
+  </details>
+  <details class="part fold-part" id="directions-part" hidden>
+    <summary id="directions-title">What the coordinator ordered</summary>
+    <ul class="lines" id="directions"></ul>
+  </details>
+</main>
+<script src="/message.js"></script>
+<script src="/today.js"></script>
+</body>
+</html>

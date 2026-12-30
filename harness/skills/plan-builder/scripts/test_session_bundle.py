@@ -164,3 +164,33 @@ def test_stop_rule_repairs_small_hits_and_halts_on_the_rest():
         assert needed in repair
     for needed in ("any doubt", "`HARD STOP`", "still hits after one repair", "the operator's call, never yours"):
         assert needed in halt
+
+
+def _closeout_template(prompt):
+    block = prompt.split("<plan-execute-closeout>")[1].split("</plan-execute-closeout>")[0]
+    return json.loads(block)
+
+
+def test_acceptance_closeout_prompt_states_report_path_and_footer():
+    acc = sb.gen_session_prompt_md(SESSION, "p", {}, verify={"gates": ["acceptance-closeout"]})
+    assert "_evidence/acceptance-review.md" in acc
+    assert "CLOSEOUT: DONE" in acc
+    assert "C<n>:" in acc
+    assert "_evidence/acceptance-review.md" in _closeout_template(acc)["evidence"]
+
+    other = sb.gen_session_prompt_md(SESSION, "p", {}, verify={"gates": ["code-review-gate"]})
+    assert "_evidence/acceptance-review.md" not in other
+    assert "CLOSEOUT: DONE" not in other
+    assert "evidence" not in _closeout_template(other)
+
+
+def test_closeout_template_includes_verify_skill_only_when_skill_present(tmp_path):
+    bare = sb.gen_session_prompt_md(SESSION, "p", {}, project_root=str(tmp_path))
+    assert "verify_skill" not in _closeout_template(bare)
+
+    skill = tmp_path / ".claude" / "skills" / "verify"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("x", encoding="utf-8")
+    with_skill = sb.gen_session_prompt_md(SESSION, "p", {}, project_root=str(tmp_path))
+    vs = _closeout_template(with_skill)["verify_skill"]
+    assert vs["result"] == "pass|fail|not_run" and vs["reason"]
