@@ -14,11 +14,11 @@ In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
 |---|---|
 | **Status** | Stable — large, and has its own tests |
 | **Platform** | Any with `python3` and `git`. The scripts use the standard library only. |
-| **Needs** | Claude Code with the Agent tool. Optional: the Codex CLI and `gitleaks` (without them, each `llm-review-*` gate waits for you), research MCP servers (prior-art search), [adversarial review](adversarial-review.md) and [grilling](grilling.md) for `/plan-harden`. |
+| **Needs** | Claude Code, [Codex or Antigravity](../FIRST-PLAN.md#in-codex-or-antigravity). Optional: the Codex CLI and `gitleaks` (without them, each `llm-review-*` gate waits for you), research MCP servers (prior-art search), [adversarial review](adversarial-review.md) and [grilling](grilling.md) for `/plan-harden`. |
 
 ## Use it
 
-Ask Claude to "build a plan for <your job>". `/plan-builder` interviews you and writes a
+Ask your agent to "build a plan for <your job>". `/plan-builder` interviews you and writes a
 folder, `_plans/<slug>-<date>/`, in your project. Its `PLAN.html` page shows each session and
 its state. Then run the plan.
 
@@ -47,7 +47,7 @@ Two guides explain the rest: [your first plan](../FIRST-PLAN.md), step by step, 
 
 ## When a run stops
 
-- **A question or a checkpoint.** You get the decision to make. Answer in the chat. Claude
+- **A question or a checkpoint.** You get the decision to make. Answer in the chat. Your agent
   saves your words in `<plan folder>/_decisions/` and goes on.
 - **A halted session.** Your answer goes to the next attempt of that session. After repeated
   halts, the tool asks for a cost report. After the third review halt, you accept the open
@@ -118,7 +118,7 @@ cp harness/scripts/merge_when_green.py harness/scripts/_merge_*.py harness/scrip
    harness/scripts/verified_trailer.py harness/scripts/commit_verification_count.py ~/.claude/scripts/
 cp harness/scripts/codex_supervised.py harness/scripts/codex_watchdog.py ~/.claude/scripts/
 cp -R harness/scripts/plan_board ~/.claude/scripts/
-cp harness/references/prototyping.md ~/.claude/references/
+cp harness/references/prototyping.md harness/references/plan-clients.md ~/.claude/references/
 cp -n harness/model-routing.yaml ~/.claude/model-routing.yaml    # -n: never replace your own
 ```
 
@@ -130,6 +130,7 @@ mkdir -p ~/.claude/commands
 cp harness/scripts/repo-profile-cache.py ~/.claude/scripts/
 cp -R harness/references/shared harness/references/plan-harden ~/.claude/references/
 cp harness/commands/plan-harden.md ~/.claude/commands/
+cp -R harness/skills/plan-harden ~/.claude/skills/
 
 # Guard hooks
 mkdir -p ~/.claude/hooks
@@ -160,7 +161,7 @@ For the guard hooks, add each entry to the matching list under `"hooks"` in
 python3 ~/.claude/skills/plan-execute/scripts/run.py --help
 ```
 
-It prints the list of subcommands. Then, in a git repo, ask Claude to "build a
+It prints the list of subcommands. Then, in a git repo, ask your agent to "build a
 plan for <a task>", and run `/plan-execute _plans/<folder> --status`.
 
 ## Remove

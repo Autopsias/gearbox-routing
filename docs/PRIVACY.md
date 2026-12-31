@@ -45,13 +45,14 @@ If a client or an employer sets rules for your code, read the first table before
 The research parts send search words, not files: `/routing-update`, `/worth-adopting`,
 `/jev-fit-scan`, `/rust-migration-review`, `/plan-harden`, and the subagents `digdeep`,
 `aws-cost-calculator` and `aws-service-researcher`. They use the search tools that you
-connected to Claude Code, for example Exa, Ref or Perplexity. A search question can name
+connected to your agent, for example Exa, Ref or Perplexity. A search question can name
 your project. Tell the agent when it must not.
 
 ## Parts that stay on your computer
 
 - **The routing policy.** `install.sh` copies files. The resolver reads one file.
-- **`install-module`.** It copies files into `~/.claude` and edits `settings.json`.
+- **`install-module`.** It copies files into `~/.claude` and edits `settings.json`. With `--agent`, it
+  also writes to `~/.agents/skills` or `~/.codex/skills`.
 - **The guards and hooks**: git safety, compaction policy, small hooks. The machine governor
   too, until you set up remote test runs.
 - **The status line.** It reads what Claude Code gives it.

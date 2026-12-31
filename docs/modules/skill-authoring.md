@@ -1,7 +1,7 @@
 # Skill authoring (`/write-a-skill`, `/mods`, `/codex-skill-sync`)
 
 Helps you write a skill that scores well on a quality checklist, make a mod for Claude Code, and copy your skills to OpenAI Codex.
-A skill is a folder of instructions that Claude loads when a task needs it.
+A skill is a folder of instructions that your agent loads when a task needs it.
 A mod is a plugin with TypeScript event handlers that runs inside Claude Code.
 `/codex-skill-sync --apply` can delete old copies that it made.
 
@@ -13,7 +13,7 @@ In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
 
 | | |
 |---|---|
-| **Status** | `write-a-skill`: stable. `mods`: experimental. `codex-skill-sync`: written for the author's setup. |
+| **Status** | `write-a-skill`: stable. `mods`: experimental. `codex-skill-sync`: experimental. |
 | **Platform** | Any. `mods` works only in Claude Code, in a version with mod support. |
 | **Needs** | Nothing for `write-a-skill`. `codex-skill-sync` needs the Codex CLI and PyYAML. `mods` needs `claude plugin validate`. |
 
@@ -23,7 +23,7 @@ The plain command installs `write-a-skill` only. For all three, run `./install-m
 
 | You say | What happens |
 |---|---|
-| "write a skill for <a task>" | Claude asks about your use cases, drafts the skill, scores it on 17 criteria and asks you to review it. |
+| "write a skill for <a task>" | Your agent asks about your use cases, drafts the skill, scores it on 17 criteria and asks you to review it. |
 | `/mods` or "what mods do we have" | A table of your mods. Then it asks what you want to do. |
 | `/mods review <dir or repo url>` | A verdict: LOAD, LOAD WITH CHANGES or DO NOT LOAD. It runs no code of the mod. |
 | `/mods create <idea>` | It first checks whether a permission rule, hook or skill does the job. If not, it writes and tests the mod. |
@@ -63,9 +63,9 @@ updated skills:    0
 
 ## Cautions
 
-- **`codex-skill-sync --apply` writes into `~/.agents/skills` and can delete old copies.** It deletes only copies that carry its own marker. Read the report first. Its list of protected skills is the author's.
-- **Some text expects the author's private repo.** It says to write skills or keep mods in `~/your-private-harness` and run `gearbox deploy`. Edit in `~/.claude/skills/` and keep mods in your own repo.
-- **One checklist line fails on your setup.** It runs `~/.claude/skills/.s08-verify-dangling-refs.sh`, which expects the whole author setup. Skip that line.
+- **`codex-skill-sync --apply` writes into `~/.agents/skills` and can delete old copies.** It deletes only copies that carry its own marker. Read the report first. Its list of protected skills is ours.
+- **Some text expects the source repo of the maintainers.** It says to write skills or keep mods in `~/your-private-harness` and run `gearbox deploy`. Edit in `~/.claude/skills/` and keep mods in your own repo.
+- **One checklist line fails on your setup.** It runs `~/.claude/skills/.s08-verify-dangling-refs.sh`, which is not in this repo. Skip that line.
 - **`mod_inventory.py` runs `claude plugin validate` on each mod it finds.**
 
 ## Install
@@ -96,7 +96,7 @@ Add `--apply` only after you read the report.
 
 ## Check it works
 
-Ask Claude to "write a skill for <a task>". It asks about the use cases before it drafts.
+Ask your agent to "write a skill for <a task>". It asks about the use cases before it drafts.
 
 With `mods` installed, this lists your mods and writes nothing:
 

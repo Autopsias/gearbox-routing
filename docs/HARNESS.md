@@ -3,8 +3,8 @@
 This page is for maintainers: how to run an export, and what to do after a leak. To use the
 harness, read [MODULES.md](MODULES.md) and [INSTALL.md](INSTALL.md).
 
-`harness/` is a copy of the original author's Claude Code setup. An export script copies it
-from a private repo, removes personal data and scans the result.
+`harness/` holds the skills, commands, hooks and scripts that Gearbox itself is built with. An export
+script copies them from the source repo, which is private, removes personal data and scans the result.
 [GENERICIZATION.md](../GENERICIZATION.md) says what it removes and how the scans decide.
 [scripts/README.md](../scripts/README.md) lists the script options.
 

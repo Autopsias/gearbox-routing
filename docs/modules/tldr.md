@@ -18,7 +18,7 @@ In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
 
 | You say | What happens |
 |---|---|
-| `/tldr <path to a long PDF>` | Claude asks once about the audience, the outputs, your ask and who sees it. |
+| `/tldr <path to a long PDF>` | Your agent asks once about the audience, the outputs, your ask and who sees it. |
 | "summarize this for the board" | You get a brief of 3 to 4 pages (PDF and DOCX), an explainer page and a slide deck. Page 1 is the summary. |
 | "make a video that explains this" | It also makes a narrated video, after you approve a draft. |
 
@@ -49,7 +49,7 @@ cp -R harness/skills/tldr ~/.claude/skills/
 
 ## Check it works
 
-Type `/tldr <path to a long PDF>`. Claude asks its questions, then writes the outputs under `tldr-out/`.
+Type `/tldr <path to a long PDF>`. Your agent asks its questions, then writes the outputs under `tldr-out/`.
 
 ## Remove
 

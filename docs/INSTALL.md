@@ -5,7 +5,7 @@ Gearbox has two halves. You can use one without the other.
 | Half | What it is | Install it with |
 |---|---|---|
 | **Routing policy** | The file that says which model and effort each kind of task gets, and the scripts that check it | `./install.sh` |
-| **Modules** | Skills, commands, subagents and hooks for Claude Code. Each has [a card](MODULES.md) | `./install-module <name>` |
+| **Modules** | Skills, commands, subagents and hooks for your agent. Each has [a card](MODULES.md) | `./install-module <name>` |
 
 New here? [Get started](GETTING-STARTED.md) does both in 10 minutes. This page has every
 option.
@@ -15,7 +15,7 @@ option.
 - [Change the provider](#change-the-provider)
 - [Update the routing policy](#update-the-routing-policy)
 - [Remove the routing policy](#remove-the-routing-policy)
-- [Modules](#modules): [the steps for one module](#the-steps-for-one-module)
+- [Modules](#modules): [the steps for one module](#the-steps-for-one-module), [modules in each agent](#modules-in-each-agent)
 
 ## Before you start
 
@@ -213,20 +213,45 @@ oldest copy of each file. If the routing block is still there after that, delete
    ./install-module <name>
    ```
 
-4. Start a new Claude Code session.
+   For an agent other than Claude Code, add [`--agent`](#modules-in-each-agent).
+
+4. Start a new session of your agent.
 5. Follow the section **Check it works** of the card.
 
 `install-module` copies the files into `~/.claude` and adds the hook entries to
-`settings.json`. It keeps your own entries, and it saves a copy of each file that it changes. It writes
-only into `~/.claude`, or into the folder that you give with `--claude-home`. When a card has other steps, it prints them, and you run them.
+`settings.json`. It keeps your own entries, and it saves a copy of each file that it changes. When a
+card has other steps, it prints them, and you run them.
 
 | Option | Use it to |
 |---|---|
 | `--list` | See all modules |
+| `--agent NAME` | Choose your agent: `claude` (default), `codex`, `antigravity` or `other` |
 | `--dry-run` | See the steps, change nothing |
 | `--with-optional` | Include the parts that the card marks as optional |
 | `--claude-home DIR` | Install into another folder, for example to try a module |
 | `--remove` | Take the entries out of `settings.json` and print the delete steps |
+
+### Modules in each agent
+
+All agents share one copy of the files, in `~/.claude`. `--agent` tells your agent where they are:
+
+| Your agent | What it writes |
+|---|---|
+| `claude` | The files in `~/.claude`, and the hooks in `settings.json` |
+| `codex` | The files, and in `~/.codex/skills` the Codex version of a skill. A skill without one gets a short file in `~/.agents/skills` |
+| `antigravity`, `other` | The files, and a short file for each skill and command in `~/.agents/skills` |
+
+The short file tells the agent to read the skill in `~/.claude`, and which of its own tools to use in
+place of the tools of Claude Code. So an update of the module reaches all your agents.
+
+- **`other`** is for each agent that reads `~/.agents/skills`: Cursor, Gemini CLI, GitHub Copilot,
+  OpenCode and more. We run the skills in Claude Code, Codex and Antigravity, not in all of these.
+- **Hooks, the status line and subagent files work only in Claude Code.** The installer says so when a
+  module has some. In another agent, a skill uses the subagents of that agent, or does the work itself.
+- **A command becomes a skill.** You type `$name` in Codex, and `/name` in most other agents.
+- **More than one agent?** Run the command once for each. When you have both `codex` and `other`, Codex
+  shows [21 skills](MODULES.md#skills-with-a-codex-version) twice. The one in `~/.codex/skills` is the
+  better one.
 
 ### Remove a module
 
@@ -235,16 +260,17 @@ only into `~/.claude`, or into the folder that you give with `--claude-home`. Wh
 ```
 
 It takes the settings out and prints the delete commands. You run those yourself, because some
-files belong to two modules, and some steps delete your own data.
+files belong to two modules, and some steps delete your own data. With `--agent`, it prints the lines
+for the folder of that agent.
 
 ### Good to know
 
-- **Install only what you use.** Claude Code reads the name and the description of each
+- **Install only what you use.** An agent reads the name and the description of each
   installed skill and command in each session. That costs a little context each time.
 - **Do not copy `harness/settings.json` or `harness/CLAUDE.md.template` over your own files.**
-  They hold one person's full setup.
+  They hold a complete setup, and yours would be lost.
 - **Install into `~/.claude`.** Many files look for their parts there.
-- **Some skills tell you to run `gearbox deploy`.** That is a tool of the author, and it is
+- **Some skills tell you to run `gearbox deploy`.** That is a tool of the maintainers, and it is
   not here. Skip that step, and change the files in `~/.claude`.
 - **To check your setup,** type `/doctor` in Claude Code.
 

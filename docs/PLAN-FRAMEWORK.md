@@ -21,7 +21,8 @@ sessions with one review each is 20 runs or more. The routing policy keeps the e
 | `/plan-execute` | Runs the plan, one session after the other, or in parallel |
 | `/plan-harden` | Looks for what is wrong with the plan, before any code. [An optional part](#optional-look-for-faults-in-the-plan-first): when you install it, it starts by itself after `/plan-builder`. `--no-harden` skips it |
 
-**What it needs.** Claude Code and Python 3. `./install-module plan-pipeline` installs it. For reviews
+**What it needs.** Python 3, and Claude Code, [Codex or Antigravity](FIRST-PLAN.md#in-codex-or-antigravity).
+`./install-module plan-pipeline` installs it. For reviews
 by a second company, you also need [Codex](https://github.com/openai/codex) and
 [`gitleaks`](https://github.com/gitleaks/gitleaks), which looks for secrets first. Those reviews send
 your change to OpenAI. Without the two tools, such a check waits for you. To use only your tests,

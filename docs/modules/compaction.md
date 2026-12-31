@@ -11,7 +11,7 @@ In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
 
 | | |
 |---|---|
-| **Status** | Experimental, tuned to one person's measurements |
+| **Status** | Experimental. We measured its limits in our own sessions |
 | **Platform** | macOS or Linux (uses `fcntl` file locks, which Windows does not have) |
 | **Needs** | `python3`. Nothing else. |
 

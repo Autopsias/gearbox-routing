@@ -23,17 +23,19 @@ Each name below opens a card: what the module does, what it needs, how to check 
 works, how to remove it, and its cautions. Looking for one command?
 [The catalogue](CATALOG.md) has them all.
 
-**Start with these three:** [Status line](modules/statusline.md),
-[Git safety guard](modules/git-safety.md) and [Repo health](modules/repo-health.md). You see
-the result in minutes.
+**Start with these:** [Investigation](modules/investigation.md), then
+[Repo health](modules/repo-health.md). In Claude Code, also the
+[Git safety guard](modules/git-safety.md) and the [Status line](modules/statusline.md). You see the
+result in minutes.
 
-Modules run on macOS and Linux with Claude Code, `git` and `python3`. **Needs** names what a module
-needs besides these. Some modules send your code or text to another company:
+Modules run on macOS and Linux with `git`, `python3` and your agent. Each line on this page is for
+Claude Code. For Codex, Antigravity, Cursor and others,
+[add `--agent`](#use-a-module-in-another-agent). **Needs** names what a module needs besides these. Some modules send your code or text to another company:
 [see which ones](PRIVACY.md).
 
-Each card has a **Status**. *Stable*: the author uses it every day. *Experimental*: it works, but it was
-made for one person's setup or still changes. [Some files](modules/author-tooling.md) are tools of the
-author, and you do not need them.
+Each card has a **Status**. *Stable*: it is in daily use. *Experimental*: it works, and it
+can still change. [Some files](modules/author-tooling.md) are tools of the maintainers, and you do not
+need them.
 
 **On this page:**
 
@@ -43,7 +45,7 @@ author, and you do not need them.
 - [Session safety and context](#session-safety-and-context)
 - [Cost, routing and authoring](#cost-routing-and-authoring)
 - [Commands and reference](#commands-and-reference)
-- [Use a module in Codex](#use-a-module-in-codex)
+- [Use a module in another agent](#use-a-module-in-another-agent)
 
 ## Plan and build
 
@@ -117,10 +119,24 @@ author, and you do not need them.
 | [General commands](modules/general-commands.md) | Short daily commands: `/review`, `/pr`, `/research`, `/wait-what`, `/nextsession`, `/improve`. **Needs** `gh` for `/pr` |
 | [Reference docs](modules/reference-docs.md) | Background files: a guide to research tools, a rule for reviews, key bindings |
 
-## Use a module in Codex
+## Use a module in another agent
 
-Hooks, the status line and subagent files work only in Claude Code. 21 skills also have a
-version for the Codex command line, in `harness/skills/<name>/codex/`:
+Add `--agent` to the install command. This is the plan pipeline for Codex:
+
+```bash
+./install-module --agent codex plan-pipeline
+```
+
+Use `--agent antigravity` for Antigravity, and `--agent other` for Cursor, Gemini CLI, GitHub Copilot,
+OpenCode and each other agent that reads [Agent Skills](https://agentskills.io).
+[What it writes, and where](INSTALL.md#modules-in-each-agent)
+
+Hooks, the status line and subagent files work only in Claude Code.
+
+### Skills with a Codex version
+
+In other agents, a short file maps the tools of Claude Code to the tools of the agent. For Codex, 21
+skills have a version of their own, in `harness/skills/<name>/codex/`. The installer picks it:
 
 `adversarial-review` · `ci-orchestrate` · `code-quality` · `commit-orchestrate` ·
 `epic-dev-conductor` · `flake-detective` · `improve-harness` · `memo-loop` ·
@@ -128,23 +144,8 @@ version for the Codex command line, in `harness/skills/<name>/codex/`:
 `review` · `routing-retro` · `routing-update` · `ship-tail` · `spec-builder` ·
 `test-orchestrate` · `trust-run` · `usertestgates`
 
-Most of them share their scripts with the Claude version, so you install both:
-
-1. Install the module: `./install-module plan-pipeline`
-2. Copy the Codex version of the skill. This is the one for `plan-execute`:
-
-   ```bash
-   mkdir -p ~/.codex/skills/plan-execute
-   cp -R harness/skills/plan-execute/codex/. ~/.codex/skills/plan-execute/
-   ```
-
-   Do this again for each other skill of the module that the list above names: here `plan-builder`,
-   and `plan-harden` if you installed it.
-
-3. Start a new Codex session.
-
-To give Codex your other Claude skills too, use
-[`/codex-skill-sync`](modules/skill-authoring.md). For the routing table in Codex, see
+To give Codex the skills that you wrote yourself, use
+[`/codex-skill-sync`](modules/skill-authoring.md). For the routing table in each agent, see
 [install](INSTALL.md#install-the-routing-policy).
 
 Where the modules come from: [HARNESS.md](HARNESS.md).

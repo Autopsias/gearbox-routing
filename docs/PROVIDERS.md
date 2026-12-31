@@ -1,7 +1,7 @@
 # Providers and agents
 
-Gearbox works with the models of four companies. You choose one when you install, and you can
-[change it later](INSTALL.md#change-the-provider). The task classes stay the same. The model names
+Gearbox works with the models of four companies, in the agent that you have. You choose the company
+when you install, and you can [change it later](INSTALL.md#change-the-provider). The task classes stay the same. The model names
 and the effort settings change.
 
 ## The models
@@ -50,17 +50,24 @@ is complete when the check says `PASS`.
 
 ## Which agent can use what
 
-| Agent | What works |
-|---|---|
-| **Claude Code** | Everything. The author uses Gearbox in it every day |
-| **OpenAI Codex** | The routing policy, the plan runner, and [Codex versions of 21 skills](MODULES.md#use-a-module-in-codex) |
-| **Google Antigravity** | The routing policy and four skills, in the app and in the command line |
-| **Claude Code on GLM models** | The plan runner can run a plan on Z.ai models, from a separate Claude Code setup (`~/.claude-glm`) |
-| **Claude Code on Gemini models** | [A guide](../harness/docs/gemini-claude-code-setup.md) with a proxy. Experimental |
-| **Another agent, or your CI** | The policy is a YAML file, and the resolver is one Python function. [Integration](INTEGRATION.md) |
+| Your agent | Skills and commands | Plans with checks | Routing policy | Hooks |
+|---|---|---|---|---|
+| Claude Code | Yes | Yes | [Yes](INSTALL.md#2-install-it-for-real) | Yes |
+| OpenAI Codex | [Yes](INSTALL.md#modules-in-each-agent). 21 have [their own version](MODULES.md#skills-with-a-codex-version) | Yes. Needs `gitleaks` | [Yes](INSTALL.md#2-install-it-for-real) | Not yet |
+| Google Antigravity | [Yes](INSTALL.md#modules-in-each-agent) | [Yes](FIRST-PLAN.md#in-codex-or-antigravity) | [Yes](INSTALL.md#2-install-it-for-real) | Not yet |
+| Cursor, Gemini CLI, GitHub Copilot, OpenCode | [Yes](INSTALL.md#modules-in-each-agent), through [Agent Skills](https://agentskills.io) | Not tested | [By script](INTEGRATION.md) | No |
+| Your CI, or your own tool | | | [By script](INTEGRATION.md) | |
 
-Hooks, the status line and subagent files are functions of Claude Code. They do not work in
-other agents.
+We run Gearbox in the first three. The others load the same skills through an open standard, and we
+did not test each skill in them. A few skills need a tool of one agent: the **Platform** row of
+[their card](MODULES.md) says so.
+
+**Claude Code with other models.** Claude Code can also run on Z.ai models, from a separate setup
+folder (`~/.claude-glm`). The plan runner has a profile for it. For Gemini models there is
+[a guide](../harness/docs/gemini-claude-code-setup.md) with a proxy, which is experimental.
+
+**Your account.** Gearbox has no account and no key. It starts your agent, and your agent uses its own
+login: a personal plan, a company account or an API key.
 
 ## Effort is not the same everywhere
 

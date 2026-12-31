@@ -22,7 +22,7 @@ Type the command and name your files.
 /trust-run
 ```
 
-Claude asks once for the files, the audience and the sources, and whether this is an update of an earlier version. Then it runs the checks. It waits for you at the end, and at the approval of a deck outline if it builds a deck.
+Your agent asks once for the files, the audience and the sources, and whether this is an update of an earlier version. Then it runs the checks. It waits for you at the end, and at the approval of a deck outline if it builds a deck.
 
 You get one verdict for the whole pack:
 

@@ -50,11 +50,11 @@ This repo has two copies of each skill. They have the same names, so install one
 | Choose it when | You use only the routing framework | You use the [plan pipeline](plan-pipeline.md) |
 | Reads the policy at | `~/.claude/claude/model-routing.yaml`, or `claude/model-routing.yaml` in a clone of this repo | `~/.claude/model-routing.yaml` |
 | `routing-retro` | One scanner script | Also reads the outcome logs of the plan pipeline and the [compaction policy](compaction.md), and renders an HTML report |
-| `routing-update` | Run it in your clone of this repo, then run `install.sh` again | Some steps expect the author's private source repo (see [Cautions](#cautions)) |
+| `routing-update` | Run it in your clone of this repo, then run `install.sh` again | Some steps expect the source repo of the maintainers (see [Cautions](#cautions)) |
 
 ## Cautions
 
-- **The `harness/` copy of `/routing-update` expects the author's private source repo.** It edits, commits and pushes in `~/your-private-harness`. Read each path in the proposed changeset before you approve it.
+- **The `harness/` copy of `/routing-update` expects the source repo of the maintainers.** It edits, commits and pushes in `~/your-private-harness`. Read each path in the proposed changeset before you approve it.
 - **One approval covers many files.** `/routing-update` then edits each routing file without more questions.
 - **The shipped model ids and prices are dated examples.** See [`PROVIDERS.md`](../PROVIDERS.md).
 - **Effort in a retro is often a guess.** Session transcripts do not record it, so the report labels it `inferred`.

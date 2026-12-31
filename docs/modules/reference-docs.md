@@ -24,7 +24,7 @@ You read these files. The install copies two of them into your Claude home.
 
 - `harness/docs/reference_mcp_tool_selection.md`: when to use which research tool (Perplexity, Exa, Ref, GitHub code search, Semgrep, Chrome DevTools), and when a command line tool is better. Copy it? Yes, if you use those MCP servers. Three BMAD research commands point to it.
 - `harness/rules/llm-review-and-agent-efficiency.md`: rules that keep reviews, gates and subagents from wasting time and tokens. Copy it? Yes, if you run long reviews or many subagents
-- `harness/CLAUDE.md.template`: the author's global instructions. The `.template` ending stops Claude Code from loading them. Copy it? **Never copy it over your own file.** Paste single rules into your `~/.claude/CLAUDE.md`.
+- `harness/CLAUDE.md.template`: a complete set of global instructions, as an example. The `.template` ending stops Claude Code from loading them. Copy it? **Never copy it over your own file.** Paste single rules into your `~/.claude/CLAUDE.md`.
 - `harness/keybindings.json`: Shift+Enter for a new line, Ctrl+Enter to send, Alt+P for the model picker, Ctrl+Alt+G for an `orca-agent-view` command. Copy it? Only if you have no `keybindings.json`
 
 ### Background only
@@ -38,7 +38,7 @@ You read these files. The install copies two of them into your Claude home.
 ## Cautions
 
 - **The Gemini guide installs an npm package and asks for a Google API key.** Check the package before you install it.
-- **`harness/CLAUDE.md.template` describes the author's private deploy flow.** Skip those rules.
+- **`harness/CLAUDE.md.template` describes the deploy flow of the maintainers.** Skip those rules.
 
 ## Install
 

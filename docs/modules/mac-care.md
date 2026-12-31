@@ -19,8 +19,8 @@ In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
 
 | You say | What happens |
 |---|---|
-| `/mac-disk-audit`, or "my disk is full" | Claude measures the disk, then shows at most 3 cleanup groups with the space each returns and how to undo it. It deletes only the groups you name. |
-| `/mac-load-audit`, or "my Mac is slow" | Claude measures processor and memory use by owner (browser, editor, agent sessions, virtual machine). It names the cause and offers at most 3 tested cuts. It stops nothing without your answer. |
+| `/mac-disk-audit`, or "my disk is full" | Your agent measures the disk, then shows at most 3 cleanup groups with the space each returns and how to undo it. It deletes only the groups you name. |
+| `/mac-load-audit`, or "my Mac is slow" | Your agent measures processor and memory use by owner (browser, editor, agent sessions, virtual machine). It names the cause and offers at most 3 tested cuts. It stops nothing without your answer. |
 
 Both audits measure first, and the measurement changes nothing on your Mac. Both use no `sudo` on the Mac.
 

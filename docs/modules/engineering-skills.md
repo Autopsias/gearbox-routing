@@ -19,7 +19,7 @@ In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
 
 | You say | What happens |
 |---|---|
-| "build this feature with TDD" or `/tdd` | Claude agrees with you which behaviours to test. Then it writes one failing test, the code, and the next test. |
+| "build this feature with TDD" or `/tdd` | Your agent agrees with you which behaviours to test. Then it writes one failing test, the code, and the next test. |
 | `/improve-codebase-architecture` | You get a numbered list of refactors that hide more behind smaller interfaces. You pick one and discuss it. |
 | `/mcp-review` | You get a report on the MCP part of the repo: what to change first, with evidence. It changes no code. |
 | `/mcp-review design our first read-only catalog tool` | It designs one first tool: inputs, output, failure and permissions. |
@@ -50,7 +50,7 @@ cp -R harness/skills/tdd harness/skills/improve-codebase-architecture harness/sk
 
 ## Check it works
 
-Say "build <a small feature> with TDD". Claude asks which behaviours to test
+Say "build <a small feature> with TDD". Your agent asks which behaviours to test
 before it writes code, then writes one failing test.
 
 ## Remove

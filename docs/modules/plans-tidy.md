@@ -28,7 +28,7 @@ Type `/plans-tidy` when your plans changed.
 |---|---|
 | `/plans-tidy`, the first time | It asks which folders hold your repos. It shows an order, oldest plan first, and saves it after your yes. |
 | `/plans-tidy`, later | It finds where the order, the plan folders and the tabs disagree. It shows each change in one table and writes after your yes. |
-| "Which plans are open in all my repos?" | Claude starts the same steps. |
+| "Which plans are open in all my repos?" | Your agent starts the same steps. |
 
 Your order is in `~/.gearbox-state/dispatch/open-plans-order.json`. This file is yours: change
 it when you want. The page is `~/.gearbox-state/dispatch/open-plans.html`.

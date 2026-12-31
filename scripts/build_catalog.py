@@ -116,7 +116,7 @@ def rows_for(units, prefix=""):
     for path, name in units:
         meta = frontmatter(path if path.is_file() else path / "SKILL.md")
         starts = ("Claude" if meta.get("user-invocable") == "false" else
-                  "You" if meta.get("disable-model-invocation", "").startswith("true") else "You or Claude")
+                  "You" if meta.get("disable-model-invocation", "").startswith("true") else "You or your agent")
         rows.append((prefix + name, summary(meta.get("description", "")), starts,
                      link(card_for(str(path.relative_to(ROOT)), name))))
     return rows
@@ -211,7 +211,7 @@ def render():
                if (p / "SKILL.md").exists()}
     skills = rows_for(sorted((p, n) for n, p in folders.items()), "/")
     commands = rows_for(sorted((p, p.stem) for p in (HARNESS / "commands").glob("*.md")), "/")
-    agents = [(n, d, "A skill, a command or Claude", m)
+    agents = [(n, d, "A skill, a command or your agent", m)
               for n, d, _, m in rows_for(sorted((p, p.stem) for p in (HARNESS / "agents").glob("*.md")))]
     hooks = hook_rows()
     own = people_lines([r[0] for r in skills + commands + agents + hooks])
@@ -233,15 +233,15 @@ how to remove it.
 **Who starts it**
 
 - **You**: type the name, for example `/repo-health`.
-- **You or Claude**: type the name, or say what you want. Claude starts it when your request
-  fits.
+- **You or your agent**: type the name, or say what you want. Your agent starts it when your
+  request fits. In Codex, type `$` in place of `/`.
 - **Claude Code, at …**: a hook. It runs at that moment, after you install its module.
 
 {grouped}
 
 ## Subagents
 
-You do not start these. A skill, a command or Claude gives them work.
+You do not start these. A skill, a command or your agent gives them work.
 
 {table([(n, d, m) for n, d, _, m in fold(a)], ("Subagent", "What it does", "Module"))}
 

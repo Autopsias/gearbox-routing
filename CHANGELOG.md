@@ -6,6 +6,24 @@ All notable changes to the Gearbox routing policy and framework. Format follows
 
 ## [Unreleased]
 
+### Added (modules in every agent, 2026-12-31)
+- **`./install-module --agent codex`, `antigravity` or `other`** installs a module for that agent.
+  Codex gets the 21 skills that have a Codex version. Each other skill and command gets a short file in
+  `~/.agents/skills`, the folder that Codex, Antigravity, Cursor, Gemini CLI, GitHub Copilot and
+  OpenCode share. All agents use one copy of the files.
+  [Details](docs/INSTALL.md#modules-in-each-agent)
+- **The first plan in Codex or Antigravity** has [its own section](docs/FIRST-PLAN.md#in-codex-or-antigravity).
+
+### Changed (what the guides say about Gearbox, 2026-12-31)
+- **The [README](README.md)** says what you can achieve with Gearbox, and in which agent, before it says how
+  it works. [Get started](docs/GETTING-STARTED.md) now starts with a skill that works in every agent.
+- The guides and the module pages speak of your agent, not only of Claude Code. What works only in Claude
+  Code says so.
+
+### Fixed (plan pipeline, 2026-12-31)
+- The [plan pipeline](docs/modules/plan-pipeline.md) now installs the file that Antigravity and Claude
+  Code on Z.ai models read before they run a plan. It was missing.
+
 ### Added (Linux jobs, and the page of the Run Board) (harness sync of 2026-12-31)
 - **Scheduled jobs run on Linux too.** The jobs of [Run Board](docs/modules/run-board.md#scheduled-jobs),
   [agent janitor](docs/modules/agent-janitor.md) and [follow-ups](docs/modules/follow-ups.md) use

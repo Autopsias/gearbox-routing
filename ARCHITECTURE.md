@@ -285,7 +285,7 @@ These are deferred until a real case needs them:
 
 ## 7. The harness tree: wired hooks and platform limits
 
-`harness/` is a synced copy of a working Claude Code setup. It is not part of the
+`harness/` holds the modules. A script copies them from the repo where we build Gearbox. It is not part of the
 routing schema. Its `settings.json` wires these hooks. Each command skips itself
 when its file is missing.
 

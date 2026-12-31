@@ -18,7 +18,7 @@ In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
 
 | You say | What happens |
 |---|---|
-| `/video-creator` with a short text | Claude asks who watches, the one takeaway, the length (default 90 seconds), the theme and how much story. |
+| `/video-creator` with a short text | Your agent asks who watches, the one takeaway, the length (default 90 seconds), the theme and how much story. |
 | "make an explainer video of this PDF" | Two subagents write the story and build the scenes. You get a draft page to check. |
 | "make a lesson video of this chapter" | A lesson of 10 to 20 minutes with chapters. |
 | "approved" (after the draft) | You get `video.mp4` with subtitles you can switch off, and `player/video.html`. |

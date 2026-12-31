@@ -1,8 +1,8 @@
 # NotebookLM (`/nlm-skill`)
 
-Lets Claude work in Google NotebookLM for you: notebooks, sources, audio overviews, reports and quizzes.
+Lets your agent work in Google NotebookLM for you: notebooks, sources, audio overviews, reports and quizzes.
 What you add to a notebook goes to Google.
-Claude reaches NotebookLM through the `nlm` command line or the NotebookLM MCP server.
+Your agent reaches NotebookLM through the `nlm` command line or the NotebookLM MCP server.
 
 In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
 
@@ -22,17 +22,17 @@ Only you can start the skill. Type `/nlm-skill` and then your request.
 
 | You say | What happens |
 |---|---|
-| `/nlm-skill list my notebooks` | Claude lists your notebooks. |
-| `/nlm-skill add this URL to my research notebook` | Claude adds the page as a source. |
-| `/nlm-skill make a podcast from that notebook` | Claude starts an audio overview and can check its progress. |
-| `/nlm-skill delete the old notebook` | Claude shows what will be deleted and asks you first. |
+| `/nlm-skill list my notebooks` | Your agent lists your notebooks. |
+| `/nlm-skill add this URL to my research notebook` | Your agent adds the page as a source. |
+| `/nlm-skill make a podcast from that notebook` | Your agent starts an audio overview and can check its progress. |
+| `/nlm-skill delete the old notebook` | Your agent shows what will be deleted and asks you first. |
 
-When both the command line and the MCP server are present, Claude asks which one to use.
+When both the command line and the MCP server are present, your agent asks which one to use.
 
 ## Cautions
 
 - **Your content goes to Google.** Do not add a file that you must not send there.
-- **A delete cannot be undone.** The skill tells Claude to ask you before every delete.
+- **A delete cannot be undone.** The skill tells your agent to ask you before every delete.
 - **The sign-in lasts about 20 minutes, the skill says.** Run `nlm login` again when commands start to fail.
 - **Commands change between versions.** The skill follows `nlm` 0.3.19. Run `nlm --help` to compare.
 

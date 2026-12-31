@@ -1,12 +1,13 @@
 # Gearbox documentation
 
-Gearbox is a set of tools for AI coding agents. It picks the model for each task, splits large
-jobs into checked sessions, and guards your work. These pages show how to use it.
+Gearbox is the engineering system around your coding agents. It turns an idea into a plan, gives each
+session the right model, and counts work as done only when it passes your checks. It works in Claude
+Code, Codex, Antigravity and other agents. These pages show how to use it.
 
 ## Start here
 
-1. **[Get started](GETTING-STARTED.md)**: a guard for git, a status line and the right model for each
-   task, in 10 minutes.
+1. **[Get started](GETTING-STARTED.md)**: find the traps in a piece of your code, then give each kind of
+   task its own model. 10 minutes, in your agent.
 2. **[Your first plan](FIRST-PLAN.md)**: one job from start to finish. A failed test sends the
    work back.
 
@@ -17,8 +18,8 @@ jobs into checked sessions, and guards your work. These pages show how to use it
 | [Modules](MODULES.md) | Choose modules |
 | [Catalogue](CATALOG.md) | Find one skill, command or hook |
 | [Install](INSTALL.md) | Install, update or remove |
-| [Providers](PROVIDERS.md) | Use OpenAI, Gemini or Z.ai models |
-| [Modules in Codex](MODULES.md#use-a-module-in-codex) | Use a module in Codex |
+| [Providers and agents](PROVIDERS.md) | See what works in your agent, and choose the company of your models |
+| [Modules in your agent](MODULES.md#use-a-module-in-another-agent) | Use a module in Codex, Antigravity, Cursor and others |
 | [Integration](INTEGRATION.md) | Connect your own tool, agent or CI |
 | [Troubleshooting](TROUBLESHOOTING.md) | Repair a problem |
 
@@ -35,14 +36,14 @@ jobs into checked sessions, and guards your work. These pages show how to use it
 
 | Word | Meaning |
 |---|---|
-| **Agent** | The program that you talk to: Claude Code, Codex or Antigravity |
+| **Agent** | The program that you talk to: Claude Code, Codex, Antigravity, Cursor or another one |
 | **Subagent** | A second agent that your agent starts for one task. It has its own context |
 | **Skill** | Instructions that the agent loads when a task needs them. You can also type `/name` |
 | **Command** | Instructions that start only when you type `/name` |
 | **Hook** | A small program that Claude Code runs at a fixed moment, for example before each shell command |
 | **Module** | One or more skills, commands, subagents or hooks with all their files, and a card that explains them |
 | **Plan** | A large job, split into sessions, in a folder in your repo |
-| **Session** | In a plan: one step, done by one subagent. Outside a plan: one open conversation with Claude Code |
+| **Session** | In a plan: one step, done by one subagent. Outside a plan: one open conversation with your agent |
 | **Check** | A test or a review that a session must pass. The files call it a *gate* |
 | **Harden** | Look for what is wrong with a plan before you run it |
 | **Task class** | How hard a task is, in five steps from `mechanical` to `linchpin` |

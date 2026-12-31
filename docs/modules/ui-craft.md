@@ -19,8 +19,8 @@ In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
 | You say | What happens |
 |---|---|
 | "review the layout of <page or URL>" or "does this look right" | Screenshots at desktop and phone width, two reviewers who see no code, then marked pictures and a list: blocking first. |
-| "clean up this page" or "build a settings screen" | Claude builds the change, then reviews it in at most 3 rounds. |
-| "does this need a redesign" | Claude compares your page with 3 to 5 outside products and shows 2 or 3 directions. You pick. |
+| "clean up this page" or "build a settings screen" | Your agent builds the change, then reviews it in at most 3 rounds. |
+| "does this need a redesign" | Your agent compares your page with 3 to 5 outside products and shows 2 or 3 directions. You pick. |
 | "make a product mock-up" or "hero animation" | A demo scene with the Stageshow tools. |
 
 The design rules come from [Stageshow](https://github.com/benjitaylor/skills), Benji Taylor's skill. A script also checks that text fits its boxes.
@@ -61,7 +61,7 @@ The review also uses the `jury` capture scripts from `juliobsz/skills` on GitHub
 python3 ~/.claude/skills/ui-craft/scripts/check_refs.py
 ```
 
-It prints `check_refs: all references found`. Then ask Claude to "review the layout of <a page or URL>".
+It prints `check_refs: all references found`. Then ask your agent to "review the layout of <a page or URL>".
 
 ## Remove
 

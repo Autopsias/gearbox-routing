@@ -18,8 +18,8 @@ In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
 
 | You say | What happens |
 |---|---|
-| `/blindspot src/billing/` or "I've never touched this module" | Claude scans the git history and the code. You get one HTML report with a card for each finding and one improved prompt to copy. |
-| "debug this" or `/diagnose` and the symptom | Claude builds a repeatable failure first. It shows you 3 to 5 ranked causes, tests them, fixes the bug and adds a regression test where the code allows one. |
+| `/blindspot src/billing/` or "I've never touched this module" | Your agent scans the git history and the code. You get one HTML report with a card for each finding and one improved prompt to copy. |
+| "debug this" or `/diagnose` and the symptom | Your agent builds a repeatable failure first. It shows you 3 to 5 ranked causes, tests them, fixes the bug and adds a regression test where the code allows one. |
 | `/diagnose --deep` | The read-only `digdeep` subagent looks for the root cause of a bug that is mysterious or keeps coming back. |
 
 Each `/blindspot` finding has one label: Landmine, Convention, History or Missing concept. Without a way to show HTML, the report is Markdown.

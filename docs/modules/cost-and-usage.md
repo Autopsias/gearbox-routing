@@ -1,7 +1,7 @@
 # Cost and usage (`/cost-audit`, `/myusage-self-assessment`)
 
 Shows what your Claude Code sessions cost and what to fix in your setup.
-The scripts read records on your machine. Claude reads their output, which costs tokens, and `/myusage-self-assessment` costs a lot.
+The scripts read records on your machine. Your agent reads their output, which costs tokens, and `/myusage-self-assessment` costs a lot.
 
 In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
 
@@ -19,8 +19,8 @@ In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
 
 | You say | What happens |
 |---|---|
-| `/cost-audit`, or "how much are sessions costing" | Claude measures the last 14 days: cost by model, cache hit rate, causes of cache rewrites, effort levels, cost of each skill. It compares with your saved baseline. You get one page and a decision card with at most 3 options. |
-| `/myusage-self-assessment` | Claude reads a digest of your session history with many subagents. For each repeated pattern it says: build a skill, add an automation, apply a fix, or do nothing. It appends the ranked list to `~/.claude/reflection-notes.md`. It builds and installs nothing. |
+| `/cost-audit`, or "how much are sessions costing" | Your agent measures the last 14 days: cost by model, cache hit rate, causes of cache rewrites, effort levels, cost of each skill. It compares with your saved baseline. You get one page and a decision card with at most 3 options. |
+| `/myusage-self-assessment` | Your agent reads a digest of your session history with many subagents. For each repeated pattern it says: build a skill, add an automation, apply a fix, or do nothing. It appends the ranked list to `~/.claude/reflection-notes.md`. It builds and installs nothing. |
 
 Only you can start `/myusage-self-assessment`. On the first `/cost-audit`, save the numbers as your baseline.
 

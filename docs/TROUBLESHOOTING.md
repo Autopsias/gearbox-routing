@@ -84,7 +84,7 @@ changed with `--uninstall`.
 
 ## A command was refused
 
-A hook stops a command before it runs. Claude reads the reason too, and often finds the
+A hook stops a command before it runs. Your agent reads the reason too, and often finds the
 other way itself.
 
 ### ``BLOCKED: `git reset --hard` would discard … tracked modification(s)``
@@ -138,10 +138,10 @@ Read the reason in the output. Then:
 2. `/plan-execute <plan> --clear-halt`
 3. `/plan-execute <plan>`
 
-**The same session stopped a second time:** the plan waits until Claude reports what the tries
-cost. Tell Claude: “Clear the stop with a cost report.”
+**The same session stopped a second time:** the plan waits until your agent reports what the tries
+cost. Tell your agent: “Clear the stop with a cost report.”
 
-**A review stopped it a third time:** choose one, and tell Claude which.
+**A review stopped it a third time:** choose one, and tell your agent which.
 
 - *Accept:* you accept each open point by name and give a reason. The points stay on record, and
   the plan goes on. A failed test cannot be accepted this way.
@@ -167,7 +167,7 @@ Close other work.
 The `llm-review-*` checks use a second model from another company. They need two tools:
 [Codex](https://github.com/openai/codex), and
 [`gitleaks`](https://github.com/gitleaks/gitleaks), which looks for secrets before the review
-sends your change. Without them, the check waits for you. Install both, or tell Claude to use
+sends your change. Without them, the check waits for you. Install both, or tell your agent to use
 only your tests as the check.
 
 ## Routing

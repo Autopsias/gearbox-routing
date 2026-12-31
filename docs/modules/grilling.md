@@ -23,7 +23,7 @@ In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
 | `/grill-me` and your plan, or "grill me" | It asks about the decisions that change the design most first. It ends with a table of decisions and a prompt that you paste to start the work. |
 | `/grill-with-docs` and your plan | The same interview. It also checks your words against the project's glossary and code, and writes down what you agree. |
 
-A question that the code can answer is not put to you. Claude reads the code instead.
+A question that the code can answer is not put to you. Your agent reads the code instead.
 It also looks for decisions that your project recorded before.
 
 After the interview, the plan goes to [adversarial review](adversarial-review.md). That
@@ -54,7 +54,7 @@ cp -R harness/skills/grill-me harness/skills/grill-with-docs harness/skills/_sha
 
 ## Check it works
 
-Type `/grill-me` and a one-line plan. Claude asks one question at a time, each
+Type `/grill-me` and a one-line plan. Your agent asks one question at a time, each
 with a recommended answer.
 
 ## Remove

@@ -15,7 +15,7 @@ Then do [steps 2 to 4](#install): one Python package, the list of your repos, an
 
 | | |
 |---|---|
-| **Status** | Experimental: built for one person on one computer |
+| **Status** | Experimental. It shows the sessions of one computer |
 | **Platform** | macOS and Linux |
 | **Needs** | The modules [`plan-pipeline`](plan-pipeline.md), [`govrun`](govrun.md) and [`follow-ups`](follow-ups.md); `gh` (signed in); the Python package `jsonschema` |
 | **Better with** | [Orca](https://github.com/stablyai/orca): your answers go straight into the tabs. [What it adds](#with-orca) |

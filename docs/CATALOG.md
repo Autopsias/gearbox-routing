@@ -13,79 +13,79 @@ how to remove it.
 **Who starts it**
 
 - **You**: type the name, for example `/repo-health`.
-- **You or Claude**: type the name, or say what you want. Claude starts it when your request
-  fits.
+- **You or your agent**: type the name, or say what you want. Your agent starts it when your
+  request fits. In Codex, type `$` in place of `/`.
 - **Claude Code, at …**: a hook. It runs at that moment, after you install its module.
 
 ## Plan and build
 
 | Part | What it does | Who starts it | Module |
 |---|---|---|---|
-| `/plan-builder` | Asks you about a large job and splits it into a plan of sessions, with a page to follow it. | You or Claude | [Plan pipeline](modules/plan-pipeline.md) |
-| `/plan-execute` | Runs a plan: each session in its own subagent, each result checked. | You or Claude | [Plan pipeline](modules/plan-pipeline.md) |
-| `/plan-harden` | Looks for what is wrong with a plan before you run it, then corrects it once. | You or Claude | [Plan pipeline](modules/plan-pipeline.md) |
+| `/plan-builder` | Asks you about a large job and splits it into a plan of sessions, with a page to follow it. | You or your agent | [Plan pipeline](modules/plan-pipeline.md) |
+| `/plan-execute` | Runs a plan: each session in its own subagent, each result checked. | You or your agent | [Plan pipeline](modules/plan-pipeline.md) |
+| `/plan-harden` | Looks for what is wrong with a plan before you run it, then corrects it once. | You or your agent | [Plan pipeline](modules/plan-pipeline.md) |
 | `turnend-guard.py` | Stops a session from ending its turn while its plan still has work or an unreported result. | Claude Code, at `Stop` | [Plan pipeline](modules/plan-pipeline.md) |
 | `verify-state-guard.py` | Stops a subagent from writing its own check result. | Claude Code, at `PreToolUse` | [Plan pipeline](modules/plan-pipeline.md) |
-| `/plans-tidy` | Puts the open plans of all your repos in one numbered order, on one page. | You or Claude | [Open plans in one order](modules/plans-tidy.md) |
-| `/spec-builder` | Writes a vision, brief, requirements document or architecture with you, a few questions at a time. | You or Claude | [Spec builder](modules/spec-builder.md) |
+| `/plans-tidy` | Puts the open plans of all your repos in one numbered order, on one page. | You or your agent | [Open plans in one order](modules/plans-tidy.md) |
+| `/spec-builder` | Writes a vision, brief, requirements document or architecture with you, a few questions at a time. | You or your agent | [Spec builder](modules/spec-builder.md) |
 | `/coordinate` | For a busy day with many sessions: one table, one order of merges, and one list of questions for you. | You | [Run Board](modules/run-board.md) |
-| `/followups` | Shows your dated checks: what is due, what waits for you, what came out. | You or Claude | [Follow-up ledger](modules/follow-ups.md) |
+| `/followups` | Shows your dated checks: what is due, what waits for you, what came out. | You or your agent | [Follow-up ledger](modules/follow-ups.md) |
 | `followup-guard.py` | Refuses a timer more than 6 hours ahead, because it dies with the session. Points to the ledger. | Claude Code, at `PreToolUse` | [Follow-up ledger](modules/follow-ups.md) |
-| `/epic-dev-conductor` | Runs a whole BMAD build across epics, and stops where your project wants a person. | You or Claude | [BMAD method and epic builds](modules/bmad.md) |
+| `/epic-dev-conductor` | Runs a whole BMAD build across epics, and stops where your project wants a person. | You or your agent | [BMAD method and epic builds](modules/bmad.md) |
 | `/bmad-…` | 52 commands of the BMAD method, from product brief to tested code. [List](#bmad-commands) | You | [BMAD method and epic builds](modules/bmad.md) |
-| `/epic-dev` | Builds a BMAD epic story by story, with tests and reviews. | You or Claude | [BMAD method and epic builds](modules/bmad.md) |
+| `/epic-dev` | Builds a BMAD epic story by story, with tests and reviews. | You or your agent | [BMAD method and epic builds](modules/bmad.md) |
 
 ## Review and decisions
 
 | Part | What it does | Who starts it | Module |
 |---|---|---|---|
-| `/adversarial-review` | Two models of two companies review your code or plan apart, and Claude joins the findings. | You or Claude | [Adversarial review](modules/adversarial-review.md) |
-| `/grill-me` | Interviews you about a plan or design until each decision is settled. | You or Claude | [Grilling](modules/grilling.md) |
-| `/grill-with-docs` | Like /grill-me, and it also checks your plan against the domain documents and updates them. | You or Claude | [Grilling](modules/grilling.md) |
-| `/blindspot` | Finds the traps in code that you do not know, from its history and its files, before you change it. | You or Claude | [Investigation](modules/investigation.md) |
-| `/diagnose` | Takes a hard bug from a repeatable failure to a fix and a regression test. | You or Claude | [Investigation](modules/investigation.md) |
-| `/ontology` | Keeps a file with the words and rules of your domain, and finds where the code left them. | You or Claude | [Investigation](modules/investigation.md) |
-| `/state-machine-audit` | Finds states that hide in flags, strings and dates, and shows which are worth making explicit. | You or Claude | [Investigation](modules/investigation.md) |
-| `/council` | Asks Claude, Codex and Gemini the same question and compares their answers. | You or Claude | [Council](modules/council.md) |
-| `/memo-loop` | Finds what is weak in a decision memo. It gives a critique and does not rewrite. | You or Claude | [Decision memos](modules/memo-loop.md) |
+| `/adversarial-review` | Two models of two companies review your code or plan apart, and your agent joins the findings. | You or your agent | [Adversarial review](modules/adversarial-review.md) |
+| `/grill-me` | Interviews you about a plan or design until each decision is settled. | You or your agent | [Grilling](modules/grilling.md) |
+| `/grill-with-docs` | Like /grill-me, and it also checks your plan against the domain documents and updates them. | You or your agent | [Grilling](modules/grilling.md) |
+| `/blindspot` | Finds the traps in code that you do not know, from its history and its files, before you change it. | You or your agent | [Investigation](modules/investigation.md) |
+| `/diagnose` | Takes a hard bug from a repeatable failure to a fix and a regression test. | You or your agent | [Investigation](modules/investigation.md) |
+| `/ontology` | Keeps a file with the words and rules of your domain, and finds where the code left them. | You or your agent | [Investigation](modules/investigation.md) |
+| `/state-machine-audit` | Finds states that hide in flags, strings and dates, and shows which are worth making explicit. | You or your agent | [Investigation](modules/investigation.md) |
+| `/council` | Asks Claude, Codex and Gemini the same question and compares their answers. | You or your agent | [Council](modules/council.md) |
+| `/memo-loop` | Finds what is weak in a decision memo. It gives a critique and does not rewrite. | You or your agent | [Decision memos](modules/memo-loop.md) |
 | `/jev-fit-scan` | Finds the places in your software where Jev, a model that only gives verdicts, would help. | You | [Outside-idea triage](modules/outside-ideas.md) |
-| `/worth-adopting` | Tells you what to take from an article, video, post or repo, given what your repo already has. | You or Claude | [Outside-idea triage](modules/outside-ideas.md) |
-| `/eli5` | Explains a subject as a story-style page with large pictures, for the readers that you name. | You or Claude | [Explainers](modules/eli5.md) |
-| `/tldr` | Turns long documents into a brief with the decision first, and a page or a deck from the same facts. | You or Claude | [Executive summaries](modules/tldr.md) |
-| `/video-creator` | Makes a narrated video from an article, a PDF, notes or a topic. | You or Claude | [Video creator](modules/video-creator.md) |
-| `/ui-craft` | Designs, builds and reviews user interfaces, and judges them from screenshots. | You or Claude | [UI design and review](modules/ui-craft.md) |
-| `/deck-architect` | Settles what each slide must claim before a slide exists, then makes and checks the deck. | You or Claude | [Office trust layer](modules/trust-layer.md) |
-| `/document-doctor` | Checks a Word, PDF, Markdown or HTML document for traps before you trust it. | You or Claude | [Office trust layer](modules/trust-layer.md) |
-| `/evidence-map` | Ties each claim on a slide to its cell and source, and lists the gaps. | You or Claude | [Office trust layer](modules/trust-layer.md) |
-| `/office-source-packet` | Turns a pile of inputs into a list of sources and claims, before you write the file. | You or Claude | [Office trust layer](modules/trust-layer.md) |
-| `/office-update` | Shows what changed since the last period: new, updated, dropped and unchanged claims. | You or Claude | [Office trust layer](modules/trust-layer.md) |
-| `/travel-class-router` | Decides how far a file will travel, and so how deep its review must be. | You or Claude | [Office trust layer](modules/trust-layer.md) |
-| `/trust-review` | A second model looks for what is wrong in your file. It lists problems and never edits. | You or Claude | [Office trust layer](modules/trust-layer.md) |
+| `/worth-adopting` | Tells you what to take from an article, video, post or repo, given what your repo already has. | You or your agent | [Outside-idea triage](modules/outside-ideas.md) |
+| `/eli5` | Explains a subject as a story-style page with large pictures, for the readers that you name. | You or your agent | [Explainers](modules/eli5.md) |
+| `/tldr` | Turns long documents into a brief with the decision first, and a page or a deck from the same facts. | You or your agent | [Executive summaries](modules/tldr.md) |
+| `/video-creator` | Makes a narrated video from an article, a PDF, notes or a topic. | You or your agent | [Video creator](modules/video-creator.md) |
+| `/ui-craft` | Designs, builds and reviews user interfaces, and judges them from screenshots. | You or your agent | [UI design and review](modules/ui-craft.md) |
+| `/deck-architect` | Settles what each slide must claim before a slide exists, then makes and checks the deck. | You or your agent | [Office trust layer](modules/trust-layer.md) |
+| `/document-doctor` | Checks a Word, PDF, Markdown or HTML document for traps before you trust it. | You or your agent | [Office trust layer](modules/trust-layer.md) |
+| `/evidence-map` | Ties each claim on a slide to its cell and source, and lists the gaps. | You or your agent | [Office trust layer](modules/trust-layer.md) |
+| `/office-source-packet` | Turns a pile of inputs into a list of sources and claims, before you write the file. | You or your agent | [Office trust layer](modules/trust-layer.md) |
+| `/office-update` | Shows what changed since the last period: new, updated, dropped and unchanged claims. | You or your agent | [Office trust layer](modules/trust-layer.md) |
+| `/travel-class-router` | Decides how far a file will travel, and so how deep its review must be. | You or your agent | [Office trust layer](modules/trust-layer.md) |
+| `/trust-review` | A second model looks for what is wrong in your file. It lists problems and never edits. | You or your agent | [Office trust layer](modules/trust-layer.md) |
 | `/trust-run` | Runs all checks for a file that goes to a board or a client, and gives one verdict. | You | [Office trust layer](modules/trust-layer.md) |
-| `/workbook-doctor` | Checks an Excel file for quiet formula errors, fixed numbers and broken references. | You or Claude | [Office trust layer](modules/trust-layer.md) |
+| `/workbook-doctor` | Checks an Excel file for quiet formula errors, fixed numbers and broken references. | You or your agent | [Office trust layer](modules/trust-layer.md) |
 
 ## Code quality and testing
 
 | Part | What it does | Who starts it | Module |
 |---|---|---|---|
 | `/repo-health` | Scores your repo from 0 to 100, and shows what to fix now and what can wait. | You | [Repo health](modules/repo-health.md) |
-| `/repo-review` | Tells you what is good, bad and ugly in a repo, and what to do first. | You or Claude | [Repo review](modules/repo-review.md) |
-| `/rust-migration-review` | Tells you if your repo, or a part of it, should move to Rust, and at what cost. | You or Claude | [Rust migration review](modules/rust-migration-review.md) |
-| `/declutter` | Finds the code that you can delete or make simpler, with proof for each finding. | You or Claude | [Code quality](modules/code-quality.md) |
-| `/code-quality` | Finds files and functions that are too large or too complex, and sends subagents to split them. | You or Claude | [Code quality](modules/code-quality.md) |
-| `/improve-codebase-architecture` | Finds modules that are hard to use for what little they do, and shows how to improve them. | You or Claude | [Engineering skills](modules/engineering-skills.md) |
-| `/mcp-review` | Reviews your MCP server, or designs your first one. | You or Claude | [Engineering skills](modules/engineering-skills.md) |
+| `/repo-review` | Tells you what is good, bad and ugly in a repo, and what to do first. | You or your agent | [Repo review](modules/repo-review.md) |
+| `/rust-migration-review` | Tells you if your repo, or a part of it, should move to Rust, and at what cost. | You or your agent | [Rust migration review](modules/rust-migration-review.md) |
+| `/declutter` | Finds the code that you can delete or make simpler, with proof for each finding. | You or your agent | [Code quality](modules/code-quality.md) |
+| `/code-quality` | Finds files and functions that are too large or too complex, and sends subagents to split them. | You or your agent | [Code quality](modules/code-quality.md) |
+| `/improve-codebase-architecture` | Finds modules that are hard to use for what little they do, and shows how to improve them. | You or your agent | [Engineering skills](modules/engineering-skills.md) |
+| `/mcp-review` | Reviews your MCP server, or designs your first one. | You or your agent | [Engineering skills](modules/engineering-skills.md) |
 | `/setup-matt-pocock-skills` | Tells the engineering skills which issue tracker, labels and documents your repo uses. | You | [Engineering skills](modules/engineering-skills.md) |
-| `/tdd` | Builds a feature or fixes a bug with the test first. | You or Claude | [Engineering skills](modules/engineering-skills.md) |
-| `/flake-detective` | Proves that a test is flaky, finds the cause and suggests the fix. | You or Claude | [Flake detective](modules/flake-detective.md) |
+| `/tdd` | Builds a feature or fixes a bug with the test first. | You or your agent | [Engineering skills](modules/engineering-skills.md) |
+| `/flake-detective` | Proves that a test is flaky, finds the cause and suggests the fix. | You or your agent | [Flake detective](modules/flake-detective.md) |
 | `/ci-speed` | Makes GitHub Actions faster and cheaper: measures 30 days, then proves each change. | You | [Test and CI commands](modules/test-and-ci.md) |
-| `/ci-orchestrate` | Reads a failed CI run, sorts the errors and sends a subagent to each kind. | You or Claude | [Test and CI commands](modules/test-and-ci.md) |
-| `/commit-orchestrate` | Runs lint, type and test checks in parallel, then commits, and pushes if you ask. | You or Claude | [Test and CI commands](modules/test-and-ci.md) |
-| `/coverage` | Finds the untested code that carries the most risk, and helps you test it. | You or Claude | [Test and CI commands](modules/test-and-ci.md) |
-| `/create-test-plan` | Writes a test plan from an epic, a story or a feature. | You or Claude | [Test and CI commands](modules/test-and-ci.md) |
-| `/ship-tail` | From local tests to a pull request with green CI, in one step. Merges when all checks are green. | You or Claude | [Test and CI commands](modules/test-and-ci.md) |
-| `/test-orchestrate` | Sorts failing tests by kind and sends a specialist subagent to fix each kind. | You or Claude | [Test and CI commands](modules/test-and-ci.md) |
-| `/usertestgates` | Finds the next test gate of an epic or story that did not run, and runs it. | You or Claude | [Test and CI commands](modules/test-and-ci.md) |
+| `/ci-orchestrate` | Reads a failed CI run, sorts the errors and sends a subagent to each kind. | You or your agent | [Test and CI commands](modules/test-and-ci.md) |
+| `/commit-orchestrate` | Runs lint, type and test checks in parallel, then commits, and pushes if you ask. | You or your agent | [Test and CI commands](modules/test-and-ci.md) |
+| `/coverage` | Finds the untested code that carries the most risk, and helps you test it. | You or your agent | [Test and CI commands](modules/test-and-ci.md) |
+| `/create-test-plan` | Writes a test plan from an epic, a story or a feature. | You or your agent | [Test and CI commands](modules/test-and-ci.md) |
+| `/ship-tail` | From local tests to a pull request with green CI, in one step. Merges when all checks are green. | You or your agent | [Test and CI commands](modules/test-and-ci.md) |
+| `/test-orchestrate` | Sorts failing tests by kind and sends a specialist subagent to fix each kind. | You or your agent | [Test and CI commands](modules/test-and-ci.md) |
+| `/usertestgates` | Finds the next test gate of an epic or story that did not run, and runs it. | You or your agent | [Test and CI commands](modules/test-and-ci.md) |
 | `safe-refactor-advisory.sh` | Suggests the safe-refactor agent when a write looks like a file split. | Claude Code, at `PreToolUse` | [Safe refactor](modules/safe-refactor.md) |
 
 ## Session safety and context
@@ -99,9 +99,9 @@ how to remove it.
 | `routing-cadence-check.py` | Reminds you when the record of routed work waits for a review. | Claude Code, at `SessionStart` | [Small hooks](modules/small-hooks.md) |
 | `skill-usage-log.py` | Logs each skill that starts, so you see which ones you never use. | Claude Code, at `PreToolUse` | [Small hooks](modules/small-hooks.md) |
 | `governor-hook.py` | Refuses a heavy test run that skipped the queue. | Claude Code, at `PreToolUse` | [Machine governor](modules/govrun.md) |
-| `/repo-tidy` | Shows what is not merged, not released or left behind, and cleans it up after one yes. | You or Claude | [Repo tidy and worktree clean-up](modules/repo-tidy.md) |
-| `/mac-disk-audit` | Finds what fills your Mac's disk, and what you can delete safely. | You or Claude | [Mac care](modules/mac-care.md) |
-| `/mac-load-audit` | Finds what makes your Mac slow, and what to cut. | You or Claude | [Mac care](modules/mac-care.md) |
+| `/repo-tidy` | Shows what is not merged, not released or left behind, and cleans it up after one yes. | You or your agent | [Repo tidy and worktree clean-up](modules/repo-tidy.md) |
+| `/mac-disk-audit` | Finds what fills your Mac's disk, and what you can delete safely. | You or your agent | [Mac care](modules/mac-care.md) |
+| `/mac-load-audit` | Finds what makes your Mac slow, and what to cut. | You or your agent | [Mac care](modules/mac-care.md) |
 | `/janitor-status` | Shows if the agent janitor works, and what it stopped or deleted. | You | [Agent janitor](modules/agent-janitor.md) |
 | `/janitor-stop` | Stops the agent janitor at once and removes its scheduled jobs. | You | [Agent janitor](modules/agent-janitor.md) |
 
@@ -109,32 +109,32 @@ how to remove it.
 
 | Part | What it does | Who starts it | Module |
 |---|---|---|---|
-| `/cost-audit` | Shows what your sessions cost: cache use, effort and dollars for each model. | You or Claude | [Cost and usage](modules/cost-and-usage.md) |
+| `/cost-audit` | Shows what your sessions cost: cache use, effort and dollars for each model. | You or your agent | [Cost and usage](modules/cost-and-usage.md) |
 | `/myusage-self-assessment` | Reads your past sessions and tells you what to improve in your setup. | You | [Cost and usage](modules/cost-and-usage.md) |
-| `/routing-retro` | Reads past sessions and shows where a task got the wrong model or effort. | You or Claude | [Routing skills](modules/routing-skills.md) |
-| `/routing-update` | Changes the routing policy when a model or a price changes, after your yes. | You or Claude | [Routing skills](modules/routing-skills.md) |
+| `/routing-retro` | Reads past sessions and shows where a task got the wrong model or effort. | You or your agent | [Routing skills](modules/routing-skills.md) |
+| `/routing-update` | Changes the routing policy when a model or a price changes, after your yes. | You or your agent | [Routing skills](modules/routing-skills.md) |
 | `dispatch-audit.py` | Logs the model and effort of each subagent, so you see when they do not follow the policy. | Claude Code, at `PreToolUse` | [Routing skills](modules/routing-skills.md) |
 | `/codex-skill-sync` | Copies your Claude skills and commands to the place where Codex reads them. | You | [Skill authoring](modules/skill-authoring.md) |
-| `/mods` | Helps you decide if you need a mod (a change to Claude Code itself), then makes, reviews or improves it. | You or Claude | [Skill authoring](modules/skill-authoring.md) |
-| `/write-a-skill` | Helps you write a new skill that is short, complete and easy to trigger. | You or Claude | [Skill authoring](modules/skill-authoring.md) |
+| `/mods` | Helps you decide if you need a mod (a change to Claude Code itself), then makes, reviews or improves it. | You or your agent | [Skill authoring](modules/skill-authoring.md) |
+| `/write-a-skill` | Helps you write a new skill that is short, complete and easy to trigger. | You or your agent | [Skill authoring](modules/skill-authoring.md) |
 | `/nlm-skill` | Works in Google NotebookLM: notebooks, sources, audio overviews and reports. | You | [NotebookLM](modules/notebooklm.md) |
 
 ## Commands and reference
 
 | Part | What it does | Who starts it | Module |
 |---|---|---|---|
-| `/glm-bridge` | Lets a session on Z.ai models ask a real Claude model one question. | You or Claude | [General commands](modules/general-commands.md) |
-| `/improve` | Looks back at your sessions and suggests changes to your instructions, skills and memory. | You or Claude | [General commands](modules/general-commands.md) |
-| `/nextsession` | Writes a prompt that lets a new session continue this one. | You or Claude | [General commands](modules/general-commands.md) |
-| `/pr` | Commits, pushes, opens a pull request, shows its state, or merges it. | You or Claude | [General commands](modules/general-commands.md) |
-| `/research` | Marks a session as research, so automatic compaction waits much longer. | You or Claude | [General commands](modules/general-commands.md) |
+| `/glm-bridge` | Lets a session on Z.ai models ask a real Claude model one question. | You or your agent | [General commands](modules/general-commands.md) |
+| `/improve` | Looks back at your sessions and suggests changes to your instructions, skills and memory. | You or your agent | [General commands](modules/general-commands.md) |
+| `/nextsession` | Writes a prompt that lets a new session continue this one. | You or your agent | [General commands](modules/general-commands.md) |
+| `/pr` | Commits, pushes, opens a pull request, shows its state, or merges it. | You or your agent | [General commands](modules/general-commands.md) |
+| `/research` | Marks a session as research, so automatic compaction waits much longer. | You or your agent | [General commands](modules/general-commands.md) |
 | `/review` | Sends you to the right review: a fast one for a change, a deep one for a plan. | You | [General commands](modules/general-commands.md) |
-| `/wait-what` | Explains the last answer again, in plain words. | You or Claude | [General commands](modules/general-commands.md) |
+| `/wait-what` | Explains the last answer again, in plain words. | You or your agent | [General commands](modules/general-commands.md) |
 | `improve-nudge.py` | Notes moments that are worth a look by /improve. | Claude Code, at `SessionStart`, `UserPromptSubmit`, `PostToolUse` | [General commands](modules/general-commands.md) |
 
 ## Subagents
 
-You do not start these. A skill, a command or Claude gives them work.
+You do not start these. A skill, a command or your agent gives them work.
 
 | Subagent | What it does | Module |
 |---|---|---|

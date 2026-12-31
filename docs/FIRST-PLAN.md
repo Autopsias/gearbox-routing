@@ -11,7 +11,7 @@ chat is faster.
 
 | | |
 |---|---|
-| **Needs** | Claude Code, Python 3, a git repo, and a test command that works. Only for reviews by a second model: Codex and `gitleaks` |
+| **Needs** | Claude Code, [Codex or Antigravity](#in-codex-or-antigravity), Python 3, a git repo, and a test command that works. Only for reviews by a second model: Codex and `gitleaks` |
 | **You give** | One answer to the draft, one for each question in the plan, and a decision about the merge |
 | **Time** | About 10 minutes to build the plan. The sessions then take from minutes to hours, as the job needs |
 | **Cost** | Each session is one agent run, and so is each review. Small sessions use a cheap model |
@@ -24,7 +24,7 @@ In your copy of Gearbox ([how to get it](GETTING-STARTED.md#1-get-gearbox)):
 ./install-module plan-pipeline
 ```
 
-Start a new Claude Code session in **your** repo.
+Start a new session of your agent in **your** repo. This page shows Claude Code.
 
 Name your test command in `.claude/eval-gates.json` of that repo, and commit the file to your
 main branch. Each session must pass it. This is the file for Python with `pytest`. Put your own
@@ -51,7 +51,7 @@ your change to OpenAI, through Codex. The last line of the request switches it o
 example needs only your tests. Without that line and without Codex, the review waits for you.
 [What goes to other companies](PRIVACY.md)
 
-Claude reads the repo, tries the uncertain parts, and shows you a draft with its own
+Your agent reads the repo, tries the uncertain parts, and shows you a draft with its own
 proposals. Answer once: what is wrong, what is missing.
 
 `--no-harden` skips the deep review of the plan. That review takes 30 to 80 minutes, needs
@@ -75,8 +75,8 @@ Open `PLAN.html` in a browser, and look at the section **Session plan**:
 - **The questions for you.** A session that waits for you has the mark “human checkpoint”. Is
   there one before each step with no undo?
 
-Then ask Claude: “Which check does each session have?” A session that writes code must name
-your tests. To change the plan, tell Claude what to change.
+Then ask your agent: “Which check does each session have?” A session that writes code must name
+your tests. To change the plan, tell your agent what to change.
 
 ## 4. Run the plan
 
@@ -165,8 +165,30 @@ trust your tests. [Every way to run a plan](PLAN-FRAMEWORK.md#where-it-stops-for
 | `blocked` or `halted` | A session cannot continue, or it failed its last try | Read the reason. Repair the cause, or say what to change. Then type `/plan-execute <plan> --clear-halt`, and `/plan-execute <plan>` again |
 | Nothing happens | Usually a long session is at work | Type `/plan-execute <plan> --status`. It shows which session runs, or why the plan waits |
 
-You can close Claude Code at any time. Type `/plan-execute <plan>` again and the run
+You can close your agent at any time. Type `/plan-execute <plan>` again and the run
 continues from the plan's own record. A session that was at work starts again.
+
+## In Codex or Antigravity
+
+The plan, its page and its checks are the same. These steps are different:
+
+| | Codex | Antigravity |
+|---|---|---|
+| **Install** | `./install-module --agent codex plan-pipeline` | `./install-module --agent antigravity plan-pipeline` |
+| **Build the plan** | `$plan-builder` | `/plan-builder` |
+| **Run it** | `$plan-execute <plan>` | `/plan-execute <plan>` |
+| **Models** | OpenAI | Google |
+| **Also needed** | `gitleaks`, and a repo with no secret and no `.env` file | |
+
+**Codex must run without its sandbox for `$plan-execute`**, because each session of the plan starts
+one more Codex, and the sandbox blocks that. Without the sandbox, every command of that Codex can
+change files anywhere on your computer. So use it only in a repo that you trust:
+
+```bash
+codex --sandbox danger-full-access -C <your repo>
+```
+
+You can start a plan in one agent and go on in another one. Let the running session finish first.
 
 ## Next
 

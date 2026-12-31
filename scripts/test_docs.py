@@ -213,7 +213,11 @@ def test_routing_examples_match_the_policy():
     sys.path.insert(0, str(ROOT / "claude" / "scripts"))
     from resolve_route import resolve
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    for task in ("mechanical", "standard_build", "agentic_build", "deep_reasoning", "linchpin"):
-        route = resolve(task, "anthropic", ssot_path=str(ROOT / "claude" / "model-routing.yaml"))
-        want = f"{route['model_id'].split('-')[1].title()} · {route['native_effort']}"
-        assert re.search(rf"\| `{task}` \|[^|]*\| {want} \|", readme), f"README.md: {task} is {want}"
+    columns = (("mechanical",), ("standard_build", "agentic_build"), ("deep_reasoning", "linchpin"))
+    for company, provider in (("Anthropic", "anthropic"), ("OpenAI", "openai"), ("Google", "gemini"), ("Z.ai", "zai")):
+        row = re.search(rf"^\| \*\*{re.escape(company)}\*\* \| (.+) \| (.+) \| (.+) \|$", readme, re.M)
+        assert row, f"README.md: no row for the models of {company}"
+        for shown, tasks in zip(row.groups(), columns):
+            for task in tasks:
+                model = resolve(task, provider, ssot_path=str(ROOT / "claude" / "model-routing.yaml"))["model_id"]
+                assert shown.lower().replace(" ", "-") in model, f"README.md: {company}, {task} is {model}, not {shown}"

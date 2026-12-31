@@ -44,7 +44,7 @@
   "/epic-dev": "Builds a BMAD epic story by story, with tests and reviews.",
   "/epic-dev-conductor": "Runs a whole BMAD build across epics, and stops where your project wants a person.",
   "/usertestgates": "Finds the next test gate of an epic or story that did not run, and runs it.",
-  "/adversarial-review": "Two models of two companies review your code or plan apart, and Claude joins the findings.",
+  "/adversarial-review": "Two models of two companies review your code or plan apart, and your agent joins the findings.",
   "/council": "Asks Claude, Codex and Gemini the same question and compares their answers.",
   "/memo-loop": "Finds what is weak in a decision memo. It gives a critique and does not rewrite.",
   "/diagnose": "Takes a hard bug from a repeatable failure to a fix and a regression test.",
