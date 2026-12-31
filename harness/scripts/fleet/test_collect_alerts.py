@@ -768,3 +768,23 @@ def test_live_probe_archive_directory_failure_warns_stderr_and_returns_alert(tmp
     found = clp.live_probe_alerts(_probe_config(probes_dir / "missing.json"), now=NOW_UTC)
     assert len(found) == 1 and found[0]["severity"] == "act"
     assert "failed to archive alerts" in capsys.readouterr().err
+
+
+def test_a_setup_with_only_some_modules_reports_no_missing_part(tmp_path, monkeypatch):
+    monkeypatch.setattr(ca, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(ca, "CLAUDE_DIR", tmp_path)
+    monkeypatch.setattr(ca, "GEARBOX", str(tmp_path / "gearbox"))
+    monkeypatch.setattr(ca, "brain_alerts", lambda: [])
+    sources = {"routing-cadence", "gearbox-drift", "govrun", "collector"}
+    full = ca.collect({"snapshot": {"plans": []}})
+    assert {a["source"] for a in full["alerts"]} == sources  # a missing part of a full setup is a fault
+    assert ca.collect({"modules_only": True, "snapshot": {"plans": []}})["alerts"] == []
+
+    # The queue is there and its optional hook is not. A blocked slot still counts.
+    monkeypatch.setattr(ca, "govrun_alerts", lambda: [
+        ca.alert("govrun", "act", "job governor enforcement is DISARMED (no hook file - nothing enforces the budget)"),
+        ca.alert("govrun", "act", "govrun slot s1 is blocked: HELD")])
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "govrun.py").write_text("")
+    part = ca.collect({"modules_only": True, "snapshot": {"plans": []}})
+    assert [a["text"] for a in part["alerts"]] == ["govrun slot s1 is blocked: HELD"]

@@ -52,6 +52,19 @@
   document.addEventListener("click", function (ev) {
     var f = ev.target.closest ? ev.target.closest(".fu-act") : null;
     if (f) { fuAct(f); return; }
+    var tab = ev.target.closest ? ev.target.closest("[data-fu-tab]") : null;
+    if (tab) {
+      var target = tab.getAttribute("data-fu-tab");
+      document.querySelectorAll("[data-fu-tab]").forEach(function (b) {
+        var on = b === tab;
+        b.setAttribute("aria-selected", String(on));
+        b.setAttribute("aria-pressed", String(on));
+      });
+      document.querySelectorAll("[data-fu-panel]").forEach(function (p) {
+        p.hidden = p.getAttribute("data-fu-panel") !== target;
+      });
+      return;
+    }
     var w = ev.target.closest ? ev.target.closest("[data-window]") : null;
     if (w) {
       var win = w.getAttribute("data-window");
@@ -64,4 +77,23 @@
       });
     }
   });
+
+  function filterFollowups() {
+    var qEl = document.getElementById("fu-search"), rEl = document.getElementById("fu-repo");
+    if (!qEl && !rEl) { return; }
+    var q = (qEl ? qEl.value : "").trim().toLowerCase();
+    var repo = rEl ? rEl.value : "";
+    document.querySelectorAll(".fu-card").forEach(function (card) {
+      var matchQ = !q || (card.getAttribute("data-fu-q") || "").indexOf(q) >= 0;
+      var matchR = !repo || card.getAttribute("data-fu-repo") === repo;
+      card.hidden = !(matchQ && matchR);
+    });
+    if (q || repo) {
+      document.querySelectorAll(".fu-fold").forEach(function (d) { d.open = true; });
+    }
+  }
+  var fuSearch = document.getElementById("fu-search");
+  var fuRepo = document.getElementById("fu-repo");
+  if (fuSearch) { fuSearch.addEventListener("input", filterFollowups); }
+  if (fuRepo) { fuRepo.addEventListener("change", filterFollowups); }
 })();

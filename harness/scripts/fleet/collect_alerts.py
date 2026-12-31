@@ -457,17 +457,14 @@ def _parse_ts(value):
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
 
-def _rows_after(path, marker_dt):
-    count = 0
-    with path.open(encoding="utf-8") as f:
-        for raw in f:
-            raw = raw.strip()
-            if not raw:
-                continue
-            ts_dt = _parse_ts(_json_obj(raw).get("ts"))
-            if ts_dt is not None and ts_dt > marker_dt:
-                count += 1
-    return count
+def _not_installed(config):
+    """The names of the parts that this computer does not have, when `modules_only` says that it has only some
+    modules of Gearbox. Without that key a missing part is a fault, and each source below reports it."""
+    if not config.get("modules_only"):
+        return set()
+    parts = {"routing-cadence": REPO_ROOT / "hooks" / "routing-cadence-check.py", "gearbox-drift": Path(GEARBOX),
+             "govrun": REPO_ROOT / "scripts" / "govrun.py", "memory-notes": CLAUDE_DIR / ".git"}
+    return {name for name, path in parts.items() if not path.exists()}
 
 
 def collect(config):
@@ -478,15 +475,18 @@ def collect(config):
     now = datetime.now(timezone.utc)
     alerts = []
     alerts += brain_alerts()
-    alerts += routing_cadence_alerts()
-    alerts += gearbox_drift_alerts()
-    alerts += govrun_alerts()
+    absent = _not_installed(config)
+    alerts += [] if "routing-cadence" in absent else routing_cadence_alerts()
+    alerts += [] if "gearbox-drift" in absent else gearbox_drift_alerts()
+    # The hook of the queue is an optional step of its module: "no hook file" is no fault there.
+    alerts += [a for a in ([] if "govrun" in absent else govrun_alerts())
+               if not (config.get("modules_only") and "DISARMED (no hook file" in a["text"])]
     alerts += live_probe_alerts(config, now=now)
     alerts += failed_job_alerts(config)
 
     behind = []
     behind += stale_plans_left_behind(config.get("snapshot", {}).get("plans", []))
-    notes, notes_alerts = memory_notes_left_behind()
+    notes, notes_alerts = ([], []) if "memory-notes" in absent else memory_notes_left_behind()
     behind += notes
     alerts += notes_alerts
     behind += misroutes_left_behind(now)

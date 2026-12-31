@@ -8,6 +8,7 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/board.css">
 <link rel="stylesheet" href="/today.css">
+<link rel="stylesheet" href="/viewer.css">
 </head>
 <body>
 <a class="skip" href="#asks">Skip to what waits for you</a>
@@ -18,22 +19,66 @@
     <p class="fresh" id="fresh" role="status"></p>
   </header>
   <div id="alarms" role="alert"></div>
+  <section class="boss" id="boss" aria-labelledby="boss-title" hidden>
+    <header class="boss-bar">
+      <div class="boss-id">
+        <span class="boss-pill" id="boss-pill"><i class="dot" aria-hidden="true"></i><span id="boss-title">Coordinator</span></span>
+        <p class="st" id="boss-state" role="status">Reading</p>
+      </div>
+      <div class="boss-acts">
+        <button class="act" type="button" data-do="start" hidden>Start</button>
+        <button class="act" type="button" data-do="pause" hidden>Pause</button>
+        <button class="act" type="button" data-do="resume" hidden>Resume</button>
+        <button class="act" type="button" data-do="stop" hidden>Stop</button>
+        <button class="act" type="button" id="check">Check tabs</button>
+        <button class="act" type="button" id="order-toggle" aria-expanded="false" aria-controls="boss-compose">Order</button>
+      </div>
+    </header>
+    <p class="checked" id="nobody"></p>
+    <p class="checked" id="checked" role="status"></p>
+    <div class="boss-compose" id="boss-compose" hidden>
+      <div class="send"><input id="order" maxlength="2000" autocomplete="off" aria-label="Tell the coordinator" placeholder="Write an order or a question"><button type="button" class="quiet" id="order-send" disabled>Send</button></div>
+    </div>
+    <p class="said" id="boss-said" role="alert"></p>
+    <details id="boss-last" hidden><summary id="boss-last-title">Last answer</summary><dl id="boss-talk"></dl></details>
+  </section>
   <h1 id="headline">Reading the open tabs</h1>
   <p class="jobline" id="jobline" hidden></p>
   <p class="advice" id="advice"></p>
   <p class="sentnote" id="sentnote" role="status"></p>
   <p class="told" id="told" role="status"></p>
+  <section class="cos-strip" id="cos-part" aria-labelledby="cos-title" hidden>
+    <div class="cos-main">
+      <div class="cos-head">
+        <span class="cos-tag">Morning brief</span>
+        <h2 id="cos-title"></h2>
+        <span class="cos-meta" id="cos-meta"></span>
+      </div>
+      <ul class="cos-chips" id="cos-chips"></ul>
+      <p class="cos-hl" id="cos-hl" hidden></p>
+    </div>
+    <button class="act cos-open" type="button" id="cos-open">Read brief</button>
+  </section>
   <ul class="index" id="index" aria-label="The questions" hidden></ul>
   <div class="asks" id="asks" tabindex="-1" aria-label="What waits for you"></div>
   <section class="part" id="tabs-part" hidden>
-    <h2>What each tab does</h2>
-    <p id="tally"></p>
-    <ul class="lines tabs" id="tabs"></ul>
+    <div class="part-head">
+      <div>
+        <h2>Open tabs</h2>
+        <p id="tally"></p>
+      </div>
+      <div class="tab-filters" id="tab-filters" role="group" aria-label="Filter tabs"></div>
+    </div>
+    <ul class="tab-grid" id="tabs"></ul>
     <button class="act fold" type="button" id="tabs-more" aria-expanded="false" aria-controls="tabs" hidden></button>
   </section>
   <section class="part" id="plans-part" hidden>
-    <h2>Plans today</h2>
-    <p>Each square is one session: full when it is done, a ring while it works, red with a bar when it stopped, empty before it starts. The square on its own is the merge.</p>
+    <div class="part-head">
+      <div>
+        <h2>Plans today</h2>
+        <p>Click any plan to open its full page here. Squares show sessions: filled done, pulsing active, red stopped, empty queued; last square is merge.</p>
+      </div>
+    </div>
     <div class="plans" id="plans"></div>
   </section>
   <details class="part fold-part" id="jobs-part" hidden>
@@ -41,22 +86,6 @@
     <p id="jobs-note"></p>
     <ul class="lines jobs" id="jobs"></ul>
   </details>
-  <section class="boss" id="boss" aria-labelledby="boss-title" hidden>
-    <header>
-      <h2 id="boss-title">Coordinator</h2>
-      <p class="st" id="boss-state" role="status">Reading</p>
-      <button class="act" type="button" id="check">Check all tabs now</button>
-      <button class="act" type="button" data-do="start" hidden>Start</button>
-      <button class="act" type="button" data-do="pause" hidden>Pause</button>
-      <button class="act" type="button" data-do="resume" hidden>Resume</button>
-      <button class="act" type="button" data-do="stop" hidden>Stop</button>
-    </header>
-    <p class="checked" id="nobody"></p>
-    <p class="checked" id="checked" role="status"></p>
-    <div class="send"><input id="order" maxlength="2000" autocomplete="off" aria-label="Tell the coordinator" placeholder="Write an order or a question"><button type="button" class="quiet" id="order-send" disabled>Send</button></div>
-    <p class="said" id="boss-said" role="alert"></p>
-    <details id="boss-last" hidden><summary id="boss-last-title">Last answer</summary><dl id="boss-talk"></dl></details>
-  </section>
   <details class="part fold-part over" id="past-part" hidden>
     <summary id="past-title">Already answered</summary>
     <ul class="lines" id="past"></ul>
@@ -71,6 +100,7 @@
   </details>
 </main>
 <script src="/message.js"></script>
+<script src="/viewer.js"></script>
 <script src="/today.js"></script>
 </body>
 </html>

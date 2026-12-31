@@ -176,19 +176,20 @@ keep the context from being compacted at a bad moment.
 ### One place for what waits for you
 
 Run Board shows the open questions of all your sessions, the state of each plan and each test
-run. It runs on your own computer.
+run. A click on a plan opens its page. It all runs on your own computer.
 
 <p align="center">
   <picture>
     <source media="(max-width: 500px) and (prefers-color-scheme: dark)" srcset="docs/assets/today-small-dark.png">
     <source media="(max-width: 500px)" srcset="docs/assets/today-small-light.png">
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/today-dark.png">
-    <img alt="The Today page of Run Board. One question waits: turn on discount codes for all customers now? It has three options, and the second one, for staff only for one week, is recommended. Below it stands what the session wrote." src="docs/assets/today-light.png" width="840">
+    <img alt="The Today page of Run Board. On top, the coordinator is on until 09:42 tomorrow, with the buttons Pause, Stop, Check tabs and Order. Below it, one question waits: turn on discount codes for all customers now? It has three options, and the second one, for staff only for one week, is recommended. Under the question stands what the session wrote." src="docs/assets/today-light.png" width="840">
   </picture>
 </p>
 
-`/coordinate` goes one step further: one session keeps your open plans in order and takes
-your answers to the sessions that asked.
+The bar on top is the coordinator: one session that keeps your open plans in order and takes
+your answers to the sessions that asked. You start it with `/coordinate` or, if you use Orca, on
+this page.
 
 **With [Orca](https://github.com/stablyai/orca)**, Run Board does more. Orca is an open-source app
 that runs many agents, each in its own tab. Orca runs the sessions, and Gearbox decides what

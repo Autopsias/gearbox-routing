@@ -122,6 +122,29 @@ def is_due(item, at=None):
     return item["status"] == OPEN and parse_due(item["due"]) <= (at or now())
 
 
+CADENCE_PATTERNS = (
+    ("Daily", re.compile(r"\b(daily|every day|each night|nightly)\b", re.I)),
+    ("Weekly", re.compile(r"\b(weekly|every monday|every week|each week|mondays)\b", re.I)),
+    ("Monthly", re.compile(r"\b(monthly|every month|monthly reset)\b", re.I)),
+    ("Periodic", re.compile(r"\b(biweekly|quarterly|cadence|periodic|recurring)\b", re.I)),
+)
+
+
+def cadence_of(item):
+    """Return a short cadence label for recurring/periodic follow-ups, or '' for one-off checks."""
+    explicit = str(item.get("recurring") or "").strip()
+    if explicit:
+        return explicit[0].upper() + explicit[1:]
+    check = str(item.get("check") or "")
+    if check.startswith("Re-booked"):
+        return "Re-booked"
+    blob = "%s %s" % (item.get("title") or "", check)
+    for label, pat in CADENCE_PATTERNS:
+        if pat.search(blob):
+            return label
+    return ""
+
+
 def runs_at(due, at=None):
     """The start of the daily runner that does this check. Sessions told the operator the due time."""
     start = max(parse_due(due), at or now())
@@ -200,6 +223,8 @@ def cmd_add(a):
         sys.exit("followup: --title and --check must not be empty")
     if a.key:
         item["key"] = a.key.strip()
+    if getattr(a, "recurring", None):
+        item["recurring"] = a.recurring.strip()
     with locked() as items:
         # --key: one OPEN item per key (a closed one no longer covers new work). Checked under the write lock.
         same = [i for i in items if a.key and i.get("key") == item["key"] and i["status"] == OPEN]
@@ -300,15 +325,20 @@ def cmd_edit(a):
         title = i["title"] if a.title is None else a.title.strip()
         check = i["check"] if a.check is None else a.check.strip()
         repo = i.get("repo", "") if a.repo is None else checkout(a.repo)
+        recurring = i.get("recurring", "") if getattr(a, "recurring", None) is None else a.recurring.strip()
         for old, new in a.replace or []:
             if not old or check.count(old) != 1:
                 sys.exit("followup: not changed. The check text must hold this part exactly once: %r" % old)
             check = check.replace(old, new)
-        if i["status"] != OPEN or not (title and check) or (title, check, repo) == (i["title"], i["check"], i.get("repo", "")):
-            sys.exit("followup: not changed. %s is %s; an open item needs a new --title, --check, --replace or "
+        if i["status"] != OPEN or not (title and check) or (title, check, repo, recurring) == (i["title"], i["check"], i.get("repo", ""), i.get("recurring", "")):
+            sys.exit("followup: not changed. %s is %s; an open item needs a new --title, --check, --replace, --recurring or "
                      "--repo, and neither text may be empty" % (i["id"], i["status"]))
         i.setdefault("was", []).append({"at": now().isoformat(), "title": i["title"], "check": i["check"], "repo": i.get("repo", "")})
         i.update(title=title, check=check, repo=repo)
+        if recurring:
+            i["recurring"] = recurring
+        else:
+            i.pop("recurring", None)
     print("%s corrected, due %s" % (i["id"], i["due"]))
     tell_run(i)
 
@@ -383,6 +413,7 @@ def main(argv=None):
                    help="needed for a date after today: what does not exist yet, and who or what makes it by --due")
     s.add_argument("--repo", default=os.getcwd(), help="full path of the checkout (default: this folder)")
     s.add_argument("--owner", action="store_true")
+    s.add_argument("--recurring", help="cadence for a recurring check (e.g. daily, weekly, monthly)")
     s.add_argument("--key", help="book at most one open item with this key; a repeat prints the open id")
     s = sub.add_parser("list")
     s.add_argument("--all", action="store_true")
@@ -405,6 +436,7 @@ def main(argv=None):
     s.add_argument("--title")
     s.add_argument("--check", help="the whole new check text")
     s.add_argument("--replace", nargs=2, action="append", metavar=("OLD", "NEW"), help="change one part of the check text")
+    s.add_argument("--recurring", help="set or clear (empty string) the recurring cadence")
     s.add_argument("--repo", help="full path of the checkout")
     s = sub.add_parser("drop")
     s.add_argument("id")

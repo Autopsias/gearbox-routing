@@ -414,6 +414,8 @@ def codex_gaps_alert(rows, rollouts, today, days):
 
 def collect(config):
     """-> {subscription_usage, alerts} (a partial snapshot). Raises if the prices are missing."""
+    if config.get("modules_only") and not any((root / BASELINE_REL).exists() for root in BASELINE_DIRS):
+        return {}  # the cost module, which has the prices, is not installed here
     base, write_mult = baseline()  # abort: without a cited price table nothing here is honest
     project_of = repo_matcher(config)
     now = time.time()

@@ -24,7 +24,7 @@ Then do [steps 2 to 4](#install): one Python package, the list of your repos, an
   <source media="(max-width: 500px) and (prefers-color-scheme: dark)" srcset="../assets/today-small-dark.png">
   <source media="(max-width: 500px)" srcset="../assets/today-small-light.png">
   <source media="(prefers-color-scheme: dark)" srcset="../assets/today-dark.png">
-  <img alt="The Today page of Run Board. One question waits: turn on discount codes for all customers now? It has three options, and the second one, for staff only for one week, is recommended. Below it stands what the session wrote." src="../assets/today-light.png" width="840">
+  <img alt="The Today page of Run Board. On top, the coordinator is on until 09:42 tomorrow, with the buttons Pause, Stop, Check tabs and Order. Below it, one question waits: turn on discount codes for all customers now? It has three options, and the second one, for staff only for one week, is recommended. Under the question stands what the session wrote." src="../assets/today-light.png" width="840">
 </picture>
 
 ## Use it
@@ -38,11 +38,31 @@ Then do [steps 2 to 4](#install): one Python package, the list of your repos, an
 
 | Tab | What it shows |
 |---|---|
-| **Today** | What waits for you: the questions of your plans, the dated checks that are due, and the repairs that wait for your approval |
+| **Today** | [What waits for you](#the-today-page), your open tabs, and the plans of today |
 | **Money** | What your sessions use, at API list prices |
 | **Projects** | Each repo, and [one building](#your-plans-as-a-building) for its plans and requirements |
-| **Follow-ups** | Your dated checks |
+| **Follow-ups** | Your dated checks by date, the ones that repeat, and the ones that you can probably drop |
 | **Test runs** | Each test run on your computer and in CI, now |
+
+## The Today page
+
+From top to bottom:
+
+1. **The coordinator.** The bar says if it runs, until when, and when it last read your tabs.
+   **Order** opens a field where you write to it. [What it does](#the-coordinator).
+2. **What waits for you.** The questions of your plans, the dated checks that are due, and the
+   repairs that wait for your approval. Choose an option, or write your own words, and send it.
+3. **Open tabs.** Each session is one card that says what it does now. The filter shows only
+   the ones that need you, work or wait.
+4. **Plans today.** Each plan has one square for each session. **Open plan** shows
+   [the page of the plan](../FIRST-PLAN.md#6-answer-the-question) over this one.
+
+<picture>
+  <source media="(max-width: 500px) and (prefers-color-scheme: dark)" srcset="../assets/tabs-and-plans-small-dark.png">
+  <source media="(max-width: 500px)" srcset="../assets/tabs-and-plans-small-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/tabs-and-plans-dark.png">
+  <img alt="The lower part of the Today page. Four open tabs are cards: one needs you, two work, one waits for another tab. Below them are two plans, Discount codes at checkout and Faster search. Each has its goal, a row of squares for its sessions and the button Open plan." src="../assets/tabs-and-plans-light.png" width="840">
+</picture>
 
 ## Cautions
 
@@ -76,6 +96,7 @@ Then do [steps 2 to 4](#install): one Python package, the list of your repos, an
 
    ```json
    {
+     "modules_only": true,
      "run_py": "~/.claude/skills/plan-execute/scripts/run.py",
      "repos": [
        {
@@ -88,9 +109,9 @@ Then do [steps 2 to 4](#install): one Python package, the list of your repos, an
    }
    ```
 
-   Change `name` and `path`, and keep the other lines. For a second repo, add a second `{ … }`
-   after a comma. Name only repos with a `_plans` folder: `/plan-builder` makes it with the first
-   plan.
+   Change `name` and `path`, and keep the other lines. `modules_only` stops notices
+   about parts of Gearbox that you did not install. For a second repo, add a second `{ … }` after
+   a comma. Name only repos with a `_plans` folder: `/plan-builder` makes it with the first plan.
 
 4. Start the two free jobs that keep the pages current:
 
@@ -161,9 +182,6 @@ under `"hooks"`, and keep your own entries.
 
 The page opens at `http://127.0.0.1:8790/`. Only your own computer can open it.
 
-On the Today page, the closed list **Agents can do this** can name parts that you did not install,
-for example `gearbox not found`. That is a known fault of a new setup. Ignore those lines.
-
 ## Your plans as a building
 
 Each project has a page that draws its plans as a building. A floor is a plan. A block is a
@@ -185,14 +203,23 @@ requirement, and it gets its colour from the last check of it.
 | A floor with a strong edge | This plan is at work now. |
 
 Choose a block to read its story and its proof. Drag the building to turn it, or change to
-the list.
+the list. A requirement that failed, or that no plan checked, also has two buttons:
 
 <picture>
-  <source media="(max-width: 500px) and (prefers-color-scheme: dark)" srcset="../assets/block-story-small-dark.png">
-  <source media="(max-width: 500px)" srcset="../assets/block-story-small-light.png">
-  <source media="(prefers-color-scheme: dark)" srcset="../assets/block-story-dark.png">
-  <img alt="One block is chosen: the price in the cart is the price that the customer pays. Its story stands beside the building: not met in plan 1, met in plan 2, each with its proof." src="../assets/block-story-light.png" width="840">
+  <source media="(max-width: 500px) and (prefers-color-scheme: dark)" srcset="../assets/block-gap-small-dark.png">
+  <source media="(max-width: 500px)" srcset="../assets/block-gap-small-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/block-gap-dark.png">
+  <img alt="One red block is chosen: a code works one time for each customer. It failed in plan 2, and no later plan checks it. Beside the building stand the buttons Prioritise for next plan and Start tab to plan/fix." src="../assets/block-gap-light.png" width="840">
 </picture>
+
+- **Prioritise for next plan** marks the requirement and puts it first in the list of the page. No
+  plan takes it by itself: name it when you build the next one.
+- **Start tab to plan/fix** opens a new session that works on it. It needs [Orca](#with-orca).
+
+Choose a floor to open the page of its plan.
+
+Below the building, each prototype that you tried has a card with its result. If it has a page or a
+picture, a button opens it. The documents of the project come after it.
 
 ## With Orca
 
@@ -207,6 +234,7 @@ Run Board and `/coordinate` work without it. With it, the pages can act on the t
 | Sessions in the list | Claude Code | Also Codex and Antigravity |
 | Your answer on the page | A `/coordinate` session carries it | Goes into the right tab at once |
 | Open the tab that asks | You do it | One click |
+| Start a session for a requirement that failed | You do it | One click |
 | The Start button on the Today page | No | Yes |
 
 Without Orca, sessions talk through the

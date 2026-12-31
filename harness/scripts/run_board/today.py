@@ -17,6 +17,7 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import coordinate_state as cs  # noqa: E402
+import cos_brief  # noqa: E402
 import owner_word as ow  # noqa: E402
 from context import closed, followup_story, last_words, news, question_text, story, wrote  # noqa: E402
 from fleet_items import Items, read as read_snapshot, shown as shown_job  # noqa: E402
@@ -212,8 +213,20 @@ def last_tabs(folders):
     return {batch.get(key): name for batch, name in sorted(batches, key=lambda b: b[0].get("at") or "") for key in ("orchestrator_terminal", "orchestrator_session_id")}
 
 
+def plan_goal(folder, manifest):
+    """One clear, plain-English sentence saying what the plan is trying to achieve."""
+    spec_path = folder / "spec.json"
+    spec = sj.load_dict(spec_path.read_text(encoding="utf-8", errors="replace")) or {} if spec_path.is_file() else {}
+    raw = str(spec.get("subtitle") or "").strip()
+    if not raw and isinstance(spec.get("explainer"), dict):
+        raw = str(spec["explainer"].get("recap") or "").strip()
+    if not raw:
+        raw = str(manifest.get("subtitle") or manifest.get("description") or "").strip()
+    return sentences(plain(raw), 180) if raw else ""
+
+
 def plan_row(name, folder, repo, tab, left):
-    """One plan: its sessions as squares, what it does now, and why it stands still when it does. None: it is finished."""
+    """One plan: its sessions as squares, plain-English goal, link state, and what it does now. None: it is finished."""
     manifest = sj.load_dict((folder / "manifest.json").read_text(encoding="utf-8")) or {}
     log, status = cs.events(folder / "run.ndjson"), {}
     ends = [r for _, r in log if r.get("event") in {"plan_land_complete", *cs.FINISHED}]
@@ -242,6 +255,7 @@ def plan_row(name, folder, repo, tab, left):
         shows = "still"
         now = plain(str(halt.get("reason") or "")) if halt.get("set") else tab["now"] if tab else "No open tab works on it"
     return {"still_since": tab["changed"] if tab and shows == "still" else None, "name": plain(manifest.get("title") or name), "plan": name, "repo": repo, "squares": squares, "done": done,
+            "goal": plan_goal(folder, manifest), "has_page": (folder / "PLAN.html").is_file(),
             "merge": "done" if by_hand else "stop" if merging and parked and not works else "run" if merging else "", "merging": merging, "shows": shows,
             "now": sentences(now), "tab": tab["name"] if tab and begun else None, "said_at": tab["said_at"] if tab and begun else None, "left_s": left if begun else None}
 
@@ -269,6 +283,8 @@ class Today:
         self.facts: dict[str, Any] = {"cards": [], "plans": [], "directions": [], "tabs": [], "coordinator": None, "read_at": None, "jobs": []}
         self.more: Any = list                          # gives the items of the projects (project_facts.py)
         self.contexts: dict[str, Any] = {}             # {the mark of a question's message: what stands behind it}; kept, so that it does not change under the reader
+        self.plan_pages: dict[tuple[str, str], Path] = {}
+        self.cos_dir = cos_brief.COS_OPS
         self.ledger_at = 0.0
 
     # ---- reading ----
@@ -416,6 +432,8 @@ class Today:
             row = plan_row(name, folder, key[0], tab, self.left.get(str(folder)))
             if row and not (key in items.merged() and still_merged(row, folder, ow.epoch(items.snap.get("generated_at")))):
                 job = items.still(*key) if row["shows"] == "still" and key not in asked else None
+                if row["has_page"]:
+                    self.plan_pages[key] = folder / "PLAN.html"
                 plans.append({**row, "job": job and job["id"]})
         shown += [{"request": None, **c} for c in fleet_cards(items, asked) + self.more()]
         plans.sort(key=lambda p: ({"still": 0, "works": 1, "waits": 2}[p["shows"]], p["left_s"] if p["left_s"] is not None else 1e9))
@@ -434,7 +452,7 @@ class Today:
         open_ = [c for c in cards_ if not c["sent"] or time.time() - c["sent"]["ts"] < SHOW_SENT_S]
         asks = {c["session"] for c in open_ if waiting([c])}
         tabs: list[dict[str, Any]] = [{**t, "does": "you"} if t["session"] in asks else t for t in facts["tabs"]]
-        return {**facts, "cards": open_, "waiting": waiting(open_), "repairs": [], "tabs": sorted(tabs, key=lambda t: (ORDER.index(t["does"]), -t["changed"])), "now": time.time()}
+        return {**facts, "cards": open_, "waiting": waiting(open_), "cos": cos_brief.summary(self.cos_dir), "repairs": [], "tabs": sorted(tabs, key=lambda t: (ORDER.index(t["does"]), -t["changed"])), "now": time.time()}
 
     def visit(self, body):
         """The owner wants to see the tab of one item, or of one job, in Orca (order of 2026-12-29). Returns an error text, or None."""

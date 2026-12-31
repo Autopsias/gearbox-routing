@@ -176,10 +176,10 @@ def test_a_prototype_waits_until_the_owner_said_something_and_a_damaged_record_s
     file = garden / "docs/spec/prototypes.json"
     file.write_text(json.dumps({"prototypes": [{**base, "id": "a", "question": "Is the dial clear?", "evidence": "a.html"}, {**base, "id": "b", "question": "Later?"}]}), encoding="utf-8")
     page = view(garden).page("/projects/garden-water")[1]
-    assert "Is the dial clear?" in page.split("The whole project")[0] and "<b>1</b> for you to look at" in page and "<b>1</b> to come" in page
+    assert "Is the dial clear?" in page.split("The whole project")[0] and "1 of 2 tried." in page and "<b>1</b> to come" in page
     file.write_text(json.dumps({"prototypes": [{**base, "id": "a", "question": "Is the dial clear?", "evidence": "a.html", "status": "yes"}]}), encoding="utf-8")
     page = view(garden).page("/projects/garden-water")[1]
-    assert "<b>1</b> for you to look at" in page and "</b> answered" not in page
+    assert "1 of 1 tried." in page and page.count('<li class="proto">') == 1
     file.write_text('{"prototypes": [', encoding="utf-8")
     assert "Not read: a record is damaged." in view(garden).page("/projects/garden-water")[1]
 

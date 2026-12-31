@@ -426,6 +426,13 @@ def test_collect_says_so_when_a_transcript_root_is_missing(tmp_path, monkeypatch
     assert len([a for a in part["alerts"] if "no codex transcripts" in a["text"]]) == 1
 
 
+def test_without_the_cost_module_only_a_full_setup_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(sub, "BASELINE_DIRS", (tmp_path,))
+    assert sub.collect({**config(tmp_path), "modules_only": True}) == {}
+    with pytest.raises(FileNotFoundError):
+        sub.collect(config(tmp_path))
+
+
 def test_prices_come_from_cost_audit_not_from_a_copy():
     base, mult = sub.baseline()
     assert base[OPUS][:3] == (5, 25, 0.5) and mult == {"main": 2.0, "sub": 1.25}

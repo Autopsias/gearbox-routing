@@ -9,7 +9,7 @@
 <script>/*orca-title-restore*/(function(){try{var t=sessionStorage.getItem('__orca_plan_title')||localStorage.getItem('__orca_plan_title:'+location.pathname);if(t)document.title=t;}catch(_){}})();</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;600;700&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap">
 
 <!--
   ===========================================================================
@@ -42,71 +42,71 @@
 
 <style>
   /* ==================================================================
-     DESIGN TOKENS — Aurora
-     Anthropic warm-ivory canvas · vivid orange accent voltage ·
-     terracotta editorial accent · Apple-grade typographic restraint.
+     DESIGN TOKENS — Unified Run Board Neutral + Crisp Teal
+     Aligned with Run Board (board.css) and First Mate (style.css).
      ================================================================== */
   :root {
-    /* surfaces — warm parchment, not white */
-    --bg:            #FAF9F5;
-    --bg-tint:       #F5F2EA;
+    /* surfaces — crisp mineral neutral */
+    --bg:            #F5F7F6;
+    --bg-tint:       #EAEFED;
     --surface:       #FFFFFF;
-    --surface-2:     #F5F2EA;
-    --surface-3:     #EDE9DF;
-    --surface-ink:   #14110D;
-    --surface-glass: rgba(250,249,245,0.78);
-    --border:        #E4DECE;
-    --border-strong: #D4CCBC;
-    --hairline:      rgba(60,50,30,0.07);
+    --surface-2:     #EAEFED;
+    --surface-3:     #DCE2DF;
+    --surface-ink:   #101916;
+    --surface-glass: rgba(245,247,246,0.84);
+    --border:        #DCE2DF;
+    --border-strong: #7E8C87;
+    --hairline:      rgba(16,25,22,0.08);
 
     /* text */
-    --text:          #1B1814;
-    --text-muted:    #69665F;  /* 4.5:1 on every light surface, incl. #F4EAD8 */
-    --text-subtle:   #6B675F;  /* was #938F85: 3.06:1 on --bg */
-    --text-on-ink:   #FAF9F5;
+    --text:          #101916;
+    --text-muted:    #43524D;
+    --text-subtle:   #5B6B65;
+    --text-on-ink:   #F5F7F6;
 
-    /* accents — vivid orange (voltage) + Anthropic terracotta (editorial) */
-    --accent:          #FF5900;
-    --accent-dark:     #B64000;  /* text: 4.5:1 on --accent-soft */
-    --accent-soft:     #FFE4D6;
-    --accent-ring:     rgba(255,89,0,0.18);
-    --terra:         #D97757;
-    --terra-dark:    #A14D32;  /* was #B55738: 3.85:1 on --terra-soft */
-    --terra-soft:    #F6E3D7;
-    --peach:         #FFC6A3;
+    /* accents — refined modern teal (shared with Run Board) */
+    --accent:          #0F766E;
+    --accent-dark:     #0B5D56;
+    --accent-ink:      #FFFFFF;
+    --accent-soft:     #E2F3F0;
+    --accent-ring:     rgba(15,118,110,0.22);
+    --terra:           #0F766E;
+    --terra-dark:      #0B5D56;
+    --terra-soft:      #E2F3F0;
+    --peach:           #99F6E4;
 
-    /* status — aligned to the accent palette where possible */
-    --todo:     #938F85;  --todo-bg: rgba(147,143,133,0.10);
-    --doing:    #C97800;  --doing-bg: rgba(201,120,0,0.12);
-    --done:     #027816;  --done-bg: rgba(2,120,22,0.12);  /* was #02911A: 3.38:1 as chip text */
-    --blocked:  #B43030;  --blocked-bg: rgba(180,48,48,0.12);
-    --deferred: #B7861B;  --deferred-bg: rgba(183,134,27,0.12);
-    --wontfix:  #686561;  --wontfix-bg: rgba(104,101,97,0.12);
-    --awaits:   #7C3AED;  --awaits-bg: rgba(124,58,237,0.12);
-    --partial:  #0B6FCB;  --partial-bg: rgba(11,111,203,0.12);
+    /* status */
+    --todo:     #5B6B65;  --todo-bg: rgba(91,107,101,0.12);
+    --doing:    #92400E;  --doing-bg: #FEF3C7;
+    --done:     #15803D;  --done-bg: #E3F5EB;
+    --blocked:  #C53030;  --blocked-bg: #FDECEB;
+    --deferred: #92400E;  --deferred-bg: #FEF3C7;
+    --wontfix:  #5B6B65;  --wontfix-bg: rgba(91,107,101,0.12);
+    --awaits:   #4338CA;  --awaits-bg: rgba(67,56,202,0.10);
+    --partial:  #0369A1;  --partial-bg: rgba(3,105,161,0.10);
 
     /* priority */
-    --p0: #B43030; --p1: #C97800; --p2: #6B7A3D; --p3: #938F85;
+    --p0: #C53030; --p1: #D97706; --p2: #0F766E; --p3: #5B6B65;
 
     /* model chips */
-    --sonnet:   #02167D;  --sonnet-bg: rgba(2,22,125,0.08);
-    --opus:     #B55738;  --opus-bg:   rgba(181,87,56,0.10);
-    --haiku:    #0F766E;  --haiku-bg:  rgba(15,118,110,0.10);
+    --sonnet:   #1D4ED8;  --sonnet-bg: rgba(29,78,216,0.09);
+    --opus:     #0F766E;  --opus-bg:   rgba(15,118,110,0.10);
+    --haiku:    #15803D;  --haiku-bg:  rgba(21,128,61,0.10);
     --fable:    #6D28D9;  --fable-bg:  rgba(109,40,217,0.10);
-    --codex:    #1F2937;  --codex-bg:  rgba(31,41,55,0.08);
+    --codex:    #334155;  --codex-bg:  rgba(51,65,85,0.09);
 
-    /* session accent — terracotta-adjacent for unified palette */
-    --session:    #D97757;  --session-bg: rgba(217,119,87,0.10);
+    /* session accent */
+    --session:    #0F766E;  --session-bg: #E2F3F0;
 
     /* shadows */
-    --shadow-sm: 0 1px 2px rgba(20,17,13,0.04);
-    --shadow:    0 1px 3px rgba(20,17,13,0.06), 0 6px 18px rgba(20,17,13,0.04);
-    --shadow-lg: 0 4px 12px rgba(20,17,13,0.08), 0 18px 40px rgba(20,17,13,0.06);
+    --shadow-sm: 0 1px 2px rgba(16,25,22,0.04);
+    --shadow:    0 1px 2px rgba(16,25,22,0.05), 0 6px 20px rgba(16,25,22,0.04);
+    --shadow-lg: 0 4px 12px rgba(16,25,22,0.08), 0 18px 40px rgba(16,25,22,0.06);
 
-    /* type */
-    --font-sans:    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
-    --font-serif:   'Instrument Serif', 'Iowan Old Style', 'Source Serif Pro', Georgia, 'Times New Roman', serif;
-    --font-mono:    'JetBrains Mono', ui-monospace, SFMono-Regular, 'SF Mono', Consolas, monospace;
+    /* type — unified with Run Board (display geometric sans + body + mono) */
+    --font-sans:    'Figtree', ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    --font-serif:   'Bricolage Grotesque', ui-sans-serif, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    --font-mono:    'JetBrains Mono', ui-monospace, SFMono-Regular, 'SF Mono', Menlo, monospace;
 
     /* radii */
     --r-sm: 6px; --r-md: 10px; --r-lg: 14px; --r-xl: 18px; --r-pill: 999px;
@@ -114,65 +114,66 @@
 
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
-      --bg:            #14110D;
-      --bg-tint:       #1B1814;
-      --surface:       #1B1814;
-      --surface-2:     #221E18;
-      --surface-3:     #2D2820;
-      --surface-ink:   #0A0907;
-      --surface-glass: rgba(20,17,13,0.78);
-      --border:        #332D24;
-      --border-strong: #4A4232;
-      --hairline:      rgba(255,250,240,0.06);
-      --text:          #FAF9F5;
-      --text-muted:    #C6BFA8;
-      --text-subtle:   #938F85;
-      --accent:          #FF7A33;
-      --accent-dark:     #FF5900;
-      --accent-soft:     rgba(255,89,0,0.16);
-      --accent-ring:     rgba(255,122,51,0.30);
-      --terra:         #E8907A;
-      --terra-dark:    #D97757;
-      --terra-soft:    rgba(217,119,87,0.16);
-      --todo:     #C6BFA8;  --todo-bg: rgba(198,191,168,0.10);
-      --doing:    #F0A832;  --doing-bg: rgba(240,168,50,0.14);
-      --done:     #5DC274;  --done-bg: rgba(93,194,116,0.14);
-      --blocked:  #F08080;  --blocked-bg: rgba(240,128,128,0.14);
-      --deferred: #E8C44A;  --deferred-bg: rgba(232,196,74,0.14);
-      --wontfix:  #938F85;  --wontfix-bg: rgba(147,143,133,0.14);
-      --awaits:   #B49CFF;  --awaits-bg: rgba(180,156,255,0.16);
-      --partial:  #5AB0F0;  --partial-bg: rgba(90,176,240,0.16);
-      --p0: #F08080; --p1: #F0A832; --p2: #B8C76B; --p3: #C6BFA8;
-      --sonnet: #7CA0FF; --sonnet-bg: rgba(124,160,255,0.14);
-      --opus:   #E8907A; --opus-bg:   rgba(232,144,122,0.14);
-      --haiku:  #5EEAD4; --haiku-bg:  rgba(94,234,212,0.14);
+      --bg:            #0C1110;
+      --bg-tint:       #141B19;
+      --surface:       #141B19;
+      --surface-2:     #1C2523;
+      --surface-3:     #24302D;
+      --surface-ink:   #070A09;
+      --surface-glass: rgba(12,17,16,0.82);
+      --border:        #283430;
+      --border-strong: #3C4D47;
+      --hairline:      rgba(237,243,241,0.07);
+      --text:          #EDF3F1;
+      --text-muted:    #AAB8B3;
+      --text-subtle:   #83948E;
+      --accent:          #2DD4BF;
+      --accent-dark:     #5EEAD4;
+      --accent-ink:      #071A17;
+      --accent-soft:     #132F2B;
+      --accent-ring:     rgba(45,212,191,0.28);
+      --terra:           #2DD4BF;
+      --terra-dark:      #5EEAD4;
+      --terra-soft:      #132F2B;
+      --todo:     #AAB8B3;  --todo-bg: rgba(170,184,179,0.12);
+      --doing:    #FCD34D;  --doing-bg: #2C210C;
+      --done:     #4ADE80;  --done-bg: #112A1D;
+      --blocked:  #F87171;  --blocked-bg: #351919;
+      --deferred: #FCD34D;  --deferred-bg: #2C210C;
+      --wontfix:  #83948E;  --wontfix-bg: rgba(131,148,142,0.14);
+      --awaits:   #A5B4FC;  --awaits-bg: rgba(165,180,252,0.14);
+      --partial:  #7DD3FC;  --partial-bg: rgba(125,211,252,0.14);
+      --p0: #F87171; --p1: #FCD34D; --p2: #2DD4BF; --p3: #AAB8B3;
+      --sonnet: #93C5FD; --sonnet-bg: rgba(147,197,253,0.14);
+      --opus:   #5EEAD4; --opus-bg:   rgba(94,234,212,0.14);
+      --haiku:  #4ADE80; --haiku-bg:  rgba(74,222,128,0.14);
       --fable:  #C4B5FD; --fable-bg:  rgba(196,181,253,0.14);
       --codex:  #94A3B8; --codex-bg:  rgba(148,163,184,0.16);
-      --session: #E8907A; --session-bg: rgba(232,144,122,0.14);
+      --session: #2DD4BF; --session-bg: #132F2B;
     }
   }
   :root[data-theme="dark"] {
-    --bg:#14110D; --bg-tint:#1B1814; --surface:#1B1814; --surface-2:#221E18;
-    --surface-3:#2D2820; --surface-ink:#0A0907; --surface-glass:rgba(20,17,13,0.78);
-    --border:#332D24; --border-strong:#4A4232; --hairline:rgba(255,250,240,0.06);
-    --text:#FAF9F5; --text-muted:#C6BFA8; --text-subtle:#938F85;
-    --accent:#FF7A33; --accent-dark:#FF5900; --accent-soft:rgba(255,89,0,0.16); --accent-ring:rgba(255,122,51,0.30);
-    --terra:#E8907A; --terra-dark:#D97757; --terra-soft:rgba(217,119,87,0.16);
-    --todo:#C6BFA8; --todo-bg:rgba(198,191,168,0.10);
-    --doing:#F0A832; --doing-bg:rgba(240,168,50,0.14);
-    --done:#5DC274; --done-bg:rgba(93,194,116,0.14);
-    --blocked:#F08080; --blocked-bg:rgba(240,128,128,0.14);
-    --deferred:#E8C44A; --deferred-bg:rgba(232,196,74,0.14);
-    --wontfix:#938F85; --wontfix-bg:rgba(147,143,133,0.14);
-    --awaits:#B49CFF; --awaits-bg:rgba(180,156,255,0.16);
-    --partial:#5AB0F0; --partial-bg:rgba(90,176,240,0.16);
-    --p0:#F08080; --p1:#F0A832; --p2:#B8C76B; --p3:#C6BFA8;
-    --sonnet:#7CA0FF; --sonnet-bg:rgba(124,160,255,0.14);
-    --opus:#E8907A; --opus-bg:rgba(232,144,122,0.14);
-    --haiku:#5EEAD4; --haiku-bg:rgba(94,234,212,0.14);
+    --bg:#0C1110; --bg-tint:#141B19; --surface:#141B19; --surface-2:#1C2523;
+    --surface-3:#24302D; --surface-ink:#070A09; --surface-glass:rgba(12,17,16,0.82);
+    --border:#283430; --border-strong:#3C4D47; --hairline:rgba(237,243,241,0.07);
+    --text:#EDF3F1; --text-muted:#AAB8B3; --text-subtle:#83948E;
+    --accent:#2DD4BF; --accent-dark:#5EEAD4; --accent-ink:#071A17; --accent-soft:#132F2B; --accent-ring:rgba(45,212,191,0.28);
+    --terra:#2DD4BF; --terra-dark:#5EEAD4; --terra-soft:#132F2B;
+    --todo:#AAB8B3; --todo-bg:rgba(170,184,179,0.12);
+    --doing:#FCD34D; --doing-bg:#2C210C;
+    --done:#4ADE80; --done-bg:#112A1D;
+    --blocked:#F87171; --blocked-bg:#351919;
+    --deferred:#FCD34D; --deferred-bg:#2C210C;
+    --wontfix:#83948E; --wontfix-bg:rgba(131,148,142,0.14);
+    --awaits:#A5B4FC; --awaits-bg:rgba(165,180,252,0.14);
+    --partial:#7DD3FC; --partial-bg:rgba(125,211,252,0.14);
+    --p0:#F87171; --p1:#FCD34D; --p2:#2DD4BF; --p3:#AAB8B3;
+    --sonnet:#93C5FD; --sonnet-bg:rgba(147,197,253,0.14);
+    --opus:#5EEAD4; --opus-bg:rgba(94,234,212,0.14);
+    --haiku:#4ADE80; --haiku-bg:rgba(74,222,128,0.14);
     --fable:#C4B5FD; --fable-bg:rgba(196,181,253,0.14);
     --codex:#94A3B8; --codex-bg:rgba(148,163,184,0.16);
-    --session:#E8907A; --session-bg:rgba(232,144,122,0.14);
+    --session:#2DD4BF; --session-bg:#132F2B;
   }
 
   /* RESET + BASE TYPE */
@@ -222,8 +223,8 @@
   header.page h1 {
     margin: 0 0 6px;
     font-family: var(--font-serif);
-    font-size: clamp(50px, 4.2vw, 110px); font-weight: 400;
-    line-height: 1.05; letter-spacing: -0.025em;
+    font-size: clamp(32px, 3vw, 52px); font-weight: 700;
+    line-height: 1.1; letter-spacing: -0.025em;
     color: var(--text); text-wrap: balance;
   }
   header.page h1 em { font-style: italic; color: var(--accent); }
@@ -269,11 +270,11 @@
     border-radius: var(--r-sm);
     font-family: var(--font-mono); font-size: clamp(16px, 1.1vw, 24px); font-weight: 600;
     text-decoration: none; background: var(--surface);
-    color: var(--text-muted); border: 1px solid var(--border);
+    color: var(--text-muted); border: 1px solid var(--border-strong);
     transition: all 0.12s; letter-spacing: 0.02em;
   }
   nav.session-strip .strip-chip:hover {
-    background: var(--accent); color: #1B1814; border-color: var(--accent);
+    background: var(--accent); color: var(--accent-ink); border-color: var(--accent);
     transform: translateY(-1px);
   }
   nav.session-strip .strip-chip[data-status="DOING"]    { background: var(--doing-bg); color: var(--doing); border-color: var(--doing); }
@@ -392,15 +393,15 @@
   }
   .achievement-title {
     font-family: var(--font-serif);
-    font-size: clamp(46px, 3.7vw, 100px); font-weight: 400;
+    font-size: clamp(28px, 2.5vw, 48px); font-weight: 700;
     color: var(--text); letter-spacing: -0.025em;
-    line-height: 1.1; text-wrap: balance;
+    line-height: 1.15; text-wrap: balance;
   }
-  .achievement-title em { font-style: italic; color: var(--accent); font-weight: 400; }
+  .achievement-title em { font-style: normal; color: var(--accent); font-weight: 700; }
   .achievement-counter { display: flex; flex-direction: column; align-items: flex-end; }
   .achievement-num {
     font-family: var(--font-serif);
-    font-size: clamp(68px, 5.8vw, 150px); font-weight: 400;
+    font-size: clamp(44px, 4vw, 84px); font-weight: 700;
     color: var(--accent); line-height: 1;
     font-variant-numeric: tabular-nums; letter-spacing: -0.025em;
   }
@@ -426,13 +427,13 @@
   svg.phase-journey .pj-count-pct { font-family: var(--font-sans); font-size: 11px; fill: var(--accent); font-weight: 700; }
   .achievement-narrative {
     margin-top: 24px;
-    font-family: var(--font-serif);
-    font-size: clamp(19px, 1.5vw, 32px); font-style: italic;
-    color: var(--text); line-height: 1.5;
-    padding: 18px 24px;
+    font-family: var(--font-sans);
+    font-size: clamp(16px, 1.25vw, 22px); font-style: normal;
+    color: var(--text); line-height: 1.55;
+    padding: 16px 22px;
     background: var(--bg-tint);
     border-radius: var(--r-md);
-    border-left: 3px solid var(--accent);
+    border: 1px solid var(--border);
     position: relative;
   }
   .achievement-narrative strong {
@@ -643,7 +644,7 @@
   }
   .cat-filter:hover { background: var(--surface-2); color: var(--text); transform: translateY(-1px); }
   .cat-filter.active {
-    background: var(--accent); color: #1B1814;
+    background: var(--accent); color: var(--accent-ink);
     border-color: var(--accent); box-shadow: 0 1px 3px var(--accent-ring);
   }
   .filters-col { min-width: 0; }
@@ -1059,7 +1060,7 @@
     text-decoration: none; line-height: 1.2;
   }
   .btn-primary {
-    background: var(--accent); color: #1B1814; border-color: var(--accent);
+    background: var(--accent); color: var(--accent-ink); border-color: var(--accent);
     box-shadow: 0 1px 3px var(--accent-ring);
   }
   .btn-primary:hover { background: var(--accent-dark); border-color: var(--accent-dark); transform: translateY(-1px); box-shadow: 0 4px 10px var(--accent-ring); }
@@ -1101,7 +1102,7 @@
   pre.prompt-text::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 4px; }
   /* legacy class used by JS for prompt copy */
   .copy-btn {
-    background: var(--accent); color: #1B1814; border: 0;
+    background: var(--accent); color: var(--accent-ink); border: 0;
     padding: 4px 12px; border-radius: var(--r-sm); cursor: pointer;
     font-size: 10.5px; font-weight: 700;
     text-transform: uppercase; letter-spacing: 0.06em;
@@ -1248,9 +1249,10 @@
   /* Decision hotspots — additive, static section (no JS). Omitted entirely
      from the build when no item carries tweak_likelihood. */
   .decision-hotspots {
-    background: var(--surface); border: 1px solid var(--hairline);
-    border-left: 4px solid var(--accent); border-radius: var(--r-md);
-    padding: 20px 26px; margin-bottom: 24px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    padding: 22px 26px; margin-bottom: 24px;
+    box-shadow: var(--shadow-sm);
   }
   .decision-hotspots h2.section { margin-top: 0; }
   .hotspot-list { list-style: none; margin: 10px 0 0; padding: 0; }
@@ -1335,7 +1337,7 @@
   .up-next .next-meta { color: var(--text-muted); font-size: 16px; }
   .up-next .next-line a.next-open {
     margin-left: auto; display: inline-flex; align-items: center; min-height: 44px; padding: 0 22px;
-    border: none; border-radius: var(--r-md); background: var(--accent); color: #1B1814; /* dark ink: white on this orange is under 3:1 */
+    border: none; border-radius: var(--r-md); background: var(--accent); color: var(--accent-ink); /* dark ink: white on this orange is under 3:1 */
     font-size: 16px; font-weight: 600;
   }
   .up-next .next-line a.next-open:hover { box-shadow: 0 0 0 3px var(--accent-ring); }
@@ -1397,10 +1399,9 @@
   /* === HARDENING READINESS BANNER — top-of-page signal before execution === */
   .hardening-banner {
     display: flex; align-items: center; flex-wrap: wrap; gap: 10px 18px;
-    padding: 16px 22px; margin-bottom: 18px;
+    padding: 14px 20px; margin-bottom: 18px;
     border-radius: var(--r-lg);
     border: 1px solid var(--border);
-    border-left-width: 5px;
     background: var(--surface);
     box-shadow: var(--shadow-sm);
     font-size: 15px; line-height: 1.45;
@@ -1433,7 +1434,7 @@
     background: var(--done); color: #FFFFFF;
   }
   .hardening-banner[data-hardening-state="stale"] .hardening-badge {
-    background: var(--doing); color: #1B1814;
+    background: var(--doing); color: #FFFFFF;
   }
   .hardening-banner[data-hardening-state="blocked"] .hardening-badge {
     background: var(--blocked); color: #FFFFFF;

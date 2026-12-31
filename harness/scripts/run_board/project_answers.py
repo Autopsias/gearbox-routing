@@ -47,7 +47,7 @@ def items(p):
                 QUESTION % (q["id"], p["name"], p["spec"], " ".join([q["title"], q["more"]])), now=stops_now(q, p["plans"])) for q in p["questions"] if q["who"] == "you"]
     for r in p["prototypes"] or []:
         if to_look(r):
-            shown = next((i for i, f in enumerate(p["files"]) if f[2] == "look" and f[0] == str(r.get("id"))), None)
+            shown = next((i for i, f in enumerate(p["files"]) if f[2] == "look" and f[0] == str(r.get("id")) and f[3:] == (r["folder"],)), None)
             look = str(r.get("owner_look") or "")
             last = look.partition("waiting:")[2].strip()                              # what the owner said at the last look
             out.append(item(p, str(r.get("id")), str(r["question"]), ["Agents made this for you. Look at it, then decide." if not last else "Agents changed it. Look at it again, then decide.",

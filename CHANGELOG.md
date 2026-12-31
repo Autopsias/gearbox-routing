@@ -14,6 +14,16 @@ All notable changes to the Gearbox routing policy and framework. Format follows
   give on the page to the sessions that asked. [What Orca adds](docs/modules/run-board.md#with-orca).
 - The README shows the [building](docs/modules/run-board.md#your-plans-as-a-building): the plans of a project as
   floors, and its requirements as blocks.
+- **New look of the Run Board pages and of the plan page.** The [Today page](docs/modules/run-board.md#the-today-page)
+  starts with the coordinator and its buttons. Your tabs are cards, and each plan opens on the
+  same page. The page of a plan (`PLAN.html`) has the same look. Run Board also
+  shows your older plans in it, and does not change their files.
+- **The page of a project shows its prototypes:** the result of each one, and a button that opens it.
+- **Two buttons for a requirement that failed:** mark it for the next plan, or start a session for it.
+- **The Follow-ups page** groups the checks by date, and shows apart the ones that repeat and
+  the ones that you can probably drop.
+- `modules_only` in `fleet.config.json` stops notices about parts that you did not install. New
+  setups have it. In an older `fleet.config.json`, add `"modules_only": true`.
 
 ### Changed (2026-12-31)
 - **The README** says first what Gearbox is, then shows a run where a check refuses “done”.

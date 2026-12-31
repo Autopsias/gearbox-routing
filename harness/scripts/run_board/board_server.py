@@ -29,15 +29,18 @@ import threading
 import time
 import traceback
 import webbrowser
+from urllib.parse import unquote
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import cos_brief  # noqa: E402
 import fleet_pages  # noqa: E402
 import local_runs  # noqa: E402
 import open_count  # noqa: E402
+import plan_view  # noqa: E402
 import queue_line  # noqa: E402
 from ci_runs import CiRuns  # noqa: E402
 from coordinator import Coordinator  # noqa: E402
@@ -69,6 +72,8 @@ FILES = {"/": (HERE / "today.html", "text/html; charset=utf-8"),
          "/today.js": (HERE / "today.js", "text/javascript; charset=utf-8"),
          "/projects.css": (HERE / "projects.css", "text/css; charset=utf-8"),
          "/projects.js": (HERE / "projects.js", "text/javascript; charset=utf-8"),
+         "/viewer.css": (HERE / "viewer.css", "text/css; charset=utf-8"),
+         "/viewer.js": (HERE / "viewer.js", "text/javascript; charset=utf-8"),
          "/board.css": (HERE / "board.css", "text/css; charset=utf-8"),
          "/board.js": (HERE / "board.js", "text/javascript; charset=utf-8"),
          **{"/fonts/%s.woff2" % name: (FONTS / ("%s.woff2" % name), "font/woff2")
@@ -268,13 +273,15 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):       # noqa: A002 — the base class names it so; a line each 2 s helps nobody
         pass
 
-    def _send(self, code, body, ctype, policy=None):
+    def _send(self, code, body, ctype, policy=None, frame="DENY"):
         self.send_response(code)
         for name, value in (("Content-Type", ctype), ("Content-Length", str(len(body))), ("Cache-Control", "no-store"),
-                            ("X-Frame-Options", "DENY"), ("X-Content-Type-Options", "nosniff"),
+                            ("X-Frame-Options", frame), ("X-Content-Type-Options", "nosniff"),
                             ("Content-Security-Policy", policy or "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
-                             "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")):
+                             "connect-src 'self'; img-src 'self' data:; media-src 'self'; frame-src 'self'; object-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")):
             self.send_header(name, value)
+        if ctype == "font/woff2":                       # a plan page has no origin of its own (sandbox), and a font needs a leave for that
+            self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.wfile.write(body)
 
@@ -288,10 +295,50 @@ class Handler(BaseHTTPRequestHandler):
         self._send(403, b"foreign Host header", "text/plain")
         return False
 
+    def _view_policy(self, ctype, media):
+        """Strict CSP for /view/* responses: sandbox every HTML/SVG (opaque origin, never allow-same-origin); keep PDF renderable."""
+        if ctype == "application/pdf" or media == "pdf":
+            return "default-src 'none'; object-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+        if ctype.startswith("text/html"):
+            return ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                    "img-src data:; media-src data:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+        if ctype == "image/svg+xml":
+            return "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+        return "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+
+    def _view(self, path):
+        """Serve scoped read-only files (COS morning brief, active PLAN.html, project documents/visuals/videos) for the in-page drawer."""
+        board = self.server.board
+        if path == "/view/cos/latest":
+            data = cos_brief.view_html(getattr(board.today, "cos_dir", cos_brief.COS_OPS))
+            if data is None:
+                return self._send(404, b"No recent COS morning brief available.", "text/plain; charset=utf-8")
+            csp = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+            return self._send(200, data, "text/html; charset=utf-8", policy=csp, frame="SAMEORIGIN")
+        parts = [unquote(p) for p in path.split("/")[2:]]
+        if len(parts) == 3 and parts[0] == "plan":
+            repo, plan_name = parts[1], parts[2]
+            found = getattr(board.today, "plan_pages", {}).get((repo, plan_name))
+            if found is None and hasattr(board.projects, "plan_page"):
+                found = board.projects.plan_page(repo, plan_name)
+            if not found or not Path(found).is_file():
+                return self._send(404, b"Plan page not found.", "text/plain; charset=utf-8")
+            csp = self._view_policy("text/html", "iframe").replace("font-src data:", "font-src data: http://%s" % self.headers["Host"])
+            return self._send(200, plan_view.page(found), "text/html; charset=utf-8", policy=csp, frame="SAMEORIGIN")
+        if len(parts) == 3 and parts[0] == "project" and parts[2].isdigit():
+            found = board.projects.view_file(parts[1], int(parts[2])) if hasattr(board.projects, "view_file") else None
+            if not found:
+                return self._send(404, b"File not found.", "text/plain; charset=utf-8")
+            file_path, ctype, media = found
+            return self._send(200, file_path.read_bytes(), ctype, policy=self._view_policy(ctype, media), frame="SAMEORIGIN")
+        return self._send(404, b"not found", "text/plain")
+
     def do_GET(self):
         if not self._own_host():
             return None
         path = re.sub(r"[?#].*", "", self.path)
+        if path.startswith("/view/"):
+            return self._view(path)
         if path == "/state.json":
             return self._json(200, self.server.board.state())
         if path == "/today.json":
@@ -318,7 +365,7 @@ class Handler(BaseHTTPRequestHandler):
         or /open with {"project": address, "file": its place in the list}: show a file of a project (project_facts.py)."""
         if not self._own_host():
             return None
-        if self.path not in ("/order", "/pick", "/check", "/visit", "/coordinator", "/followup", "/start", "/open"):
+        if self.path not in ("/order", "/pick", "/check", "/visit", "/coordinator", "/followup", "/start", "/open", "/prioritize", "/start-req"):
             return self._send(404, b"not found", "text/plain")
         kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         sent = (self.headers.get("X-Board-Token") or "").encode()
@@ -332,6 +379,12 @@ class Handler(BaseHTTPRequestHandler):
         board = self.server.board
         if self.path == "/open":
             problem = board.projects.open(body)
+            return self._json(409 if problem else 200, {"error": problem} if problem else {})
+        if self.path == "/prioritize":
+            is_on, problem = board.projects.prioritize(body)
+            return self._json(409 if problem else 200, {"error": problem} if problem else {"prioritized": is_on})
+        if self.path == "/start-req":
+            problem = board.projects.start_req(body, board.starts)
             return self._json(409 if problem else 200, {"error": problem} if problem else {})
         if self.path in ("/pick", "/followup") and getattr(board, "copy", False):       # they write the real record and ledger
             return self._json(409, {"error": "This is a test copy of the page, so it takes no answer."})

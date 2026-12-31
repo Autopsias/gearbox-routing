@@ -72,3 +72,16 @@ def test_an_old_snapshot_without_followups_still_renders():
     snap = R.load(HERE / "fixtures" / "snapshot.realistic.json")
     del snap["followups"]  # the snapshot on disk before the first post-deploy run
     assert "Every check booked for a later day" in P.followups_page(snap)
+
+
+def test_the_page_names_only_the_routines_that_this_computer_has(ledger, monkeypatch):
+    ledger(id="one001")
+    snap = snapshot.build({"repos": []}, collectors=("collect_followups",))
+    monkeypatch.setattr(P.followup_view.schedule, "installed", lambda job: False)
+    new = P.followups_page(snap)
+    assert "Always-on" not in new and "+ 0 jobs" in new and "No daily runner ran yet" in new
+    monkeypatch.setattr(P.followup_view.schedule, "installed", lambda job: job == "disk-snapshot")
+    followup.LEDGER.with_name("last-run").write_text("2026-12-08T08:00")
+    full = P.followups_page(snap)
+    assert "Disk snapshot" in full and "Follow-up runner" in full and "Fleet snapshot" not in full
+    assert "+ 2 jobs" in full and "automatically at 09:07" in full
