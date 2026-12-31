@@ -1,5 +1,6 @@
 {
   "run_py": "~/.claude/skills/plan-execute/scripts/run.py",
+  "modules_only": true,
   "repos": [
     {
       "name": "your-private-harness",

@@ -224,7 +224,7 @@ def build_step_command(step: dict, effective_cap: int, *, govrun: str, max_wait:
     else:
         raise ValueError(f"unknown step kind: {kind!r}")
     # semgrep under taskpolicy -b ran 16 times slower (528 s against 33 s) and passed its 3 h cap.
-    low_prio = [] if kind == "sast" else ["taskpolicy", "-b"]
+    low_prio = [] if kind == "sast" else ["taskpolicy", "-b"] if sys.platform == "darwin" else ["nice", "-n", "19"]
     return [govrun, "--class", "ci", "--cores", str(step.get("cores", 1)), "--max-wait", str(wait_s), "--max-run", str(cap), "--", *low_prio, *inner], env_extra
 
 

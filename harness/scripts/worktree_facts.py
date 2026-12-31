@@ -6,14 +6,14 @@ plan close-out and the daily clean-up never disagree about "merged". Reads only.
 import glob
 import json
 import os
-import shutil
 import subprocess
 import sys
 
+from orca_path import never_here, orca_path
 from worktree_archive import git
 
 LSOF_TIMEOUT_S = 60
-ORCA = shutil.which("orca") or "/Applications/Orca.app/Contents/Resources/bin/orca"  # launchd has a short PATH
+ORCA = orca_path()
 IN_USE = "a process has a file open in it"
 TAB_OPEN = "an Orca tab is open in it"
 NO_TABS = "Orca gave no list of its open tabs"
@@ -298,9 +298,12 @@ def open_files(path):
 
 def open_tabs():
     """The folders with an open Orca tab, or None when Orca gave no full list (the app is closed).
+    None of them on a computer that never had Orca.
     A tab can be open in a folder that no process uses: its session works elsewhere, or it sleeps.
     Orca closes the tab, and stops its session, when the folder goes."""
     found = set()
+    if never_here(ORCA):
+        return found
     for kind in ("terminal", "agent"):  # terminals only; then chats and sleeping sessions too
         try:
             r = subprocess.run([ORCA, kind, "list", "--json"], capture_output=True, text=True, timeout=60, check=True)

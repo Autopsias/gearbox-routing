@@ -142,8 +142,9 @@ def provenance(manifest, session):
 
 
 def routing_version(ssot_text):
-    m = re.search(r"^version:\s*(\d+)", ssot_text or "", re.M)
-    return int(m.group(1)) if m else None
+    """50 for `version: 50`; "2.11.0" for the quoted semver of the public policy file."""
+    m = re.search(r"^version:\s*[\"']?(\d+(?:\.\d+)*)", ssot_text or "", re.M)
+    return (int(m[1]) if m[1].isdigit() else m[1]) if m else None
 
 
 class _Refused(Exception):

@@ -189,7 +189,7 @@
     }
     if (m.free_gb !== null) {
       html += meter("Memory", Math.max(0, m.free_gb - m.reserve).toFixed(1) + " GB", "free for tests", m.total_gb, "GB", [
-        ["queue", u.queue.gb, "Queue"], ["tests", u.tests.gb, "Other tests"], ["rest", Math.max(0, m.total_gb - m.free_gb - u.queue.gb - u.tests.gb), "Other apps"]], "The Mac has " + m.total_gb + " GB. " + m.reserve + " GB more always stays free.");
+        ["queue", u.queue.gb, "Queue"], ["tests", u.tests.gb, "Other tests"], ["rest", Math.max(0, m.total_gb - m.free_gb - u.queue.gb - u.tests.gb), "Other apps"]], "This computer has " + m.total_gb + " GB. " + m.reserve + " GB more always stays free.");
     }
     var aws = state.runs.filter(function (r) { return r.place === "aws"; });
     var machines = aws.reduce(function (n, r) { return n + r.jobs.filter(function (j) { return j.state === "running" && j.place === "aws"; }).length; }, 0);
@@ -213,7 +213,7 @@
       { id: "line", title: "Waits in the queue", runs: line, note: "They start in this order. A smaller run can pass one that waits for memory, until that one has waited 10 minutes." },
       { id: "free", title: "Runs outside the queue", few: true, runs: some(function (r) { return r.place === "mac" && !r.in_queue && r.kind !== "ci"; }),
         note: "They started without the queue. The queue counts their memory before it starts a run." },
-      { id: "mac-ci", title: "CI on this Mac", runs: some(function (r) { return r.place === "mac" && r.kind === "ci"; }) },
+      { id: "mac-ci", title: "CI on this computer", runs: some(function (r) { return r.place === "mac" && r.kind === "ci"; }) },
       { id: "aws", title: "CI on AWS", runs: some(function (r) { return r.place === "aws" || r.why === "aws"; }), none: awsIdle() },
       { id: "github", title: "CI on GitHub machines", runs: some(function (r) { return r.place === "github"; }) }
     ].filter(function (g) { return g.runs.length || g.none; });
@@ -283,7 +283,7 @@
     var others = all.filter(function (r) { return r.state === "queued" && !r.in_queue; }).length;
     var why = line.length ? { memory: " for memory", cpu: " for the processor", place: " for a free place" }[line[0].why] || "" : "";
     $("headline").textContent = line.length ? plural(line.length, "run waits", "runs wait") + (line.length > 1 && why ? ", the first one" : "") + why :
-      others ? plural(others, "CI run waits", "CI runs wait") : works ? "Nothing waits, " + plural(works, "run works", "runs work") : state.github.old ? "Nothing runs on this Mac" : "Nothing runs now";
+      others ? plural(others, "CI run waits", "CI runs wait") : works ? "Nothing waits, " + plural(works, "run works", "runs work") : state.github.old ? "Nothing runs on this computer" : "Nothing runs now";
     var html = !all.length && last ? '<p>' + link(last.url, repo(last.repo)) + ' <span class="word ' + esc(last.state) + '">' + (last.state === "ended" ? "ended" : (WORDS[last.state] || esc(last.state)).toLowerCase()) + "</span> " + dur(now() - last.finished_at) + " ago.</p>" : advice(line, bad.length);
     put("advice", html);
     put("failures", bad.map(function (r) { return '<li><a href="#' + esc(r.id) + '" data-show="' + esc(r.id) + '"><b>' + esc(repo(r.repo)) + "</b> " + esc(failure(r)) + "</a></li>"; }).join(""));
@@ -310,7 +310,7 @@
       rows.map(function (r) {
         var run = what(r) + (r.times > 1 ? ", " + r.times + " times" : "");
         return '<tr><td><span class="word ' + esc(r.state) + '">' + (WORDS[r.state] || esc(r.state)) + "</span></td><td><b>" + link(r.url, repo(r.repo)) + '</b></td><td title="' + esc(run) + '">' + esc(run) +
-          '</td><td title="' + esc(who(r)) + '">' + esc(who(r)) + "</td><td>" + (r.place === "mac" ? "Mac" : r.place === "aws" ? "AWS" : "GitHub") +
+          '</td><td title="' + esc(who(r)) + '">' + esc(who(r)) + "</td><td>" + (r.place === "mac" ? "Here" : r.place === "aws" ? "AWS" : "GitHub") +
           "</td><td>" + dur(r.finished_at - (r.started_at || r.queued_at)) + '</td><td data-ago="' + r.finished_at + '"></td></tr>';
       }).join("") + "</tbody></table>" + (state.finished.length > SHOWN ? '<button type="button" class="all" data-key="more-ended" data-more="ended">' + (more.ended ? "Show fewer" : "Show all " + state.finished.length) + "</button>" : "");
     if (rows.some(function (r) { return r.state === "ended"; })) { html = '<p class="note">“No result” means that only the session has the output, so the board cannot see if the test passed.</p>' + html; }
@@ -385,7 +385,7 @@
     Object.keys(state.problems).forEach(function (k) { alarms.push("A part of the board fails (" + esc(k) + "): " + esc(state.problems[k])); });
     put("alarms", alarms.map(function (a) { return '<p class="alarm">' + a + "</p>"; }).join(""));
     $("fresh").className = "fresh" + (alarms.length || old ? " stale" : "");
-    var text = "Mac " + (state.mac.scanned_at ? dur(t - state.mac.scanned_at) + " ago" : "now") + ", " +
+    var text = "This computer " + (state.mac.scanned_at ? dur(t - state.mac.scanned_at) + " ago" : "now") + ", " +
       (g.old ? "GitHub " + (g.repos - g.waits) + " of " + g.repos + " repos" : g.checked_at ? "GitHub " + dur(t - g.checked_at) + " ago" : "GitHub gave no answer yet");
     if ($("fresh").textContent !== text) { $("fresh").textContent = text; }
   }

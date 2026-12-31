@@ -114,3 +114,26 @@ def test_a_failed_test_cannot_be_accepted(tmp_path, monkeypatch):
     assert out["action"] == "land-parked" and "accept_with" not in out, out
     out = land.CLI["land-verify"](str(iso["plan_dir"]), SimpleNamespace(decision="verified-on-box", note="merge it"))
     assert out["action"] == "error", out
+
+
+def test_the_owner_accepts_a_failed_review_while_the_repair_session_has_not_started(tmp_path, monkeypatch):
+    """2026-12-30: the owner's "merge anyway" was refused because a new repair round was announced."""
+    review = tp.gate("exit 1", env_allowlist=tr.REVIEW_ENV, at_land=True)
+    review["argv"].append("llm_review_gate.py")
+    fx, iso, edge = tr.built(tmp_path, monkeypatch, gates={"llm-review-high": review, "code-review-gate": tp.gate("true")},
+                             plan_gates=("llm-review-high",))
+    assert tr.land(iso)["action"] == "land-repair"
+    out = land.CLI["land-verify"](str(iso["plan_dir"]), SimpleNamespace(decision="verified-on-box", note="merge it anyway"))
+    assert out["action"] == "pr-ready", out
+
+
+def test_a_started_repair_or_a_failed_test_is_not_accepted_while_a_repair_waits(monkeypatch):
+    st = {"state": "repairing", "gate_key": "k", "gates_key": "k",
+          "repair": {"rounds": [{"directive": {"add_session": {"sid": "lr1"}}}]},
+          "gates": [{"gate_id": g, "outcome": "fail"} for g in ("llm-review-high", "z-test")]}
+    status = {"now": "TODO"}
+    monkeypatch.setattr(lhm.lsg, "_status", lambda *_a: status["now"])
+    assert lhm.red_reviews(st, "p") == (["llm-review-high"], "k")   # the red test stays red
+    assert lhm.red_reviews({**st, "gates_key": "old"}, "p") is None
+    for status["now"] in ("DOING", "DONE", "BLOCKED"):
+        assert lhm.red_reviews(st, "p") is None, status

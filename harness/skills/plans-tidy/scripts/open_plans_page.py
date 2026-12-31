@@ -278,7 +278,9 @@ document.querySelectorAll('.copy-btn').forEach(b => b.addEventListener('click', 
 def orca_path():
     """The Orca command, or None: without Orca the page and the numbers work, and no tab gets a name."""
     app = "/Applications/Orca.app/Contents/Resources/bin/orca"
-    return shutil.which("orca") or (app if os.path.exists(app) else None)
+    # On Linux a bare `orca` is mostly the screen reader of GNOME, and a call starts it. Only the terminals of Orca put its own command first.
+    name = "orca-ide" if sys.platform.startswith("linux") and not os.environ.get("ORCA_TERMINAL_HANDLE") else "orca"
+    return shutil.which(name) or (app if os.path.exists(app) else None)
 
 
 def orca_call(*a, limit=90):

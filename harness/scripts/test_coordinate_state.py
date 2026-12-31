@@ -214,3 +214,20 @@ def test_a_headless_run_is_no_tab(tmp_path):
     for name, entry in (("tab", {"entrypoint": "cli"}), ("old", {}), ("run", {"entrypoint": "sdk-cli"})):       # `claude -p` writes "interactive" too
         (folder / f"{name}.json").write_text(json.dumps({"sessionId": name, "kind": "interactive", "status": "idle", "statusUpdatedAt": 1, **entry}), encoding="utf-8")
     assert {t["sessionId"] for t in cs.tabs(tmp_path, "-")} == {"tab", "old"}
+
+
+def test_without_orca_the_open_sessions_come_from_claude_code(tmp_path, monkeypatch, capsys):
+    (tmp_path / ".claude" / "sessions").mkdir(parents=True)
+    (tmp_path / ".claude" / "projects" / "p").mkdir(parents=True)
+    for name in ("shop", "me", "closed"):
+        (tmp_path / ".claude" / "sessions" / f"{name}.json").write_text(json.dumps(
+            {"sessionId": name, "name": name, "cwd": "/work/shop", "kind": "interactive", "status": "idle", "statusUpdatedAt": 1}), encoding="utf-8")
+        (tmp_path / ".claude" / "projects" / "p" / f"{name}.jsonl").write_bytes(b"\n".join([
+            said("assistant", 100, [{"type": "text", "text": "The first report."}]), said("assistant", 200, [{"type": "text", "text": "Session 3 is done."}]),
+            said("assistant", 300, [{"type": "tool_use", "id": "t", "name": "Bash", "input": {}}])]))
+    monkeypatch.setattr(cs, "runs", lambda rec: rec["name"] != "closed")
+    trees = cs.claude_sessions(tmp_path, "me")
+    assert [t["path"] for t in trees] == ["/work/shop"]
+    cs.show_sessions(trees)
+    shown = capsys.readouterr().out
+    assert "- shop | idle | /work/shop" in shown and shown.rstrip().endswith("Session 3 is done.")

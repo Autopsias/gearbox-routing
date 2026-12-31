@@ -1,113 +1,151 @@
-# Harness modules
+# Modules
 
-`harness/` is a copy of one working setup: skills, slash commands, subagents,
-hooks and scripts. It is built on Claude Code, and the cards give Claude Code
-paths. Three skills (`adversarial-review`, `plan-harden`, `memo-loop`) also ship
-a Codex CLI version in their `codex/` folder; hooks, the status line and
-subagent files are Claude Code features. You do not install it as a whole. You pick the
-modules you want, and each module has a card that says what it does, what it
-needs, and how to install, check and remove it.
+A module is a small set of tools that you install by itself: a skill, a command, a guard, or a few
+that belong together. You choose the ones you want. Nothing depends on the full set.
 
-To install a module, use its card's file name: `./install-module repo-health`
-installs [`modules/repo-health.md`](modules/repo-health.md). Add `--dry-run`
-to preview it first ([`INSTALL.md`](INSTALL.md#the-steps-for-one-module)).
+In your copy of Gearbox ([how to get it](GETTING-STARTED.md#1-get-gearbox)):
 
-To see every skill, command, subagent and hook on one page, with how you
-start each one, read [the catalogue](CATALOG.md).
+```bash
+# every module, one line each
+./install-module --list
 
-Read [`INSTALL.md`](INSTALL.md) Part 2 first. It has the five rules that apply
-to every module: install only what you use, install into `~/.claude`, never
-copy `harness/settings.json` or `harness/CLAUDE.md.template` over your own, copy every
-path on the card, and read the cautions.
+# show each step, change nothing
+./install-module --dry-run statusline
 
-**Status** on each card means:
+# install it
+./install-module statusline
 
-- **stable** — used daily in the original setup, and its parts are all in this repo.
-- **experimental** — works, but tuned to one person's setup or still changing.
-- **author-specific** — needs files or tools that only the original setup has.
+# take out its settings, print the delete steps
+./install-module --remove statusline
+```
+
+Each name below opens a card: what the module does, what it needs, how to check that it
+works, how to remove it, and its cautions. Looking for one command?
+[The catalogue](CATALOG.md) has them all.
+
+**Start with these:** [Investigation](modules/investigation.md), then
+[Repo health](modules/repo-health.md). In Claude Code, also the
+[Git safety guard](modules/git-safety.md) and the [Status line](modules/statusline.md). You see the
+result in minutes.
+
+Modules run on macOS and Linux with `git`, `python3` and your agent. Each line on this page is for
+Claude Code. For Codex, Antigravity, Cursor and others,
+[add `--agent`](#use-a-module-in-another-agent). **Needs** names what a module needs besides these. Some modules send your code or text to another company:
+[see which ones](PRIVACY.md).
+
+Each card has a **Status**. *Stable*: it is in daily use. *Experimental*: it works, and it
+can still change. [Some files](modules/author-tooling.md) are tools of the maintainers, and you do not
+need them.
+
+**On this page:**
+
+- [Plan and build](#plan-and-build)
+- [Review and decisions](#review-and-decisions)
+- [Code quality and testing](#code-quality-and-testing)
+- [Session safety and context](#session-safety-and-context)
+- [Cost, routing and authoring](#cost-routing-and-authoring)
+- [Commands and reference](#commands-and-reference)
+- [Use a module in another agent](#use-a-module-in-another-agent)
 
 ## Plan and build
 
-| Module | What it does | Platform |
-|---|---|---|
-| [Plan pipeline](modules/plan-pipeline.md) | Builds a multi-session plan with a dashboard, runs it through subagents with checks, and merges only after your approval. How it works: [the plan framework](PLAN-FRAMEWORK.md) | Any |
-| [Open plans](modules/plans-tidy.md) | Puts the open plans of all your repos in one order on one local page, and keeps the order true | macOS, Linux |
-| [Spec builder](modules/spec-builder.md) | Writes a vision, brief, PRD, architecture or business case with you, a few questions at a time | Any |
-| [Run Board](modules/run-board.md) | Local pages: what waits for you, the state of each plan, test runs, repos and money. A coordinator passes on your answers | **macOS** — answers need the Orca app |
-| [Follow-up ledger](modules/follow-ups.md) | Dated checks that outlive the session that made them | Any |
-| [BMAD and epic builds](modules/bmad.md) | 52 BMAD method commands and `/epic-dev`, which builds an epic story by story | Any — needs BMAD in your project |
+| Module | What it does |
+|---|---|
+| [Plan pipeline](modules/plan-pipeline.md) | Turns a large job into sessions, runs them in subagents and checks each result. [How plans work](PLAN-FRAMEWORK.md). **Needs** Codex and `gitleaks`, only for reviews by a second model |
+| [Open plans in one order](modules/plans-tidy.md) | Puts the open plans of all your repos in one numbered order, on one page |
+| [Spec builder](modules/spec-builder.md) | Writes a vision, brief, requirements document or architecture with you, a few questions at a time |
+| [Run Board](modules/run-board.md) | Local pages that show what waits for you and how each plan goes. `/coordinate` keeps the open plans in order. **Needs** `gh`, `jsonschema`, and the modules `plan-pipeline`, `govrun` and `follow-ups`. Better with [Orca](modules/run-board.md#with-orca) |
+| [Follow-up ledger](modules/follow-ups.md) | Keeps dated checks, so a check does not die with the session that made it |
+| [BMAD and epic builds](modules/bmad.md) | For projects that use the [BMAD method](https://github.com/bmad-code-org/BMAD-METHOD): its 52 commands, and `/epic-dev`, which builds a large feature part by part. **Needs** BMAD in your project |
 
 ## Review and decisions
 
-| Module | What it does | Platform |
-|---|---|---|
-| [Adversarial review](modules/adversarial-review.md) | Claude and Codex review code or a plan separately; Claude merges the findings | Needs the Codex CLI |
-| [Grilling](modules/grilling.md) | Interviews you about a plan until each decision is settled | Any |
-| [Investigation](modules/investigation.md) | `/blindspot` finds traps in unfamiliar code; `/diagnose` takes a hard bug to a fix and a test. Optional `/ontology` and `/state-machine-audit` check domain rules | Any |
-| [Council](modules/council.md) | Asks Claude, Codex and Gemini guests the same approved brief and compares their replies | macOS, Linux — needs `gitleaks` |
-| [Decision memos](modules/memo-loop.md) | Critiques or drafts a decision memo with a second model | Any — Codex optional |
-| [Outside-idea triage](modules/outside-ideas.md) | Judges what an article or repo proposes against your repo | Any |
-| [Explainers](modules/eli5.md) | Turns a subject into a story-style HTML page for a named audience | Needs the Artifact tool |
-| [Executive summaries](modules/tldr.md) | Turns long sources into a decision-first one-page brief, plus a page, deck or video from the same claims | Any — Chrome for PDF |
-| [Video creator](modules/video-creator.md) | Makes a narrated, fact-checked MP4 from a text or a topic | macOS — needs `ffmpeg`; Blender optional |
-| [UI design and review](modules/ui-craft.md) | Builds and reviews any UI on Stageshow's design rules, with screenshots and two blind reviewers | Any — needs Node.js; Codex optional |
-| [Office trust layer](modules/trust-layer.md) | Checks a memo, deck or workbook before it travels: nine skills, one command (`trust-run`), one verdict, with a second model as hostile reviewer | Any — second model needed; web search optional |
+| Module | What it does |
+|---|---|
+| [Adversarial review](modules/adversarial-review.md) | Two models of two companies review your code or plan, apart from each other. **Needs** Codex |
+| [Grilling](modules/grilling.md) | Interviews you about a plan until each decision is settled |
+| [Investigation](modules/investigation.md) | `/blindspot` finds the traps in code that you do not know. `/diagnose` takes a hard bug to a fix and a test |
+| [Council](modules/council.md) | Asks Claude, Codex and Gemini the same question and compares the answers. **Needs** `gitleaks`, and the command line of each guest |
+| [Decision memos](modules/memo-loop.md) | Finds what is weak in your decision memo. It never rewrites it. **Needs** Codex, or another chat app |
+| [Outside-idea triage](modules/outside-ideas.md) | Tells you which ideas of an article, video or repo are worth adding to yours |
+| [Explainers](modules/eli5.md) | Explains a subject as a story-style page for the readers that you name. **Needs** Artifacts in Claude Code |
+| [Executive summaries](modules/tldr.md) | Turns long documents into a brief that puts the decision first. **Needs** Chrome for PDF |
+| [Video creator](modules/video-creator.md) | Makes a narrated video from an article, a PDF or a topic. **Needs** macOS, `ffmpeg` |
+| [UI design and review](modules/ui-craft.md) | Designs and reviews user interfaces from screenshots. **Needs** Node.js, Chrome; Codex for a second reviewer |
+| [Office trust layer](modules/trust-layer.md) | Checks a memo, deck or workbook before it goes to a board or a client. **Needs** a second model |
 
 ## Code quality and testing
 
-| Module | What it does | Platform |
-|---|---|---|
-| [Repo health](modules/repo-health.md) | Scores a repo from 0 to 100 on a dashboard, with BLOCKING and ADVISORY findings. Optional: a weekly job that repairs your repos | Any |
-| [Repo review](modules/repo-review.md) | Read-only whole-repo review by one or more models that you pick, with a Good / Bad / Ugly report | Any |
-| [Rust migration review](modules/rust-migration-review.md) | Read-only go/no-go on moving a repo, or parts of it, to Rust, with effort and risk | Any |
-| [Code quality](modules/code-quality.md) | Finds files, functions and complexity over the limits; audits dead code | Any — best on Python |
-| [Engineering skills](modules/engineering-skills.md) | Test-driven development, architecture deepening, MCP review, per-repo setup | Any |
-| [Flake detective](modules/flake-detective.md) | Proves a test is flaky and finds the cause | Pytest projects |
-| [Test and CI commands](modules/test-and-ci.md) | Fix failing tests or CI with parallel subagents; commit, push and get CI green; make CI faster | Any — needs `gh` |
-| [Remote test runs](modules/remote-tests.md) | Runs a repo's tests on a fresh machine (GitHub's, your own or AWS) and returns the verdict | macOS, Linux — needs `gh`; can cost money |
-| [Support agents](modules/support-agents.md) | The specialist subagents that the commands above use | Any |
-| [Safe refactor](modules/safe-refactor.md) | Splits a large file behind a facade, with tests after each step | Any — needs `jq` |
+| Module | What it does |
+|---|---|
+| [Repo health](modules/repo-health.md) | Scores your repo from 0 to 100, and shows what to fix now and what can wait |
+| [Repo review](modules/repo-review.md) | Tells you what is good, bad and ugly in a repo, and what to do first |
+| [Rust migration review](modules/rust-migration-review.md) | Tells you if your repo, or a part of it, should move to Rust, and at what cost |
+| [Code quality](modules/code-quality.md) | Finds code that is too large or too complex, and code that you can delete. Best on Python |
+| [Engineering skills](modules/engineering-skills.md) | Writes the test before the code, improves the structure of old code, and reviews your MCP server |
+| [Flake detective](modules/flake-detective.md) | Proves that a test is flaky, finds the cause and suggests the fix. **Needs** `pytest` |
+| [Test and CI commands](modules/test-and-ci.md) | Repairs failing tests and red CI in parallel, and takes your branch to a green pull request. **Needs** `gh` |
+| [Remote test runs](modules/remote-tests.md) | Runs your tests on a fresh machine, so yours stays free. **Needs** `gh`; can cost money |
+| [Support agents](modules/support-agents.md) | Specialist subagents for lint, security, CI, root causes and AWS |
+| [Safe refactor](modules/safe-refactor.md) | Splits a large file into modules and runs your tests after each step. **Needs** `jq` |
 
 ## Session safety and context
 
-| Module | What it does | Platform |
-|---|---|---|
-| [Git safety guard](modules/git-safety.md) | Blocks commands that throw away uncommitted work | Any |
-| [Context compaction policy](modules/compaction.md) | Holds automatic compaction back until a safe moment | macOS, Linux |
-| [Status line](modules/statusline.md) | Rate limits, context, cache and model at the bottom of the screen | macOS, Linux — needs `jq` |
-| [Small hooks](modules/small-hooks.md) | A reminder for long subagents, two usage logs, and four hooks you can skip | Any |
-| [Machine governor](modules/govrun.md) | Makes heavy test runs take turns, and can refuse a heavy run that skips the queue | macOS, Linux |
-| [Repo tidy](modules/repo-tidy.md) | Finds what is not merged or left behind in a repo; optional daily clean-up of old worktrees | Any — the daily job is macOS only |
-| [Mac care](modules/mac-care.md) | Finds what fills the disk or loads the machine, and proposes tested cuts | **macOS only** |
-| [Agent janitor](modules/agent-janitor.md) | Kills leftover agent processes and deletes old temp files, without asking | **macOS only** |
+| Module | What it does |
+|---|---|
+| [Git safety guard](modules/git-safety.md) | Stops a git command that throws away your uncommitted work |
+| [Context compaction policy](modules/compaction.md) | Keeps Claude Code from compacting your conversation in the middle of your work |
+| [Status line](modules/statusline.md) | Shows rate limits, context, cache and model at the bottom of Claude Code. **Needs** `jq` |
+| [Small hooks](modules/small-hooks.md) | Reports subagents that run long, and logs which skills you use |
+| [Machine governor](modules/govrun.md) | Makes heavy test runs take turns, so they do not use all your memory |
+| [Repo tidy](modules/repo-tidy.md) | Finds what is not merged or left behind, and cleans it up after one yes. An optional daily job cleans up without a question. **Needs** `gh`, `lsof` |
+| [Mac care](modules/mac-care.md) | Finds what fills your Mac's disk or slows it down. **Needs** macOS |
+| [Agent janitor](modules/agent-janitor.md) | Stops leftover agent processes and deletes their temp files, without asking. On Linux it runs only the daily job of Repo tidy: the rest **needs** macOS |
 
 ## Cost, routing and authoring
 
-| Module | What it does | Platform |
-|---|---|---|
-| [Cost and usage](modules/cost-and-usage.md) | Measures what your sessions cost, and what to change in your setup | Any |
-| [Routing skills](modules/routing-skills.md) | `/routing-update` and `/routing-retro` for the routing policy | Any |
-| [Skill authoring](modules/skill-authoring.md) | Write and score new skills; build mods; share skills with Codex | Any |
-| [Utility scripts](modules/utilities.md) | Reports on auto-memory size and MCP server errors | Any |
-| [NotebookLM](modules/notebooklm.md) | Drives Google NotebookLM from Claude Code | Any — needs `nlm` |
+| Module | What it does |
+|---|---|
+| [Cost and usage](modules/cost-and-usage.md) | Shows what your sessions cost and what to change in your setup |
+| [Routing skills](modules/routing-skills.md) | Finds where a task got a model that was too strong or too weak, and corrects the policy |
+| [Skill authoring](modules/skill-authoring.md) | Helps you write a skill that scores well on a checklist, and shares skills with Codex |
+| [Utility scripts](modules/utilities.md) | Finds memory files that are too large and MCP servers that fail |
+| [NotebookLM](modules/notebooklm.md) | Works in Google NotebookLM for you: notebooks, sources, audio overviews. **Needs** `nlm` |
 
 ## Commands and reference
 
-| Module | What it does | Platform |
-|---|---|---|
-| [General commands](modules/general-commands.md) | `/review`, `/research`, `/wait-what`, `/nextsession`, `/pr`, `/improve` and optional `/glm-bridge` | Any |
-| [Reference docs](modules/reference-docs.md) | Background docs, a rule file, the original global instructions, key bindings | Any |
+| Module | What it does |
+|---|---|
+| [General commands](modules/general-commands.md) | Short daily commands: `/review`, `/pr`, `/research`, `/wait-what`, `/nextsession`, `/improve`. **Needs** `gh` for `/pr` |
+| [Reference docs](modules/reference-docs.md) | Background files: a guide to research tools, a rule for reviews, key bindings |
 
-## Not for general use
+## Use a module in another agent
 
-[The original author's own tooling](modules/author-tooling.md) — deploy
-scripts, git hooks for a private repo, and Codex versions of some skills. The
-page says what each file is and why it does not work outside that setup.
+Add `--agent` to the install command. This is the plan pipeline for Codex:
 
-## Where a module's files come from
+```bash
+./install-module --agent codex plan-pipeline
+```
 
-Everything under `harness/` comes from a private source repo through an export
-script (see [`HARNESS.md`](HARNESS.md)). When the export changes a module, its
-card can go out of date. A test in CI (`scripts/test_docs.py`) fails when a
-card names a `harness/` path that no longer exists, or when a skill folder has
-no card.
+Use `--agent antigravity` for Antigravity, and `--agent other` for Cursor, Gemini CLI, GitHub Copilot,
+OpenCode and each other agent that reads [Agent Skills](https://agentskills.io).
+[What it writes, and where](INSTALL.md#modules-in-each-agent)
+
+Hooks, the status line and subagent files work only in Claude Code.
+
+### Skills with a Codex version
+
+In other agents, a short file maps the tools of Claude Code to the tools of the agent. For Codex, 21
+skills have a version of their own, in `harness/skills/<name>/codex/`. The installer picks it:
+
+`adversarial-review` · `ci-orchestrate` · `code-quality` · `commit-orchestrate` ·
+`epic-dev-conductor` · `flake-detective` · `improve-harness` · `memo-loop` ·
+`myusage-self-assessment` · `nlm-skill` · `plan-builder` · `plan-execute` · `plan-harden` ·
+`review` · `routing-retro` · `routing-update` · `ship-tail` · `spec-builder` ·
+`test-orchestrate` · `trust-run` · `usertestgates`
+
+To give Codex the skills that you wrote yourself, use
+[`/codex-skill-sync`](modules/skill-authoring.md). For the routing table in each agent, see
+[install](INSTALL.md#install-the-routing-policy).
+
+Where the modules come from: [HARNESS.md](HARNESS.md).

@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # /coordinate
 
-This command needs the Orca app and its `orca` command. Stop and say so when `orca` is not there.
+Orca (https://github.com/stablyai/orca) is optional here. With it, the list of step 1 holds every agent of every kind, `orca orchestration send` reaches a tab of another agent, and an answer on the Today page goes to its tab at once. Without it, you see and direct Claude Code sessions only: use `ListAgents` and `SendMessage`, and leave out each `orca` command. On Linux, outside a terminal of Orca, its command is `orca-ide`. **Never run a bare `orca` there**, because that is mostly the screen reader of the desktop, and it starts to talk.
 
 The coordinator on the Today page of Run Board does this work with short runs and no session of its own. This command is for a day when the owner wants a session for it. The two never run together: while this tab is open, the one on the page is paused and cannot start.
 
@@ -21,7 +21,7 @@ You direct the open plans for the owner today. The other sessions build and merg
 
 ## 1. One coordinator
 
-Run `orca worktree ps --json`. When another agent's prompt or tab title says `/coordinate` or "coordinator", name its tab and stop. Then run the proof on your own address (step 3, part 3), because no session follows you without it. When it prints NOT PROVED, give the owner the reason and what to type, and go on with step 2.
+Run `orca worktree ps --json`, or `ListAgents` where Orca is not there. When another agent's prompt or tab title says `/coordinate` or "coordinator", name its tab and stop. Then run the proof on your own address (step 3, part 3), because no session follows you without it. When it prints NOT PROVED, give the owner the reason and what to type, and go on with step 2.
 
 Then run `curl -s http://127.0.0.1:8790/today.json` and read `boss.mode`. `on` or `paused` means that the owner had started the one on the page: say in one line that this tab replaces it, and read its `directions` there, so that you order nothing twice.
 
@@ -72,10 +72,10 @@ When a session passes an owner answer to you, run the check first. Not proved me
 3. When it waits on a choice that is not the owner's, direct the pick at once, also at night. When it waits on the owner, the page shows it: say in one line that something new waits there. When it waits on nobody, do nothing.
 
 **Keep the work fast.** This is your job too.
-- Act on each `SLOW:` line at once: a job that waits more than 10 minutes, a job near its time limit, a disk below 35 GB, or a Mac on battery (only the owner can connect the charger).
+- Act on each `SLOW:` line at once: a job that waits more than 10 minutes, a job near its time limit, a disk below 35 GB, or a computer on battery (only the owner can connect the charger).
 - Run `python3 ~/.claude/scripts/coordinate_state.py --mac` before you limit how much runs at the same time, and again when a heavy job ends. Raise the limit when more than a third of the cores is free.
 - **NEVER use the load number as a limit,** because it also counts processes that only wait: it can be very high with half of the processor free.
-- Direct each test run of more than 3 minutes to a remote runner (`cirun`) if one is set up, unless it needs macOS or data that must stay on this Mac. This holds for your own tests too.
+- Direct each test run of more than 3 minutes to a remote runner (`cirun`) if one is set up, unless it needs macOS or data that must stay on this computer. This holds for your own tests too.
 
 Do not use `notify_when_idle` for this: a tab that waits for its own background job counts as idle there, and answers each new request at once.
 

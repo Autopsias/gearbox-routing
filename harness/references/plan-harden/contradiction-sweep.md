@@ -20,8 +20,10 @@ it replaced is gone:
    new text (a deliberate negation like *"there is no X"* is fine — allow-list those explicitly)
    is a finding, at the severity of the original hardening.
 2. **Item-vs-prompt sweep.** For a plan-builder plan, assert no `items[].deliverable` /
-   `human_summary` / `why` contradicts the session prompt that consumes it. The common shape is
-   a prompt made branch-conditional while its item still demands the work unconditionally.
+   `human_summary` / `why` / `description` / `agent_instructions` (which render into
+   `sessions/sNN.context.md`) contradicts the session prompt that consumes it. The common shape
+   is a prompt updated during hardening while its item's `agent_instructions` or `deliverable`
+   still carries the superseded rule or demands work unconditionally.
 3. **Field-vs-prose sweep.** Assert every `verify.checks[].assert`, `deliverable` and
    `dispatch.checkpoint` is satisfiable on EVERY branch the prompt permits. When an owner
    decision defers or removes a session, arm, or criterion, grep EVERY remaining session's

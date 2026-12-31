@@ -254,3 +254,50 @@ def test_plan_risk_warnings_reports_session_and_item_ids_in_one_message():
     msgs = pl.plan_risk_warnings(spec, {})
     assert len(msgs) == 1
     assert "2 prose reference(s)" in msgs[0] and "s42" in msgs[0] and "cal-01" in msgs[0]
+
+
+def test_integration_merge_instructions_flags_active_merge_and_allows_negation():
+    bad = {"sessions": [
+        {"id": "s03i", "dispatch": {"integrates_group": "pg-1"},
+         "prompt": "1. Check HEAD.\n2. Merge member branches `s02` and `s03` in order."},
+        {"id": "s05i", "dispatch": {"integrates_group": "pg-2"},
+         "prompt": "Do NOT run `git merge` (run.py already merged before dispatch)."},
+        {"id": "s01", "dispatch": {},
+         "prompt": "Run git merge origin/main if needed."},
+    ]}
+    hits = pl.integration_merge_instructions(bad)
+    assert [sid for sid, _ in hits] == ["s03i"]
+    msgs = pl.plan_risk_warnings(bad, {})
+    assert any("s03i" in m and "integration session prompt" in m for m in msgs)
+
+
+def test_missing_test_paths_flags_nonexistent_and_allows_existing_or_declared(tmp_path):
+    (tmp_path / "hooks").mkdir()
+    (tmp_path / "hooks" / "test_real.py").write_text("", encoding="utf-8")
+    spec = {
+        "items": [{"id": "a-01", "touches": "hooks/test_new.py"}],
+        "sessions": [{"id": "s06", "prompt": (
+            "Run hooks/test_real.py, hooks/test_new.py, and "
+            "skills/plan-execute/scripts/test_attestation.py"
+        )}],
+    }
+    assert pl.missing_test_paths(spec, tmp_path) == [
+        ("s06", "skills/plan-execute/scripts/test_attestation.py")
+    ]
+    msgs = pl.repo_plan_risk_warnings(spec, tmp_path)
+    assert any("test_attestation.py" in m for m in msgs)
+
+
+def test_gitignored_touches_flags_ignored_and_skips_placeholder(tmp_path):
+    import os
+    import subprocess
+    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    subprocess.run(["git", "-C", str(tmp_path), "init", "-q"], env=clean_env, check=True, timeout=10)
+    (tmp_path / ".gitignore").write_text("hooks/ignored-hook.sh\n", encoding="utf-8")
+    spec = {"items": [
+        {"id": "a-01", "touches": "hooks/ignored-hook.sh, hooks/tracked.py"},
+        {"id": "a-02", "touches": "[]"},
+    ]}
+    assert pl.gitignored_touches(spec, tmp_path) == ["hooks/ignored-hook.sh"]
+    msgs = pl.repo_plan_risk_warnings(spec, tmp_path)
+    assert any("hooks/ignored-hook.sh" in m for m in msgs)

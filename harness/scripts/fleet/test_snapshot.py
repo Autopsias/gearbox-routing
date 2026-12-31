@@ -31,6 +31,11 @@ PLANTED = {
 }
 
 
+def test_the_schema_has_no_address_of_its_own():
+    """With a relative "$id", jsonschema 4.10 (the package of Ubuntu 24.04) looks for each "$ref" at a wrong address, and no snapshot is written."""
+    assert "$id" not in snapshot.load_schema()
+
+
 def test_realistic_fixture_matches_the_schema():
     snap = json.loads(FIXTURE.read_text())
     jsonschema.Draft202012Validator(snapshot.load_schema()).validate(snap)

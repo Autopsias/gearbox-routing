@@ -3,7 +3,7 @@
 
     coordinate_state.py [--hours 24]
     coordinate_state.py --wait [--since <epoch>]   ends when a tab stops or asks; run it in the background
-    coordinate_state.py --mac                      who uses the processor of this Mac now, and what stands still
+    coordinate_state.py --mac                      who uses the processor of this computer now, and what stands still
 
 Why: the fleet snapshot reads the main checkouts, but sessions run their plans in linked worktrees. On
 2026-12-26 it missed the plan of an open pull request, and the coordinator needed five minutes to find it.
@@ -25,6 +25,7 @@ from datetime import datetime
 from pathlib import Path
 
 import coordinate_alarm as alarm
+from orca_path import orca_path
 from owner_word import PICKS, answers, blocks, epoch, picks, records, runs
 
 ALIVE = Path.home() / ".gearbox-state" / "dispatch" / "coordinator-alive"     # its age says if a coordinator runs (hooks/plan-question-clock.py)
@@ -180,11 +181,25 @@ def plans_with_work(roots, since):
 
 def orca_worktrees():
     try:
-        run = subprocess.run(["orca", "worktree", "ps", "--json"], capture_output=True, text=True, timeout=60,
+        run = subprocess.run([orca_path(), "worktree", "ps", "--json"], capture_output=True, text=True, timeout=60,
                              check=True)
         return json.loads(run.stdout)["result"]["worktrees"]
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         return None
+
+
+def claude_sessions(home=None, own=None):
+    """The open sessions from Claude Code's own records, in the form of orca_worktrees(): the list for a computer without Orca."""
+    trees = []
+    for rec in tabs(home, own):
+        if not runs(rec):
+            continue
+        said = ""
+        for path in (home or Path.home()).glob(f".claude/projects/*/{rec['sessionId']}.jsonl"):
+            for line in records(tail(path), (b'"assistant"',)):
+                said = "\n".join(b.get("text") or "" for b in blocks(line, "text")).strip() or said
+        trees.append({"path": rec.get("cwd"), "agents": [{"conversationName": rec.get("name"), "state": rec["status"], "lastAssistantMessage": said}]})
+    return trees
 
 
 def brief(rec):
@@ -389,8 +404,10 @@ def main(argv=None):
     except (OSError, ValueError, KeyError) as err:
         print(f"cannot read {SNAPSHOT}: {err}. Run ~/.claude/scripts/fleet/fleet snapshot.", file=sys.stderr)
         return 1
-    trees = orca_worktrees()
-    roots = {p["plan_dir"].split("/_plans/")[0] for p in listed} | {t["path"] for t in trees or [] if t.get("path")}
+    trees, orca = orca_worktrees(), True
+    if trees is None:
+        trees, orca = claude_sessions(), False
+    roots = {p["plan_dir"].split("/_plans/")[0] for p in listed} | {t["path"] for t in trees if t.get("path")}
     repos = []
     found, unreadable = plans_with_work(checkouts(sorted(roots), repos), time.time() - args.hours * 3600)
     other = [p for p in listed if p.get("lifecycle") == "active" and p["plan"] not in found]
@@ -402,10 +419,9 @@ def main(argv=None):
         show_plan(name, folder, evs)
     for path in [*sorted(repos), *unreadable]:
         print(f"UNREADABLE: {path}")
-    if trees is None:
-        print("\nUNREADABLE: orca worktree ps, so no session is listed")
-    else:
-        show_sessions(trees)
+    show_sessions(trees)
+    if not orca:
+        print("Orca gives no list here, so these are the Claude Code sessions of this computer. ListAgents shows the same names.")
     print("\nCLICKS OF THE OWNER in the last 24 hours, newest last")
     for p in picks(PICKS):
         if p["ts"] > time.time() - 86400:

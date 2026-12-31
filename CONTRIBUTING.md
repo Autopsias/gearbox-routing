@@ -1,71 +1,137 @@
 # Contributing
 
-Gearbox is a policy file plus a small set of guard scripts and skills. Most
-contributions fall into one of three shapes:
+Find your change in the table. Then set up, test, and open a pull request against `master`.
+`harness/` is generated from a private source, so a direct change there is lost.
 
-1. **A provider profile update** — new model, changed price, changed effort
-   semantics. Follow `docs/METHODOLOGY.md` §2/§4 and land it through
-   `/routing-update` so the version bump + CHANGELOG entry travel with it.
-2. **A schema/vocabulary change** — a new tier, a new task class, a resolver
-   contract change. This is a MAJOR version bump (`docs/VERSIONING.md`) —
-   open an issue describing the change before sending a PR, since it can
-   break every consumer reading the file.
-3. **A guard/skill/doc fix** — typos, clarifications, guard bugs. Business
-   as usual: branch, PR, CI green.
+| You want to … | Change | Not |
+|---|---|---|
+| Change a skill, hook, command or script in `harness/` | Open an issue that describes the change | `harness/` |
+| Improve a module page (module card) | `docs/modules/<name>.md` | `docs/CATALOG.md` |
+| Change a line in the catalogue | `docs/catalog-lines.json`, then regenerate | `docs/CATALOG.md` |
+| Update a model, price or effort level | `claude/model-routing.yaml`, with `/routing-update` | `harness/model-routing.yaml` |
+| Change tiers, task classes or the resolver contract | Open an issue first | A pull request with no issue |
+| Repair the installer, a guard or a doc | `install.sh`, `claude/`, `scripts/` or `docs/` | `harness/` |
+| Report a security problem | Follow [SECURITY.md](SECURITY.md) | A public issue |
 
-`harness/` is generated from a private source repo, so a pull request that
-edits files under `harness/` cannot be merged as is. Open an issue that
-describes the change instead. Pull requests to the module cards in
-`docs/modules/` are welcome.
+A pull request that edits `harness/` cannot be merged as is. CI fails a pull request that
+changes `harness/` without a change to `harness/SYNCED-FROM`.
 
-## Before you open a PR
+## Set up
 
-- Run `bash scripts/check.sh`. CI runs the same script.
-- Run `./install.sh --target-home <tempdir> --accept-example-profile` (and
-  `--platform codex` / `--platform antigravity` if changing installer or digest
-  paths) and confirm `verify-routing.sh --full` passes. Never touch your real
-  `~/.claude`, `~/.codex`, or `~/.gemini/config` while testing.
-- Never assert a model id, price, or effort-dial behavior from memory —
-  verify against the provider's current docs (`docs/METHODOLOGY.md` §2).
-- **First thing after cloning, run `git config core.hooksPath .githooks`.**
-  Git never does this for you, and the local hooks are the *only* gate that
-  scans for confidential identifiers — CI cannot (see below). Confirm with
-  `git config core.hooksPath`. That wires all three: pinned `gitleaks` at
-  pre-commit, the no-trailers rule at commit-msg, and the full fail-closed
-  identifier sweep at pre-push. If you work in a linked `git worktree` whose
-  shared `core.hooksPath` points to the main clone's `.githooks`, a PR that
-  edits `.githooks/pre-push` (for example adding a top-level path to `ALLOWED`)
-  must push with `git -c core.hooksPath=.githooks push ...` so git runs the
-  branch's updated hook, then fast-forward the main clone after merge.
-- If you change a doc or a module card, run
-  `pytest scripts/test_docs.py -q`. It fails on a broken relative
-  link, on a card that names a `harness/` path that does not exist, and on a
-  skill, command or agent that no card names.
-- The tests beside the tools in `harness/` come from the private source. A few of them
-  read private files (for example `.claude/eval-gates.json` or
-  `scripts/fleet/`) and fail here with a missing file. `scripts/check.sh` and CI run
-  only the ones that work in this repository.
-- If you're adding or editing a provider profile, follow the scrub rules in
-  `GENERICIZATION.md` — no personal identifiers, no real corpus/vault paths,
-  no concrete production policy data.
+Turn on the local hooks first. Git does not do this for you when you clone.
 
-## CI
+```bash
+git config core.hooksPath .githooks
+```
 
-Every PR runs **structural checks only**: `scripts/check.sh` (routing guard, lint,
-types, unit tests, docs check, repo inventory), `install.sh` into a fresh dir, pinned gitleaks (credentials), and an integrity
-check of the local hook files (see `.github/workflows/verify.yml`).
+The hooks block a commit or push when they cannot run. They need:
 
-**CI does not scan for confidential identifiers and cannot** — that sweep needs
-a private denylist that must not be uploaded to GitHub. It runs locally at
-pre-push instead, which is why the `core.hooksPath` step above is not optional.
-`GENERICIZATION.md` §"Why CI cannot scan for identifiers" has the full reasoning
-and the residual risk.
+- `gitleaks` 8.30.0, exactly that version.
+- For each push, your own scan manifest, stored outside the repo. It lists the private
+  strings that must not leave your machine.
 
-A separate scheduled weekly job re-checks the shipped
-example profiles' `as_of`/`calibration.date` staleness even without an open
-PR — a failure there means the shipped examples need a `/routing-update`
-pass, not necessarily a code change.
+```bash
+cp scripts/sync-from-claude.manifest.example.json ~/gearbox-manifest.json
+export GEARBOX_EXPORT_MANIFEST=~/gearbox-manifest.json
+```
+
+In the copy, replace `blocked_patterns` with your own strings, such as your user name.
+The example strings match files in this repo, so they block your push.
+
+Commit messages carry no trailers: no `Co-Authored-By:`, no `Claude-Session:`, no session
+URL. Claude Code can add them, so check your message.
+[GENERICIZATION.md](GENERICIZATION.md#leak-defence-fail-closed) explains each hook.
+
+## Test
+
+Install the Python tools, preferably in a virtual environment outside the repo.
+Then run the one command that tests everything:
+
+```bash
+python3 -m pip install -e ".[dev]"
+bash scripts/check.sh
+```
+
+It runs the routing guard, `ruff`, `mypy`, the unit tests of `claude/` and `scripts/`, a
+selected part of the `harness/` tests, a dashboard test in `node`, and the repo inventory.
+Without `gitleaks` or `node`, your machine skips the tests that need them. CI requires both.
+
+Other tests in `harness/` come from the private source. Some need private files, macOS or
+other tools, and can fail here.
+
+If you change the installer or the routing digest, also install into an empty folder.
+Never test on your real `~/.claude`, `~/.codex` or `~/.gemini/config`.
+
+```bash
+home=$(mktemp -d)
+./install.sh --target-home "$home" --accept-example-profile
+CLAUDE_HOME="$home" bash "$home/claude/scripts/verify-routing.sh" --full
+```
+
+For Codex or Antigravity, add `--platform codex` or `--platform antigravity` to the
+install command.
+
+## Write a module card
+
+A module card is one file, `docs/modules/<name>.md`.
+[git-safety](docs/modules/git-safety.md) is the example. Keep this order:
+
+1. Title.
+2. Lead: the first sentence says what the module does. `./install-module --list` shows only
+   that sentence.
+3. Install command: `./install-module <name>`.
+4. Table with the rows **Status**, **Platform** and **Needs**. Keep **Needs** on one line.
+5. `## Use it`
+6. `## Cautions`: before the install steps, so that the reader sees them in time.
+7. `## Install`
+8. `## Check it works`
+9. `## Remove`
+10. `## Files`: a list with one line for each file or group.
+
+The installer reads `## Install`:
+
+- It runs the ```` ```bash ```` blocks. It runs only `mkdir`, `cp`, `chmod`, `cd` and `rm`,
+  and prints other lines for the user to run.
+- It merges the ```` ```json ```` blocks into `settings.json`. A hook entry must equal the
+  one in `harness/settings.json`.
+- It skips a block tagged `optional` and a line with a `# optional` comment, unless the user
+  passes `--with-optional`.
+
+Write full `harness/...` paths, never `cd harness`. Add a new card to
+[docs/MODULES.md](docs/MODULES.md).
+
+## Regenerate the catalogue
+
+```bash
+python3 scripts/build_catalog.py
+```
+
+It builds [docs/CATALOG.md](docs/CATALOG.md) from `harness/`, the cards and `docs/MODULES.md`.
+Short lines for people go in `docs/catalog-lines.json`.
+
+## What a pull request needs
+
+- `bash scripts/check.sh` passes. While you work on docs, `pytest scripts/test_docs.py -q`
+  is a quick check.
+- A current `docs/CATALOG.md`.
+- No personal names, private paths or client data. Follow [GENERICIZATION.md](GENERICIZATION.md).
+- Model ids, prices and effort behaviour checked against the provider's current docs, never
+  from memory ([METHODOLOGY](docs/METHODOLOGY.md) §2).
+- For a provider profile: follow [METHODOLOGY](docs/METHODOLOGY.md) §2 and §4, and use
+  `/routing-update`.
+- For a policy change: a version bump and a changelog entry ([VERSIONING](docs/VERSIONING.md)).
+
+## What CI checks
+
+CI runs `scripts/check.sh`, an install into an empty folder, `gitleaks` and a check of the
+hook files ([verify.yml](.github/workflows/verify.yml)).
+
+**CI does not scan for private names or paths.** Only your local pre-push hook does
+([why](GENERICIZATION.md#why-ci-cannot-scan-for-identifiers)).
+
+A weekly job checks the dates of the example provider profiles. A failure means that a
+profile needs `/routing-update`.
 
 ## Code of conduct
 
-See `CODE_OF_CONDUCT.md`.
+See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).

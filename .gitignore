@@ -8,6 +8,9 @@
 RELEASE-CHECKLIST.md
 claude/skills/_scrub-evidence-s04.log
 
+# The trial folder that `./install.sh` makes when you give no --target-home
+gearbox-install-*/
+
 # OS cruft
 .DS_Store
 

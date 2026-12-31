@@ -450,7 +450,7 @@ class StillBoard(board_server.Board):
         """Read nothing."""
         self.token, self.clicks, self.today, self.coordinator = "t0ken", [], self, self
         self.starts = SimpleNamespace(start=self.pick)
-        self.projects = SimpleNamespace(page=lambda path: ("A project", "<h1>A</h1>") if path == "/projects/a" else None, open=lambda body: None if body.get("file") == 0 else "gone")
+        self.projects = SimpleNamespace(page=lambda path: ("A project", "<h1>A</h1>", 1.0) if path == "/projects/a" else None, open=lambda body: None if body.get("file") == 0 else "gone")
 
     def pick(self, body):
         return "closed" if body.get("card") == "gone" else None

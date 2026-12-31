@@ -10,7 +10,7 @@ that does not exist.
 3. Every skill folder, command and agent under harness/ is named by some card.
 4. docs/CATALOG.md matches what scripts/build_catalog.py generates from harness/.
 5. CHANGELOG.md names the date of the last sync (harness/SYNCED-FROM exported_at).
-6. README.md and CHANGELOG.md carry the policy version; every claude/ skill has
+6. README.md and CHANGELOG.md carry the policy version, README.md shows the policy's routes; every claude/ skill has
    a card, card claude/ paths exist, and no doc names harness/CLAUDE.md.
 """
 import glob
@@ -99,10 +99,12 @@ def test_catalog_is_current():
 def test_catalog_attributes_ci_commands_to_their_card():
     catalog = (ROOT / "docs" / "CATALOG.md").read_text(encoding="utf-8")
     for name in ("ci-orchestrate", "ship-tail", "coverage"):
-        row = next(ln for ln in catalog.splitlines() if ln.startswith(f"| `{name}` | `/{name}`"))
+        row = next(ln for ln in catalog.splitlines() if ln.startswith(f"| `/{name}` |"))
         assert "(modules/test-and-ci.md)" in row, row
-    bmad = catalog.split("(modules/bmad.md)** · install", 1)[1].split("\n\n**", 1)[0]
-    assert "- 53 commands, listed on the card" in bmad, bmad
+    # the BMAD family is one row in its area, and a full list at the end
+    assert catalog.count("| `/bmad-") == 1
+    names = {p.stem for p in (ROOT / "harness" / "commands").glob("bmad-*.md")}
+    assert names == set(re.findall(r"^- `/(bmad-[\w-]+)`", catalog, re.M))
 
 
 def test_changelog_names_the_last_sync_date():
@@ -151,7 +153,7 @@ def test_policy_version_matches_readme_and_changelog():
 
 def test_every_claude_skill_has_a_card_and_valid_paths():
     index = (ROOT / "docs" / "MODULES.md").read_text(encoding="utf-8")
-    text = "\n".join((ROOT / "docs" / t).read_text(encoding="utf-8")
+    text = "\n".join((ROOT / "docs" / t.split("#", 1)[0]).read_text(encoding="utf-8")
                      for t in LINK.findall(index) if t.startswith("modules/"))
     orphans = [d.name for d in sorted((ROOT / "claude" / "skills").iterdir())
                if d.is_dir() and d.name != "__pycache__"
@@ -178,3 +180,44 @@ def test_harness_claude_md_is_template():
         "harness/CLAUDE.md must not exist (exported as harness/CLAUDE.md.template)")
     assert (ROOT / "harness" / "CLAUDE.md.template").is_file(), (
         "harness/CLAUDE.md.template must exist")
+
+
+def _headings(path):
+    """GitHub anchors of a Markdown file; a repeated heading gets -1, -2."""
+    text = re.sub(r"^(```|~~~).*?^\1", "", path.read_text(encoding="utf-8"), flags=re.M | re.S)
+    seen, out = {}, set()
+    for head in re.findall(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*$", text, re.M):
+        head = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", head).lower()
+        slug = re.sub(r"[^\w\- ]", "", head).replace(" ", "-")
+        n = seen.get(slug, 0)
+        seen[slug] = n + 1
+        out.add(f"{slug}-{n}" if n else slug)
+    return out
+
+
+def test_anchors_resolve():
+    dead = []
+    for doc in DOCS:
+        for target in LINK.findall(doc.read_text(encoding="utf-8")):
+            path, _, frag = target.partition("#")
+            if not frag or "://" in target or (path and not path.endswith(".md")):
+                continue
+            page = (doc.parent / path).resolve() if path else doc
+            if page.is_file() and frag not in _headings(page):
+                dead.append(f"{doc.relative_to(ROOT)} -> {target}")
+    assert not dead, "links to a heading that does not exist:\n" + "\n".join(dead)
+
+
+def test_routing_examples_match_the_policy():
+    """The README table shows routes: they must be the policy's own."""
+    sys.path.insert(0, str(ROOT / "claude" / "scripts"))
+    from resolve_route import resolve
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    columns = (("mechanical",), ("standard_build", "agentic_build"), ("deep_reasoning", "linchpin"))
+    for company, provider in (("Anthropic", "anthropic"), ("OpenAI", "openai"), ("Google", "gemini"), ("Z.ai", "zai")):
+        row = re.search(rf"^\| \*\*{re.escape(company)}\*\* \| (.+) \| (.+) \| (.+) \|$", readme, re.M)
+        assert row, f"README.md: no row for the models of {company}"
+        for shown, tasks in zip(row.groups(), columns):
+            for task in tasks:
+                model = resolve(task, provider, ssot_path=str(ROOT / "claude" / "model-routing.yaml"))["model_id"]
+                assert shown.lower().replace(" ", "-") in model, f"README.md: {company}, {task} is {model}, not {shown}"

@@ -37,7 +37,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from collect_alerts import CMD_TIMEOUT_S, REPO_ROOT, _env, _json_obj, _parse_ts, _rows_after, alert, left_behind
+from collect_alerts import CMD_TIMEOUT_S, REPO_ROOT, _env, _json_obj, _parse_ts, alert, left_behind
 
 DEFAULT_USAGE_LOG = Path.home() / ".gearbox-state" / "skills" / "usage.ndjson"
 CLAUDE_DIR = Path.home() / ".claude"
@@ -289,6 +289,19 @@ from collect_paid_jobs import (diagnose_not_run_left_behind,  # noqa: E402
                                diagnosis_failures_left_behind)
 
 
+def _rows_after(path, marker_dt):
+    count = 0
+    with path.open(encoding="utf-8") as f:
+        for raw in f:
+            raw = raw.strip()
+            if not raw:
+                continue
+            ts_dt = _parse_ts(_json_obj(raw).get("ts"))
+            if ts_dt is not None and ts_dt > marker_dt:
+                count += 1
+    return count
+
+
 def dispatch_audit_left_behind(now):
     """Moved from collect_alerts.py (truth-03). An unreadable marker must not
     silence this row: a marker that cannot be read, is not a JSON object, or
@@ -320,7 +333,9 @@ def collect(config):
     behind = []
     alerts = []
 
-    unused, unused_alerts = unused_skills_left_behind()
+    # The hook that writes this log is an optional module: with `modules_only`, a missing log is no fault.
+    no_hook = config.get("modules_only") and not DEFAULT_USAGE_LOG.exists()
+    unused, unused_alerts = ([], []) if no_hook else unused_skills_left_behind()
     behind += unused
     alerts += unused_alerts
 

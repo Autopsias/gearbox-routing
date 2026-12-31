@@ -336,3 +336,11 @@ def test_a_codex_agent_can_press_the_button_too(home, tmp_path, name, given):
 def test_other_work_of_agents_does_not_spoil_a_click(home, tmp_path, rec):
     kept = click(tmp_path / "picks.ndjson", ("a", 5, "c1"))
     assert ow.pick("a" * 12, kept, home(rec))[0]
+
+
+def test_a_session_on_linux_runs_when_the_kernel_gives_the_same_start(tmp_path, monkeypatch):
+    monkeypatch.setattr("process_runs.PROC", tmp_path)
+    (tmp_path / "732").mkdir()
+    (tmp_path / "732" / "stat").write_text("732 (my) claude) S " + " ".join(["0"] * 18) + " 12929109 0 0\n", encoding="utf-8")
+    assert ow.runs({"pid": 732, "procStart": "12929109"})
+    assert not ow.runs({"pid": 732, "procStart": "12929110"}) and not ow.runs({"pid": 733, "procStart": "12929109"})

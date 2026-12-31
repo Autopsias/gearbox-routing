@@ -1,333 +1,353 @@
-# Gearbox
+<h1 align="center">Gearbox</h1>
 
-**The right gear for every task.**
+<p align="center">
+  <strong>Run many AI coding agents. Trust what they deliver.</strong>
+</p>
 
-[![verify](https://github.com/Autopsias/gearbox-routing/actions/workflows/verify.yml/badge.svg)](https://github.com/Autopsias/gearbox-routing/actions/workflows/verify.yml)
+<p align="center">
+  <a href="https://github.com/Autopsias/gearbox-routing/actions/workflows/verify.yml"><img alt="Checks" src="https://img.shields.io/github/actions/workflow/status/Autopsias/gearbox-routing/verify.yml?label=checks"></a>
+  <a href="https://agentskills.io"><img alt="Agent Skills: open standard" src="https://img.shields.io/badge/Agent_Skills-open_standard-555"></a>
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-555"></a>
+</p>
 
-Gearbox is a toolkit for running AI coding agents well. It picks the model and
-the effort level each task needs, runs large jobs as checked sessions, reviews
-work with two different models, keeps repos healthy, and guards your sessions.
-It is not tied to one vendor: the routing policy ships profiles for Anthropic,
-OpenAI, Gemini and Z.ai, and the toolkit runs on Claude Code and on OpenAI's
-Codex CLI. You take only the parts you want.
+Gearbox is the engineering system around your coding agents. It turns an idea into a
+specification, a plan and parallel sessions. Each session gets the right model. Its work
+counts as done only when your tests and reviews pass.
 
-## Find what you need
+Use the agent that you have: **Claude Code, Codex, Antigravity**, or
+[another one](#works-with-your-agent-and-your-models). Use models from **Anthropic, OpenAI,
+Google or Z.ai**. When you change one, your plans, your rules and your checks stay.
 
-| To… | Go to |
+<p align="center">
+  <a href="#start">Start</a> ·
+  <a href="#what-you-can-do-with-it">What you can do</a> ·
+  <a href="#works-with-your-agent-and-your-models">Works with</a> ·
+  <a href="#see-it-work">See it work</a> ·
+  <a href="docs/README.md">Docs</a>
+</p>
+
+<p align="center">
+  <a href="docs/modules/run-board.md#your-plans-as-a-building"><picture>
+    <source media="(max-width: 500px) and (prefers-color-scheme: dark)" srcset="docs/assets/project-building-small-dark.svg">
+    <source media="(max-width: 500px)" srcset="docs/assets/project-building-small-light.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/project-building-dark.svg">
+    <img alt="An example web shop, drawn as a building with four floors: catalogue and cart, checkout and payment, returns, other countries. The two lower floors hold green blocks. One tall red block stands on the second floor, and a line goes up from it to the words: no later check. The blocks of the two upper floors are only outlines." src="docs/assets/project-building-light.svg" width="840">
+  </picture></a>
+</p>
+
+<p align="center">
+  An example shop, drawn as a building by Gearbox. Each floor is a plan, each block a requirement.<br>
+  Green: the check passed. Tall block: the last check of a payment rule failed, and no later plan checks it.<br>
+  Flat mark: failed first, passed later. Outline: not checked yet.
+</p>
+
+## Why Gearbox
+
+One agent in one chat is easy to check. Ten agents in five projects are not.
+
+| Agents alone | Agents with Gearbox |
 |---|---|
-| See every skill, command and hook, grouped by what you want to do | [The catalogue, by task](docs/CATALOG.md#by-what-you-want-to-do) |
-| Look up one part by name | [The catalogue, A to Z](docs/CATALOG.md#a-to-z) |
-| Install a group of parts with one command | [The module index](docs/MODULES.md), then `./install-module <name>` |
-| See what changed in each release | [The changelog](CHANGELOG.md) |
+| The agent says “done”. You find the fault later | Tests and reviews decide what is done. A failure goes back to the agent, with the reason |
+| One strong model does everything, also the small edits | Each task gets the model and the effort that it needs. Repeated failure raises them |
+| A large job gets lost in one long chat | A plan splits it into sessions with a clean context. Independent sessions run at the same time |
+| Each agent has its own prompts and its own rules | One set of skills, one policy and one plan format for all your agents |
+| You look through your tabs to see who waits for you | One page shows each question, each plan and each test run |
+| The same mistake comes back next week | Gearbox reads your past sessions and proposes the rule or the check that stops it |
 
-Each part has a module card that says what it needs, and how to install, check
-and remove it. A script builds the catalogue from the files, so it always
-matches this repo.
+## What you can do with it
 
-## Is Gearbox for you?
+**Take an idea to merged code.** Start at any step:
 
-**A good fit if you:**
-
-- use Claude Code every day and want a setup that someone has already tested
-  on daily work: reviews, plans, guards and cost checks;
-- spend real money on models and want each task to get the cheapest model
-  that does it well, with a record of why;
-- run jobs too large for one session and want them split into sessions that
-  each must pass their checks before the next one starts;
-- want a second model (OpenAI's Codex) to review your code and plans.
-
-**Not a fit if you:**
-
-- want one package that installs everything. Apart from the routing
-  framework, you install modules one at a time with `./install-module`, and
-  each module has its own card;
-- need support or a stable API. `harness/` is a copy of one person's working
-  setup, and it changes when that setup changes;
-- do not use Claude Code. Only the routing policy and a few skills work
-  without it (see [Works with](#works-with)).
-
-**What it costs you to use it:**
-
-- **Context.** Every skill, command and subagent that Claude can start on its
-  own adds its name and description to every turn. Install only what you use.
-- **Setup work.** The routing framework is one command. Each module is one
-  `./install-module` command and a check, described on its card.
-- **Trust.** Hooks run on your machine on every tool call they watch. Read a
-  hook before you wire it in.
-
-## What is in the box
-
-| Part | What it is | How you install it |
+| Step | Type | What you get |
 |---|---|---|
-| **Routing framework** (`claude/`) | One policy file that maps each kind of task to a model and an effort level, plus the scripts that check it and apply it | `install.sh`: one command, with backups and an uninstall |
-| **Harness** (`harness/`) | Skills, slash commands, subagents, hooks and scripts, grouped into modules | `./install-module <name>`, one module at a time. Each module has a card with every file it needs and how to install, check and remove it |
+| Specify | `/spec-builder` | A vision, a brief or requirements, written from your answers |
+| Plan | `/plan-builder` | Sessions, with their order, their files and their checks |
+| Challenge | `/plan-harden` | Two models look for faults in the plan, before any code exists |
+| Build | `/plan-execute` | Sessions that run at the same time. Failed work goes back |
+| Merge | | You approve. With `--auto`, green tests and a green CI are enough |
 
-- **[The catalogue](docs/CATALOG.md)** lists every skill, command, subagent
-  and hook, with one line on what it does, how you start it, and its module
-  card. A script builds it from the files, so it always matches this repo.
-- **[The module index](docs/MODULES.md)** groups the parts into modules by
-  what you want to do.
+This line installs all of it, in the folder that you get in [Start](#start). For Codex or
+Antigravity, add `--agent codex` or `--agent antigravity`:
 
-## What Gearbox gives you
+```bash
+./install-module --with-optional \
+  spec-builder plan-pipeline \
+  grilling adversarial-review
+```
 
-### Model and effort routing
-- One policy file maps five task classes — from a mechanical rename to a one-shot irreversible call — to a model tier and an effort level.
-- Provider profiles for Anthropic, OpenAI, Gemini and Z.ai. To change provider, you edit one line; the task classes stay the same.
-- After two failures at the same root cause, the next attempt gets more effort, then a stronger model. Nothing starts on the expensive model just because a task feels hard.
-- `/routing-update` updates the policy when a model or a price changes; `/routing-retro` reads past sessions and reports where the routing did not fit.
+**Or take one part.** Each part is a module. Install it with `./install-module <name>`, then type
+its command:
 
-[Routing at a glance ↓](#routing-at-a-glance) · [Architecture →](ARCHITECTURE.md)
-
-### Plan framework
-- `/plan-builder` turns a large job into a plan of sessions with a dashboard; `/plan-harden` stress-tests the plan.
-- `/plan-execute` runs each session in a fresh subagent on the model its task class needs, and counts it as done only when its checks pass (tests, an LLM review, a second model).
-- It stops at human checkpoints with a short brief, and merges into your main branch only after you approve.
-- `/plans-tidy` puts the open plans of all your repos in one order on one local page, and shows which can run at the same time.
-- `/spec-builder` writes the document before the plan with you: a vision, a brief, requirements, an architecture or a business case.
-- Run Board shows on one local page what waits for you, the state of each plan and each test run. `/followups` keeps checks that are due after the session ends.
-
-[The plan framework →](docs/PLAN-FRAMEWORK.md)
-
-### Review and decisions
-- `/adversarial-review`: Claude and OpenAI's Codex review the same code or plan separately; the findings are then merged.
-- `/council` asks Claude, Codex and Gemini the same question at the same time and shows where they disagree.
-- `/grill-me` interviews you about a design until each decision is settled; `/blindspot` finds the traps in unfamiliar code; `/diagnose` takes a hard bug to a fix and a test.
-
-[Modules →](docs/MODULES.md#review-and-decisions)
-
-### Office file checks before they travel
-- `/trust-run` checks a memo, deck or workbook before it goes to a board, a client or an investor, and returns one readiness verdict with one fix list.
-- It sets how far the file will travel, lists every source behind its claims, inspects each file, and ties each slide claim to the workbook cell behind it.
-- A second model reviews the file in a fresh context and never edits it. The run stops at a human gate. Experimental.
-
-[The trust layer →](docs/modules/trust-layer.md)
-
-### Repo health and quality
-- `/repo-review` (installed by `install.sh` for Claude, Codex and Antigravity) gives any repo a candid Good / Bad / Ugly review, read-only. It starts from what the repo's user wants to do, and you choose which vendors' models review it.
-- `/rust-migration-review` (installed the same way) decides whether all or part of a repo should move to Rust: which code units to port first, which to keep, cheaper alternatives, and the benefit, feasibility, risk and effort of each, checked against current case studies, read-only.
-- `/repo-health` scores a repo from 0 to 100 on a dashboard, splits findings into BLOCKING and ADVISORY, and keeps the history.
-- `/code-quality` holds file-size, function-length and complexity limits as a ratchet that only lets debt go down.
-- `/mcp-review` reviews a repo's MCP server or designs its first one; `/ci-speed` finds what makes CI slow and proves each repair.
-- `cirun` runs a repo's tests on a fresh machine (GitHub's, your own or AWS) and brings the verdict back. An optional weekly job keeps your repos healthy with small reviewed repairs.
-- Test and CI fixers sort failures and send specialist subagents; `/ship-tail` takes a branch to a pull request with green CI, and never merges.
-
-[Modules →](docs/MODULES.md#code-quality-and-testing)
-
-### Session safety
-- Hooks block `git reset --hard` on uncommitted work, hold automatic compaction back until a safe moment, and queue heavy test runs so they do not all run at once.
-- `/repo-tidy` lists what is not merged or left behind in a repo, and deletes only after your yes.
-- On macOS, a janitor cleans up leftover agent processes, and `/mac-disk-audit` and `/mac-load-audit` find what fills or slows the machine. A status line shows rate limits, context use and cache state.
-
-[Modules →](docs/MODULES.md#session-safety-and-context)
-
-### Cost and learning
-- `/cost-audit` measures what your sessions cost from the local transcripts: cache hits, cache rewrites, effort used and dollars per model.
-- `/improve` looks back over your sessions and proposes rules, skills and memory. Plans write their lessons to project memory, and the next plan reads them.
-
-[Modules →](docs/MODULES.md#cost-routing-and-authoring)
-
-There are also 52 [BMAD method](https://github.com/bmad-code-org/BMAD-METHOD)
-commands and an epic builder for teams that use BMAD. Every part has a
-[module card](docs/MODULES.md) with what it needs and how to install, check and
-remove it.
-
-## Works with
-
-**Model providers.** The routing policy has a profile for each provider:
-
-| Provider | Cheap tier | Workhorse tier | Strongest tier | Effort control |
-|---|---|---|---|---|
-| Anthropic | Claude Haiku 5.5 | Claude Sonnet 5.6 | Claude Opus 5.6 (Fable 5.2 as escalation-only top) | `effort` |
-| OpenAI | `gpt-6-luna` | `gpt-6.2-sol` | `gpt-6.3-astra` | `reasoning.effort` |
-| Gemini | `gemini-3.5-flash-lite` | `gemini-4-hydrogen` | `gemini-4-neon` | `thinking_level` |
-| Z.ai | `glm-5.3-flash` | `glm-5.3-flash` | `glm-5.4` | `reasoning_effort` |
-
-The model ids and prices were checked against each vendor's own pages on
-2026-12-30 (Z.ai ids were last tried live on 2026-11-27: `glm-5.4` is the flagship and
-ships with no flash sibling, so the flash tiers stay on `glm-5.3-flash`). They
-are examples: check them before you rely on them
-([`docs/PROVIDERS.md`](docs/PROVIDERS.md)).
-
-**Agent harnesses.**
-
-| Harness | What works |
+| You want | Install → then type |
 |---|---|
-| **Claude Code** | Everything. Gearbox is built and used daily on Claude Code. Hooks, the status line and subagent files are Claude Code features, so those parts work only here. |
-| **OpenAI Codex CLI** | `./install.sh --platform codex` installs the routing framework into `~/.codex/AGENTS.md` and `~/.codex/skills/`. The plan runner can run a plan from Codex (`--harness codex`). `/adversarial-review`, `/plan-harden` and the memo critic ship Codex versions. For the Claude `/improve` workflow, [install the optional `$improve-harness` skill](docs/modules/general-commands.md#install). A sync script mirrors the other skills into Codex's skill folder, and another script renders your global rules into Codex's `AGENTS.md`. |
-| **Google Antigravity** | `./install.sh --platform antigravity` installs the routing framework into `~/.gemini/config/AGENTS.md` and `~/.gemini/config/skills/` (loaded by both Antigravity App and CLI). |
-| **Claude Code on other models** | The plan runner has a lane that runs plans on Z.ai's GLM models from a separate Claude Code config. A guide shows how to run Claude Code against a Gemini model through a proxy (experimental). |
-| **Any other agent or CI job** | The routing policy is a plain YAML file and the resolver is a standard-library Python function, so any tool can read the policy or ask it for a route ([`docs/INTEGRATION.md`](docs/INTEGRATION.md)). The routing table renders into any `AGENTS.md` or `CLAUDE.md` instruction file. |
+| The right model for each task | `./install.sh`, as in [Get started](docs/GETTING-STARTED.md) |
+| Many projects at the same time, with one list of questions for you | `plan-pipeline` `govrun` `follow-ups` `run-board` → [`/coordinate`](docs/modules/run-board.md#install) |
+| To know the traps in old code before you touch it | `investigation` → `/blindspot <folder>` |
+| A repo with a health score, and proof of what you can delete | `repo-health` `code-quality` → `/repo-health`, `/declutter` |
+| A CI that is green, and then fast | `support-agents` `test-and-ci` → `/ci-orchestrate`, `/ci-speed` |
+| A review or a decision by models of two or three companies | `adversarial-review` `council` → `/adversarial-review`, `/council` |
+| A board document, checked against its sources | `trust-layer` → `/trust-run` |
+| A long report as a short brief, in Claude Code | `eli5` `tldr` → `/tldr <file>` |
+| Agents that learn from what went wrong | `general-commands` `routing-skills` → `/improve`, `/routing-retro` |
+| Guards for your git work and a status line, in Claude Code | `git-safety` `statusline` → they work by themselves |
 
-## Routing at a glance
+[More than 40 modules →](docs/MODULES.md) · [Every skill, command and hook →](docs/CATALOG.md)
 
-Each task class resolves to a model and an effort level for the active
-provider. With the Anthropic example profile:
+## Start
 
-| Task class | Typical work | Model · effort |
-|---|---|---|
-| `mechanical` | rename, format, codemod, doc edit | Claude Haiku 5.5 · low |
-| `standard_build` | CRUD, wiring, templated feature | Claude Sonnet 5.5 · medium |
-| `agentic_build` | multi-file change, integration, non-obvious bug | Claude Sonnet 5.5 · high |
-| `deep_reasoning` | architecture, security, hard root cause | Claude Opus 5.5 · high |
-| `linchpin` | a one-shot call the rest of a plan rests on | Claude Opus 5.5 · high |
-
-The same five classes resolve to OpenAI, Gemini or Z.ai models when you switch
-`active_provider:`. The effort controls differ in kind between vendors, so each
-profile translates the intent into its own vendor's control; Gearbox never
-assumes one vendor's "high" equals another's. To measure the right tier for
-your own task mix, see [`docs/METHODOLOGY.md`](docs/METHODOLOGY.md).
-
-## Get started
-
-You need `git`, `bash` and Python 3. Each step is optional; take the ones you want.
-
-**1. Get the repo.**
+You need macOS or Linux, `git`, `bash`, Python 3, and one coding agent.
 
 ```bash
 git clone https://github.com/Autopsias/gearbox-routing.git
 cd gearbox-routing
 ```
 
-**2. The routing framework.** Try it first. This command installs into a new
-`gearbox-install-<time>` folder here and never touches your real setup:
+Install a first module, with the line for your agent:
 
-```bash
-./install.sh --accept-example-profile
-```
-
-The last lines show `guard: PASS`. When you are happy, install it for real.
-The long flag is on purpose: the installer writes to your real `~/.claude` only
-when you say so twice.
-
-```bash
-# Claude Code (or --platform codex --target-home "$HOME/.codex", or --platform antigravity --target-home "$HOME/.gemini/config")
-./install.sh --target-home "$HOME/.claude" --i-understand-this-mutates-live-home --accept-example-profile
-```
-
-It backs up every file it changes, and `--uninstall` puts them back
-([`docs/INSTALL.md`](docs/INSTALL.md)). Add `--provider openai`, `gemini` or
-`zai` for another provider.
-
-To update existing installations, run `python3 scripts/update.py` to see which
-profiles Gearbox recognizes. To fetch the latest version and update those profiles,
-run this command from your clean `master` checkout.
-
-```bash
-python3 scripts/update.py --apply --i-understand-this-mutates-live-home
-```
-
-It keeps each profile's policy and provider. See the [update guide](docs/INSTALL.md#update-to-a-newer-gearbox)
-for the supported locations and the offline option.
-
-**3. Harness modules.** Pick modules by name. `./install-module` copies a
-module's files into `~/.claude` and adds its hooks to your `settings.json`
-(after a backup). It runs the steps on the module's card, and it prints any
-step it will not run for you, such as installing an outside tool.
-
-```bash
-./install-module --list                       # every module, one line each
-./install-module --dry-run git-safety         # see what it would do
-./install-module git-safety statusline        # install
-./install-module --remove git-safety          # undo its settings.json entries
-```
-
-Then start a new Claude Code session. Install only what you will use: every
-skill, command and subagent that Claude can start on its own adds its name and
-description to the agent's context on every turn. The cards give Claude Code
-paths (`~/.claude/…`); the [Codex row above](#works-with) says what runs in
-Codex. Good places to start:
-
-| If you want… | Run `./install-module` with |
+| Your agent | Type |
 |---|---|
-| The right model for each task | step 2 above; it also installs [`routing-skills`](docs/modules/routing-skills.md) |
-| A health check and quality pass on a repo | [`repo-health`](docs/modules/repo-health.md) [`code-quality`](docs/modules/code-quality.md) [`test-and-ci`](docs/modules/test-and-ci.md) [`support-agents`](docs/modules/support-agents.md) |
-| Second-model review of code and plans | [`adversarial-review`](docs/modules/adversarial-review.md) [`grilling`](docs/modules/grilling.md) [`investigation`](docs/modules/investigation.md) |
-| Large jobs run as checked sessions | [`plan-pipeline`](docs/modules/plan-pipeline.md), plus `adversarial-review` and `grilling` for `/plan-harden` |
-| A memo, deck or workbook checked before it travels | [`trust-layer`](docs/modules/trust-layer.md) |
-| Small, safe wins | [`git-safety`](docs/modules/git-safety.md) [`statusline`](docs/modules/statusline.md) |
-| To see what your sessions cost | [`cost-and-usage`](docs/modules/cost-and-usage.md) |
-| Long sources turned into a one-page brief for a decision | [`tldr`](docs/modules/tldr.md) [`eli5`](docs/modules/eli5.md) |
-| A narrated video from an article or notes | [`video-creator`](docs/modules/video-creator.md) with [`govrun`](docs/modules/govrun.md) |
-| A brief, requirements or an architecture written with you | [`spec-builder`](docs/modules/spec-builder.md) |
-| The same question answered by several vendors' models | [`council`](docs/modules/council.md) |
-| One page for a day with many sessions | [`run-board`](docs/modules/run-board.md) |
+| Claude Code | `./install-module investigation` |
+| OpenAI Codex | `./install-module --agent codex investigation` |
+| Google Antigravity | `./install-module --agent antigravity investigation` |
+| Cursor, Gemini CLI, GitHub Copilot, OpenCode | `./install-module --agent other investigation` |
 
-## What using it looks like
+Open a new session of your agent in one of your repos. Point it at code that you do not know well.
+In Codex, type `$` in place of `/`:
 
-After you install a module, you use it inside a normal Claude Code session.
-Each example below comes from the "Check it works" part of its card.
+```text
+/blindspot src/
+```
 
-| You do this | You get this |
-|---|---|
-| Ask Claude to run `git reset --hard` while you have uncommitted work | The [git safety guard](docs/modules/git-safety.md) refuses it with a `BLOCKED … would discard N tracked modification(s)` message |
-| Type `/repo-health` in a git repo | [Repo health](docs/modules/repo-health.md) scores the repo from 0 to 100 on a dashboard, with BLOCKING and ADVISORY findings |
-| Type `/adversarial-review` with a small uncommitted change | [Adversarial review](docs/modules/adversarial-review.md) writes one review from Claude and one from Codex, then shows one merged list of findings |
-| Ask Claude to "build a plan for <a task>", then run `/plan-execute _plans/<folder>` | The [plan pipeline](docs/modules/plan-pipeline.md) builds a plan with a dashboard, runs each session in a fresh subagent, and stops at your checkpoints |
-| Start a new session with the status line installed | The [status line](docs/modules/statusline.md) shows rate limits, context use, cache state, the model and its effort |
-| Type `/tldr <path to a long PDF>` | [Executive summaries](docs/modules/tldr.md) writes a one-page brief that puts the decision first, and checks that every number in it comes from its list of claims taken from the sources |
+It reads the code and its git history, and it does not change your code. It tells you what can go
+wrong before you edit a line. This is a real answer, from Codex, for a small example shop. We
+shortened it:
 
-## Documentation
+```text
+[Landmine]
+Rounding can change the charge
 
-| I want to… | Read |
-|---|---|
-| See every skill, command, subagent and hook, one line each | [`docs/CATALOG.md`](docs/CATALOG.md) |
-| Understand the plan framework | [`docs/PLAN-FRAMEWORK.md`](docs/PLAN-FRAMEWORK.md) |
-| See every module | [`docs/MODULES.md`](docs/MODULES.md) |
-| Install, update or remove | [`docs/INSTALL.md`](docs/INSTALL.md) |
-| Understand the routing model | [`ARCHITECTURE.md`](ARCHITECTURE.md) |
-| Calibrate the policy for my own models | [`docs/METHODOLOGY.md`](docs/METHODOLOGY.md) |
-| Choose or switch a provider | [`docs/PROVIDERS.md`](docs/PROVIDERS.md) |
-| Call the resolver from my own tool or CI | [`docs/INTEGRATION.md`](docs/INTEGRATION.md) |
-| Know what changed | [`CHANGELOG.md`](CHANGELOG.md) · versioning rules: [`docs/VERSIONING.md`](docs/VERSIONING.md) |
-| Contribute | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
-| Report a security issue | [`SECURITY.md`](SECURITY.md) |
-| Understand how `harness/` is exported | [`docs/HARNESS.md`](docs/HARNESS.md) · [`GENERICIZATION.md`](GENERICIZATION.md) |
+What: Commit 31c29f9 added rounding
+      to total(). 4ba728f reverted it.
+Why:  The cart total and the charge
+      differed by one cent.
+Do:   Keep the direct sum in total().
+      Check that the cart and the
+      payment use the same amount
+      in cents.
+```
 
-## Requirements
+Then take one of these steps:
 
-- **An agent harness.** Claude Code runs every part; OpenAI's Codex CLI runs
-  the parts listed under [Works with](#works-with); the routing policy works
-  with any agent or CI job.
-- **bash**, **git** and **Python 3**. The routing scripts use only the Python standard
-  library. Some harness scripts need more (for example, the Codex skill sync
-  needs PyYAML); each module card lists its own needs. CI runs them on Python 3.12.
-- **Optional:** the Codex CLI for two-model reviews; one research MCP server
-  (Exa, Ref or Perplexity) for `/routing-update`. Each module card lists its own
-  needs.
+- **[Get started](docs/GETTING-STARTED.md)**: give each kind of task its own model. 10 minutes.
+- **[Run your first plan](docs/FIRST-PLAN.md)**: a job that is too large for one chat.
 
-## Status
+## Works with your agent and your models
 
-- **Routing framework:** policy version 2.11.0. CI runs the drift check, the
-  unit tests, a docs check and a scratch install on every pull request and on
-  every push to `master`.
-- **Harness modules:** a copy of one person's daily setup, refreshed from time
-  to time. CI runs the three fast harness test suites (`plan-builder`,
-  `routing-retro`, and `trust-review`); the rest expect a live `~/.claude`,
-  macOS, or tools a CI runner does not have. Each module card says whether its
-  module is stable, experimental or author-specific.
+Every agent gets the same skills and the same plans. A plan that you start in one agent can go on in
+another one.
 
-## About this repo
+| Your agent | Skills | Plans | Model choice | Guards |
+|---|---|---|---|---|
+| Claude Code | Yes | Yes | Yes | Yes |
+| OpenAI Codex | Yes | [Yes](docs/FIRST-PLAN.md#in-codex-or-antigravity) | Yes | Not yet |
+| Google Antigravity | Yes | [Yes](docs/FIRST-PLAN.md#in-codex-or-antigravity) | Yes | Not yet |
+| Cursor, Gemini CLI, GitHub Copilot, OpenCode | Yes | Not tested | [By script](docs/INTEGRATION.md) | No |
+| Your CI or your own tool | | | [By script](docs/INTEGRATION.md) | |
 
-`harness/` is generated. An export script copies it from a private source
-repo, removes personal data, and scans the result
-([`docs/HARNESS.md`](docs/HARNESS.md)). A change made directly in `harness/`
-is lost at the next export. Everything else — the docs, `claude/`,
-`install.sh` and `scripts/` — is maintained here.
+We run Gearbox in the first three. The agents in the fourth row load the skills through
+[Agent Skills](https://agentskills.io), an open standard. We did not test each skill in them.
+Guards are hooks: small programs that refuse a dangerous command. To run a plan, Codex must work
+without its sandbox: [read the risk first](docs/FIRST-PLAN.md#in-codex-or-antigravity).
 
-If you clone this repo to push changes, run `git config core.hooksPath .githooks`
-first. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+- **Your models.** The policy has profiles for Anthropic, OpenAI, Google and Z.ai. You change the
+  company with one setting, and you can [add your own](docs/PROVIDERS.md#add-another-provider).
+- **Your account.** Gearbox has no account and no key of its own. It works through the login of
+  your agent: a personal plan, a company account or an API key.
+
+[What works in each agent →](docs/PROVIDERS.md#which-agent-can-use-what)
+
+## See it work
+
+An example, shortened. We put a fault in the code of session 1 on purpose. The session says
+“done”, one test fails, and Gearbox sends the work back:
+
+```text
+> /plan-execute <plan> --auto
+
+s01  Discount rules     Sonnet · high
+     agent: DONE
+     tests: 1 failed    → back to work
+     agent: DONE
+     tests: 9 passed    → done
+s02  Checkout field     Sonnet · medium
+     tests: passed      → done
+s03  Finance view       Sonnet · medium
+     (same time as s02)
+     tests: passed      → done
+s04  Switch it on       waits for you
+s05  Final check        after s04
+
+     Turn on discount codes
+     for all customers now?
+     1  Yes, for all customers
+     2  For staff only, for one week
+     3  Keep them off
+```
+
+The plan has its own page, which follows the run. This is the same moment:
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 500px) and (prefers-color-scheme: dark)" srcset="docs/assets/plan-dashboard-small-dark.png">
+    <source media="(max-width: 500px)" srcset="docs/assets/plan-dashboard-small-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/plan-dashboard-dark.png">
+    <img alt="The page of the example plan. Three of five sessions are done. Session 4, Switch on for customers, is next and waits for a person." src="docs/assets/plan-dashboard-light.png" width="840">
+  </picture>
+</p>
+
+[The full walk-through →](docs/FIRST-PLAN.md)
+
+## How it works
+
+### The right model for each task
+
+One policy file maps each kind of work to a model and to an effort level: how much work the
+model puts into an answer. Small work stays cheap. After two failures with the same cause, the
+next try gets more effort, then a stronger model.
+
+| Models from | Rename, format | Build, debug | Architecture, security |
+|---|---|---|---|
+| **Anthropic** | Haiku | Sonnet | Opus |
+| **OpenAI** | Luna | Sol | Astra |
+| **Google** | Flash Lite | Hydrogen | Neon |
+| **Z.ai** | GLM 5.3 Flash | GLM 5.3 Flash | GLM 5.4 |
+
+The models are examples with a date. You change them in the policy file.
+[Versions, and how to choose →](docs/PROVIDERS.md) · [How routing works →](ARCHITECTURE.md)
+
+### Large jobs in checked sessions
+
+A plan is a folder in your repo, with its own branch. Each session gets a fresh agent, a clean
+context and the right model. Sessions that touch different files can run at the same time.
+[How plans work →](docs/PLAN-FRAMEWORK.md)
+
+### “Done” means checked
+
+An agent can say that its work is done. Gearbox counts it only when your tests and the
+reviews pass. A script runs the checks, not the agent that did the work. Small review remarks can
+stay open, and the report names each one.
+[See a check refuse “done” →](docs/FIRST-PLAN.md#5-watch-a-check-refuse-done)
+
+In [Run Board](docs/modules/run-board.md), you choose a block of the building to read its story.
+This price rule failed in plan 1 and passed in plan 2:
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 500px) and (prefers-color-scheme: dark)" srcset="docs/assets/block-story-small-dark.png">
+    <source media="(max-width: 500px)" srcset="docs/assets/block-story-small-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/block-story-dark.png">
+    <img alt="One block of the building is chosen: the price in the cart is the price that the customer pays. Its story stands beside it. Not met in plan 1, one test failed: the cart shows 20.00, the payment takes 19.99. Met in plan 2, 14 tests passed." src="docs/assets/block-story-light.png" width="840">
+  </picture>
+</p>
+
+### A second opinion
+
+With `/adversarial-review`, models of two companies review the same change separately, and you
+get one list. [Review modules →](docs/MODULES.md#review-and-decisions)
+
+### Guards for your work
+
+In Claude Code, hooks refuse the git commands that throw away your changed files, such as
+`git reset --hard`. Other hooks make heavy test runs wait for each other, and stop Claude Code from
+shortening a long conversation in the middle of a task. The checks of a plan are scripts, so they
+work in every agent without hooks.
+[Safety modules →](docs/MODULES.md#session-safety-and-context)
+
+### One place for what waits for you
+
+Run Board shows the open questions of all your sessions, the state of each plan and each test
+run. A click on a plan opens its page. It all runs on your own computer.
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 500px) and (prefers-color-scheme: dark)" srcset="docs/assets/today-small-dark.png">
+    <source media="(max-width: 500px)" srcset="docs/assets/today-small-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/today-dark.png">
+    <img alt="The Today page of Run Board. On top, the coordinator is on until 09:42 tomorrow, with the buttons Pause, Stop, Check tabs and Order. Below it, one question waits: turn on discount codes for all customers now? It has three options, and the second one, for staff only for one week, is recommended. Under the question stands what the session wrote." src="docs/assets/today-light.png" width="840">
+  </picture>
+</p>
+
+The bar on top is the coordinator: one session that keeps your open plans in order and takes
+your answers to the sessions that asked. You start it with `/coordinate` or, if you use Orca, on
+this page.
+
+**With [Orca](https://github.com/stablyai/orca)**, Run Board does more. Orca is an open-source app
+that runs many agents, each in its own tab. Orca runs the sessions, and Gearbox decides what
+they do next. A click on the page then opens the right tab, or puts your answer into it.
+[Run Board, `/coordinate` and Orca →](docs/modules/run-board.md)
+
+## Who it is for
+
+- **You build alone** and run more agents than you can check by hand.
+- **You lead several products or repos** and cannot sit in each session.
+- **You lead a team** that uses different agents. Fork Gearbox, set your policy once, and each
+  person installs the same skills and checks.
+- **You do not want to depend on one AI company.** Your way of working stays when the model changes.
+
+Everything is files that you can read, change and delete. There is no server of ours. Run Board
+shows the sessions of one computer.
+
+## The rules behind it
+
+- **A rule that a script can test becomes a script.** Text alone does not stop an agent.
+- **A check must prove that it can fail.** It catches a planted fault before anyone trusts its green.
+- **You decide what only you can decide:** money, passwords, taste, and each step with no undo.
+- **One source for every agent.** A skill means the same in each of them.
+
+We build Gearbox with Gearbox: its own changes pass its plans, its tests and its reviews.
+
+## What it changes and what it sends
+
+- **Your context.** Each skill, command and agent adds its name and its description to every
+  session. Install only what you use.
+- **Your computer.** `./install-module` writes into `~/.claude`, where all agents share one copy.
+  With `--agent`, it also writes to `~/.agents/skills` or `~/.codex/skills`. It saves a copy of each
+  file that it changes. Some modules later keep their own records in `~/.gearbox-state`. A few
+  can start scheduled jobs or a local page, after you ask for it.
+- **Your code.** A plan works on its own branch and asks before it merges. If the plan has a push as
+  one of its steps, you approve that in the draft. With `--auto`, it merges alone when your tests
+  and your CI are green.
+- **Other companies.** Gearbox collects nothing: there is no account and no server of ours.
+  Some parts send your code or files to a second model, for example Codex for
+  `/adversarial-review`. You choose them when you install. Web research sends search words.
+
+[What each part sends, and where →](docs/PRIVACY.md)
+
+## Status and help
+
+Each module page gives the status and the limits of the module. The modules run on macOS and Linux,
+and a few need a Mac. The routing file is policy version 2.11.0. Each change runs through
+[the checks](.github/workflows/verify.yml): tests, links, and an install into an empty folder.
+
+Something does not work? [Troubleshooting](docs/TROUBLESHOOTING.md).
+Everything else is in [the docs](docs/README.md).
+
+## Contributing
+
+Reports and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first:
+the folder `harness/` is generated, so a direct change there is lost. For a security
+problem, use [SECURITY.md](SECURITY.md).
 
 ## Credits
 
-- Several harness skills (`grill-me`, `grill-with-docs`, `tdd`,
-  `improve-codebase-architecture`, `setup-matt-pocock-skills`) are adapted from
+- `grill-me`, `grill-with-docs`, `tdd`, `improve-codebase-architecture` and
+  `setup-matt-pocock-skills` are adapted from
   [mattpocock/skills](https://github.com/mattpocock/skills) (MIT).
 - `harness/scripts/repo-profile-cache.py` is adapted from
-  [everyinc/compound-engineering-plugin](https://github.com/everyinc/compound-engineering-plugin)
-  (MIT).
+  [everyinc/compound-engineering-plugin](https://github.com/everyinc/compound-engineering-plugin) (MIT).
 - `harness/skills/repo-health/vendor/` holds a pinned copy of Sentry's
-  `gha-security-review` skill (Apache-2.0; its licence ships beside it).
+  `gha-security-review` skill (Apache-2.0, with its licence).
+- The commands for BMAD projects follow the [BMAD method](https://github.com/bmad-code-org/BMAD-METHOD).
 
-## License
+[MIT licence](LICENSE)
 
-[MIT](LICENSE)

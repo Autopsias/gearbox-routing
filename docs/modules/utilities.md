@@ -1,30 +1,61 @@
 # Utility scripts
 
-Three stand-alone scripts for your Claude Code setup. `memory_budget.py` and `mcp-health.py` only report. `render-codex-instructions.py` writes a file unless you pass `--check`.
+Shows bloated memory files and failing MCP servers, and copies your Claude rules for Codex.
+These are three scripts that you run yourself. Two only report. The Codex one writes a file unless you pass `--check`.
+
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
+```bash
+./install-module utilities
+```
 
 | | |
 |---|---|
-| **Status** | Optional · stable |
-| **Platform** | Any with `python3` |
+| **Status** | Stable |
+| **Platform** | Any with `python3`. `mcp-health.py` needs Python 3.11 or newer. |
 | **Needs** | Nothing |
 
-## What you get
+## Use it
 
-| File | What it reports |
-|---|---|
-| `harness/scripts/memory_budget.py` | For each project's auto-memory: the size of `MEMORY.md`, the note count, stale notes, and notes that nothing links to. Options: `--root` (default `~/.claude/projects`), `--age-days`. |
-| `harness/scripts/mcp-health.py` (with `mcp-health.md`) | Counts 401, 403, quota and expired-token errors per MCP server in your recent session transcripts. Options: `--days`, `--json`. |
-| `harness/scripts/render-codex-instructions.py` | Writes `codex/global-instructions.md` (under `--repo`) from a `CLAUDE.md` plus `rules/*.md`. Text between `<!-- claude-only -->` markers stays out. It does not create `AGENTS.md`: you link `~/.codex/AGENTS.md` to the output yourself. `--check` only reports a stale render and writes nothing. |
+- `python3 ~/.claude/scripts/memory_budget.py`: one row for each project's memory: size of `MEMORY.md` in tokens, note count, old notes, notes with no link, broken links. It changes nothing.
+- `python3 ~/.claude/scripts/mcp-health.py`: MCP servers with login or quota errors (401, 403, expired token) in the last 3 days. Also package launchers with no fixed version and missing safety flags.
+- `python3 harness/scripts/render-codex-instructions.py --repo <folder>`: `codex/global-instructions.md` in that folder, made from its `CLAUDE.md` and `rules/*.md`.
+
+Options:
+
+- `memory_budget.py`: `--root` (default `~/.claude/projects`), `--age-days` (default 90).
+- `mcp-health.py`: `--days`, `--json`, `--pin-only` (check the launchers only, read no session records).
+- `render-codex-instructions.py`: `--check` reports an old result and writes nothing.
+
+The first line of an `mcp-health.py` report looks like this:
+
+```text
+MCP health probe — 4 configured server(s), 1 unpinned launcher(s), 0 missing-flag server(s),
+  3-day transcript lookback
+```
+
+## Cautions
+
+- **`mcp-health.py` shows short parts of your session records.** Do not paste its output where others can see it.
+- **The error search is approximate.** It matches text such as `401` near an MCP call, so check the shown line before you act.
 
 ## Install
+
+`./install-module utilities` does the whole install.
+
+`render-codex-instructions.py` expects a folder with `CLAUDE.md` and `rules/`. Run it from this repo with `--repo`.
+It does not create `AGENTS.md`: link `~/.codex/AGENTS.md` to the result yourself.
+Text between `<!-- claude-only -->` and `<!-- /claude-only -->` stays out.
+
+<details>
+<summary>Install by hand</summary>
 
 ```bash
 mkdir -p ~/.claude/scripts
 cp harness/scripts/memory_budget.py harness/scripts/mcp-health.py harness/scripts/mcp-health.md ~/.claude/scripts/
 ```
 
-`render-codex-instructions.py` expects the folder layout of the original
-setup. Read its `--help` before you use it.
+</details>
 
 ## Check it works
 
@@ -39,7 +70,8 @@ python3 ~/.claude/scripts/mcp-health.py --days 3
 rm ~/.claude/scripts/{memory_budget.py,mcp-health.py,mcp-health.md}
 ```
 
-## Cautions
+## Files
 
-`mcp-health.py` reads your session transcripts, and its output shows short
-snippets of them. Do not paste its output where others can see it.
+- `harness/scripts/memory_budget.py`
+- `harness/scripts/mcp-health.py`, with its note `mcp-health.md`
+- `harness/scripts/render-codex-instructions.py` (the installer does not copy it)

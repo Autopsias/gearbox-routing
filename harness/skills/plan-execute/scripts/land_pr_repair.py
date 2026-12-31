@@ -342,9 +342,14 @@ def _source_item(plan_dir, spec):
 
 
 def _gates_for_repair(plan_dir):
+    """The fast gate, when the project defines it: the bundled default of that name always fails.
+    With none, land's own re-gate checks the repair."""
+    root = pm.project_root_for(plan_dir)
     try:
+        if FAST_GATE not in pm.bp.load_project_registries(root)["gates"]:
+            return []
         pm.bp.validate_verify_resolves({"sessions": [{"id": "lr", "verify": {"gates": [FAST_GATE]}}]},
-                                       pm.project_root_for(plan_dir))
+                                       root)
     except ValueError:
         return []
     return [FAST_GATE]

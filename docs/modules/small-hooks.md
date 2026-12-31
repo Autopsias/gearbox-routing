@@ -1,30 +1,71 @@
 # Small hooks
 
-Single-purpose hooks. Only one of them is useful to most people as shipped.
+Makes Claude report subagents that run long, and records which skills and instruction files you use.
+The installer adds only the first hook, the agent reminder. You add the others by hand.
+
+| Hook | What you see | When it helps | Who can skip it |
+|---|---|---|---|
+| `agent-elapsed-nag.py` | Claude reports the elapsed time of a long subagent or background command, and a cheaper option | You start long subagents or long commands | You run only short tasks |
+| `routing-cadence-check.py` | A line at session start when a review is overdue | You keep routing records or review your own usage | You do neither |
+| `skill-usage-log.py` | Nothing on screen. One log line for each skill call | You want to remove or tune skills | You have few skills |
+| `instructions-inventory.py` | Nothing on screen. One log line for each instruction file that loads | You want to trim `CLAUDE.md` and rules | You do not plan to trim them |
+
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
+```bash
+./install-module small-hooks
+```
 
 | | |
 |---|---|
-| **Status** | Optional · see the table |
-| **Platform** | Any with `python3` |
-| **Needs** | See the table |
+| **Status** | See the table above |
+| **Platform** | macOS or Linux, with `python3` |
+| **Needs** | `python3`. `instructions-inventory.py` also needs the [compaction](compaction.md) module. |
 
-## The hooks
+## Use it
 
-| File | What it does | Use it? |
-|---|---|---|
-| `harness/hooks/agent-elapsed-nag.py` | When a subagent runs for 30 minutes or more, it adds a reminder to Claude's context: report the elapsed time and a cheaper option. It also tracks background `Bash` commands. No hook event marks the end of such a command, so a third entry (`Stop`, below) reads the list of running tasks that Claude Code sends at each stop. It nags once for each kind of background task in a session, and forgets a task after 24 hours. | **Yes**, if you run long subagents. Its entries are in `harness/settings.json`, and also below. |
-| `harness/hooks/routing-cadence-check.py` | At session start, says when the routing outcome log has grown by about 30 records since the last analysis. It also prints one line when your last whole-history review of how you use Claude Code is more than 30 days old. It reads the date from `~/.dyno/last-whole-history-review`, or else from `~/.claude/reflection-notes.md`. `harness/scripts/dyno_paths.py` holds the stamp path; without it the hook uses the same default. | Only with the routing eval files of the original setup (`~/.claude/evals/routing/`), which this repo does not ship. Without them it prints nothing. Its `settings.json` entry checks that the file exists. |
-| `harness/hooks/skill-usage-log.py` | `PreToolUse` on `Skill`: writes one line per skill call to `~/.gearbox-state/skills/usage.ndjson`, so you can measure which skills run and which never trigger. | If you want to prune or tune skills from data. Its entry is in `harness/settings.json`. Test: `bash harness/hooks/test_skill_usage_log.sh`. |
-| `harness/hooks/instructions-inventory.py` | `InstructionsLoaded`: writes one line per loaded instruction file (`CLAUDE.md`, rules) to `instructions.ndjson`, so you can see what each project really loads. | If you want to trim your instruction files. Its entry is in `harness/settings.json`. Test: `python3 -m pytest harness/hooks/test_instructions_inventory.py`. |
+**Agent reminder.** At the first background subagent or command of a session, Claude is told to set a timer.
+After 30 minutes, and again each further 30 minutes, Claude gets a line that starts like this:
 
-## Install the agent nag
+```text
+[cost] The oldest open dispatch has been running N minutes
+```
+
+It asks Claude to say how long the work has run and what it does, without waiting for your question.
+When Claude's reply names a wait of 10 minutes or more for a background command and no timer is set, the hook stops the turn from ending. It asks for a timer once for each command.
+
+**Review reminder.** It can print lines such as `last whole-history review: 45 days ago — run /insights, then /myusage-self-assessment`.
+It reads the review date from `~/.dyno/last-whole-history-review`, or else from `~/.claude/reflection-notes.md`.
+It also warns about large instruction files, old reviews and a model with no price row.
+Its routing reminder needs records under `~/.claude/evals/routing/`, which this repo does not ship.
+
+**Logs.** `skill-usage-log.py` writes to `~/.gearbox-state/skills/usage.ndjson`.
+`instructions-inventory.py` writes to `~/.gearbox-state/compaction/instructions.ndjson`.
+For totals, run:
+
+```bash
+python3 ~/.claude/hooks/instructions-inventory.py summary
+```
+
+## Cautions
+
+- **Removing this module can also remove a guard of the [plan pipeline](plan-pipeline.md).** One `Stop` entry holds both `turnend-guard.py` and `agent-elapsed-nag.py`. `./install-module --remove` for either module removes the whole entry. To keep the other module, add its command again by hand.
+- **The reminder is text for Claude.** It mentions a rule in `CLAUDE.md` that your file may not have.
+
+## Install
+
+`./install-module small-hooks` does the whole install. They install only `agent-elapsed-nag.py`.
+For another hook, copy its file to `~/.claude/hooks/` and copy its entry from `harness/settings.json`.
+
+<details>
+<summary>Install by hand</summary>
 
 ```bash
 mkdir -p ~/.claude/hooks
 cp harness/hooks/agent-elapsed-nag.py ~/.claude/hooks/
 ```
 
-`./install-module small-hooks` adds this to `~/.claude/settings.json` for you. By hand: add each entry to the matching list under `"hooks"`, and keep your own entries.
+Add each entry to the matching list under `"hooks"` in `~/.claude/settings.json`, and keep your own entries.
 
 ```json
 {
@@ -42,8 +83,9 @@ cp harness/hooks/agent-elapsed-nag.py ~/.claude/hooks/
 }
 ```
 
-The `PreToolUse` entry matches every tool (`*`) on purpose: the hook must see
-every tool call to notice the elapsed time.
+The `PreToolUse` entry matches every tool (`*`) on purpose. The hook must see each tool call to notice the elapsed time.
+
+</details>
 
 ## Check it works
 
@@ -52,9 +94,7 @@ python3 harness/hooks/test_agent_elapsed_nag.py
 ```
 
 It prints `agent-elapsed-nag self-check: all assertions passed`.
-
-In use: after a subagent runs for 30 minutes, the next tool call carries a
-`[cost] The oldest open dispatch has been running N minutes` line.
+The other tests are `bash harness/hooks/test_skill_usage_log.sh` and `python3 -m pytest harness/hooks/test_instructions_inventory.py`.
 
 ## Remove
 
@@ -65,10 +105,11 @@ rm ~/.claude/hooks/agent-elapsed-nag.py
 rm -rf ~/.gearbox-state/agent-nag
 ```
 
-## Cautions
+## Files
 
-- The `Stop` entry above holds two hooks, `turnend-guard.py` and `agent-elapsed-nag.py`, because the harness wires them as one entry. The installer adds it once, whichever of the two modules you install first. `./install-module --remove` for either module removes the whole entry, so run `--remove` for one and re-add the other by hand if you keep it. Each command skips itself when its file is missing.
-- The nag cannot match a start to a stop for each agent. On any `SubagentStop`
-  it removes the oldest open dispatch, so it can remind you too often.
-- The nag message refers to a rule in the original author's `CLAUDE.md`. In
-  your setup it is only a reminder.
+All files are in `harness/hooks/`. The `settings.json` entries for all four are in `harness/settings.json`.
+
+- `agent-elapsed-nag.py`: `PreToolUse`, `SubagentStop`, `Stop`
+- `routing-cadence-check.py`: `SessionStart` (uses `harness/scripts/dyno_paths.py` when present)
+- `skill-usage-log.py`: `PreToolUse` on `Skill`
+- `instructions-inventory.py`: `InstructionsLoaded`

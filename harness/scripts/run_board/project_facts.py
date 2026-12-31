@@ -22,13 +22,15 @@ sys.path[:0] = [p for p in (str(HERE.parent),) if p not in sys.path]
 import coordinate_state as cs  # noqa: E402
 import handover  # noqa: E402
 import owner_word as ow  # noqa: E402
+import project_priorities as prio  # noqa: E402
 from history import sj  # noqa: E402 — history puts the plan scripts on the path
 from project_answers import items  # noqa: E402
-from project_pages import answers_page, day, e, list_page, project_page, to_look, waits  # noqa: E402
+from project_pages import answers_page, day, e, list_page, project_page, waits  # noqa: E402
 from questions import plain, seen, upper  # noqa: E402
 from today import given, plan_row  # noqa: E402
 
 import next_plan  # noqa: E402
+import prototype_view  # noqa: E402
 import prototypes  # noqa: E402
 
 HOME = Path.home()
@@ -44,8 +46,8 @@ TAG = re.compile(r"(?i)(?:\s*(?:—|;)\s*|\s+|^)(owner|blocks)\s*: ([^;—]+?)(?
 OWNER = {"owner", "the owner", "cto", *pwd.getpwuid(os.getuid()).pw_gecos.lower().split()[:1]}          # and the first name of this Mac account
 STATE = {"ACHIEVED": "met", "GAP": "gap", "NEVER CHECKED": "never"}
 NAMES = {"SPEC": "Specification", "VISION": "Vision", "prd": "Requirements", "architecture": "Architecture", "brief": "Brief"}
-SHOWN = {".html", ".pdf", ".mp4", ".svg", ".png"}                 # the Mac shows these; Orca shows the text files
-TEXTS = {".md", ".txt"}                 # no other kind opens: the Mac RUNS a .command file
+SHOWN = {".html", ".pdf", ".mp4", ".svg", ".png"}                 # shown gracefully in-page (or fallback Mac app)
+TEXTS = {".md", ".txt"}                 # rendered as clean markdown in-page (or fallback Orca)
 
 
 def slug(text):
@@ -58,7 +60,21 @@ def folders(home, snapshot):
     listed = (sj.load_dict(snapshot.read_text(encoding="utf-8")) or {}).get("repos") or [] if snapshot.is_file() else []
     beside = {Path(r["path"]).expanduser().parent for r in listed if r.get("path")}
     near = [p for b in sorted(beside | {home}) if b.is_dir() for p in b.iterdir()] + list((home / "orca" / "workspaces").glob("*/*"))
-    return [Path(t) for t in cs.checkouts([str(p) for p in near if (p / ".git").exists()])]
+    one = {repository(p): str(p) for p in near if (p / ".git").exists()}          # one folder names all others of its repository
+    return [Path(t) for t in cs.checkouts(sorted(one.values()))]
+
+
+def repository(tree):
+    """The git folder that all work folders of one repository share. Read from the files: git needs one process for each folder."""
+    git = tree / ".git"
+    try:
+        if git.is_file():
+            git = tree / git.read_text(encoding="utf-8").removeprefix("gitdir:").strip()
+            if (git / "commondir").is_file():
+                git /= (git / "commondir").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        pass                                            # a damaged folder counts as a repository of its own
+    return git.resolve()
 
 
 def front(text):
@@ -273,7 +289,8 @@ def explain(questions, reqs, plans):
 def read_prototypes(address, spec, trees, plans, home):
     """[record] of the project and of its plans, or None when a file is damaged."""
     where = [home / ".gearbox-state" / "prototypes" / address, spec.parent]
-    where += [t / "_plans" / p["name"] for p in plans if p["name"] for t in trees if (t / "_plans" / p["name"] / "spec.json").is_file()][:len(plans)]
+    for name in [p["name"] for p in plans if p["name"]]:                              # the copy that changed last: a plan runs in a folder of its own
+        where += sorted((t / "_plans" / name for t in trees if (t / "_plans" / name / "spec.json").is_file()), key=lambda f: -(f / "spec.json").stat().st_mtime)[:1]
     out = {}
     try:
         for folder in where:
@@ -293,17 +310,6 @@ def inside(file, *roots):
     Agents write the specification, so a name in it is not trusted."""
     real = file.resolve()
     return real if real.is_file() and any(real.is_relative_to(Path(r).resolve()) for r in roots) and real.suffix.lower() in SHOWN | TEXTS else None
-
-
-def look_file(r, roots):
-    """The file that shows this prototype, or None: `evidence` can be a file, a folder, or only words."""
-    named = str(r["evidence"]).strip()
-    for base in (Path(r["folder"]), Path(roots[0])):
-        path = base / Path(named).expanduser() if len(named) < 300 else base
-        found = [path] if path.is_file() else [path / "index.html", *sorted(path.glob("*"))] if path != base and path.is_dir() else []
-        if file := next((f for f in found if inside(f, *roots) and (f.suffix.lower() in SHOWN or f == path)), None):
-            return file
-    return None
 
 
 def read_files(address, spec, head, tree):
@@ -345,17 +351,20 @@ def read(address, name, spec, tree, when, trees, home=HOME):
         p["open"] = sum(r["state"] == "gap" and r["now"] == p["i"] for r in reqs)
         if p["open"]:
             p["words"] += ", %d not met" % p["open"]
+        p["has_page"] = bool(p.get("name") and any((t / "_plans" / p["name"] / "PLAN.html").is_file() for t in trees))
     outcome = " ".join(x for x in sections.get("outcome", []) if x.strip())
     kept, roots = read_prototypes(address, spec, trees, plans, home), [str(tree), str(home / ".gearbox-state" / "prototypes")]
-    files = read_files(address, spec, head, tree) + [(str(r.get("id")), file, "look") for r in kept or [] if to_look(r) and (file := look_file(r, roots))]
+    roots += prototype_view.trial_roots(kept or [], home)
+    files = read_files(address, spec, head, tree) + [(str(r.get("id")), file, "look", r["folder"]) for r in kept or [] for file in prototype_view.shown_files(r, roots, inside, home)]
     found = {"address": address, "name": plain(name), "outcome": plain(SOURCES.sub("", outcome)), "plans": plans, "reqs": reqs,
             "later": later, "questions": explain(read_questions(sections.get("open questions", [])), reqs, plans), "prototypes": kept,
-             "files": files, "root": str(tree), "roots": roots, "spec": str(spec), "unread": unread, "when": when, "folder": str(tree).replace(str(HOME), "~"), "trees": [str(t) for t in trees]}
+             "files": files, "root": str(tree), "roots": roots, "spec": str(spec), "unread": unread, "when": when, "folder": str(tree).replace(str(HOME), "~"), "trees": [str(t) for t in trees],
+             "priorities": prio.for_project(address)}
     return {**found, "asks": items(found)}
 
 
 class Projects:
-    """The facts of the view. A request reads the files again; the search for new folders runs beside it."""
+    """The facts of the view. A page shows the last facts at once; a thread reads the files again, and the page takes the new facts when they differ."""
 
     def __init__(self, today, snapshot=cs.SNAPSHOT, home=HOME, find=None, show=subprocess.run, ask=handover.orca):
         self.today, self.snapshot, self.home, self.show, self.ask = today, snapshot, home, show, ask
@@ -367,8 +376,7 @@ class Projects:
             if time.time() - self.found_at < FIND_S:
                 return
             trees = self.find()
-            with ThreadPoolExecutor(8) as pool:
-                repo = dict(zip(trees, pool.map(lambda t: cs.git(t, "rev-parse", "--path-format=absolute", "--git-common-dir").strip(), trees)))
+            repo = {t: repository(t) for t in trees}
             self.sources = {a: (*found, [t for t in trees if repo[t] == repo[found[2]]]) for a, found in specs(trees).items()}
             self.found_at = time.time()
 
@@ -376,14 +384,25 @@ class Projects:
         """{address: facts}. One damaged project keeps its row and says so; the others stay."""
         if not self.found_at:
             self.search()                               # the first look waits for it
-        elif time.time() - self.found_at > FIND_S:
-            threading.Thread(target=self.search, daemon=True).start()
         with self.lock:
             if time.time() - self.read_at > READ_S:
                 with ThreadPoolExecutor(8) as pool:                                  # git takes most of the time
                     self.facts = dict(zip(self.sources, pool.map(self.one, self.sources.items())))
                 self.read_at = time.time()
+        if time.time() - self.found_at > FIND_S and not self.finding.locked():       # after the files: the two would slow each other down
+            threading.Thread(target=self.search, daemon=True).start()
         return self.facts
+
+    def last(self):
+        """The last facts, at once. Old ones are read again beside the page. Only the first look waits."""
+        if not self.read_at:
+            return self.read()
+        self.renew(READ_S)
+        return self.facts
+
+    def renew(self, age):
+        if time.time() - self.read_at > age and not self.lock.locked() and not self.finding.locked():
+            threading.Thread(target=self.read, daemon=True).start()
 
     def one(self, source):
         address, (name, file, tree, when, trees) = source
@@ -413,8 +432,7 @@ class Projects:
     def now(self):
         """The items that Today shows too: a prototype that is ready, and a question that stops work that runs or comes next.
         Today never waits for the files: a thread reads them, and the next look has them."""
-        if time.time() - self.read_at > NOW_S and not self.lock.locked() and not self.finding.locked():
-            threading.Thread(target=self.read, daemon=True).start()
+        self.renew(NOW_S)
         return [c for p in self.facts.values() for c in p.get("asks", []) if c["now"]]
 
     def asked(self, p, picks):
@@ -436,11 +454,12 @@ class Projects:
                 for r in sorted(rows, key=lambda r: -r["active_count"])]
 
     def page(self, path):
-        """(title, html) for this address, or None: the address is not ours."""
+        """(title, html, time of the facts) for this address, or None: the address is not ours."""
         address = path.removeprefix("/projects").strip("/")
         if path not in ("/projects", "/answers") and not path.startswith("/projects/"):
             return None
-        facts = self.read()
+        read_at = self.read_at                          # before the facts: a read that ends now must not make old facts look new
+        facts = self.last()
         broken = "".join('<p class="bad">%s is not read. %s</p>' % (e(p["name"]), e(p["problem"])) for p in facts.values() if "problem" in p)
         picks, cards = {p["card"]: p for p in ow.picks(self.today.picks)}, self.cards(facts)
         good = {a: {**p, "asks": self.asked(p, picks)} for a, p in facts.items() if "problem" not in p}
@@ -450,26 +469,16 @@ class Projects:
             rank = sorted(good.values(), key=lambda p: (-bool(waits(p, cards.get(p["address"], []))), all(x["state"] == "done" for x in p["plans"]), -p["when"]))
             title, body = list_page(rank, cards, self.repos())
         elif address in good:
-            title, body = project_page(good[address], cards.get(address, []))
+            live = {**good[address], "priorities": prio.for_project(address)}
+            title, body = project_page(live, cards.get(address, []))
         elif address in facts:
             title, body = facts[address]["name"], "<h1>%s</h1>" % e(facts[address]["name"])
         else:
             return None
-        return title, body + broken
+        return title, body + broken, read_at or self.read_at
 
-    def open(self, body):
-        """Show one file of the lists: a page or a film in its Mac app, a text file in Orca. Returns an error text, or None."""
-        project = self.facts.get(str(body.get("project")), {})
-        files = project.get("files") or []
-        i = body.get("file")
-        path = inside(Path(files[i][1]), *project["roots"]) if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(files) else None
-        if path is None:
-            return "This file is not there any more. Load the page again."
-        text = path.suffix.lower() in TEXTS
-        if text and self.ask("file", "open", str(path), "--focus") is not None:
-            return None
-        try:
-            self.show(["open", *["-t"] * text, str(path)], check=True, capture_output=True, timeout=15)
-        except (OSError, subprocess.SubprocessError):
-            return "The Mac did not open %s" % path
-        return None
+    def view_file(self, address, index): return prio.view_file(self, address, index, inside)
+    def plan_page(self, address_or_repo, plan_name): return prio.plan_page(self, address_or_repo, plan_name, inside)
+    def prioritize(self, body): return prio.prioritize(self, body)
+    def start_req(self, body, starts): return prio.start_req(self, body, starts)
+    def open(self, body): return prio.open_external(self, body, inside, TEXTS)

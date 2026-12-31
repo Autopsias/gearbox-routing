@@ -78,3 +78,13 @@ def test_unreadable_entry_is_excluded_without_raising(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "is_file", is_file)
 
     assert _universe(tmp_path) == ["real"]
+
+
+@pytest.mark.parametrize("config, lines", [({}, 1), ({"modules_only": True}, 0)])
+def test_a_missing_hook_log_is_a_fault_only_on_a_full_setup(tmp_path, monkeypatch, config, lines):
+    monkeypatch.setattr(cl, "DEFAULT_USAGE_LOG", tmp_path / "usage.ndjson")
+    for name in ("agents_md_over_codex_limit_left_behind", "diagnosis_failures_left_behind",
+                 "diagnose_not_run_left_behind", "dispatch_audit_left_behind"):
+        monkeypatch.setattr(cl, name, lambda *a: [])
+
+    assert len(cl.collect(config)["alerts"]) == lines

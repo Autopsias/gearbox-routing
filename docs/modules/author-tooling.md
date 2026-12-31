@@ -1,19 +1,20 @@
-# The original author's own tooling (not for general use)
+# The maintainers' own tooling (not for general use)
 
-`harness/` is a copy of one person's working setup, so it also carries the
-tools that person uses to deploy that setup. They assume a private git repo, a
-specific folder layout and files that this repo does not ship. **Do not
-install them.** This page exists so that you know what they are.
+**You do not need these files. Do not install them.** They deploy and check the source repo of Gearbox.
 
-| File | What it does in the original setup | Why it does not work for you |
-|---|---|---|
-| `harness/scripts/gearbox`, `gearbox-codex.py` | `deploy`, `drift` and `harvest` between a private source repo and `~/.claude`, and the Codex skill copies. | Needs `~/.claude` to be a clone of that repo. `deploy` and `harvest` commit and push. |
-| `harness/scripts/gearbox-classify.py`, `deploy.pathspec` | Sort changed paths in `~/.claude` for `gearbox`. | Used by `gearbox` and `gearbox-codex.py`. |
-| `harness/scripts/gearbox-weekly-drift.sh`, `doc_check.py` | A weekly drift check and a check of the claims in the docs, with a macOS notification. | Checks the layout of that private repo. |
-| `harness/scripts/quiesce-check.sh` | Checks that no session writes to `~/.claude` before a deploy. | Used only by `gearbox deploy`. |
-| `harness/scripts/verify-assignments.sh`, `harness/epic-dev-assignments.yaml` | Checks the model and effort of each `/epic-dev` subagent against one table. | Works only on a home laid out like the original one. |
-| `harness/scripts/install-hooks.sh`, `harness/githooks/` | Wires git hooks into the private source repo. | The script looks for a top-level `githooks/` folder; here the folder is `harness/githooks/`, so it stops with an error. The hooks also need that repo's files. |
-| `harness/skills/*/codex/` and `*/manifest.toml` | Codex CLI versions of some skills, which `gearbox deploy` copies into `~/.codex/skills/`. | There is no turnkey installer (no `install.sh` path) for them here. `gearbox-codex.py render` can copy the manifest-named files, and it takes `--claude-dir`, `--pathspec` and `--codex-skills` to point elsewhere. It is written for the original layout, so use it at your own risk. You can also copy one `SKILL.md` by hand. |
+We build Gearbox in a second repo and copy it to `harness/`, so these tools came with it.
+They expect a private Git repo, a fixed folder layout and files that this repo does not include.
+No module uses this page, and it has no install command.
 
-If you only want a secret scan before each commit in your own repos, use
-`gitleaks protect --staged` in a `pre-commit` hook instead.
+- `harness/scripts/gearbox`, `gearbox-codex.py`, `gearbox-classify.py`, `deploy.pathspec`: copy a private source repo to `~/.claude` and the Codex skill folders, and bring local edits back. `deploy` and `harvest` commit and push.
+- `harness/scripts/gearbox-weekly-drift.sh`, `doc_check.py`: a weekly check for differences and for wrong claims in docs, with a macOS notification.
+- `harness/scripts/quiesce-check.sh`: checks that no session writes to `~/.claude` before a deploy.
+- `harness/scripts/verify-assignments.sh`, `harness/epic-dev-assignments.yaml`: check the model and effort of each `/epic-dev` subagent against one table.
+- `harness/scripts/install-hooks.sh`, `harness/githooks/`: connect Git hooks to the private repo. Here the script looks for a top-level `githooks/` folder and stops with an error.
+- `harness/skills/*/codex/` and `*/manifest.toml`: Codex versions of some skills, which `gearbox deploy` copies to `~/.codex/skills/`.
+
+For a skill in Codex, use [`./install-module --agent codex <name>`](../INSTALL.md#modules-in-each-agent).
+`gearbox-codex.py render` can also copy the Codex versions and takes `--claude-dir`, `--pathspec` and `--codex-skills`.
+It is written for the layout of the source repo, so use it at your own risk.
+
+If you only want a secret scan before each commit, run `gitleaks protect --staged` in a `pre-commit` hook.

@@ -5,6 +5,7 @@ from urllib.parse import quote
 
 REPEAT_S = 240  # RunsOn starts a stopped run again by itself 9 to 123 s after its end (7 runs, 2026-12-29 and 30)
 STOPPED = "AWS interrupted the EC2 Spot instance"
+SURE_S = 30  # a red job is read again after this time: the note of AWS can come later than the red mark
 
 
 def _api(path):
@@ -47,6 +48,29 @@ def repeat_is_due(repo, runs, held, now):
                 print(f"merge-when-green: {STOPPED} of {run['path']}; waiting up to {REPEAT_S} s for its automatic repeat", flush=True)
         due = due or now < held[key]
     return due
+
+
+def first_red(repo, s, held, now):
+    """True when a job of a run that still works has failed and stays failed: no later job can make the run green, so nobody has to wait for the rest.
+    A job that AWS stopped, or whose notes cannot be read, is no such job. It only makes a refusal earlier: a red run never merges."""
+    if not any(c["outcome"] == "failure" for c in s["checks"]):
+        return False                                    # no extra request while all is well
+    newest = {r["path"]: r for r in sorted(s["runs"], key=lambda r: r.get("id") or 0) if r["event"] == "pull_request"}
+    for run in newest.values():
+        if run["status"] == "completed":
+            continue
+        data = _api(f"repos/{repo}/actions/runs/{run['id']}/attempts/{run.get('run_attempt') or 1}/jobs?per_page=100")
+        jobs = [j for j in (data.get("jobs") if isinstance(data, dict) else None) or [] if isinstance(j, dict)]
+        red = [j for j in jobs if j.get("conclusion") == "failure"]
+        if not red or any(now - held.setdefault(("red", j.get("id")), now) < SURE_S for j in red):
+            continue
+        notes = [_api(f"repos/{repo}/check-runs/{j.get('id')}/annotations") for j in red]
+        if any(not isinstance(n, list) or STOPPED in json.dumps(n) for n in notes):
+            continue
+        names = [json.dumps(", ".join(str(j.get("name")) for j in some) or "none") for some in (red, [j for j in jobs if j.get("status") != "completed"])]
+        print(f"merge-when-green: failed: {names[0]}. Still running: {names[1]}. Repair the failed part now, and read the others before the next push.", flush=True)
+        return True
+    return False
 
 
 def previous_reason(repo, run_id, attempt):

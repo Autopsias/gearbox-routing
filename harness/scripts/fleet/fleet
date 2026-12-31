@@ -6,7 +6,7 @@
 #   fleet render           rebuild the static site from the last snapshot
 #   fleet status           print Today's number, the snapshot's age and failed collectors
 #   fleet serve|open|ahoy  ended: each prints the page's address
-#   fleet schedule <install|uninstall|status> [name] [--all]  manage the launchd jobs
+#   fleet schedule <install|uninstall|status> [name] [--all]  manage the scheduled jobs
 #     install with no name takes the FREE hourly snapshot only; fleet-diagnose
 #     is named, or --all — run "fleet schedule status" to see
 #     what the paid job costs, without installing anything

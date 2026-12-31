@@ -201,6 +201,21 @@ def test_without_a_list_of_tabs_nothing_goes(tmp_path, monkeypatch):
     assert not os.path.isdir(wts["safe"]) and "merged-long-ago" not in branches(repo), "known negative"
 
 
+def test_a_computer_that_never_had_orca_has_no_open_tab(tmp_path, monkeypatch):
+    """2026-12-31: without Orca the daily clean-up removed nothing, on each run."""
+    _, wts, _ = build(tmp_path)
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", "")
+    monkeypatch.setattr(wf, "ORCA", str(tmp_path / "no-such-orca"))
+    data = home / ("Library/Application Support/orca" if sys.platform == "darwin" else ".config/orca")
+    data.mkdir(parents=True)
+    assert wf.in_use(str(tmp_path / "free")) == wf.NO_TABS, "its command is away, but its data says that tabs can be open"
+    data.rmdir()
+    weekly(tmp_path)
+    assert not os.path.isdir(wts["safe"])
+
+
 @pytest.mark.parametrize("answer", ["", "[]", '{"result": {}}', '{"result": {"agents": [], "truncated": true}}'])
 def test_half_an_answer_is_no_list_of_tabs(tmp_path, monkeypatch, answer):
     assert wf.in_use(str(tmp_path / "free")) is None, "known negative"

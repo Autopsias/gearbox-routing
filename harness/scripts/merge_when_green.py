@@ -2,7 +2,7 @@
 """merge_when_green.py <pr number or URL> [--repo owner/name] [--expect-head sha] [--expect-base branch] [--expect-base-sha sha] [--dry-run] — merge a pull request only when every check is green.
 
 THE RULE: MERGE only when the PR's exact head commit has >=1 check, every expected workflow has a completed pull_request run on that commit, and every check concluded success (`skipped`/`neutral` count only when >=1 other check succeeded). Everything else is NO MERGE (zero checks, unfinished/red workflow, failure/cancel/timeout/action_required, draft, conflict, CHANGES_REQUESTED, DIRTY/BLOCKED/UNSTABLE/UNKNOWN, head moved, head==default).
---expect-head/--expect-base/--expect-base-sha refuse if head, base, or base tip (read from branch, not baseRefOid) moved, including after a land-hold wait. Without --expect-head, a folder with commits on top of the head refuses.
+--expect-head/--expect-base/--expect-base-sha refuse if head, base, or base tip (read from branch, not baseRefOid) moved, including after a land-hold wait. Without --expect-head, a folder with commits on top of the head refuses, and the first failed job ends the wait (its name and the jobs that still run are printed).
 Never uses `gh pr merge --auto` (AST-tested). "Base branch was modified" retries up to 3 rounds (unless --expect-base-sha -> exit 3).
 Exit codes: 0 merged (or --dry-run) | 1 NO MERGE | 2 timeout | 3 gh/usage error | 4 merge requested, not MERGED yet (merge queue; exit 1 with --expect-base-sha).
 LAND HOLD: waits inside --timeout while a live .reservation.json or land .lock exists in any lock folder listed by ~/.gearbox-state/land-holds/<owner>__<repo>.json (LAND_HOLD_DIR overrides), then re-reads and re-checks. Unreadable hold fails open; --no-land-wait/--dry-run skip wait.
@@ -65,7 +65,7 @@ def lines(text):
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
-from _merge_attempts import repeat_is_due, report_retries, switch_hint  # noqa: E402
+from _merge_attempts import first_red, repeat_is_due, report_retries, switch_hint  # noqa: E402
 from _merge_overlap import local_ahead, overlap_refusals  # noqa: E402
 from _merge_plan import lock_dirs, plan_refusals  # noqa: E402
 from _workflow_yaml import _glob_match, _on_block, _path_filters, _paths_match, _strip_comments, is_expected  # noqa: E402, F401
@@ -226,7 +226,7 @@ def wait_for_settled(repo, pr, sha, a):
     reported, held = set(), {}
     while True:
         s = snapshot(repo, pr, expected, reported)
-        if terminal_unmergeable(s["pr"], sha):
+        if terminal_unmergeable(s["pr"], sha) or not a.expect_head and first_red(repo, s, held, _now()):  # a caller with --expect-head (a plan) repairs from the finished run
             return s, False
         if settled(s) and not repeat_is_due(repo, s["runs"], held, _now()):
             if _now() + a.settle > deadline:  # the settle pause must end inside the bound, else NO MERGE

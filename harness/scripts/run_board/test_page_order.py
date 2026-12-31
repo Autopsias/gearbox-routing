@@ -25,7 +25,7 @@ def state(cards, jobs=(), directions=()):
             for name in sorted({c["tab"] for c in cards if c["tab"]})]
     return {"cards": cards, "waiting": len(cards), "plans": [], "directions": list(directions), "tabs": tabs, "jobs": list(jobs), "starts": {}, "repairs": [], "coordinator": None,
             "read_at": NOW, "now": NOW, "server": "one", "problem": None,
-            "boss": {"mode": "off", "live": True, "until": None, "looked_at": None, "busy": False, "waits": False, "why": None, "talk": [], "problem": None}}
+            "boss": {"mode": "off", "live": True, "orca": True, "until": None, "looked_at": None, "busy": False, "waits": False, "why": None, "talk": [], "problem": None}}
 
 
 def job(number, **more):
@@ -35,12 +35,15 @@ def job(number, **more):
 def build(folder, facts, before=""):
     """The real page in one file, which reads `facts` in place of the server."""
     html = (HERE / "today.html").read_text(encoding="utf-8")
-    css = "".join((HERE / name).read_text(encoding="utf-8") for name in ("board.css", "today.css"))
+    css = "".join((HERE / name).read_text(encoding="utf-8") for name in ("board.css", "today.css", "viewer.css"))
     css = css.replace("url(/fonts/", "url(%s/" % (HERE.parent / "fleet" / "assets" / "fonts").as_uri())
     stub = before + "window.fetch=function(){return Promise.resolve({ok:true,json:function(){return Promise.resolve(%s);}});};" % json.dumps(facts).replace("</", "<\\/")
-    html = html.replace('<link rel="stylesheet" href="/board.css">', "<style>%s</style>" % css).replace('<link rel="stylesheet" href="/today.css">', "")
-    html = html.replace('<script src="/message.js"></script>', "<script>%s</script>" % (HERE / "message.js").read_text(encoding="utf-8")).replace(
-        '<script src="/today.js"></script>', "<script>%s</script><script>%s</script>" % (stub, (HERE / "today.js").read_text(encoding="utf-8")))
+    html = (html.replace('<link rel="stylesheet" href="/board.css">', "<style>%s</style>" % css)
+            .replace('<link rel="stylesheet" href="/today.css">', "")
+            .replace('<link rel="stylesheet" href="/viewer.css">', ""))
+    html = (html.replace('<script src="/message.js"></script>', "<script>%s</script>" % (HERE / "message.js").read_text(encoding="utf-8"))
+            .replace('<script src="/viewer.js"></script>', "<script>%s</script>" % (HERE / "viewer.js").read_text(encoding="utf-8"))
+            .replace('<script src="/today.js"></script>', "<script>%s</script><script>%s</script>" % (stub, (HERE / "today.js").read_text(encoding="utf-8"))))
     page = folder / "today-fixture.html"
     page.write_text(html, encoding="utf-8")
     return page
@@ -57,10 +60,11 @@ def test_a_pasted_answer_is_the_newest_request():
     assert questions.request(said) == "The second request, dictated by the owner and also long enough."
 
 
-@pytest.mark.planted("scripts/run_board/today.html", '<h1 id="headline">', '<i id="boss"></i><h1 id="headline">')
-def test_the_questions_stand_first_and_the_coordinator_below_them():
+@pytest.mark.planted("scripts/run_board/today.html", '<section class="boss" id="boss"', '<i id="asks"></i><section class="boss" id="boss"')
+def test_the_coordinator_stands_on_top_followed_by_questions_and_sections():
+    """Owner order: coordinator status & controls sit at the top, then headline, COS brief, questions, tabs, plans, jobs, folded history."""
     html = (HERE / "today.html").read_text(encoding="utf-8")
-    ids = ["headline", "jobline", "index", "asks", "tabs-part", "plans-part", "jobs-part", "boss", "past-part", "repairs-part", "directions-part"]
+    ids = ["boss", "headline", "jobline", "cos-part", "index", "asks", "tabs-part", "plans-part", "jobs-part", "past-part", "repairs-part", "directions-part"]
     places = [html.index('id="%s"' % name) for name in ids]
     assert places == sorted(places)
 

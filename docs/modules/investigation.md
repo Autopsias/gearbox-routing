@@ -1,22 +1,41 @@
 # Investigation (`/blindspot`, `/diagnose`)
 
-`/blindspot` reads the history and the files of an unfamiliar code area and
-reports the traps before you edit it. `/diagnose` takes a hard bug from a
-repeatable failure to a fix and a regression test.
+Shows you the traps in unfamiliar code before you edit it, and takes a hard bug to a fix with a regression test. `/blindspot` does the first job and `/diagnose` the second.
+
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
+```bash
+./install-module investigation
+```
 
 | | |
 |---|---|
-| **Status** | Optional · stable |
+| **Status** | Stable |
 | **Platform** | Any |
 | **Needs** | `git` for `/blindspot`. `/diagnose --deep` also needs the `digdeep` subagent. |
 
-## What you get
+## Use it
 
-- `harness/skills/blindspot/` — a five-step scan of git history and code. Writes one HTML report (Markdown if HTML is not possible). Findings are labelled Landmine, Convention, History or Missing concept.
-- `harness/skills/diagnose/` — a six-phase debug loop: reproduce, minimise, guess, instrument, fix, add a regression test. Includes `scripts/hitl-loop.template.sh`, a template for a repro script where you do some steps by hand.
-- `harness/agents/digdeep.md` — a read-only root-cause subagent for `/diagnose --deep`. Its tool list names the Exa, Perplexity, Ref and Semgrep MCP servers; it works with the ones you have.
+| You say | What happens |
+|---|---|
+| `/blindspot src/billing/` or "I've never touched this module" | Your agent scans the git history and the code. You get one HTML report with a card for each finding and one improved prompt to copy. |
+| "debug this" or `/diagnose` and the symptom | Your agent builds a repeatable failure first. It shows you 3 to 5 ranked causes, tests them, fixes the bug and adds a regression test where the code allows one. |
+| `/diagnose --deep` | The read-only `digdeep` subagent looks for the root cause of a bug that is mysterious or keeps coming back. |
+
+Each `/blindspot` finding has one label: Landmine, Convention, History or Missing concept. Without a way to show HTML, the report is Markdown.
+
+## Cautions
+
+- **`/diagnose` edits your code.** It adds debug logs, a fix and a test. It removes the debug logs at the end.
+- **`/diagnose --deep` can send search queries to outside services.** `digdeep` uses the Exa, Perplexity and Ref MCP servers when you have them.
+- **`/blindspot` changes nothing in your repo.** It only writes one report.
 
 ## Install
+
+`./install-module investigation` does the whole install. Add `--with-optional` to install `/ontology` and `/state-machine-audit` too.
+
+<details>
+<summary>Install by hand</summary>
 
 ```bash
 mkdir -p ~/.claude/skills ~/.claude/agents
@@ -26,9 +45,7 @@ cp harness/agents/digdeep.md ~/.claude/agents/     # only for /diagnose --deep
 
 ### Optional domain checks
 
-`/ontology` records a project’s domain rules. `/state-machine-audit` checks
-which states the code uses and compares them with the rules. Use Python 3.11 or later.
-This module does not enable a write hook or change a project contract on installation.
+`/ontology` records a project's domain rules. `/state-machine-audit` checks which states the code uses and compares them with the rules. Use Python 3.11 or later. This step does not enable a write hook or change a project contract.
 
 ```bash optional
 mkdir -p ~/.claude/lib ~/.claude/docs ~/.claude/scripts
@@ -38,10 +55,11 @@ cp harness/docs/domain-contract-schema.md ~/.claude/docs/
 cp harness/scripts/ontology_cli.py harness/scripts/ontology_discover.py ~/.claude/scripts/
 ```
 
+</details>
+
 ## Check it works
 
-In a git repo, type `/blindspot src/` (any folder). You get a report with
-labelled findings that name files and commits.
+In a git repo, type `/blindspot src/` (any folder). You get a report with labelled findings that name files and commits.
 
 ## Remove
 
@@ -52,8 +70,9 @@ rm ~/.claude/agents/digdeep.md
 
 If you installed the optional checks, keep the shared library while another module uses it.
 
-## Cautions
+## Files
 
-- `/blindspot` changes nothing in your repo; it writes one report.
-- `/diagnose` edits code and adds a test in its last phases. It tells you to
-  remove its debug code afterwards.
+- `harness/skills/blindspot/`: the scan of git history and code.
+- `harness/skills/diagnose/`: the debug loop. `scripts/hitl-loop.template.sh` is a template for a failure that needs some steps by hand.
+- `harness/agents/digdeep.md`: the root-cause subagent. It runs on `opus`.
+- Optional: `/ontology` records the domain rules of a project. `/state-machine-audit` finds the states that your code uses without naming them.

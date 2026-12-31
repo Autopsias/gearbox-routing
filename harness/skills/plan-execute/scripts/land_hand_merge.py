@@ -9,6 +9,7 @@ import land_answer as la
 import land_gate as lgt
 import land_gate_parallel as lgp
 import land_pr_merged as lpm
+import land_start as lsg
 import land_state as lst
 import run_state_io as rsi
 import safe_json as sj
@@ -19,17 +20,29 @@ _OK = ("SUCCESS", "SKIPPED", "NEUTRAL")
 RED_REVIEW_PARKS = ("gate-failed", "repair-exhausted", "repair-same-failures", "repair-stagnated")
 
 
-def red_reviews(st):
+def _repair_not_started(plan_dir, st):
+    """Is the land waiting for a repair session that never ran?"""
+    rounds = sj.get_list(sj.get_dict(st, "repair", {}), "rounds", [])
+    if st.get("state") != "repairing" or not rounds:
+        return False
+    sid = sj.get_dict(sj.get_dict(rounds[-1], "directive", {}), "add_session", {}).get("sid")
+    return bool(sid) and lsg._status(plan_dir, sid) in (None, "TODO")
+
+
+def red_reviews(st, plan_dir=None):
     """(failed review gates, gate_key) of a run parked on them, or None. The owner may accept a
-    failed review; a failed test stays red. The answer is bound to the tree the review read."""
-    if st.get("state") != "parked" or sj.get_dict(st, "park", {}).get("kind") not in RED_REVIEW_PARKS:
+    failed review; a failed test stays red. The answer is bound to the tree the review read.
+    With `plan_dir`, a repair session that never started counts as parked too."""
+    waiting = plan_dir is not None and _repair_not_started(plan_dir, st)
+    if not waiting and (st.get("state") != "parked"
+                        or sj.get_dict(st, "park", {}).get("kind") not in RED_REVIEW_PARKS):
         return None
     key = sj.get_dict(st, "pr_gated", {}).get("gate_key") if st.get("lane") == "pr" else st.get("gate_key")
     if not key or st.get("gates_key") != key:     # the results are of an older tree: never accept them
         return None
-    failed = sj.get_list(st["park"], "failed", [])
+    failed = None if waiting else sj.get_list(st["park"], "failed", [])
     red = [r["gate_id"] for r in sj.get_list(st, "gates", [])
-           if r["gate_id"] in failed and la.effective_gate_outcome(r) == "fail"
+           if (failed is None or r["gate_id"] in failed) and la.effective_gate_outcome(r) == "fail"
            and lgp.is_review(r["gate_id"], {"skill": r["gate_id"]})]
     return (red, key) if red else None
 

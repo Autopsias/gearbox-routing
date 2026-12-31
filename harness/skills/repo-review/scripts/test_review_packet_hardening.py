@@ -670,6 +670,31 @@ def test_framing_nested_areas_partition_budget_and_failed_check_coverage(tmp_pat
 _ALL_VENDORS = ("anthropic", "openai", "google", "zai")
 
 
+def test_the_users_own_client_names_stop_a_packet(tmp_path: Path) -> None:
+    """An update replaces the policy file, so names that a user typed there were lost without a word."""
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "client-names.txt").write_text("# my clients\nTyrell Corp\n", encoding="utf-8")
+    code = "import review_packet_policy as p; print(p.find_deny_term('Notes for tyrell corp'))"
+    out = subprocess.run([sys.executable, "-c", code], cwd=_SCRIPT_DIR, env={**os.environ, "HOME": str(tmp_path)},
+                         capture_output=True, text=True, check=True).stdout
+    assert out.strip().lower() == "tyrell corp"
+    with pytest.raises(OSError):
+        rpp.rpa.own_client_names(tmp_path)  # there, but not readable as a list
+    (tmp_path / "link.txt").symlink_to(tmp_path / "gone.txt")
+    with pytest.raises(OSError):
+        rpp.rpa.own_client_names(tmp_path / "link.txt")  # a broken link is not "no list"
+    names = tmp_path / "names.txt"
+    names.write_text("\ufeffTyrell\n", encoding="utf-8")
+    with pytest.raises(NotADirectoryError):
+        rpp.rpa.own_client_names(names / "names.txt")  # only "does not exist" means no list; a closed folder raises too
+    assert rpp.rpa.own_client_names(names) == ("Tyrell",)  # a byte-order mark is not part of the name
+    # The tree scan folds only ASCII bytes, and it reads the name back from "file (name)".
+    for bad in ("T\u00e9chnica", "Acme (UK)"):
+        names.write_text(bad + "\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="plain letters"):
+            rpp.rpa.own_client_names(names)
+
+
 def _client_policy(policy_dir: Path, repo: Path, vendors: str = "anthropic openai google zai", names: str = "globex globexenergy globex.com initech") -> rp.TrustedPolicy:
     path = _write_clean_policy(policy_dir, extra_guard_lines=[
         "    client_model_approvals:",

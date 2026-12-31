@@ -1,68 +1,60 @@
 # scripts/
 
-Run `python3 scripts/update.py` to preview updates to installed routing profiles.
-See [the installation guide](../docs/INSTALL.md) for the apply command and its limits.
+These scripts test the repo, update installed routing profiles and export `harness/`. Run
+them from the repo root.
 
-The other scripts maintain the repository and its export.
+| Script | What it does | Command |
+|---|---|---|
+| `check.sh` | Runs the tests and checks, as CI does | `bash scripts/check.sh` |
+| `update.py` | Previews or applies routing updates to your installations | `python3 scripts/update.py` |
+| `build_catalog.py` | Writes `docs/CATALOG.md`; `--check` only reports if it is old | `python3 scripts/build_catalog.py` |
+| `check_inventory.py` | Fails on broken links, unused test fixtures and oversize skills | `python3 scripts/check_inventory.py` |
+| `sync-from-claude.py` | Exports the private source into `harness/` and scans the repo (maintainers) | [Run an export](../docs/HARNESS.md#run-an-export) |
+| `sync_scrub.py` | Rewrite rules for the export; not run directly | imported by `sync-from-claude.py` |
+| `sync_scan.py` | Scan layers for the export and the pre-push hook; not run directly | imported by `sync-from-claude.py` |
+| `sync-from-claude.manifest.example.json` | Fake manifest that shows the schema | copy it outside the repo |
+| `test_*.py` | Tests for the scripts, installers and docs | `pytest scripts -q` |
 
-| Script | Purpose |
+## `update.py`
+
+The command above is a preview. To update, run:
+
+```bash
+python3 scripts/update.py --apply --i-understand-this-mutates-live-home
+```
+
+It needs a clean `master` checkout and fetches first. `--offline` uses your copy as it is.
+See [the installation guide](../docs/INSTALL.md) for its limits.
+
+## `sync-from-claude.py` options
+
+The export never commits and never pushes. The real manifest must be outside this repo
+([why](../GENERICIZATION.md#why-the-manifest-lives-outside-this-repo)).
+
+| Option | Effect |
 |---|---|
-| `sync-from-claude.py` | Manifest-driven export pipeline (PKG-02/PKG-03). Copies the `publish`/`scrub-then-publish` surfaces named in an EXTERNAL manifest from the private source repo into `harness/`, applies scrub transforms + a blanket path scrub, stamps `harness/SYNCED-FROM` with the export date and pipeline version (see "Provenance" below), then runs two scan layers over the WHOLE Gearbox tree (secrets: gitleaks using this repo's `.gitleaks.toml`, falling back to semgrep, never a silent skip; blocked-pattern grep from the manifest, plus the provenance-stamp shape check) and hard-fails on any hit. Never commits, never pushes. |
-| `sync_scrub.py` | Imported by `sync-from-claude.py`: manifest loading, scrub rules, per-file transforms and the public routing-policy mirror. |
-| `sync_scan.py` | Imported by `sync-from-claude.py`: the secret, blocked-pattern, outgoing-object and provenance-stamp scans. |
-| `sync-from-claude.manifest.example.json` | Fake-placeholder schema example only — every value is invented. The REAL manifest (real blocked patterns: client names, personal paths, emails) is confidential and lives OUTSIDE this repo; `sync-from-claude.py` refuses to run if `--manifest` resolves inside the Gearbox worktree. |
+| `--manifest PATH` | Required. Your private manifest. |
+| `--source DIR` | Required for an export. The private source clone. |
+| `--private-commit SHA` | The pushed source commit. Without it, the local HEAD is recorded and marked as not pushed. |
+| `--scan-only` | Scans the current repo and copies nothing. |
+| `--allow-missing-scanner` | For local work only. With no scanner, the result is `INCOMPLETE`, not publishable. |
+| `--scan-report-out PATH` | Writes the report as text. |
+| `--scan-status-out PATH` | Writes the status as JSON: `green`, `red` or `incomplete`, with hit counts. |
 
-## Why the manifest lives outside this repo
-
-The manifest itself is the thing the scrub exists to protect — it names, as
-data, every client/personal identifier that must never ship. Committing the
-real manifest to this public repo would defeat its own purpose. Only the
-example schema above may live here.
-
-## Usage
-
-```
-scripts/sync-from-claude.py \
-  --manifest /path/to/private/manifest.json \
-  --source ~/path/to/your-private-harness \
-  --private-commit <pushed-source-repo-sha> \
-  --scan-report-out /tmp/scan-report.txt \
-  --scan-status-out /tmp/scan-status.json
-```
-
-Omit `--private-commit` to fall back to the source worktree's local git HEAD
-(recorded as a non-authoritative stamp — see "Provenance" below).
-Add `--scan-only` to re-run just the two scan layers over the current tree
-without touching `harness/` again — useful after a manual fix to a scrubbed
-file.
+Exit codes: 0 is green or `INCOMPLETE`, 1 is a scan finding, 2 is a setup or tool failure.
+See [how the scans decide](../GENERICIZATION.md#how-the-scans-decide).
 
 ## Provenance: split by tier
 
-`harness/SYNCED-FROM` used to carry the source repo's commit SHA. It no longer
-does, and the scan blocks its return.
+To find which source revision produced an export, read `exported_at` in
+`harness/SYNCED-FROM` at that commit. Then search your ledger for the same value.
 
-- **Public — `harness/SYNCED-FROM`:** `exported_at` and `pipeline_version`, and
-  nothing else. Nobody reading this repo can resolve a private commit id, so it
-  was never provenance a reader could act on — only a permanent token
-  correlating this repo to a private history, republished on every sync. The
-  field list is a closed allowlist enforced by `check_provenance_stamp()` inside
-  scan layer 2, so it is checked by the pre-push hook too: add any other key and
-  the push is refused.
-- **Private — `gearbox-export-provenance.jsonl`, written next to your
-  manifest:** one JSON line per export run recording the source revision,
-  whether it was the authoritative pushed SHA or a local-HEAD fallback, whether
-  the source worktree was dirty, and both directories. This is the *only* record
-  of which revision produced an export, so a ledger the script cannot write is a
-  hard failure (exit 2), never a silent skip.
+- **Public:** `harness/SYNCED-FROM` holds `exported_at` and `pipeline_version` only
+  ([why](../GENERICIZATION.md#provenance-what-the-export-stamps-and-what-it-does-not)).
+- **Private:** `gearbox-export-provenance.jsonl`, next to your manifest. One JSON line for
+  each export: the source revision, whether it was the pushed SHA, whether the source had
+  uncommitted changes, and both folders.
 
-Join the two on the timestamp: the ledger's `exported_at` is byte-identical to
-the one in `harness/SYNCED-FROM`. A row is appended only after every scan is
-green; after a red or unrecorded run the stamp is marked `unrecorded_export`, so
-`--scan-only` and pre-push stay red until the full sync is re-run. To answer
-"which source revision produced the export in commit X?", read X's
-`SYNCED-FROM`, then grep the ledger for that timestamp.
-
-Scrub rules: `../GENERICIZATION.md`. Adding a manifest entry: add one row to
-the private manifest's `entries[]` with `path`, `verdict`
-(`publish`/`scrub-then-publish`/`private-never`), and `transforms` — no
-Gearbox-side change needed, the next sync run picks it up.
+This ledger is the only record of the revision. If the script cannot write it, the export
+fails with exit 2. A row is added only after each scan is green. A failed or skipped run
+marks the stamp `unrecorded_export`, so scans and pushes stay red until a full export passes.

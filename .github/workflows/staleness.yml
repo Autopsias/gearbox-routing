@@ -4,8 +4,7 @@ name: staleness (scheduled)
 # quiet repo with no incoming PRs would never notice the shipped example
 # provider profiles drifting past their staleness horizon. This job runs on
 # its own schedule so as_of/calibration.date drift surfaces even with zero
-# PR activity (docs/PROVIDERS.md "Staleness cadence for the shipped example
-# profiles").
+# PR activity (docs/PROVIDERS.md, "Keep the names correct").
 
 on:
   schedule:
@@ -40,8 +39,8 @@ jobs:
           # rather than relying on the guard's exit code (which stays 0 on a
           # stale-only run).
           OUTPUT="$(bash claude/scripts/verify-routing.sh --full --strict 2>&1)"
-          echo "$OUTPUT"
           GUARD_RC=$?
+          echo "$OUTPUT"
           if echo "$OUTPUT" | grep -qE '^\s*WARN: provider .* calibration\.date=.* threshold\)'; then
             echo "rc=1" >> "$GITHUB_OUTPUT"
           elif [[ $GUARD_RC -ne 0 ]]; then
@@ -78,7 +77,7 @@ jobs:
               body: "The weekly scheduled staleness job found a stale `calibration.date`/`as_of` " +
                     "on a shipped example provider profile (see the failed workflow run for which " +
                     "provider). Run `/routing-update` to re-verify against current docs — see " +
-                    "docs/PROVIDERS.md \"Staleness cadence\" and docs/METHODOLOGY.md §4.",
+                    "docs/PROVIDERS.md \"Keep the names correct\" and docs/METHODOLOGY.md §4.",
               labels: ["staleness", "routing"]
             });
 

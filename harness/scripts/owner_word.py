@@ -28,15 +28,14 @@ two places (a script file), and it reads Claude Code answers only.
 import argparse
 import json
 import math
-import os
 import re
-import subprocess
 import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 from orca_driver import SHORT, in_orca, used_in
+from process_runs import process_runs
 
 HOME = Path.home()
 # A command counts only where a shell starts one: a quoted mention, a setting, a help call or a mail does not type
@@ -220,12 +219,7 @@ def runs(rec):
     pid, started = rec.get("pid"), " ".join(str(rec.get("procStart") or "").split())
     if type(pid) is not int or not started:
         return False
-    for zone in ({}, {"TZ": "UTC"}):
-        ps = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, check=False,
-                            env={**os.environ, "LC_ALL": "C", **zone})
-        if ps.returncode == 0 and " ".join(ps.stdout.split()) == started:
-            return True
-    return False
+    return process_runs(pid, started)
 
 
 def sender_session(sender, home=HOME):

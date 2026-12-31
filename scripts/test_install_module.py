@@ -5,6 +5,7 @@ installs a script without the modules it imports, fails here instead of on a
 reader's machine.
 """
 import ast
+import functools
 import importlib.machinery
 import importlib.util
 import json
@@ -160,6 +161,20 @@ def test_card_hook_entries_match_the_exported_settings():
     assert not drift, "card hook entries differ from harness/settings.json:\n" + "\n".join(drift)
 
 
+def test_an_update_saves_your_edited_file_and_only_that(tmp_path):
+    home = tmp_path / "claude"
+    im.install("git-safety", home, dry=False, with_optional=False)
+    assert not (home / "gearbox-backups").exists(), "a first install has nothing to save"
+    im.install("git-safety", home, dry=False, with_optional=False)
+    assert not (home / "gearbox-backups").exists(), "an equal file needs no copy"
+    mine = next(p for p in sorted(home.rglob("*")) if p.is_file() and p.name != "settings.json")
+    mine.write_text("my own edit")
+    im.install("git-safety", home, dry=False, with_optional=False)
+    saved = [p for p in (home / "gearbox-backups").rglob("*") if p.is_file()]
+    assert [p.read_text() for p in saved] == ["my own edit"]
+    assert mine.read_text() != "my own edit"
+
+
 def test_only_safe_commands_run():
     run, show, _ = im.split_script(
         "mkdir -p ~/.claude/x && cp a ~/.claude/x/\npython3 ~/.claude/x/setup.py install\n"
@@ -175,3 +190,51 @@ def test_bad_settings_file_is_refused_untouched(tmp_path):
     with pytest.raises(SystemExit):
         im.install("git-safety", home, dry=False, with_optional=False)
     assert (home / "settings.json").read_text() == "{ not json"
+
+
+SHARED = functools.lru_cache(maxsize=None)(im.shared_parts)  # each call runs the steps of a card: once is enough
+
+
+@pytest.mark.parametrize("agent", ["codex", "antigravity", "other"])
+def test_another_agent_finds_every_skill_and_command(agent, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(im, "shared_parts", SHARED)
+    home = tmp_path / ".claude"
+    parts = {}
+    for name in MODULES:
+        im.install(name, home, dry=False, with_optional=True, agent=agent)
+        parts.update({part: rel for part, rel, _ in im.shared_parts(name, True)})
+    assert len(parts) > 100 and not (home / "settings.json").exists()
+    for part, rel in parts.items():
+        port = ROOT / "harness" / "skills" / part / "codex" / "SKILL.md"
+        if agent == "codex" and port.is_file():
+            assert (tmp_path / ".codex/skills" / part / "SKILL.md").read_bytes() == port.read_bytes()
+            continue
+        text = (tmp_path / ".agents/skills" / part / "SKILL.md").read_text(encoding="utf-8")
+        _, front, body = text.split("---\n", 2)
+        name, about = front.splitlines()
+        about = json.loads(about.removeprefix("description: "))  # a JSON string is valid YAML
+        assert name == f"name: {part}" and 5 <= len(about) <= 1024, front
+        typed = "\ndisable-model-invocation: true" in (home / rel).read_text(encoding="utf-8").split("---\n")[1]
+        assert about.startswith("Use only when the user types its name.") == typed
+        assert f"Read `~/.claude/{rel}` now" in body and (home / rel).is_file()
+
+
+def test_another_agent_gets_an_update_and_keeps_your_edit(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    home, mine = tmp_path / ".claude", tmp_path / ".agents/skills/blindspot/SKILL.md"
+    im.install("investigation", home, dry=True, with_optional=False, agent="other")
+    assert not mine.exists() and not home.exists(), "a dry run wrote a file"
+    im.install("investigation", home, dry=False, with_optional=False, agent="other")
+    first = mine.read_text()
+    im.install("investigation", home, dry=False, with_optional=False, agent="other")
+    assert mine.read_text() == first and not (home / "gearbox-backups").exists()
+    mine.write_text("my edit")
+    im.install("investigation", home, dry=False, with_optional=False, agent="other")
+    assert mine.read_text() == first
+    assert [p.read_text() for p in home.glob("gearbox-backups/*/other/blindspot/SKILL.md")] == ["my edit"]
+    capsys.readouterr()
+    im.install("git-safety", home, dry=False, with_optional=False, agent="codex")
+    assert "your agent gets nothing from it" in capsys.readouterr().out
+    im.remove("investigation", home, dry=False, agent="other")
+    assert "rm -r ~/.agents/skills/blindspot" in capsys.readouterr().out and mine.exists()

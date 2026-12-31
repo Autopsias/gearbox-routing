@@ -27,7 +27,7 @@ import open_items  # noqa: E402
 import owner_word as ow  # noqa: E402
 import present  # noqa: E402
 import returns  # noqa: E402
-from handover import address, orca  # noqa: E402
+from handover import address, orca, there  # noqa: E402
 from history import sj  # noqa: E402
 from questions import ident, plain, sentences  # noqa: E402
 from today import CLOSED, settled  # noqa: E402
@@ -212,8 +212,8 @@ class Coordinator:
         if do not in {"off": ("start",), "paused": ("resume", "stop")}.get(mode, ("pause", "stop", "order")):
             return "The coordinator is off. Start it first." if mode == "off" else "The coordinator is paused. Resume it first." if do == "order" else "The coordinator changed. Look at its new state."
         if do in ("start", "resume"):
-            if LIVE and time.time() - (self.today.facts["read_at"] or 0) > OLD_S:
-                return "The page still reads the tabs. Try again in a moment."
+            if LIVE and (not there() or time.time() - (self.today.facts["read_at"] or 0) > OLD_S):
+                return "The page still reads the tabs. Try again in a moment." if there() else "This needs the Orca app: only Orca can put an order into a tab. Without it, type /coordinate in a tab."
             boss = self.today.facts["coordinator"] if do == "start" else self.rival(self.stands()[1])
             if LIVE and boss:
                 return "The tab “%s” is the coordinator now. Stop it there first: two would give two orders." % boss["name"]
@@ -496,5 +496,5 @@ class Coordinator:
         talk = [{"who": "You", "at": r["ts"], "text": r["text"]} for r in orders[-1:]]
         talk += [{"who": "Coordinator", "at": r["ts"], "text": r["text"]} for r in answers[-1:] if not orders or r["ts"] > orders[-1]["ts"]]
         seen = {key for r in good for key in r["events"]}          # an order that a run read is no longer in line, also when it got no answer
-        return {"mode": mode, "live": LIVE, "waits": bool(orders and len(talk) == 1 and "order-" + orders[-1]["id"] not in seen), "until": start["ts"] + DAY_S if start else None, "looked_at": good[-1]["ts"] if good else None, "busy": self.busy,
+        return {"mode": mode, "live": LIVE, "orca": there(), "waits": bool(orders and len(talk) == 1 and "order-" + orders[-1]["id"] not in seen), "until": start["ts"] + DAY_S if start else None, "looked_at": good[-1]["ts"] if good else None, "busy": self.busy,
                 "why": last.get("why") if mode == "paused" and last else None, "talk": talk, "items": open_items.snapshot(self.items_records, time.time())}

@@ -6,6 +6,82 @@ All notable changes to the Gearbox routing policy and framework. Format follows
 
 ## [Unreleased]
 
+### Added (modules in every agent, 2026-12-31)
+- **`./install-module --agent codex`, `antigravity` or `other`** installs a module for that agent.
+  Codex gets the 21 skills that have a Codex version. Each other skill and command gets a short file in
+  `~/.agents/skills`, the folder that Codex, Antigravity, Cursor, Gemini CLI, GitHub Copilot and
+  OpenCode share. All agents use one copy of the files.
+  [Details](docs/INSTALL.md#modules-in-each-agent)
+- **The first plan in Codex or Antigravity** has [its own section](docs/FIRST-PLAN.md#in-codex-or-antigravity).
+
+### Changed (what the guides say about Gearbox, 2026-12-31)
+- **The [README](README.md)** says what you can achieve with Gearbox, and in which agent, before it says how
+  it works. [Get started](docs/GETTING-STARTED.md) now starts with a skill that works in every agent.
+- The guides and the module pages speak of your agent, not only of Claude Code. What works only in Claude
+  Code says so.
+
+### Fixed (plan pipeline, 2026-12-31)
+- The [plan pipeline](docs/modules/plan-pipeline.md) now installs the file that Antigravity and Claude
+  Code on Z.ai models read before they run a plan. It was missing.
+
+### Added (Linux jobs, and the page of the Run Board) (harness sync of 2026-12-31)
+- **Scheduled jobs run on Linux too.** The jobs of [Run Board](docs/modules/run-board.md#scheduled-jobs),
+  [agent janitor](docs/modules/agent-janitor.md) and [follow-ups](docs/modules/follow-ups.md) use
+  systemd timers on Linux and launchd on macOS. The commands are the same.
+- **`/coordinate` works without Orca.** A running `/coordinate` session takes the answers that you
+  give on the page to the sessions that asked. [What Orca adds](docs/modules/run-board.md#with-orca).
+- The README shows the [building](docs/modules/run-board.md#your-plans-as-a-building): the plans of a project as
+  floors, and its requirements as blocks.
+- **New look of the Run Board pages and of the plan page.** The [Today page](docs/modules/run-board.md#the-today-page)
+  starts with the coordinator and its buttons. Your tabs are cards, and each plan opens on the
+  same page. The page of a plan (`PLAN.html`) has the same look. Run Board also
+  shows your older plans in it, and does not change their files.
+- **The page of a project shows its prototypes:** the result of each one, and a button that opens it.
+- **Two buttons for a requirement that failed:** mark it for the next plan, or start a session for it.
+- **The Follow-ups page** groups the checks by date, and shows apart the ones that repeat and
+  the ones that you can probably drop.
+- `modules_only` in `fleet.config.json` stops notices about parts that you did not install. New
+  setups have it. In an older `fleet.config.json`, add `"modules_only": true`.
+
+### Changed (2026-12-31)
+- **The README** says first what Gearbox is, then shows a run where a check refuses “done”.
+- **Each module page** gives its cautions before the install steps, and its list of files at the end.
+- Commands and tables that were cut on a normal screen or on a phone are now complete.
+- The guides now say the same about an own policy file, about Linux, and about what leaves your computer.
+
+### Fixed (2026-12-31)
+- The daily clean-up of [Repo tidy](docs/modules/repo-tidy.md) removed no finished worktree on a
+  computer without Orca. Now it does, and an Orca that does not answer still stops it.
+
+### Changed (all guides and module pages, 2026-12-30)
+- **New [README](README.md) and [documentation index](docs/README.md).** The first page says what
+  Gearbox does, shows it, and gives the first install in three lines.
+- **New guides:** [your first plan](docs/FIRST-PLAN.md), [what each part sends](docs/PRIVACY.md) and
+  [troubleshooting](docs/TROUBLESHOOTING.md), sorted by the message that you see.
+- **All module pages have one form:** what it does, what you say, how to check it, how to
+  remove it, and its cautions.
+- **[The list of all parts](docs/CATALOG.md)** has one plain line for each part and says who
+  starts it, you or Claude.
+
+### Added (safer updates, 2026-12-30)
+- `./install-module` saves a copy of each file that it changes, in `~/.claude/gearbox-backups/`.
+  Before, an update replaced a file that you had edited, without a copy.
+- **[Council](docs/modules/council.md) and [Repo review](docs/modules/repo-review.md)** read the
+  names of your clients from `~/.claude/client-names.txt`. An update keeps this file. If you typed
+  names into `client_names.py` or `review_packet_policy.py`, move them to the new file first.
+- **[Plan pipeline](docs/modules/plan-pipeline.md)**: the normal install now has the Codex review
+  scripts and the method for prototypes. Before, a review check could not start without the
+  optional parts.
+
+### Fixed (guides and checks, 2026-12-30)
+- The weekly staleness job reported success when the check failed. It now opens the issue.
+- A plan run says `routing v2.11.0`, not `routing vNone`.
+- The label "You are here" on a plan page is readable in dark mode.
+- A trial install inside the clone no longer blocks `scripts/update.py`.
+- The project page of the [Run Board](docs/modules/run-board.md) opens at once with the last facts and
+  reads new ones behind the page.
+- New tests: each link to a heading works, and each routing example in the README equals the policy.
+
 ### Added (two tools that now work for each user, 2026-12-30)
 - **[Open plans](docs/modules/plans-tidy.md)** (`/plans-tidy`), a new module: one numbered order and
   one local page for the open plans of all your repos. `plans_scan.py --init <folder>` finds the

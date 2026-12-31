@@ -57,7 +57,7 @@ def arrange(jobs, now, limit, usual):
 
 def reason(job, running, limit):
     if job["why"] == "aws":
-        return "AWS runs it now. This Mac has no work with it."
+        return "AWS runs it now. This computer has no work with it."
     if job["placed"]:
         return "It has its place. It starts when %s free." % ("its memory is" if job["why"] == "memory" else "%d processor cores are" % job["cores"])
     if job["hold_until"]:

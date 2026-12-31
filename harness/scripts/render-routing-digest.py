@@ -346,9 +346,14 @@ def do_check(target_path: str, new_block: str, yaml_path: str) -> int:
 
 
 def main(argv=None) -> int:
+    script_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--variant", choices=["v0", "full"], default="v0")
-    ap.add_argument("--claude-dir", default=os.environ.get("CLAUDE_DIR", os.path.expanduser("~/.claude")))
+    ap.add_argument(
+        "--claude-dir",
+        default=os.environ.get("CLAUDE_DIR") or script_root,
+        help="target harness/repo root (default: CLAUDE_DIR env, else the root containing this script)",
+    )
     ap.add_argument("--yaml", default=None, help="override SSOT path (default: <claude-dir>/model-routing.yaml)")
     ap.add_argument("--source", default=None, help="override digest source template (default: <claude-dir>/model-routing.digest.md)")
     ap.add_argument("--target", default=None, help="override install target (default: <claude-dir>/CLAUDE.md)")

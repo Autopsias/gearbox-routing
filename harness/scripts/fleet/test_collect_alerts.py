@@ -189,6 +189,12 @@ def test_gearbox_drift_clean_is_healthy(tmp_path, monkeypatch):
     assert ca.gearbox_drift_alerts() == []
 
 
+def test_gearbox_drift_has_more_time_than_a_quick_command(tmp_path, monkeypatch):
+    monkeypatch.setattr(ca, "CMD_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(ca, "GEARBOX", str(_drift_stub(tmp_path, DRIFT_CLEAN, "sleep 1")))
+    assert ca.gearbox_drift_alerts() == []
+
+
 def test_gearbox_drift_nonzero_exit_with_no_output_is_not_silently_healthy(tmp_path, monkeypatch):
     # A failed command with nothing on stdout or stderr must still raise —
     # silence here previously read as "clean fleet" (rework finding 1).
@@ -762,3 +768,23 @@ def test_live_probe_archive_directory_failure_warns_stderr_and_returns_alert(tmp
     found = clp.live_probe_alerts(_probe_config(probes_dir / "missing.json"), now=NOW_UTC)
     assert len(found) == 1 and found[0]["severity"] == "act"
     assert "failed to archive alerts" in capsys.readouterr().err
+
+
+def test_a_setup_with_only_some_modules_reports_no_missing_part(tmp_path, monkeypatch):
+    monkeypatch.setattr(ca, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(ca, "CLAUDE_DIR", tmp_path)
+    monkeypatch.setattr(ca, "GEARBOX", str(tmp_path / "gearbox"))
+    monkeypatch.setattr(ca, "brain_alerts", lambda: [])
+    sources = {"routing-cadence", "gearbox-drift", "govrun", "collector"}
+    full = ca.collect({"snapshot": {"plans": []}})
+    assert {a["source"] for a in full["alerts"]} == sources  # a missing part of a full setup is a fault
+    assert ca.collect({"modules_only": True, "snapshot": {"plans": []}})["alerts"] == []
+
+    # The queue is there and its optional hook is not. A blocked slot still counts.
+    monkeypatch.setattr(ca, "govrun_alerts", lambda: [
+        ca.alert("govrun", "act", "job governor enforcement is DISARMED (no hook file - nothing enforces the budget)"),
+        ca.alert("govrun", "act", "govrun slot s1 is blocked: HELD")])
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "govrun.py").write_text("")
+    part = ca.collect({"modules_only": True, "snapshot": {"plans": []}})
+    assert [a["text"] for a in part["alerts"]] == ["govrun slot s1 is blocked: HELD"]

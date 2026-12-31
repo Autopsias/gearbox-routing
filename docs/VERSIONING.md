@@ -1,43 +1,37 @@
 # Versioning the routing policy
 
-The routing policy (`claude/model-routing.yaml`) carries a semver `version:`
-field (with a companion `last_reviewed:` date, see the file's own GUARD PARSE
-CONTRACT header). Adopters track changes through this number and
-`CHANGELOG.md` — never through private decision-log comments inside the file.
+Read the `version:` field of `claude/model-routing.yaml` and `CHANGELOG.md` to see what
+changed in the policy. The version is semver. The file also has a `last_reviewed:` date.
 
 ## What bumps what
 
 | Bump | When | Examples |
 |---|---|---|
-| **MAJOR** | The provider-neutral vocabulary or schema shape changes — anything that can break a consumer reading the file | rename/add/remove a tier, intent level, or task class; restructure the `providers:` block; change resolver contract |
-| **MINOR** | Provider calibration changes within the existing schema | model-id swap on a tier; effort-map recalibration; escalation/degrade ladder re-bounds; price-driven re-pin; a new provider profile |
-| **PATCH** | No behavioural change | typo, comment, doc clarification, formatting |
+| **MAJOR** | The provider-neutral vocabulary or schema changes in a way that can break a reader of the file | rename, add or remove a tier, intent level or task class; restructure `providers:`; change the resolver contract |
+| **MINOR** | A provider calibration changes within the schema | swap a model id on a tier; change an effort map; change escalation or degrade ladder bounds; change a tier because of price; add a provider profile |
+| **PATCH** | No change in behaviour | typo, comment, doc clarification, formatting |
 
-## CHANGELOG policy
+The first public release of the policy is `1.0.0`. There is no `0.x` phase.
 
-`CHANGELOG.md` follows [Keep a Changelog](https://keepachangelog.com) with one
-entry per released version, newest first. Every calibration applied via
-`/routing-update` MUST:
+## Change the version
 
-1. bump `version:` per the table above (and stamp `last_reviewed:` to the
-   date of the change),
-2. append a CHANGELOG entry with: date, bump level, what moved (old → new), and a
-   one-line evidence pointer (the eval, price check, or provider announcement that
-   justified it),
-3. land the version bump and the CHANGELOG entry in the same commit as the policy
-   change.
+Put all of these in the same commit as the policy change:
 
-Unreleased work accumulates under an `## [Unreleased]` heading. There are no
-silent recalibrations: if the policy file changed behaviourally, the version
-moved and the changelog says why.
+1. In `claude/model-routing.yaml`, raise `version:` and set `last_reviewed:` to today.
+2. Add an entry to `CHANGELOG.md`. Its heading names `v<version>`. The entry gives the date,
+   the bump level, what moved (old → new) and one line of evidence: an eval, a price check or
+   a provider announcement.
+3. Update the policy version in the status line of `README.md`.
+4. Render the routing digest in `AGENTS.md` again:
 
-## Where this fits with the rest of the docs
+   ```bash
+   python3 claude/scripts/render-routing-digest.py
+   ```
 
-- **How** to decide a calibration change is warranted (task classification,
-  the retro → update loop, adding a provider) lives in
-  [`docs/METHODOLOGY.md`](METHODOLOGY.md) — this file only owns the version
-  *number* and changelog mechanics, not the judgment calls behind a bump.
-- The very first public release is `1.0.0` (see `CHANGELOG.md`) — nothing
-  ships as `0.x`. A policy file distributed to adopters is already a stable
-  public contract from the first tag; there is no pre-1.0 "unstable" phase to
-  work through.
+5. Run `bash scripts/check.sh`.
+
+A change in behaviour always has a new version and a changelog entry. The changelog follows
+[Keep a Changelog](https://keepachangelog.com), newest first. Work that is not released yet
+goes under `## [Unreleased]`.
+
+[METHODOLOGY](METHODOLOGY.md) explains how to decide whether to change the policy.

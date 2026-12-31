@@ -117,6 +117,7 @@ main_session:
 #      providers.<name>.escalation.effort_ladder and NEVER in effort.map, so no
 #      task class can land on it by default. The provider's very top rung (e.g.
 #      Anthropic `max`) is in no ladder at all: operator-elected one-shots only.
+#      Exception: a vendor that documents its top rung as the working level (`zai`).
 #   3. A provider MAY declare an APEX model above frontier_reasoner
 #      (providers.<name>.escalation.apex_model). It is NOT a tier: no task class
 #      routes to it, resolve_route.py never returns it, and it is reached only
@@ -131,7 +132,7 @@ effort_policy:
   default_rule: "Each task class carries a default intent; spend above it is earned by the escalation trigger, never granted up front."
   standing_ceiling: thorough        # no task class defaults above `thorough`
   escalation_only_rung: "At most one native rung above the one `thorough` maps to. It appears in escalation.effort_ladder, never in effort.map."
-  top_rung: "The provider's top native rung is in no ladder: operator-elected one-shots only."
+  top_rung: "The provider's top native rung is in no ladder: operator-elected one-shots only. Exception: a vendor that documents its top rung as the working level (zai)."
   apex_model: "Optional, per provider (escalation.apex_model). Not a tier; reached only after the frontier tier's whole ladder failed at the same root cause."
   lowering_a_default: "Needs a non-inferiority test on a task set that can resolve the difference — see docs/adr/0001-low-effort-non-inferiority.md."
 
@@ -574,16 +575,17 @@ agents:
   database-test-fixer:       { tier: workhorse,         effort: standard }   # standard_build — bounded DB mock/fixture repair; pattern-based
   digdeep:                   { tier: frontier_reasoner, effort: light    }   # deep_reasoning — the deep-reasoner: hard root-cause, analysis-only. SINGLE-DISPATCH ONLY
   e2e-test-fixer:            { tier: workhorse,         effort: thorough }   # agentic_build — non-obvious flaky/race/selector debug from artifacts
-  import-error-fixer:        { tier: cheap_fast,        effort: unset    }   # mechanical — import/module resolution; cheap_fast tier rejects the effort dial (NO effort key)
-  linting-fixer:             { tier: cheap_fast,        effort: unset    }   # mechanical — lint/format sweep; cheap_fast tier rejects the effort dial (NO effort key)
+  import-error-fixer:        { tier: cheap_fast,        effort: unset    }   # mechanical — import/module resolution; no effort key, so the model uses its own default
+  linting-fixer:             { tier: cheap_fast,        effort: unset    }   # mechanical — lint/format sweep; no effort key, so the model uses its own default
   pr-workflow-manager:       { tier: workhorse,         effort: standard }   # standard_build — git/PR workflow orchestration; tool-driven, bounded steps
   safe-refactor:             { tier: workhorse,         effort: thorough }   # agentic_build — multi-file facade-pattern refactor with incremental test gates
   security-scanner:          { tier: workhorse,         effort: standard }   # standard_build — scanner-driven + known-fix apply; not novel security design
   type-error-fixer:          { tier: workhorse,         effort: standard }   # standard_build — bounded type-annotation fixes; structured
   unit-test-fixer:           { tier: workhorse,         effort: standard }   # standard_build — bounded assertion/mock repair; pattern-based
 
-# Consumers — files that bind to this SSOT; the drift guard checks each.
-# `stamp` = HOW that consumer binds (what the guard verifies for it).
+# Consumers — files that bind to this SSOT. `stamp` = HOW that consumer binds.
+# The drift guard runs resolve_route.py for each class and provider, and compares the
+# CLAUDE.md digest in --full mode. The other rows are a list for people.
 consumers:
   ~/CLAUDE.md:                                       { stamp: rendered-block }    # BEGIN/END ROUTING digest rendered from this SSOT
   ~/.claude/commands/plan-harden.md:                 { stamp: lint-reads }       # model-selection lint applies these defaults/ladder

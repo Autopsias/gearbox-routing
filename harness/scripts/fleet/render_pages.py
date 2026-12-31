@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parent / "assets"), str(Path(__file__).resolve().parent.parent)]
 import charts  # noqa: E402
-import followup  # noqa: E402
+import followup_view  # noqa: E402
 import render as R  # noqa: E402
 import waiting  # noqa: E402
 
@@ -230,60 +230,10 @@ def costs_page(snap, colours):
 
 # ------------------------------------------------------------- follow-ups page
 
-SHOWN_CLOSED = 30
-
-
-def followup_controls(i):
-    """Move / drop, and "Mark done" for a booked item. An item that waits for the owner is
-    answered on Today only. Run Board runs them; opened from disk the page names the command."""
-    if i["status"] not in ("open", "needs-you"):
-        return ""
-    need = i["status"] == "needs-you"
-    btn = '<button type="button" class="fu-act" data-op="%s" data-id="%s" data-seen="%s">%s</button>'
-    seen = followup.mark(i)
-    return ('<details class="defer fu"><summary>%s</summary>'
-            '<div class="defer-row"><label class="grow"><input type="text" class="fu-text defer-words" '
-            'maxlength="2000" placeholder="%s"></label>%s</div>'
-            '<div class="defer-row"><label>Move to <input type="date" class="fu-date"></label>%s%s</div>'
-            '<p class="hold-result"></p></details>'
-            % ("Move or drop it" if need else "Act on it",
-               "why you drop it" if need else "what you found, or why you drop it",
-               "" if need else btn % ("answer", R.e(i["id"]), seen, "Mark done"),
-               btn % ("move", R.e(i["id"]), seen, "Move"), btn % ("drop", R.e(i["id"]), seen, "Drop it")))
-
-
-def followup_row(i):
-    out = '<div class="tile"><p class="chart-lbl">%s · due %s · %s</p><p><b>%s</b></p>' % (
-        R.e(i["id"]), R.e(i["due"]), R.e(Path(i.get("repo") or "-").name), R.e(i["title"]))
-    need = i["status"] == "needs-you"
-    for label, key in (("Result", "result"), ("Your call", "needs_you"), ("Check", "check")):
-        if i.get(key) and not (need and key == "needs_you"):
-            out += "<p>%s: %s</p>" % (label, R.e(i[key]))
-    if need:
-        out += '<p>This one waits for you: <a href="/">asked on Today</a>.</p>'
-    return out + followup_controls(i) + "</div>"
-
-
-def followups_page(snap):
-    items = snap.get("followups", [])
-    body = ('<section><div class="eyebrow"><span>Follow-ups</span></div>'
-            '<h1 style="font-size:clamp(26px,5vw,36px)">Every check booked for a later day</h1>'
-            '<p class="lede">Sessions book these, and they outlive the session. A daily runner '
-            'does each check on its date and writes the result here. Move or drop an item with '
-            'its buttons on Run Board; one that waits for your answer is asked on Today. '
-            'To book one, type <code>/followups</code> in any Claude session.</p></section>')
-    cards = lambda rows: ('<div class="cards">%s</div>' % "".join(map(followup_row, rows))  # noqa: E731
-                          if rows else '<p class="empty">None.</p>')
-    waiting = sorted((i for i in items if i["status"] in ("open", "needs-you")),
-                     key=lambda i: str(i["due"]))
-    closed = sorted((i for i in items if i["status"] in ("done", "dropped")),
-                    key=lambda i: str(i.get("closed") or ""), reverse=True)
-    body += R.section("Open", len(waiting), cards(waiting), "by date")
-    if closed:
-        total = ('<p class="lede">The newest %d of %d items closed in the last 14 days.</p>'
-                 % (min(len(closed), SHOWN_CLOSED), len(closed)))
-        body += R.section("Closed", len(closed), total + cards(closed[:SHOWN_CLOSED]))
-    return R.page("Follow-ups · First Mate", body, snap, "/followups")
+SHOWN_CLOSED = followup_view.SHOWN_CLOSED
+followup_controls = followup_view.followup_controls
+followup_row = followup_view.followup_row
+followups_page = followup_view.followups_page
 
 
 def render(snap, out_dir):

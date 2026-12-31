@@ -35,7 +35,7 @@ _FORCE_PATHS = frozenset(
     "scripts/_improve_evidence_store.py scripts/improve_evidence.py scripts/improve_focus.py "
     "scripts/improve_focus_evidence.py scripts/improve_ledger.py "
     "scripts/govrun_room.py scripts/govrun_config.py scripts/govrun_errors.py "  # via dispatch_limits
-    "scripts/worktree_archive.py scripts/worktree_facts.py "
+    "scripts/worktree_archive.py scripts/worktree_facts.py scripts/orca_path.py scripts/systemd_jobs.py "
     "scripts/cirun_lib.py scripts/cirun_only.py scripts/cirun_result.py".split())  # via land_broker, plan_improve_handoff & start_check
 _FORCE_DIRS = (
     ".github/workflows", ".github/actions", "githooks", "scripts/quality", "references/adversarial-review", "commands", "agents", "_bmad",
