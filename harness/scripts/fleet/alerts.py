@@ -25,7 +25,7 @@ SOURCE_WORDS = {"brain": "Your notes vault has items for you",
                 "subscription": "Notes on subscription usage",
                 "gearbox-drift": "Harness files changed on this machine",
                 "live-probe": "A live production probe failed or stopped reporting",
-                "failed-job": "A scheduled job on this Mac failed on its last run",
+                "failed-job": "A scheduled job on this computer failed on its last run",
                 "plans": "Notes on plans"}
 
 

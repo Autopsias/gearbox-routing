@@ -2,13 +2,15 @@
 
 Checks a memo, deck or workbook before it goes to a board, a client or an investor, and gives you one verdict and one fix list. It sends excerpts of your file to a second model that looks for what is wrong.
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module trust-layer
 ```
 
 | | |
 |---|---|
-| **Status** | Optional · experimental |
+| **Status** | Experimental |
 | **Platform** | Any with `python3` |
 | **Needs** | A second model for the cross-vendor reviewer: the Codex CLI, or a packet you paste into another vendor's chat app. Optional: a web search tool for outside facts, `TRUST_CORPUS_DIR` (a folder of Markdown notes the skills may search), `TRUST_MEMORY_DIR` (a folder for run memory), the [council](council.md) module (then the reviewer can be a Codex or Claude guest). |
 
@@ -55,13 +57,16 @@ For a board or regulator file, the reviewer must come from another company than 
 
 A higher travel class means a deeper review. The content can raise the class; only a logged waiver lowers it. The `trust-run` skill starts only when you type it. The others start by name or when your request matches.
 
-## What you get
+## Cautions
 
-All nine skills are in this one module, under `harness/skills/`, one folder for each name in the table. Shared scripts are in `trust-review/references/scripts/`.
+- **Excerpts of your file go to the reviewer model.** Sensitive text is redacted and whole sensitive files are not sent by default. Check that your data rules allow the reviewer vendor.
+- **Web checks send queries to your search provider.** The skills sanitise confidential claim text first. A restricted board file skips the web check unless a named owner waives that.
+- **The review costs several model runs for each round.** It repeats until no must-fix is open or it reaches the round limit. At the limit with a must-fix open, the verdict is `not-ready`.
+- **A missing tool lowers the coverage.** Without web search or a notes folder, the run continues and says what it did not check.
 
 ## Install
 
-`./install-module trust-layer` does these steps for you. Add `--with-optional` to also install the Python packages that read Office files. Set the two folder variables yourself if you want them.
+`./install-module trust-layer` does the whole install. Add `--with-optional` to also install the Python packages that read Office files. Set the two folder variables yourself if you want them.
 
 <details>
 <summary>Install by hand</summary>
@@ -99,7 +104,8 @@ A folder named `quarantine` inside `TRUST_CORPUS_DIR` is never searched or read.
 This command shows which tools the skills can use. Replace `TOOL_ONE,TOOL_TWO` with the names of the tools your session has.
 
 ```bash
-python3 ~/.claude/skills/trust-review/references/scripts/adapter_registry.py --resolve --tools "TOOL_ONE,TOOL_TWO"
+python3 ~/.claude/skills/trust-review/references/scripts/adapter_registry.py --resolve \
+    --tools "TOOL_ONE,TOOL_TWO"
 ```
 
 It prints one line for each operation, such as internal search, web search or reviewer: the provider, `(degraded)` for a weaker fallback, or `unbound` for none. Without `--tools` it assumes no tool servers, so many lines show `(degraded)` or `unbound`.
@@ -114,13 +120,6 @@ rm -r ~/.claude/skills/travel-class-router ~/.claude/skills/office-source-packet
    ~/.claude/skills/workbook-doctor
 ```
 
-## Cautions
-
-- **Excerpts of your file go to the reviewer model.** Sensitive text is redacted and whole sensitive files are not sent by default. Check that your data rules allow the reviewer vendor.
-- **Web checks send queries to your search provider.** The skills sanitise confidential claim text first. A restricted board file skips the web check unless a named owner waives that.
-- **The review costs several model runs for each round.** It repeats until no must-fix is open or it reaches the round limit. At the limit with a must-fix open, the verdict is `not-ready`.
-- **A missing tool lowers the coverage.** Without web search or a notes folder, the run continues and says what it did not check.
-
 ## Settings and extensions
 
 **Models.** The builder is `opus` and the reviewer is `sonnet` by default. If you cannot reach one, pass `builder_model=` or `reviewer_model=`. The run records the pair.
@@ -134,3 +133,7 @@ rm -r ~/.claude/skills/travel-class-router ~/.claude/skills/office-source-packet
 **Provider packs.** A provider pack is a Python file that tells the skills how to search your own knowledge tool. Without one they use a folder of Markdown files. Name it `provider_pack_<name>.py` and put it beside `adapter_registry.py`. You can also list its path in `OTL_PROVIDER_PACKS` (paths separated as in `PATH`).
 
 A pack that fails to import, or has a bad provider id, is skipped whole and listed. A pack cannot remove or reorder generic providers. The pack format (`PROVIDERS`, `local_caps()`, `PARSERS`) is described in `pack_loader.py`, and `test_provider_packs.py` has working examples.
+
+## Files
+
+All nine skills are in this one module, under `harness/skills/`, one folder for each name in the table. Shared scripts are in `trust-review/references/scripts/`.

@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "fleet/snapshot_schema.json",
   "title": "First Mate fleet snapshot",
   "description": "FROZEN by plan first-mate-fleet-dashboard s01. One file (~/.gearbox-state/fleet/snapshot.json) that every page, the session-start line and the decision server read. Sessions after s01 build against this shape and must not change it. snapshot.py fills it by merging what each collector returns: collect_plans fills repos, plans, decisions and some alerts; collect_subscription fills subscription_usage; collect_api_spend fills api_spend; collect_alerts fills alerts and left_behind. A collector that fails leaves its sections empty ([] or {}) and is named in collector_failures.",
   "type": "object",

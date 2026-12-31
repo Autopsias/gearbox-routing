@@ -6,12 +6,31 @@ All notable changes to the Gearbox routing policy and framework. Format follows
 
 ## [Unreleased]
 
+### Added (Linux jobs, and the page of the Run Board) (harness sync of 2026-12-31)
+- **Scheduled jobs run on Linux too.** The jobs of [Run Board](docs/modules/run-board.md#scheduled-jobs),
+  [agent janitor](docs/modules/agent-janitor.md) and [follow-ups](docs/modules/follow-ups.md) use
+  systemd timers on Linux and launchd on macOS. The commands are the same.
+- **`/coordinate` works without Orca.** A running `/coordinate` session takes the answers that you
+  give on the page to the sessions that asked. [What Orca adds](docs/modules/run-board.md#with-orca).
+- The README shows the [building](docs/modules/run-board.md#your-plans-as-a-building): the plans of a project as
+  floors, and its requirements as blocks.
+
+### Changed (2026-12-31)
+- **The README** says first what Gearbox is, then shows a run where a check refuses “done”.
+- **Each module page** gives its cautions before the install steps, and its list of files at the end.
+- Commands and tables that were cut on a normal screen or on a phone are now complete.
+- The guides now say the same about an own policy file, about Linux, and about what leaves your computer.
+
+### Fixed (2026-12-31)
+- The daily clean-up of [Repo tidy](docs/modules/repo-tidy.md) removed no finished worktree on a
+  computer without Orca. Now it does, and an Orca that does not answer still stops it.
+
 ### Changed (all guides and module pages, 2026-12-30)
 - **New [README](README.md) and [documentation index](docs/README.md).** The first page says what
   Gearbox does, shows it, and gives the first install in three lines.
 - **New guides:** [your first plan](docs/FIRST-PLAN.md), [what each part sends](docs/PRIVACY.md) and
   [troubleshooting](docs/TROUBLESHOOTING.md), sorted by the message that you see.
-- **All 40 module pages have one form:** what it does, what you say, how to check it, how to
+- **All module pages have one form:** what it does, what you say, how to check it, how to
   remove it, and its cautions.
 - **[The list of all parts](docs/CATALOG.md)** has one plain line for each part and says who
   starts it, you or Claude.

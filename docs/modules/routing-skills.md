@@ -4,13 +4,15 @@ Finds where your routing gave a task a model that was too strong or too weak, an
 The routing policy is the file that says which model and effort each kind of task gets.
 `/routing-update` looks up current provider data online before it proposes a change.
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module routing-skills
 ```
 
 | | |
 |---|---|
-| **Status** | Optional · see [Which copy](#which-copy) |
+| **Status** | See [Which copy](#which-copy) |
 | **Platform** | Any |
 | **Needs** | A routing policy (the [plan pipeline](plan-pipeline.md) or `install.sh` installs one). `/routing-update` also needs a research tool, such as an Exa, Ref or Perplexity MCP server. |
 
@@ -50,12 +52,12 @@ This repo has two copies of each skill. They have the same names, so install one
 | `routing-retro` | One scanner script | Also reads the outcome logs of the plan pipeline and the [compaction policy](compaction.md), and renders an HTML report |
 | `routing-update` | Run it in your clone of this repo, then run `install.sh` again | Some steps expect the author's private source repo (see [Cautions](#cautions)) |
 
-## What you get
+## Cautions
 
-- `claude/skills/routing-retro/` and `claude/skills/routing-update/`: the framework copy.
-- `harness/skills/routing-retro/` and `harness/skills/routing-update/`: the plan pipeline copy.
-- `harness/hooks/dispatch-audit.py`: records the model and effort that each subagent dispatch asks for. The log is `~/.gearbox-state/routing/dispatch-audit.ndjson`. It never blocks a dispatch.
-- `harness/hooks/model_nudge_lib.py`, `model_nudge_table.json` and `shared_file.py`: helper files.
+- **The `harness/` copy of `/routing-update` expects the author's private source repo.** It edits, commits and pushes in `~/your-private-harness`. Read each path in the proposed changeset before you approve it.
+- **One approval covers many files.** `/routing-update` then edits each routing file without more questions.
+- **The shipped model ids and prices are dated examples.** See [`PROVIDERS.md`](../PROVIDERS.md).
+- **Effort in a retro is often a guess.** Session transcripts do not record it, so the report labels it `inferred`.
 
 ## Install
 
@@ -96,13 +98,6 @@ rm ~/.claude/hooks/dispatch-audit.py
 
 Run `./install-module --remove routing-skills` first to take the hook out of `settings.json`.
 
-## Cautions
-
-- **The `harness/` copy of `/routing-update` expects the author's private source repo.** It edits, commits and pushes in `~/your-private-harness`. Read each path in the proposed changeset before you approve it.
-- **One approval covers many files.** `/routing-update` then edits each routing file without more questions.
-- **The shipped model ids and prices are dated examples.** See [`PROVIDERS.md`](../PROVIDERS.md).
-- **Effort in a retro is often a guess.** Session transcripts do not record it, so the report labels it `inferred`.
-
 ## More on the `harness/` copy
 
 ### Rejected proposals
@@ -110,7 +105,8 @@ Run `./install-module --remove routing-skills` first to take the hook out of `se
 When you reject a proposal, record it:
 
 ```bash
-python3 ~/.claude/skills/routing-retro/scripts/aggregate_outcomes.py --reject <proposal_id> --reason "<why>"
+python3 ~/.claude/skills/routing-retro/scripts/aggregate_outcomes.py --reject <proposal_id> \
+    --reason "<why>"
 ```
 
 It adds one line to `rejections.ndjson`, next to the outcome log. The retro then shows that case as `rejected`.
@@ -124,8 +120,16 @@ That file is not in this repo, so leave the flag out. The report then uses your 
 ### Follow-up fixes (trial)
 
 ```bash
-python3 ~/.claude/skills/routing-retro/scripts/followup_fix.py <repo> [--days 60] [--ref origin/main]
+python3 ~/.claude/skills/routing-retro/scripts/followup_fix.py <repo> [--days 60] [--ref \
+    origin/main]
 ```
 
 It lists plan commits whose lines a fix or revert changed within 7 days. It only reports.
 Many of these pairs are not real defects, so do not judge a model by this number.
+
+## Files
+
+- `claude/skills/routing-retro/` and `claude/skills/routing-update/`: the framework copy.
+- `harness/skills/routing-retro/` and `harness/skills/routing-update/`: the plan pipeline copy.
+- `harness/hooks/dispatch-audit.py`: records the model and effort that each subagent dispatch asks for. The log is `~/.gearbox-state/routing/dispatch-audit.ndjson`. It never blocks a dispatch.
+- `harness/hooks/model_nudge_lib.py`, `model_nudge_table.json` and `shared_file.py`: helper files.

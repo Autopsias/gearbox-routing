@@ -228,7 +228,7 @@ providers:
       status: researched
       date: 2026-12-30
       provider_version: null
-      research_ref: "ILLUSTRATIVE PROFILE — not a calibration record. No measured result backs any value in this block. Model ids and prices checked against platform.claude.com (see date above); re-verify before use."
+      research_ref: "ILLUSTRATIVE PROFILE — not a calibration record. …"
     models:
       cheap_fast:        claude-haiku-5-5
       workhorse:         claude-sonnet-5-6

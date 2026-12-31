@@ -35,6 +35,7 @@ HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent.parent
 CMD_TIMEOUT_S = 10
 SLOW_CMD_TIMEOUT_S = 45  # brain and git status took 8 to 11 s on a busy Mac: 10 s gave false alerts
+DRIFT_TIMEOUT_S = 120  # drift took 26 to 33 s at load 70, most of it `git status` on ~/.claude
 SLOT_STUCK_S = 3600  # govrun ends a test run after 20 to 45 minutes; a slot held for longer is stuck
 STALE_LOOKBACK_DAYS = 7
 GEARBOX = str(Path.home() / ".claude" / "scripts" / "gearbox")
@@ -327,7 +328,7 @@ def gearbox_drift_alerts():
     fix = "~/.claude/scripts/gearbox drift"
     if not Path(GEARBOX).is_file():
         return [alert("gearbox-drift", "act", f"{GEARBOX} not found", None)]
-    r = _run([GEARBOX, "drift"])
+    r = _run([GEARBOX, "drift"], timeout=DRIFT_TIMEOUT_S)
     if r is None:
         return [alert("gearbox-drift", "act", "gearbox drift timed out or would not run", fix)]
     # Built from the raw run: a nonzero exit is this source's documented way of

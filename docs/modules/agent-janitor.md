@@ -4,14 +4,16 @@ Cleans up processes and temp files that dead Claude Code and Codex sessions leav
 After you run `install`, it kills processes and deletes files **without asking you**.
 It looks for processes every 30 minutes and deletes old files once a day.
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module agent-janitor
 ```
 
 | | |
 |---|---|
-| **Status** | Optional · experimental |
-| **Platform** | **macOS only** (uses `launchd`, and the macOS forms of `ps` and `lsof`) |
+| **Status** | Experimental |
+| **Platform** | **macOS only** for this clean-up: it uses the macOS forms of `ps` and `lsof`. On Linux, `install` starts only the daily job of [repo tidy](repo-tidy.md). |
 | **Needs** | `/usr/bin/python3`. Codex is optional. |
 
 ## Look first, change nothing
@@ -70,15 +72,12 @@ It also removes the Python environments of merged plans, when the `/plan-execute
 - A protect list under `~/.claude` keeps your projects, settings, skills, hooks, history and credentials.
 - It does not delete in a session temp folder that another user owns or can write.
 
-## What you get
+## Cautions
 
-| File in `harness/` | What it does |
-|---|---|
-| `scripts/agent_janitor.py` | The tool. Subcommands: `reap`, `prune`, `status`, `install`, `uninstall`. |
-| `scripts/janitor_paths.py`, `scripts/janitor_codex_broker.py`, `scripts/janitor_lima.py`, `scripts/worktree_archive.py` | Parts that the tool needs. Copy all of them. |
-| `scripts/launchd/` | The job templates. `install` loads them. |
-| `hooks/agent-janitor-sessionend.py` | Optional hook that cleans up a session's processes when it ends. |
-| `skills/janitor-status/`, `skills/janitor-stop/` | The two commands. |
+- **Deleted files are gone.** Copy anything you want to keep out of a session temp folder within 2 days.
+- **`/janitor-stop` does not turn off the session-end hook.** If you added it, remove its `SessionEnd` entry too.
+- **The log is `~/.claude/logs/agent-janitor.log`.**
+- **`/janitor-status` mentions `gearbox deploy`,** a tool that you do not need. Ignore those lines.
 
 ## Install
 
@@ -91,7 +90,7 @@ Add `--with-optional` for the session-end hook.
 ```bash
 mkdir -p ~/.claude/scripts ~/.claude/hooks ~/.claude/skills
 cp harness/scripts/agent_janitor.py harness/scripts/janitor_paths.py harness/scripts/janitor_codex_broker.py \
-   harness/scripts/janitor_lima.py harness/scripts/worktree_archive.py ~/.claude/scripts/
+   harness/scripts/janitor_lima.py harness/scripts/worktree_archive.py harness/scripts/systemd_jobs.py ~/.claude/scripts/
 mkdir -p ~/.claude/scripts/launchd
 cp harness/scripts/launchd/com.gearbox.agent-janitor.{reap,prune}.plist ~/.claude/scripts/launchd/
 cp harness/hooks/agent-janitor-sessionend.py ~/.claude/hooks/
@@ -138,9 +137,10 @@ rm -r ~/.claude/scripts/launchd ~/.claude/skills/janitor-status ~/.claude/skills
 
 Run `./install-module --remove agent-janitor` to take the `SessionEnd` entry out of `settings.json`.
 
-## Cautions
+## Files
 
-- **Deleted files are gone.** Copy anything you want to keep out of a session temp folder within 2 days.
-- **`/janitor-stop` does not turn off the session-end hook.** If you added it, remove its `SessionEnd` entry too.
-- **The log is `~/.claude/logs/agent-janitor.log`.**
-- **`/janitor-status` mentions `gearbox deploy`,** a tool that you do not need. Ignore those lines.
+- `harness/scripts/agent_janitor.py`: the tool. Subcommands: `reap`, `prune`, `status`, `install`, `uninstall`.
+- `harness/scripts/janitor_paths.py`, `harness/scripts/janitor_codex_broker.py`, `harness/scripts/janitor_lima.py`, `harness/scripts/worktree_archive.py`, `harness/scripts/systemd_jobs.py`: parts that the tool needs. Copy all of them.
+- `harness/scripts/launchd/`: the job templates. `install` loads them.
+- `harness/hooks/agent-janitor-sessionend.py`: optional hook that cleans up a session's processes when it ends.
+- `harness/skills/janitor-status/`, `harness/skills/janitor-stop/`: the two commands.

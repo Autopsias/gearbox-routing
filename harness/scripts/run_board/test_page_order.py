@@ -25,7 +25,7 @@ def state(cards, jobs=(), directions=()):
             for name in sorted({c["tab"] for c in cards if c["tab"]})]
     return {"cards": cards, "waiting": len(cards), "plans": [], "directions": list(directions), "tabs": tabs, "jobs": list(jobs), "starts": {}, "repairs": [], "coordinator": None,
             "read_at": NOW, "now": NOW, "server": "one", "problem": None,
-            "boss": {"mode": "off", "live": True, "until": None, "looked_at": None, "busy": False, "waits": False, "why": None, "talk": [], "problem": None}}
+            "boss": {"mode": "off", "live": True, "orca": True, "until": None, "looked_at": None, "busy": False, "waits": False, "why": None, "talk": [], "problem": None}}
 
 
 def job(number, **more):

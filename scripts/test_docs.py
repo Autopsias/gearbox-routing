@@ -10,7 +10,7 @@ that does not exist.
 3. Every skill folder, command and agent under harness/ is named by some card.
 4. docs/CATALOG.md matches what scripts/build_catalog.py generates from harness/.
 5. CHANGELOG.md names the date of the last sync (harness/SYNCED-FROM exported_at).
-6. README.md and CHANGELOG.md carry the policy version, README.md and its picture show the policy's routes; every claude/ skill has
+6. README.md and CHANGELOG.md carry the policy version, README.md shows the policy's routes; every claude/ skill has
    a card, card claude/ paths exist, and no doc names harness/CLAUDE.md.
 """
 import glob
@@ -153,7 +153,7 @@ def test_policy_version_matches_readme_and_changelog():
 
 def test_every_claude_skill_has_a_card_and_valid_paths():
     index = (ROOT / "docs" / "MODULES.md").read_text(encoding="utf-8")
-    text = "\n".join((ROOT / "docs" / t).read_text(encoding="utf-8")
+    text = "\n".join((ROOT / "docs" / t.split("#", 1)[0]).read_text(encoding="utf-8")
                      for t in LINK.findall(index) if t.startswith("modules/"))
     orphans = [d.name for d in sorted((ROOT / "claude" / "skills").iterdir())
                if d.is_dir() and d.name != "__pycache__"
@@ -209,15 +209,11 @@ def test_anchors_resolve():
 
 
 def test_routing_examples_match_the_policy():
-    """The README table, its picture and the guides show routes: they must be the policy's own."""
+    """The README table shows routes: they must be the policy's own."""
     sys.path.insert(0, str(ROOT / "claude" / "scripts"))
     from resolve_route import resolve
-    pages = {n: (ROOT / n).read_text(encoding="utf-8") for n in
-             ("README.md", "docs/assets/hero-dark.svg", "docs/assets/hero-light.svg")}
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
     for task in ("mechanical", "standard_build", "agentic_build", "deep_reasoning", "linchpin"):
         route = resolve(task, "anthropic", ssot_path=str(ROOT / "claude" / "model-routing.yaml"))
         want = f"{route['model_id'].split('-')[1].title()} · {route['native_effort']}"
-        assert re.search(rf"\| `{task}` \|[^|]*\| {want} \|", pages["README.md"]), f"README.md: {task} is {want}"
-        for name in list(pages)[1:]:
-            assert re.search(rf">{task}</text>(?:(?!</text>).)*>{want}</text>", pages[name], re.S), (
-                f"{name}: {task} is {want}")
+        assert re.search(rf"\| `{task}` \|[^|]*\| {want} \|", readme), f"README.md: {task} is {want}"

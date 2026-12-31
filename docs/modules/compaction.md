@@ -3,13 +3,15 @@
 Keeps Claude Code from compacting your conversation automatically in the middle of your work.
 It blocks the automatic compaction until a safer moment, such as the start of your next turn.
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module compaction
 ```
 
 | | |
 |---|---|
-| **Status** | Optional · experimental, tuned to one person's measurements |
+| **Status** | Experimental, tuned to one person's measurements |
 | **Platform** | macOS or Linux (uses `fcntl` file locks, which Windows does not have) |
 | **Needs** | `python3`. Nothing else. |
 
@@ -51,24 +53,16 @@ Next command: python3 ~/.claude/skills/plan-execute/scripts/run.py plan <plan fo
 To turn the hook off without removing it, set `GEARBOX_COMPACT_POLICY=off`.
 You can also create the file `~/.gearbox-state/compaction/DISABLED`.
 
-## What you get
+## Cautions
 
-| File in `harness/hooks/` | What it does |
-|---|---|
-| `compact-policy.py` | The hook and its rules. Subcommands: `prompt`, `pre-compact`, `post-compact`, `session-start`, `safe-point`, `status`, `activation`. |
-| `compact_classify.py` | Tells planning sessions from the others. |
-| `compact_turn.py` | The rule for the start of a turn. |
-| `compact_safepoint.py` | Writes the "ok" and "hold" marks that some skills set. |
-| `compact_subagent.py` | Defers compaction inside subagents. |
-| `compact_reorient.py` | Writes the note after a compaction. |
-| `compact_store.py`, `compact_activation.py` | State files, the off switch, `status` and `activation`. |
-| `context_tokens.py`, `window_trust.py` | Read the context size and decide whether to trust it. |
-
-The other `compact_*` files and the `test_*` files in `harness/hooks/` are tests. You do not need them.
+- **It blocks automatic compaction, so your context can grow further than usual.** A long context costs more on each turn.
+- **It fails open.** When the hook hits an error, compaction goes ahead. When a module does not import, it prints one line that says it is disabled. `status` and `activation` then exit with code 2.
+- **It writes its state outside `~/.claude`,** in `~/.gearbox-state/compaction/`.
+- **It knows command names by heart.** Without those skills, it sorts a session by the words of your prompts.
 
 ## Install
 
-`./install-module compaction` does these steps for you.
+`./install-module compaction` does the whole install.
 
 <details>
 <summary>Install by hand</summary>
@@ -124,9 +118,15 @@ rm -rf ~/.gearbox-state/compaction    # optional: the ledger and policy files
 
 Run `./install-module --remove compaction` to take the four entries out of `settings.json`.
 
-## Cautions
+## Files
 
-- **It blocks automatic compaction, so your context can grow further than usual.** A long context costs more on each turn.
-- **It fails open.** When the hook hits an error, compaction goes ahead. When a module does not import, it prints one line that says it is disabled. `status` and `activation` then exit with code 2.
-- **It writes its state outside `~/.claude`,** in `~/.gearbox-state/compaction/`.
-- **It knows command names by heart.** Without those skills, it sorts a session by the words of your prompts.
+- `harness/hooks/compact-policy.py`: the hook and its rules. Subcommands: `prompt`, `pre-compact`, `post-compact`, `session-start`, `safe-point`, `status`, `activation`.
+- `harness/hooks/compact_classify.py`: tells planning sessions from the others.
+- `harness/hooks/compact_turn.py`: the rule for the start of a turn.
+- `harness/hooks/compact_safepoint.py`: writes the "ok" and "hold" marks that some skills set.
+- `harness/hooks/compact_subagent.py`: defers compaction inside subagents.
+- `harness/hooks/compact_reorient.py`: writes the note after a compaction.
+- `harness/hooks/compact_store.py`, `harness/hooks/compact_activation.py`: state files, the off switch, `status` and `activation`.
+- `harness/hooks/context_tokens.py`, `harness/hooks/window_trust.py`: read the context size and decide whether to trust it.
+
+The other `compact_*` files and the `test_*` files in `harness/hooks/` are tests. You do not need them.

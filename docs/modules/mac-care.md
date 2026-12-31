@@ -3,13 +3,15 @@
 Finds what fills your Mac's disk or slows it down, and helps you cut it safely.
 The disk audit deletes files only after your yes. The optional memory guard stops processes without asking.
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module mac-care
 ```
 
 | | |
 |---|---|
-| **Status** | Optional · stable for the two audits, experimental for the guard |
+| **Status** | Stable for the two audits, experimental for the guard |
 | **Platform** | **macOS only** |
 | **Needs** | `python3`. The guard is scheduled with `fleet schedule` from the [Run Board](run-board.md) module. |
 
@@ -31,15 +33,14 @@ To see what it would stop, without stopping anything:
 python3 ~/.claude/scripts/memory_guard.py --check
 ```
 
-## What you get
+## Cautions
 
-- `harness/skills/mac-disk-audit/`: the disk audit.
-- `harness/skills/mac-load-audit/`: the load audit.
-- `harness/scripts/memory_guard.py` (optional): the guard.
+- **The guard can destroy unsaved work.** It ends the job, and forces it after 5 seconds. It logs each stop to `~/.machine-governor/memory-guard.log`. Read the list `CANDIDATES` at the top of the file before you schedule it.
+- **`/mac-disk-audit` deletes files after you approve a group.** Read the group. Files moved to the Trash free no space until you empty it.
 
 ## Install
 
-`./install-module mac-care` does these steps for you. Add `--with-optional` for the memory guard.
+`./install-module mac-care` does the whole install. Add `--with-optional` for the memory guard.
 To run the guard all the time, install the [Run Board](run-board.md) module and type `~/.claude/scripts/fleet/fleet schedule install memory-guard`.
 
 <details>
@@ -73,7 +74,8 @@ rm ~/.claude/scripts/memory_guard.py
 
 If you scheduled the guard, first type `~/.claude/scripts/fleet/fleet schedule uninstall memory-guard`.
 
-## Cautions
+## Files
 
-- **The guard can destroy unsaved work.** It ends the job, and forces it after 5 seconds. It logs each stop to `~/.machine-governor/memory-guard.log`. Read the list `CANDIDATES` at the top of the file before you schedule it.
-- **`/mac-disk-audit` deletes files after you approve a group.** Read the group. Files moved to the Trash free no space until you empty it.
+- `harness/skills/mac-disk-audit/`: the disk audit.
+- `harness/skills/mac-load-audit/`: the load audit.
+- `harness/scripts/memory_guard.py` (optional): the guard.

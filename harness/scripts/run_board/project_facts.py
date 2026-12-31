@@ -482,7 +482,7 @@ class Projects:
         return title, body + broken, read_at or self.read_at
 
     def open(self, body):
-        """Show one file of the lists: a page or a film in its Mac app, a text file in Orca. Returns an error text, or None."""
+        """Show one file of the lists: a page or a film in its own app, a text file in Orca. Returns an error text, or None."""
         project = self.facts.get(str(body.get("project")), {})
         files = project.get("files") or []
         i = body.get("file")
@@ -493,7 +493,7 @@ class Projects:
         if text and self.ask("file", "open", str(path), "--focus") is not None:
             return None
         try:
-            self.show(["open", *["-t"] * text, str(path)], check=True, capture_output=True, timeout=15)
+            self.show(["open", *["-t"] * text, str(path)] if sys.platform == "darwin" else ["xdg-open", str(path)], check=True, capture_output=True, timeout=15)
         except (OSError, subprocess.SubprocessError):
-            return "The Mac did not open %s" % path
+            return "This computer did not open %s" % path
         return None

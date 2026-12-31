@@ -490,3 +490,11 @@ def test_land_repair_prompts_ignore_not_blocking_findings():
     loc_prompt = lr_local._prompt(1, {"expected": "abc123", "head": "def456"}, failing)
     for prompt in (pr_prompt, loc_prompt):
         assert "not blocking" in prompt and "blocking findings only" in prompt, prompt
+
+
+def test_a_project_without_the_fast_gate_gets_a_repair_session_without_it(tmp_path, monkeypatch):
+    """The bundled default of that name always fails, so the repair could never pass its check."""
+    fx, iso, edge = built(tmp_path, monkeypatch, gates={"other-gate": tp.gate("true")})
+    red(edge)
+    out = land(iso)
+    assert out["action"] == "land-repair" and out["add_session"]["gates"] == [], out

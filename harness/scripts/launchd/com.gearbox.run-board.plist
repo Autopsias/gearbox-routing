@@ -9,7 +9,7 @@
   reader. With no reader it reads the process list every 15 s and asks GitHub
   nothing.
 
-  PATH: `gh` lives in Homebrew. The job spends nothing and changes nothing.
+  PATH: `gh` lives in Homebrew, `claude` and Orca's `orca-ide` in ~/.local/bin. The job spends nothing and changes nothing.
   __HOME__ is substituted by `scripts/fleet/schedule.py install run-board`.
   Runs the DEPLOYED copy, which starts itself again when a deploy changes it.
 -->
@@ -24,7 +24,7 @@
     <key>EnvironmentVariables</key>
     <dict>
         <key>PATH</key>
-        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <string>__HOME__/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     </dict>
     <key>RunAtLoad</key>
     <true/>

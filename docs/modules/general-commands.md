@@ -14,6 +14,8 @@ Delete the ones you do not want after the install.
 | Improve your instructions and skills | `/improve` | Python 3 |
 | Ask Claude from a GLM session (optional) | `/glm-bridge` | A Claude login |
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module general-commands
 ```
@@ -41,31 +43,17 @@ Delete the ones you do not want after the install.
 
 A GLM session is a Claude Code session that runs on z.ai models.
 
-## What you get
+## Cautions
 
-| Files | Purpose |
-|---|---|
-| `harness/commands/{review,research,wait-what,nextsession,pr}.md` | The commands |
-| `harness/skills/improve/`, `harness/references/improve/` | `/improve` |
-| `harness/skills/glm-bridge/` | `/glm-bridge` (optional) |
-| `harness/scripts/` | Helpers for `/improve`, and the merge helper `merge_when_green.py` |
-| `harness/hooks/improve-nudge.py` | A reminder to run `/improve` (optional) |
-
-`/improve` uses `session_scan.py` to list the failed, slowest and largest tool calls of the session.
-It needs this because after a compaction Claude sees only the end of a long session.
-
-### The `/improve` reminder (optional)
-
-At session start, the hook offers `/improve full` when the last full run is more than 30 days old.
-When you correct Claude, or a session pushes, merges or deploys, it writes a small signal file and prints nothing.
-`harness/scripts/improve_focus.py` only counts these signals until you run `improve_evidence.py activate`.
-After that it can start a short check of the current task.
-State goes to `~/.gearbox-state/improve/`.
-To turn it off, set `IMPROVE_NUDGE=off` or create the file `~/.gearbox-state/improve/DISABLED`.
+- **`/pr` alone runs `git add -A`, commits and pushes without asking.** Every file that Git does not ignore goes in. Claude can also start it when you say "push changes".
+- **`/pr create` needs the [plan pipeline](plan-pipeline.md) scripts.** This module does not copy `land_pr_body.py`.
+- **On a public repo, `/pr create` withholds your description.** The script that publishes it writes a fixed sentence as the pull request body.
+- **`/glm-bridge` sends your prompt to Anthropic.** It uses your Claude plan. The child process can read files in the current folder.
+- **A large context costs more on each turn.** This applies to `/research`.
 
 ## Install
 
-`./install-module general-commands` does these steps for you. Add `--with-optional` for the GLM bridge, the reminder and its three hook entries.
+`./install-module general-commands` does the whole install. Add `--with-optional` for the GLM bridge, the reminder and its three hook entries.
 
 The Codex version of `/improve` is a step that you do by hand. It is the second block below.
 
@@ -136,8 +124,10 @@ For the reminder, run `python3 -m pytest harness/hooks/test_improve_nudge.py`.
 ```bash
 rm ~/.claude/commands/{review,research,wait-what,nextsession,pr}.md
 rm -r ~/.claude/references/improve ~/.claude/skills/improve
-rm ~/.claude/scripts/improve_{ask_classes,ask_picks,digest,ledger,evidence,focus,focus_evidence}.py
-rm ~/.claude/scripts/_improve_evidence_store.py ~/.claude/scripts/session_scan.py ~/.claude/scripts/tool_error_clusters.py
+rm ~/.claude/scripts/improve_{ask_classes,ask_picks,digest,ledger}.py
+rm ~/.claude/scripts/improve_{evidence,focus,focus_evidence}.py
+rm ~/.claude/scripts/_improve_evidence_store.py ~/.claude/scripts/session_scan.py \
+    ~/.claude/scripts/tool_error_clusters.py
 rm -f ~/.claude/hooks/improve-nudge.py ~/.claude/hooks/improve_cmd_parse.py   # if installed
 ```
 
@@ -146,14 +136,26 @@ Remove the GLM bridge and the Codex copy only if you installed them here.
 
 `./install-module --remove general-commands` also takes the reminder's three entries out of `settings.json`.
 
-## Cautions
-
-- **`/pr` alone runs `git add -A`, commits and pushes without asking.** Every file that Git does not ignore goes in. Claude can also start it when you say "push changes".
-- **`/pr create` needs the [plan pipeline](plan-pipeline.md) scripts.** This module does not copy `land_pr_body.py`.
-- **On a public repo, `/pr create` withholds your description.** The script that publishes it writes a fixed sentence as the pull request body.
-- **`/glm-bridge` sends your prompt to Anthropic.** It uses your Claude plan. The child process can read files in the current folder.
-- **A large context costs more on each turn.** This applies to `/research`.
-
 ## Archived
 
 `/parallel` and `/user-testing` are archived. This repo does not include them, because the subagents they call no longer exist.
+
+## Files
+
+- `harness/commands/{review,research,wait-what,nextsession,pr}.md`: the commands
+- `harness/skills/improve/`, `harness/references/improve/`: `/improve`
+- `harness/skills/glm-bridge/`: `/glm-bridge` (optional)
+- `harness/scripts/`: helpers for `/improve`, and the merge helper `merge_when_green.py`
+- `harness/hooks/improve-nudge.py`: a reminder to run `/improve` (optional)
+
+`/improve` uses `session_scan.py` to list the failed, slowest and largest tool calls of the session.
+It needs this because after a compaction Claude sees only the end of a long session.
+
+### The `/improve` reminder (optional)
+
+At session start, the hook offers `/improve full` when the last full run is more than 30 days old.
+When you correct Claude, or a session pushes, merges or deploys, it writes a small signal file and prints nothing.
+`harness/scripts/improve_focus.py` only counts these signals until you run `improve_evidence.py activate`.
+After that it can start a short check of the current task.
+State goes to `~/.gearbox-state/improve/`.
+To turn it off, set `IMPROVE_NUDGE=off` or create the file `~/.gearbox-state/improve/DISABLED`.

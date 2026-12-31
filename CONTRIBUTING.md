@@ -82,11 +82,11 @@ A module card is one file, `docs/modules/<name>.md`.
 3. Install command: `./install-module <name>`.
 4. Table with the rows **Status**, **Platform** and **Needs**. Keep **Needs** on one line.
 5. `## Use it`
-6. `## What you get`
+6. `## Cautions`: before the install steps, so that the reader sees them in time.
 7. `## Install`
 8. `## Check it works`
 9. `## Remove`
-10. `## Cautions`
+10. `## Files`: a list with one line for each file or group.
 
 The installer reads `## Install`:
 

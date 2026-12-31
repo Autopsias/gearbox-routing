@@ -168,6 +168,12 @@ def test_a_stop_between_two_messages_holds_the_second_one(live):
     assert [(d["sent"], d["why"]) for d in live.of("direction")] == [(True, ""), (False, "The coordinator was stopped or paused before it went out.")]
 
 
+def test_without_orca_start_says_so_and_spends_nothing(live, monkeypatch):
+    monkeypatch.setattr(co, "there", lambda: False)
+    assert "type /coordinate in a tab" in live.click({"do": "start"})
+    assert live.stands()[0] == "off" and live.state()["orca"] is False
+
+
 def test_a_start_ends_after_24_hours(live, monkeypatch):
     live.click({"do": "start"})
     assert live.state()["until"] == pytest.approx(time.time() + co.DAY_S, abs=5)

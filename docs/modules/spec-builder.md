@@ -5,13 +5,15 @@ It covers a vision, a brief, a product requirements document (PRD), an architect
 business case and more. Nothing goes in as yours unless you said or accepted it, and
 each guess is marked.
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module spec-builder
 ```
 
 | | |
 |---|---|
-| **Status** | Optional · stable |
+| **Status** | Stable |
 | **Platform** | Any with `python3` |
 | **Needs** | Optional: Node.js for the question page and drawn diagrams, a web search tool for the `research` mode, the [plan pipeline](plan-pipeline.md) for the next step, [investigation](investigation.md) for the domain contract. |
 
@@ -40,18 +42,19 @@ You can change the pace at any time:
 - `fast`: at most 7 questions, then a full draft that you correct.
 - `headless`: no questions. It runs only when you ask for it.
 
-## What you get
+## Cautions
 
-- `harness/skills/spec-builder/SKILL.md`: the skill and its 11 modes.
-- `harness/skills/spec-builder/references/`: how a run goes, and the rules for each mode.
-- `harness/skills/spec-builder/templates/`: the document templates.
-- `harness/skills/spec-builder/scripts/`: the document checks (`check_doc.py`), the progress line and the page renderers.
-- `harness/skills/spec-builder/vendor/`: pinned copies of `dagre` (MIT) and `grill-with-ui`, each with its licence.
-- `harness/references/prototyping.md`: how to try a doubt as a small prototype before the document closes.
+- **It can also write `domain-contract.json` in your repo.** When an interactive run closes
+  a document about your domain, it records the new terms and rules there. This step uses
+  scripts from [investigation](investigation.md).
+- **The question page starts a small server on your machine.** It runs only when you ask
+  for the page.
+- **`/spec-builder views` can call other modules.** It uses `/tldr`, `/eli5` and
+  `deck-architect`. Install those modules when you want these outputs.
 
 ## Install
 
-`./install-module spec-builder` does these steps for you.
+`./install-module spec-builder` does the whole install.
 
 <details>
 <summary>Install by hand</summary>
@@ -80,12 +83,11 @@ rm -r ~/.claude/skills/spec-builder
 rm ~/.claude/references/prototyping.md    # keep it if the plan pipeline is installed
 ```
 
-## Cautions
+## Files
 
-- **It can also write `domain-contract.json` in your repo.** When an interactive run closes
-  a document about your domain, it records the new terms and rules there. This step uses
-  scripts from [investigation](investigation.md).
-- **The question page starts a small server on your machine.** It runs only when you ask
-  for the page.
-- **`/spec-builder views` can call other modules.** It uses `/tldr`, `/eli5` and
-  `deck-architect`. Install those modules when you want these outputs.
+- `harness/skills/spec-builder/SKILL.md`: the skill and its 11 modes.
+- `harness/skills/spec-builder/references/`: how a run goes, and the rules for each mode.
+- `harness/skills/spec-builder/templates/`: the document templates.
+- `harness/skills/spec-builder/scripts/`: the document checks (`check_doc.py`), the progress line and the page renderers.
+- `harness/skills/spec-builder/vendor/`: pinned copies of `dagre` (MIT) and `grill-with-ui`, each with its licence.
+- `harness/references/prototyping.md`: how to try a doubt as a small prototype before the document closes.

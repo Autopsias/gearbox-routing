@@ -4,7 +4,7 @@ Find the words that you see on your screen. Each entry says what they mean and w
 Use your browser's find (Ctrl+F or Cmd+F).
 
 [Install](#install) · [A command was refused](#a-command-was-refused) ·
-[Plans](#plans) · [Routing](#routing) · [Pages and tests](#pages-and-tests) ·
+[Plans](#plans) · [Routing](#routing) · [Run Board and remote tests](#run-board-and-remote-tests) ·
 [Ask for help](#ask-for-help)
 
 ## Install
@@ -34,12 +34,21 @@ install again.
 
 ### `FATAL: existing target model-routing.yaml (version …) is >= this package's`
 
-You have a policy of your own, and the installer does not replace it.
+Your policy file has a higher version, or you removed the word `EXAMPLE` from it. The installer
+keeps such a file.
 
-- To keep your policy and update the rest:
-  `./install.sh --target-home <home> --profile <home>/claude/model-routing.yaml --provider <name>`
-  with the opt-in flag.
-- To replace it: add `--force`. The old file gets a backup.
+To keep your policy and update the rest, give your own file as the policy. For Claude Code with
+Anthropic models:
+
+```bash
+./install.sh --target-home "$HOME/.claude" --provider anthropic \
+  --profile "$HOME/.claude/claude/model-routing.yaml" \
+  --i-understand-this-mutates-live-home
+```
+
+For another agent or another company, change the folder in both places, and the provider.
+
+To replace it, run your install command again with `--force`. The old file gets a copy first.
 
 ### The status line is empty
 
@@ -48,9 +57,30 @@ after the first answer of a session.
 
 ### I want my old settings back
 
-`install-module` saves a copy beside the file before each change:
-`~/.claude/settings.json.bak-<date>`. Your other files are in
-`~/.claude/gearbox-backups/<time>/`. `install.sh` restores what it changed with `--uninstall`.
+`install-module` saves a copy of your settings before each change. List the copies. The end of each
+name is the date and the time:
+
+```bash
+ls ~/.claude/settings.json.bak-*
+```
+
+**The copy does not have what you changed after that time.** So look at the difference first, with
+the name of your copy:
+
+```bash
+cd ~/.claude
+diff settings.json.bak-20261230082043 settings.json
+```
+
+To get only your old status line back, copy its `statusLine` part into `settings.json` by hand. To
+put the full copy back:
+
+```bash
+cp settings.json.bak-20261230082043 settings.json
+```
+
+Your other files are in `~/.claude/gearbox-backups/<time>/`. `install.sh` restores what it
+changed with `--uninstall`.
 
 ## A command was refused
 
@@ -65,7 +95,8 @@ the files to discard. To discard on purpose, start the command with
 
 ### `the guard itself failed, not the command`
 
-The check had an error, so it refused to be safe. Run the same command again. If it
+The check itself had an error. To protect your work, it refused the command. Run the same
+command again. If it
 repeats, look for `python3`: `python3 --version`.
 
 ### `… is a heavy job and is not wrapped`
@@ -85,8 +116,8 @@ A timer inside a session stops with the session. Book the check in the
 
 ### `BLOCKED: a dispatched agent may read a plan's _verify_state/, never write it`
 
-A subagent tried to write its own check result. This is correct: only the plan runner may
-do that. You do nothing.
+A subagent tried to write its own check result, and only the plan runner may do that. The guard
+did its work. You do nothing.
 
 ## Plans
 
@@ -107,9 +138,15 @@ Read the reason in the output. Then:
 2. `/plan-execute <plan> --clear-halt`
 3. `/plan-execute <plan>`
 
-When the same session stops again, the runner first wants to know what the retries cost. Ask
-Claude for the cost report, then clear the stop with it. After the third stop on a review, you
-choose one of three: accept the open points, split the session, or escalate.
+**The same session stopped a second time:** the plan waits until Claude reports what the tries
+cost. Tell Claude: “Clear the stop with a cost report.”
+
+**A review stopped it a third time:** choose one, and tell Claude which.
+
+- *Accept:* you accept each open point by name and give a reason. The points stay on record, and
+  the plan goes on. A failed test cannot be accepted this way.
+- *Split:* the session becomes two smaller ones.
+- *Escalate:* a stronger model takes it.
 
 ### `refusing to acquire the plan lock: … is on …`
 
@@ -138,8 +175,11 @@ only your tests as the check.
 ### `guard: FAIL`
 
 The routing block in `CLAUDE.md` or `AGENTS.md` does not match the policy file. This
-happens after an edit by hand. Run `install.sh` again, or
-[write the block again](INSTALL.md#change-the-provider) from your policy.
+happens after an edit by hand.
+
+- **You changed the policy file:** do not run `install.sh` again, because it can replace your
+  file. [Write the block again](INSTALL.md#change-the-provider) from your policy.
+- **You use the example policy:** run your install command again.
 
 ### A warning says that a profile is stale
 
@@ -152,7 +192,7 @@ The date of the last check of the model names is old. Nothing stops. Run
 The table is for work that goes to subagents. An agent cannot change the model of your own
 session. Use `/model` and `/effort`.
 
-## Pages and tests
+## Run Board and remote tests
 
 ### Run Board does not open
 
@@ -161,8 +201,18 @@ The address is `http://127.0.0.1:8790/`, on the same computer only. Start it wit
 
 ### A button of Run Board does nothing, or a tab does not open
 
-Buttons that open or answer a tab need the Orca app. Without it, the pages show the state
-only. [Run Board](modules/run-board.md)
+The pages act on tabs through the [Orca](https://github.com/stablyai/orca) app. Without it,
+your click is saved, and a running `/coordinate` session carries it to the right session.
+[With and without Orca](modules/run-board.md#with-orca)
+
+### `fleet snapshot` says `No module named 'jsonschema'`
+
+Install that package. The [Run Board page](modules/run-board.md#install) has the line for your
+system.
+
+### A scheduled job on Linux stops when you log out
+
+`systemd` stops your timers when you log out. Type `loginctl enable-linger` once.
 
 ### `cirun` ends with exit code 75
 

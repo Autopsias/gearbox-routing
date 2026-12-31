@@ -1,4 +1,4 @@
-"""What stands still or runs out on this Mac, for the coordinator (coordinate_state.py calls it).
+"""What stands still or runs out on this computer, for the coordinator (coordinate_state.py calls it).
 
 Why: a test run waited 90 minutes for a number that never came, another one ran into its time
 limit while the Mac was on battery, and the owner had to ask why everything was slow.
@@ -26,6 +26,17 @@ def out(*command):
         return ""                                    # not a Mac, or no answer: no alarm
 
 
+def linux_power(folder=Path("/sys/class/power_supply")):
+    """The state of the battery in the words of pmset, or "" with no battery that gets empty."""
+    for battery in folder.glob("BAT*"):
+        try:
+            if (battery / "status").read_text(encoding="utf-8").strip() == "Discharging":
+                return "Battery Power %s%%;" % (battery / "capacity").read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+    return ""
+
+
 def jobs(folder=JOBS):
     found = []
     for path in folder.glob("*.json"):
@@ -42,10 +53,10 @@ def jobs(folder=JOBS):
 def alarms(now, names, power=None, free_gb=None, listed=None):
     """{key: text} of what slows the work now. `names`: session id -> tab name."""
     found = {}
-    power = out("pmset", "-g", "batt") if power is None else power
+    power = (out("pmset", "-g", "batt") or linux_power()) if power is None else power
     if "Battery Power" in power:
         level = next((w.strip(";") for w in power.split() if w.endswith("%;")), "?")
-        found["battery"] = f"the Mac runs on battery ({level}), in its slow mode: ask the owner for the charger"
+        found["battery"] = f"this computer runs on battery ({level}), in its slow mode: ask the owner for the charger"
     free = shutil.disk_usage(Path.home()).free / 1e9 if free_gb is None else free_gb
     if free < FREE_GB:
         found["disk"] = f"only {free:.0f} GB of disk are free; plans stop at 30 GB"
@@ -53,7 +64,7 @@ def alarms(now, names, power=None, free_gb=None, listed=None):
         who, state, deadline = names.get(job.get("session_id")) or f"branch {job.get('branch')}", job.get("state"), job.get("deadline")
         near = min(NEAR_S, sj.get_int(job, "max_run", 0) / 5)        # the last fifth: a job with a short limit is always "near" it
         if state == "queued" and now - since > QUEUED_S:
-            found[f"queued-{job['pid']}"] = f"a {job.get('program')} job of {who} waits {(now - since) / 60:.0f} minutes in the queue of the Mac"
+            found[f"queued-{job['pid']}"] = f"a {job.get('program')} job of {who} waits {(now - since) / 60:.0f} minutes in the queue of this computer"
         elif state == "running" and isinstance(deadline, (int, float)) and 0 < deadline - now < near:
             found[f"limit-{job['pid']}"] = f"the queue stops a {job.get('program')} job of {who} in {(deadline - now) / 60:.0f} minutes (pid {job['pid']})"
     return found

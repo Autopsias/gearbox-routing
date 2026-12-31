@@ -81,6 +81,7 @@ from janitor_paths import (cwd_slug, _is_unsafe, _resolved_inside, dir_size, liv
                            scan_test_homes, sweep_pycache, _prune_empty_dirs)
 from janitor_codex_broker import BROKER_RE, classify_broker  # noqa: E402
 from janitor_lima import HOSTAGENT_RE, classify_hostagent, sweep_build_cache  # noqa: E402
+import systemd_jobs as systemd  # noqa: E402
 HOME = os.path.expanduser("~")
 
 SCRATCHPAD_BASE = f"/private/tmp/claude-{UID}"
@@ -1515,6 +1516,13 @@ def _render_plist(name: str) -> str:
 
 def _install_one(name: str, out) -> bool:
     label = LAUNCHD_LABELS[name]
+    if systemd.ON and name != "worktrees":           # they need the lsof, the file birth times and the /private/tmp of a Mac
+        print(f"skipped {label}: this job works only on a Mac", file=out)
+        return True
+    if systemd.ON:
+        fault = systemd.install(_render_plist(name))
+        print(f"NOT installed: {label}: {fault}" if fault else f"installed {label} -> {systemd.FOLDER}", file=sys.stderr if fault else out)
+        return not fault
     dest = os.path.join(LAUNCHD_DIR, f"{label}.plist")
     target = f"gui/{UID}/{label}"
     if name == "worktrees" and not os.path.exists(os.path.join(LAUNCHD_SRC_DIR, f"{label}.plist")):
@@ -1537,6 +1545,10 @@ def _install_one(name: str, out) -> bool:
 
 def _uninstall_one(name: str, out):
     label = LAUNCHD_LABELS[name]
+    if systemd.ON:
+        systemd.remove(label)
+        print(f"uninstalled {label}", file=out)
+        return
     target = f"gui/{UID}/{label}"
     subprocess.run(["launchctl", "bootout", target], capture_output=True)
     dest = os.path.join(LAUNCHD_DIR, f"{label}.plist")

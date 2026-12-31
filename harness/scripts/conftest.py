@@ -27,9 +27,13 @@ from types import SimpleNamespace
 
 import pytest
 
+# Before the first import of orca_path: no test starts the real Orca, and each one "has" it, also on Linux.
+os.environ["ORCA_CLI_COMMAND"] = "true"  # git-env-ok: no git setting, and it must be there before the imports below
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import agent_janitor as aj  # noqa: E402
+import systemd_jobs  # noqa: E402
 from govrun_overflow import LOCAL_ENV  # noqa: E402
 
 HOUR = 3600
@@ -52,6 +56,14 @@ def full_machine(monkeypatch):
     that run `govrun -- pytest -n 8` in a clean copy of this repository started real runs on AWS."""
     monkeypatch.setenv("GOVRUN_FREE_GB", "0")
     monkeypatch.setenv("GOVRUN_CIRUN", "/no/cirun/in/tests")
+
+
+# --- scheduled jobs ----------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def launchd(monkeypatch):
+    """Most tests of the scheduled jobs are about launchd, also when they run on Linux. A test of systemd sets ON itself."""
+    monkeypatch.setattr(systemd_jobs, "ON", False)
 
 
 # --- agent-janitor -----------------------------------------------------------

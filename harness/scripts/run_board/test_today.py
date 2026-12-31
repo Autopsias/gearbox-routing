@@ -555,7 +555,8 @@ def test_the_button_shows_the_tab_that_asks(view):
 
 @pytest.mark.parametrize("name, navigated, front, says", [
     ("Disk", True, "true", None), ("Closed", True, "true", "no such tab"), ("Disk", False, "true", "did not show"), ("Disk", True, "false", "to the front")])
-def test_the_button_types_nothing_and_says_what_it_did_not_do(name, navigated, front, says):
+def test_the_button_types_nothing_and_says_what_it_did_not_do(name, navigated, front, says, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")                  # only there a command brings the app to the front
     calls = []
 
     def ask(*args):

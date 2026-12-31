@@ -68,7 +68,7 @@ def test_the_words_of_an_alert_are_no_pattern(snap, text):
 def test_a_job_of_a_repository_that_does_not_exist_says_why(snap):
     jobs = fleet_items.Items(snap, NOW).jobs
     red = next(j for j in jobs if j["kind"] == "main")
-    assert red["cannot"] == "The repository gone does not exist on this Mac." and red["title"] == "The main branch of gone is red"
+    assert red["cannot"] == "The repository gone does not exist on this computer." and red["title"] == "The main branch of gone is red"
     assert [j["cannot"] for j in jobs if j is not red] == [None] * 5
 
 

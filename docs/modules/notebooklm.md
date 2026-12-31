@@ -4,13 +4,15 @@ Lets Claude work in Google NotebookLM for you: notebooks, sources, audio overvie
 What you add to a notebook goes to Google.
 Claude reaches NotebookLM through the `nlm` command line or the NotebookLM MCP server.
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module notebooklm
 ```
 
 | | |
 |---|---|
-| **Status** | Optional · stable (written for `nlm` 0.3.19) |
+| **Status** | Stable (written for `nlm` 0.3.19) |
 | **Platform** | Any, with a browser for the sign-in |
 | **Needs** | The `nlm` command line or the `notebooklm-mcp` MCP server, and a Google account with NotebookLM |
 
@@ -27,14 +29,16 @@ Only you can start the skill. Type `/nlm-skill` and then your request.
 
 When both the command line and the MCP server are present, Claude asks which one to use.
 
-## What you get
+## Cautions
 
-- `harness/skills/nlm-skill/SKILL.md`: the rules and a quick command reference.
-- `harness/skills/nlm-skill/references/`: workflows, CLI and MCP usage, troubleshooting and the full command list.
+- **Your content goes to Google.** Do not add a file that you must not send there.
+- **A delete cannot be undone.** The skill tells Claude to ask you before every delete.
+- **The sign-in lasts about 20 minutes, the skill says.** Run `nlm login` again when commands start to fail.
+- **Commands change between versions.** The skill follows `nlm` 0.3.19. Run `nlm --help` to compare.
 
 ## Install
 
-`./install-module notebooklm` does these steps for you.
+`./install-module notebooklm` does the whole install.
 
 Install the `nlm` tool or the MCP server yourself. This repo does not include them.
 
@@ -60,9 +64,7 @@ cp -R harness/skills/nlm-skill ~/.claude/skills/
 rm -r ~/.claude/skills/nlm-skill
 ```
 
-## Cautions
+## Files
 
-- **Your content goes to Google.** Do not add a file that you must not send there.
-- **A delete cannot be undone.** The skill tells Claude to ask you before every delete.
-- **The sign-in lasts about 20 minutes, the skill says.** Run `nlm login` again when commands start to fail.
-- **Commands change between versions.** The skill follows `nlm` 0.3.19. Run `nlm --help` to compare.
+- `harness/skills/nlm-skill/SKILL.md`: the rules and a quick command reference.
+- `harness/skills/nlm-skill/references/`: workflows, CLI and MCP usage, troubleshooting and the full command list.

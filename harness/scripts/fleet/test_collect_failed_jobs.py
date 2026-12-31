@@ -67,3 +67,16 @@ def test_the_real_config_has_the_rule_and_a_reason_for_each_ignored_job():
     rule = json.loads((Path(cfj.__file__).parent / "fleet.config.example.json").read_text(encoding="utf-8"))["failed_jobs"]
     assert "com.gearbox." in rule["prefixes"]
     assert min(len(why) for why in rule["ignore"].values()) > 20  # min() of nothing is an error, not a pass
+
+
+def test_on_linux_systemd_names_the_failed_jobs(monkeypatch):
+    monkeypatch.setattr(cfj.systemd, "ON", True)
+    text = "com.gearbox.fleet-snapshot.service loaded failed failed Gearbox job\ncom.gearbox.auto-update.service loaded failed failed x\nother.service loaded failed failed x\n"
+    monkeypatch.setattr(cfj, "_run_checked", lambda cmd: SimpleNamespace(out=text))
+    [found] = cfj.failed_job_alerts(RULE)
+    assert "com.gearbox.fleet-snapshot failed" in found["text"] and found["fix_command"] == "systemctl --user status 'com.gearbox.fleet-snapshot.service'"
+
+    def broken(cmd):
+        raise collect_alerts._CmdFailed(False, 1, "")
+    monkeypatch.setattr(cfj, "_run_checked", broken)
+    assert "UNKNOWN" in cfj.failed_job_alerts(RULE)[0]["text"]

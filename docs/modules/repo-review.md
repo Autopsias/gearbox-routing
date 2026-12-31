@@ -4,13 +4,15 @@ Tells you what is good, bad and ugly in a repo, and what to do first, and change
 If you choose other reviewers, other vendors read files of your repo and can bill you.
 Nothing goes to them before you confirm the list.
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module repo-review
 ```
 
 | | |
 |---|---|
-| **Status** | Optional · stable — has its own tests |
+| **Status** | Stable — has its own tests |
 | **Platform** | Any with `python3` and `git`. Python standard library only. |
 | **Needs** | Nothing for a review by your own session. For other reviewers: a `model-routing.yaml` (step 1 of the [install](../INSTALL.md) puts it in place) and the signed-in command line of each vendor (`claude`, `codex`, `agy`). `gitleaks` 8.20 or later: without it no file goes to another reviewer. Optional: a web search MCP server, to check for current versions. |
 
@@ -46,18 +48,21 @@ a secret or a confidential term is restricted. Then an outside reviewer needs an
 Each reviewer works alone, one after the other, and never sees the replies of the others.
 In a run with no person to answer, only your current model reviews.
 
-## What you get
+## Cautions
 
-- `harness/skills/repo-review/SKILL.md`: the seven steps.
-- `harness/skills/repo-review/references/`: the scoring rules, the rules for evidence and the choice of models.
-- `harness/skills/repo-review/scripts/repo_inventory.py`: counts folders, manifests, CI commands, agent files,
-  tests that nothing runs and broken links. It never runs code of the repo.
-- `harness/skills/repo-review/scripts/review_run.py`: asks the chosen models, each in a fresh read-only session.
-- `harness/skills/repo-review/evals/`: cases that measure if a review finds known faults.
+- **Another vendor's reviewer reads files of your repo.** The scan for secrets is not a promise that nothing
+  private is left. Run `--preflight` first, or choose `Current model` to stay with one vendor.
+- **It knows your clients only from your list.** Put one name per line in `~/.claude/client-names.txt`.
+  A repo with such a name is then restricted. [Council](council.md) reads the same file.
+- **Each extra reviewer costs a full review.** They run one after the other, so the run is also slower.
+- **In a repo that you trust, it runs quick checks that the repo defines** (tests, linters).
+  In another person's repo it reads only, unless you approve a command.
+- **Some of its own tests need a policy file with four Claude tiers.** With the three-tier example policy
+  they are skipped.
 
 ## Install
 
-`./install-module repo-review` does these steps for you. `install.sh` also installs it with the routing
+`./install-module repo-review` does the whole install. `install.sh` also installs it with the routing
 framework ([install](../INSTALL.md)). Without `--target-home`, `install.sh` writes to a new scratch folder.
 
 <details>
@@ -91,14 +96,11 @@ Then type `/repo-review` in a git repo.
 rm -r ~/.claude/skills/repo-review
 ```
 
-## Cautions
+## Files
 
-- **Another vendor's reviewer reads files of your repo.** The scan for secrets is not a promise that nothing
-  private is left. Run `--preflight` first, or choose `Current model` to stay with one vendor.
-- **It knows your clients only from your list.** Put one name per line in `~/.claude/client-names.txt`.
-  A repo with such a name is then restricted. [Council](council.md) reads the same file.
-- **Each extra reviewer costs a full review.** They run one after the other, so the run is also slower.
-- **In a repo that you trust, it runs quick checks that the repo defines** (tests, linters).
-  In another person's repo it reads only, unless you approve a command.
-- **Some of its own tests need a policy file with four Claude tiers.** With the three-tier example policy
-  they are skipped.
+- `harness/skills/repo-review/SKILL.md`: the seven steps.
+- `harness/skills/repo-review/references/`: the scoring rules, the rules for evidence and the choice of models.
+- `harness/skills/repo-review/scripts/repo_inventory.py`: counts folders, manifests, CI commands, agent files,
+  tests that nothing runs and broken links. It never runs code of the repo.
+- `harness/skills/repo-review/scripts/review_run.py`: asks the chosen models, each in a fresh read-only session.
+- `harness/skills/repo-review/evals/`: cases that measure if a review finds known faults.

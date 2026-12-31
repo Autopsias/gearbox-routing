@@ -4,13 +4,15 @@ Critiques your decision memo and sends it to a second model, by default OpenAI's
 You get a list of findings, each with its place in the memo. It can also draft a new memo.
 It never rewrites a memo that you gave it.
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module memo-loop
 ```
 
 | | |
 |---|---|
-| **Status** | Optional · experimental |
+| **Status** | Experimental |
 | **Platform** | Any with `python3` |
 | **Needs** | The Codex CLI for the second-model critic. Without Codex, it makes a packet that you paste into another vendor's chat app, and then it reads the reply back (`--ingest`). |
 
@@ -52,16 +54,18 @@ another vendor's app. Save the reply, then run
 place of `--ingest`, a Claude subagent is the critic. The report then says that the critic
 is from the same model family.
 
-## What you get
+## Cautions
 
-- `harness/skills/memo-loop/SKILL.md`: the modes `improve`, `create`, `reflect` and `status`.
-- `harness/skills/memo-loop/references/`: one file for each phase.
-- `harness/skills/memo-loop/codex/`: the Codex CLI version. Claude Code does not need it.
-- `harness/scripts/codex_supervised.py` and one file of the Codex review contract (below).
+- **Your memo goes to another company.** Check that your data rules allow this.
+- **It keeps run history and lessons on your machine.** The default folder is
+  `~/.claude/memo-loop/`. It uses `$MEMO_LOOP_HOME` or a connected notes vault instead
+  when you have one.
+- **The critic uses a fixed Codex model.** When your Codex CLI rejects it, change the model
+  name in `references/critique.md`.
 
 ## Install
 
-`./install-module memo-loop` does these steps for you.
+`./install-module memo-loop` does the whole install.
 
 <details>
 <summary>Install by hand</summary>
@@ -89,11 +93,9 @@ rm -r ~/.claude/skills/memo-loop ~/.claude/skills/adversarial-review/codex
 rm -r ~/.claude/memo-loop      # optional: run history and lessons
 ```
 
-## Cautions
+## Files
 
-- **Your memo goes to another company.** Check that your data rules allow this.
-- **It keeps run history and lessons on your machine.** The default folder is
-  `~/.claude/memo-loop/`. It uses `$MEMO_LOOP_HOME` or a connected notes vault instead
-  when you have one.
-- **The critic uses a fixed Codex model.** When your Codex CLI rejects it, change the model
-  name in `references/critique.md`.
+- `harness/skills/memo-loop/SKILL.md`: the modes `improve`, `create`, `reflect` and `status`.
+- `harness/skills/memo-loop/references/`: one file for each phase.
+- `harness/skills/memo-loop/codex/`: the Codex CLI version. Claude Code does not need it.
+- `harness/scripts/codex_supervised.py` and one file of the Codex review contract (below).

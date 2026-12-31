@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""fleet schedule — install/uninstall/status for the fleet's launchd jobs.
+"""fleet schedule — install/uninstall/status for the fleet's scheduled jobs: launchd on a Mac, systemd on Linux.
 
 Follows the house rule in scripts/agent_janitor.py (see the comment above
 _install_one): this tool PREPARES and installs its own scheduled jobs only
 when the OWNER runs `install`/`uninstall` — no plan session ever invokes
 either. Idempotent the same way: `bootout` first (first-run "no such
 service" swallowed), then `bootstrap`. `launchctl load` is never used.
+
+On Linux the same three commands write systemd user units from the same job files
+(systemd_jobs.py).
 
 JOBS is the one list a later session extends to add a second scheduled job:
 add a "name" -> label mapping and nothing else here changes.
@@ -22,9 +25,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.append(str(Path(__file__).resolve().parent.parent))          # append: never shadow this folder
 
 import diagnose_ledger  # noqa: E402
 import diagnose_lockdown  # noqa: E402
+import systemd_jobs as systemd  # noqa: E402
 from collect_alerts import CMD_TIMEOUT_S  # noqa: E402
 
 HOME = os.path.expanduser("~")
@@ -57,6 +62,10 @@ JOBS = {
     # Always on: Run Board, the local page of the tests and CI runs of now. Free.
     "run-board": "com.gearbox.run-board",
 }
+
+
+# These two read the memory pressure and the disk of a Mac, so Linux has no use for them.
+MAC_ONLY = ("memory-guard", "disk-snapshot")
 
 
 def _plist_src(label: str) -> str:
@@ -102,7 +111,7 @@ def cost_line(name):
 
 
 def _launchd_state(name, runner=None) -> str:
-    """-> "loaded", "not-loaded" or "unknown", asking launchd itself.
+    """-> "loaded", "not-loaded" or "unknown", asking launchd itself (on Linux: systemd).
 
     Measured on this machine: launchd keeps a job LOADED after its
     plist file is deleted, so a caller that only checked the file read a live
@@ -114,6 +123,8 @@ def _launchd_state(name, runner=None) -> str:
     quiet just because this machine could not be asked.
     """
     run = runner or LAUNCHCTL_RUNNER
+    if systemd.ON:
+        return systemd.state(JOBS[name], run)
     target = f"gui/{UID}/{JOBS[name]}"
     try:
         r = run(["launchctl", "print", target], capture_output=True, text=True,
@@ -140,7 +151,7 @@ def installed(name, runner=None) -> bool:
     still cost nothing. `launchctl print` runs at most once per paid job per
     snapshot, and only once its plist is already missing.
     """
-    if os.path.exists(_plist_dest(JOBS[name])):
+    if systemd.written(JOBS[name]) if systemd.ON else os.path.exists(_plist_dest(JOBS[name])):
         return True
     return _launchd_state(name, runner) != "not-loaded"
 
@@ -163,13 +174,16 @@ def _install_names(name, install_all=False):
     """
     if name:
         return _job_names(name)
-    if install_all:
-        return list(JOBS)
-    return [n for n in JOBS if n not in PAID]
+    here = [n for n in JOBS if not (systemd.ON and n in MAC_ONLY)]
+    return here if install_all else [n for n in here if n not in PAID]
 
 
 def install_one(name: str, runner=subprocess.run, out=sys.stdout) -> bool:
     label = JOBS[name]
+    if systemd.ON:
+        fault = "this job works only on a Mac" if name in MAC_ONLY else systemd.install(_render_plist(label), runner)
+        print(f"NOT installed: {label}: {fault}" if fault else f"installed {label} -> {systemd.FOLDER}", file=sys.stderr if fault else out)
+        return not fault
     dest = _plist_dest(label)
     target = f"gui/{UID}/{label}"
     os.makedirs(LAUNCHD_DIR, exist_ok=True)
@@ -186,12 +200,14 @@ def install_one(name: str, runner=subprocess.run, out=sys.stdout) -> bool:
 
 def uninstall_one(name: str, runner=subprocess.run, out=sys.stdout):
     label = JOBS[name]
-    target = f"gui/{UID}/{label}"
-    runner(["launchctl", "bootout", target], capture_output=True)
-    try:
-        os.remove(_plist_dest(label))
-    except OSError:
-        pass
+    if systemd.ON:
+        systemd.remove(label, runner)
+    else:
+        runner(["launchctl", "bootout", f"gui/{UID}/{label}"], capture_output=True)
+        try:
+            os.remove(_plist_dest(label))
+        except OSError:
+            pass
     print(f"uninstalled {label}", file=out)
 
 

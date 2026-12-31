@@ -2,13 +2,15 @@
 
 Makes a narrated MP4 video from an article, a PDF, notes or a topic. Setup downloads about 1.2 GB of models, each video costs model usage, and the `edge-tts` voice sends your text to Microsoft.
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module video-creator
 ```
 
 | | |
 |---|---|
-| **Status** | Optional · experimental |
+| **Status** | Experimental |
 | **Platform** | macOS (tested). Linux: the base route only, not tested by us. |
 | **Needs** | `ffmpeg`, Chromium through Playwright, and about 1.2 GB of models, which the setup script downloads. [Blender](https://www.blender.org/) for the default studio look. |
 
@@ -23,12 +25,12 @@ Makes a narrated MP4 video from an article, a PDF, notes or a topic. Setup downl
 
 The program checks that numbers have a source line before it renders. You approve the story, facts and look on the draft. Voices in Portuguese (Portugal) and Spanish (Spain) are optional.
 
-## What you get
+## Cautions
 
-- `harness/skills/video-creator/SKILL.md`: the routes (film, street style, theme packs).
-- `harness/skills/video-creator/scripts/lv.py`: the one command. `lv.py make` takes a film from the text to the MP4.
-- `harness/skills/video-creator/studio/`: the Blender scenes.
-- `harness/agents/{set-designer,video-maker}.md`: the two subagents that build a film.
+- **`edge-tts` sends the text of your film to a Microsoft service.** It is the default voice for Portuguese (Portugal). The Kokoro and Piper voices run on your machine.
+- **Long videos cost money.** One measured 12-minute lesson cost $7.96 up to the first draft. Corrections come on top.
+- **Check the licences before you sell a video.** This repo ships none of the downloads. PyMuPDF is AGPL or commercial. Each Piper voice has its own licence. The Inter and JetBrains Mono fonts are under the Open Font License.
+- **A studio film can use the processor for a long time.** Render when you do not need the machine. With the [machine governor](govrun.md), heavy steps wait for free cores.
 
 ## Install
 
@@ -72,9 +74,9 @@ rm ~/.claude/agents/set-designer.md ~/.claude/agents/video-maker.md
 
 The models are in `~/.cache/video-creator/`. Delete that folder to get the space back.
 
-## Cautions
+## Files
 
-- **`edge-tts` sends the text of your film to a Microsoft service.** It is the default voice for Portuguese (Portugal). The Kokoro and Piper voices run on your machine.
-- **Long videos cost money.** One measured 12-minute lesson cost $7.96 up to the first draft. Corrections come on top.
-- **Check the licences before you sell a video.** This repo ships none of the downloads. PyMuPDF is AGPL or commercial. Each Piper voice has its own licence. The Inter and JetBrains Mono fonts are under the Open Font License.
-- **A studio film can use the processor for a long time.** Render when you do not need the machine. With the [machine governor](govrun.md), heavy steps wait for free cores.
+- `harness/skills/video-creator/SKILL.md`: the routes (film, street style, theme packs).
+- `harness/skills/video-creator/scripts/lv.py`: the one command. `lv.py make` takes a film from the text to the MP4.
+- `harness/skills/video-creator/studio/`: the Blender scenes.
+- `harness/agents/{set-designer,video-maker}.md`: the two subagents that build a film.

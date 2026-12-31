@@ -4,13 +4,15 @@ Reviews your code or plan with two models, and sends that code or plan to OpenAI
 Codex. Claude and Codex review it separately, then Claude merges the findings. For a plan,
 it also edits the plan to fix them and has Codex check the result.
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module adversarial-review
 ```
 
 | | |
 |---|---|
-| **Status** | Optional · stable |
+| **Status** | Stable |
 | **Platform** | Any with `bash` and `python3` |
 | **Needs** | The Codex CLI (`codex` on your `PATH`), signed in. |
 
@@ -43,19 +45,20 @@ It edits the plan file and marks each change `[HARDENED]`, without asking first.
 `*-REVIEW-LOG.md` file next to the plan. Then Codex checks the fixes, for up to 3 rounds.
 If findings stay open after round 3, the report says so.
 
-## What you get
+## Cautions
 
-- `harness/commands/adversarial-review.md`: the command.
-- `harness/references/adversarial-review/plan-revision-and-verify-loop.md`: the steps for a plan.
-- `harness/scripts/codex_supervised.py`: runs `codex exec` and restarts it when its output stops.
-- `harness/scripts/codex_watchdog.py`: checks that a Codex output file still grows. The command does not call it.
-
-`harness/skills/adversarial-review/` is **not** a Claude Code skill. It holds only the
-Codex CLI version (`codex/`).
+- **Your code or plan leaves your machine.** Check that your project allows OpenAI to read it.
+- **It uses both accounts.** One review is one Claude run and one Codex run. A plan adds
+  up to 3 Codex runs.
+- **The command names a fixed Codex model.** When your Codex CLI rejects it, update the CLI
+  or change the model name in the command file.
+- **[Council](council.md) can add a guest model.** This happens only when Claude and Codex
+  reach opposite conclusions. Unless `council_auto_policy` in `model-routing.yaml` allows
+  it, the command asks you first.
 
 ## Install
 
-`./install-module adversarial-review` does these steps for you.
+`./install-module adversarial-review` does the whole install.
 
 Install the Codex CLI if you do not have it. Follow OpenAI's own
 [Codex repo](https://github.com/openai/codex).
@@ -96,13 +99,12 @@ rm ~/.claude/scripts/codex_supervised.py ~/.claude/scripts/codex_watchdog.py
 Keep the two scripts if you use the [plan pipeline](plan-pipeline.md) or
 [memo-loop](memo-loop.md). They use them too.
 
-## Cautions
+## Files
 
-- **Your code or plan leaves your machine.** Check that your project allows OpenAI to read it.
-- **It uses both accounts.** One review is one Claude run and one Codex run. A plan adds
-  up to 3 Codex runs.
-- **The command names a fixed Codex model.** When your Codex CLI rejects it, update the CLI
-  or change the model name in the command file.
-- **[Council](council.md) can add a guest model.** This happens only when Claude and Codex
-  reach opposite conclusions. Unless `council_auto_policy` in `model-routing.yaml` allows
-  it, the command asks you first.
+- `harness/commands/adversarial-review.md`: the command.
+- `harness/references/adversarial-review/plan-revision-and-verify-loop.md`: the steps for a plan.
+- `harness/scripts/codex_supervised.py`: runs `codex exec` and restarts it when its output stops.
+- `harness/scripts/codex_watchdog.py`: checks that a Codex output file still grows. The command does not call it.
+
+`harness/skills/adversarial-review/` is **not** a Claude Code skill. It holds only the
+Codex CLI version (`codex/`).

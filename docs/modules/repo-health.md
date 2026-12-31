@@ -4,13 +4,15 @@ Scores your whole repo from 0 to 100 and shows what to fix now and what can wait
 It covers security, code quality, tests, CI, AI readiness and hygiene, on a dashboard with history.
 It fixes nothing without your go-ahead, unless you use `--fix-blocking` or set up the weekly job.
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module repo-health
 ```
 
 | | |
 |---|---|
-| **Status** | Optional · stable — has its own tests |
+| **Status** | Stable — has its own tests |
 | **Platform** | Any with `python3` and `git`. The scripts use the standard library only. |
 | **Needs** | For the full set of checks: `gitleaks`, `semgrep` (or `bandit`), `ruff`, `pip-audit` or `npm audit`, `deptry`, `gh`. A missing tool skips its check. The security review needs a [skill that you add](#add-the-skills-that-are-not-shipped). To fix findings: the [code quality](code-quality.md), [test and CI](test-and-ci.md) and [support agents](support-agents.md) modules. |
 
@@ -86,18 +88,18 @@ To set it up:
 The file `~/.gearbox-state/keep/STOP` stops every merge. The full rules are in
 `harness/skills/repo-health/references/keep.md`.
 
-## What you get
+## Cautions
 
-`harness/skills/repo-health/` holds:
-
-- `SKILL.md` and `references/`: the flow of a run, the check catalogue and the review procedures.
-- `scripts/`: the collector (`health.py`), the renderer, the fix routes and the weekly job.
-- `assets/template.html`: the dashboard template.
-- `vendor/`: a pinned copy of Sentry's `gha-security-review` skill (Apache-2.0) for GitHub Actions.
+- **The default run includes a security review that needs a skill this repo does not ship.** [Add it](#add-the-skills-that-are-not-shipped).
+- **It runs code of your repo** (tests and check commands). Do not use `--fix-blocking` on a repo that you do not trust.
+- **A high score can hide checks that did not run.** Read the verdict and the pending rows.
+- **The secrets-history scan reads only new commits after its first run.** A leak stays a fail until you remove
+  the secret from the history. The scan stops after `REPO_HEALTH_SECRETS_CAP_S` seconds (default 900) and then shows `pending`.
+- **An AWS runner gets your code when you configure one** (`suite_cirun_target` in `.claude/health/config.json`).
 
 ## Install
 
-`./install-module repo-health` does these steps for you.
+`./install-module repo-health` does the whole install.
 
 <details>
 <summary>Install by hand</summary>
@@ -125,15 +127,6 @@ rm -r ~/.claude/skills/repo-health
 
 In each repo that you scanned, delete `.claude/health/` if you do not want its history.
 
-## Cautions
-
-- **The default run includes a security review that needs a skill this repo does not ship.** [Add it](#add-the-skills-that-are-not-shipped).
-- **It runs code of your repo** (tests and check commands). Do not use `--fix-blocking` on a repo that you do not trust.
-- **A high score can hide checks that did not run.** Read the verdict and the pending rows.
-- **The secrets-history scan reads only new commits after its first run.** A leak stays a fail until you remove
-  the secret from the history. The scan stops after `REPO_HEALTH_SECRETS_CAP_S` seconds (default 900) and then shows `pending`.
-- **An AWS runner gets your code when you configure one** (`suite_cirun_target` in `.claude/health/config.json`).
-
 ## Add the skills that are not shipped
 
 Put each skill in `~/.claude/skills/repo-health/vendor/<name>/` yourself:
@@ -150,3 +143,12 @@ Put each skill in `~/.claude/skills/repo-health/vendor/<name>/` yourself:
 
 When you add a copy, also add its row to `vendor.json` (repo, path, pin).
 If you do not, the `sec.vendor-pins` check refuses with exit 2.
+
+## Files
+
+`harness/skills/repo-health/` holds:
+
+- `SKILL.md` and `references/`: the flow of a run, the check catalogue and the review procedures.
+- `scripts/`: the collector (`health.py`), the renderer, the fix routes and the weekly job.
+- `assets/template.html`: the dashboard template.
+- `vendor/`: a pinned copy of Sentry's `gha-security-review` skill (Apache-2.0) for GitHub Actions.

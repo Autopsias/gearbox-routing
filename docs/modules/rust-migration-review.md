@@ -3,13 +3,15 @@
 Tells you if your repo, or parts of it, should move to Rust, and at what cost.
 It names what to port first, what to keep and which cheaper fixes win. It does not edit your repo or write the port.
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module rust-migration-review
 ```
 
 | | |
 |---|---|
-| **Status** | Optional · stable — the scanner has its own tests |
+| **Status** | Stable — the scanner has its own tests |
 | **Platform** | Any with `python3` and `git`. The scanner uses the Python standard library only. |
 | **Needs** | Nothing. Optional: a web search MCP server (Exa) for case studies, and `cargo` for a trial port. |
 
@@ -25,17 +27,15 @@ The report starts with the answer. Then it gives a scorecard with a verdict for 
 `PORT FIRST`, `PILOT`, `LATER`, `NEW CODE ONLY`, `ALTERNATIVE` or `KEEP`.
 It ends with the risks, a decision card with at most three options and what it could not check.
 
-## What you get
+## Cautions
 
-- `claude/skills/rust-migration-review/SKILL.md`: the eight-step review.
-- `claude/skills/rust-migration-review/references/`: the scoring rules and published migration evidence.
-- `claude/skills/rust-migration-review/scripts/rust_inventory.py`: a read-only scanner for lines per code unit,
-  change history, dependencies and signals.
-- `claude/skills/rust-migration-review/scripts/test_rust_inventory.py`: tests for the scanner.
+- **On a repo that you own or asked it to review, it runs quick commands** such as tests and benchmarks.
+  On another person's repo it only reads, unless you approve a command.
+- **The optional trial port needs your yes.** It runs only in a scratch folder outside the repo.
 
 ## Install
 
-`./install-module rust-migration-review` does these steps for you. `install.sh` also installs it with the routing
+`./install-module rust-migration-review` does the whole install. `install.sh` also installs it with the routing
 framework ([install](../INSTALL.md)), into `<target-home>/skills/rust-migration-review/`. That works for Claude Code,
 Codex and Antigravity. Without `--target-home`, `install.sh` writes to a new scratch folder.
 
@@ -63,8 +63,10 @@ It prints an inventory of the current repo. Then type `/rust-migration-review` i
 rm -r ~/.claude/skills/rust-migration-review
 ```
 
-## Cautions
+## Files
 
-- **On a repo that you own or asked it to review, it runs quick commands** such as tests and benchmarks.
-  On another person's repo it only reads, unless you approve a command.
-- **The optional trial port needs your yes.** It runs only in a scratch folder outside the repo.
+- `claude/skills/rust-migration-review/SKILL.md`: the eight-step review.
+- `claude/skills/rust-migration-review/references/`: the scoring rules and published migration evidence.
+- `claude/skills/rust-migration-review/scripts/rust_inventory.py`: a read-only scanner for lines per code unit,
+  change history, dependencies and signals.
+- `claude/skills/rust-migration-review/scripts/test_rust_inventory.py`: tests for the scanner.

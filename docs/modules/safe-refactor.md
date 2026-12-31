@@ -4,13 +4,15 @@ Splits a large file into smaller modules without changing the imports that other
 and runs your tests after each step. An optional hook blocks a write that looks like a file
 split, and tells Claude to use this subagent.
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module safe-refactor
 ```
 
 | | |
 |---|---|
-| **Status** | Optional · stable |
+| **Status** | Stable |
 | **Platform** | Any with `bash` |
 | **Needs** | `git` for the subagent's checkpoints; `jq` for the optional hook |
 
@@ -30,7 +32,9 @@ does not happen. Claude gets this message:
 ```text
 Blocked write of _legacy.py in /tmp/x: this looks like a file split that can break tests.
 Use the safe-refactor agent instead.
-If you are the safe-refactor agent, follow agents/references/safe-refactor/facade-pattern.md, which creates this file with mv and cat > in Bash.
+If you are the safe-refactor agent, follow
+  agents/references/safe-refactor/facade-pattern.md, which creates this file with mv and cat >
+  in Bash.
 ```
 
 The hook acts on a write of:
@@ -42,15 +46,18 @@ The hook acts on a write of:
 
 The `/code-quality` command and the `repo-health` skill also use this subagent.
 
-## What you get
+## Cautions
 
-- `harness/agents/safe-refactor.md`: the subagent.
-- `harness/agents/references/safe-refactor/`: its notes on facades, small steps and problems.
-- `harness/hooks/safe-refactor-advisory.sh`: the optional hook. It runs before each Write.
+- **The hook has no approval step.** The same write is blocked again. Ask Claude to use the
+  subagent, or remove the `PreToolUse` entry for that session.
+- **With the hook installed and `jq` missing, every Write is refused.**
+- **The subagent commits your uncommitted changes to a temporary branch** as a checkpoint.
+  On failure it resets to that checkpoint. At the end it deletes the branch. Commit your
+  work first, and do not edit the repo while it runs.
 
 ## Install
 
-`./install-module safe-refactor` does these steps for you. Add `--with-optional` to install
+`./install-module safe-refactor` does the whole install. Add `--with-optional` to install
 the hook entry in `~/.claude/settings.json` too.
 
 <details>
@@ -84,7 +91,8 @@ own entries:
 Type `/agents` in Claude Code. The list has `safe-refactor`. To test the hook script:
 
 ```bash
-echo '{"tool_input":{"file_path":"/tmp/x/_legacy.py"}}' | bash ~/.claude/hooks/safe-refactor-advisory.sh; echo "exit $?"
+echo '{"tool_input":{"file_path":"/tmp/x/_legacy.py"}}' | bash \
+    ~/.claude/hooks/safe-refactor-advisory.sh; echo "exit $?"
 ```
 
 It prints the message above and `exit 2`. A normal path such as `/tmp/x/a.py` prints only
@@ -99,11 +107,8 @@ rm -r ~/.claude/agents/references/safe-refactor
 
 Run `./install-module --remove safe-refactor` to take the `PreToolUse` entry out of `settings.json`.
 
-## Cautions
+## Files
 
-- **The hook has no approval step.** The same write is blocked again. Ask Claude to use the
-  subagent, or remove the `PreToolUse` entry for that session.
-- **With the hook installed and `jq` missing, every Write is refused.**
-- **The subagent commits your uncommitted changes to a temporary branch** as a checkpoint.
-  On failure it resets to that checkpoint. At the end it deletes the branch. Commit your
-  work first, and do not edit the repo while it runs.
+- `harness/agents/safe-refactor.md`: the subagent.
+- `harness/agents/references/safe-refactor/`: its notes on facades, small steps and problems.
+- `harness/hooks/safe-refactor-advisory.sh`: the optional hook. It runs before each Write.

@@ -4,13 +4,15 @@ Interviews you about a plan, one question at a time, until each decision is sett
 Each question comes with a recommended answer. When adversarial review is installed,
 the last step also sends the plan to OpenAI for a second review.
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module grilling
 ```
 
 | | |
 |---|---|
-| **Status** | Optional · stable |
+| **Status** | Stable |
 | **Platform** | Any |
 | **Needs** | [Adversarial review](adversarial-review.md) for the last step. Without it, the skill says so and stops there. |
 
@@ -27,15 +29,18 @@ It also looks for decisions that your project recorded before.
 After the interview, the plan goes to [adversarial review](adversarial-review.md). That
 step edits the plan file with its fixes.
 
-## What you get
+## Cautions
 
-- `harness/skills/grill-me/`: the interview. It does not change your repo.
-- `harness/skills/grill-with-docs/`: the interview that writes terms into `CONTEXT.md` and offers an ADR (a short decision record in `docs/adr/`) for a decision that is hard to reverse. It includes `CONTEXT-FORMAT.md` and `ADR-FORMAT.md`.
-- `harness/skills/_shared/grill-adversarial-review.md`: the opening and closing text that both skills read.
+- **The last step sends your plan to OpenAI through Codex.** It does this only when
+  [adversarial review](adversarial-review.md) is installed.
+- **`/grill-with-docs` creates and edits files in your repo.** It writes `CONTEXT.md`, and
+  ADR files when you accept one.
+- **A plan with no plan file is saved under `~/.codex/`.** The path is
+  `~/.codex/plans/grill-<slug>-<date>.md`, also when you do not use Codex.
 
 ## Install
 
-`./install-module grilling` does these steps for you.
+`./install-module grilling` does the whole install.
 
 <details>
 <summary>Install by hand</summary>
@@ -58,11 +63,8 @@ with a recommended answer.
 rm -r ~/.claude/skills/grill-me ~/.claude/skills/grill-with-docs ~/.claude/skills/_shared
 ```
 
-## Cautions
+## Files
 
-- **The last step sends your plan to OpenAI through Codex.** It does this only when
-  [adversarial review](adversarial-review.md) is installed.
-- **`/grill-with-docs` creates and edits files in your repo.** It writes `CONTEXT.md`, and
-  ADR files when you accept one.
-- **A plan with no plan file is saved under `~/.codex/`.** The path is
-  `~/.codex/plans/grill-<slug>-<date>.md`, also when you do not use Codex.
+- `harness/skills/grill-me/`: the interview. It does not change your repo.
+- `harness/skills/grill-with-docs/`: the interview that writes terms into `CONTEXT.md` and offers an ADR (a short decision record in `docs/adr/`) for a decision that is hard to reverse. It includes `CONTEXT-FORMAT.md` and `ADR-FORMAT.md`.
+- `harness/skills/_shared/grill-adversarial-review.md`: the opening and closing text that both skills read.

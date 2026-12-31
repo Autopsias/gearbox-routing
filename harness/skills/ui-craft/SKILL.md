@@ -49,7 +49,7 @@ allowed CDNs); this skill owns the craft and the review.
 
 ```
 - [ ] 1. Frames: shoot.mjs, the jury capture and states.mjs, every changed page, 1366 and 390, real seeded state; then every route into the changed part (menu entry, next-step button, in-page link): click it and note where it lands
-- [ ] 2. Box fit: layout.mjs on each page at both widths
+- [ ] 2. Box fit: layout.mjs on each page at both widths; opening time: open_time.mjs on each page that a server makes
 - [ ] 3. Self-check: read report.json and the states.mjs findings, then answer verify.md, as real-pages.md reads it, from the frames
 - [ ] 4. Two blind reviewers: the ui-craft-reviewer agent and Codex get the rules and the frames, nothing else
 - [ ] 5. Open the frame for every claim; drop what the frame does not show
@@ -90,6 +90,12 @@ allowed CDNs); this skill owns the craft and the review.
    things only: a control shorter than its text and padding, text against one edge of a
    control, and content eating a clipped container's bottom padding. "no-issues-detected" is
    not visual approval; exit 2 means "not checked".
+   For a page that a server makes, also run
+   `cd "$W" && node $K/scripts/open_time.mjs <changed url> <other urls>` with `run_in_background`:
+   it waits 150 s, then opens each page twice, 10 s apart; the slower time counts. A page over 1 second is a blocking finding, and the
+   report gives the time. NEVER report a load time from repeated loads only: a cache hides the slow
+   first one (2026-12-30, Run Board: 0.01 s in the report, 2 to 7 s for the owner). Make `--pause`
+   longer than the caches of that server. Exit 2 means NOT MEASURED.
 3. Read `S/jury/<page>/report.json`: `a11y` (contrast with ratios), `keyboard` (`skipLinkFirst`,
    `noVisibleFocus`), `hover` (`noHoverChange`, `colorOnly`), `reduced` (`hiddenText`,
    `moving`), `mobile` (`vitals`, `smallTargets`), and the states.mjs findings. A measured

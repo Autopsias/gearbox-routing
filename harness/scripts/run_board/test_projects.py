@@ -332,4 +332,4 @@ def test_a_file_that_becomes_a_script_after_the_page_was_read_does_not_open_and_
     (garden / "x.command").write_text("echo", encoding="utf-8")
     page.symlink_to(garden / "x.command")
     assert v.open({"project": "garden-water", "file": 2}) and not shown
-    assert v.open({"project": "garden-water", "file": 0}) is None and shown[0][:2] == ["open", "-t"]
+    assert v.open({"project": "garden-water", "file": 0}) is None and shown[0][:-1] == (["open", "-t"] if sys.platform == "darwin" else ["xdg-open"])

@@ -1,8 +1,8 @@
 # Install, update and remove
 
-Gearbox has two parts. You can use one without the other.
+Gearbox has two halves. You can use one without the other.
 
-| Part | What it is | Install it with |
+| Half | What it is | Install it with |
 |---|---|---|
 | **Routing policy** | The file that says which model and effort each kind of task gets, and the scripts that check it | `./install.sh` |
 | **Modules** | Skills, commands, subagents and hooks for Claude Code. Each has [a card](MODULES.md) | `./install-module <name>` |
@@ -13,8 +13,8 @@ option.
 - [Before you start](#before-you-start)
 - [Install the routing policy](#install-the-routing-policy)
 - [Change the provider](#change-the-provider)
-- [Update](#update)
-- [Remove](#remove)
+- [Update the routing policy](#update-the-routing-policy)
+- [Remove the routing policy](#remove-the-routing-policy)
 - [Modules](#modules): [the steps for one module](#the-steps-for-one-module)
 
 ## Before you start
@@ -22,12 +22,18 @@ option.
 You need `bash`, `git` and Python 3, on macOS or Linux. The status line and a few modules
 also need `jq`. The scripts use only the Python standard library.
 
-Both installers save a copy of a file before they change it. For a full copy of your setup:
+Both installers save a copy of a file before they change it. To save the main files of Claude Code
+yourself:
 
 ```bash
 mkdir -p ~/claude-backup
-cp -Rp ~/.claude/{CLAUDE.md,settings.json,skills,agents,commands,hooks,scripts,rules} ~/claude-backup/ 2>/dev/null
+cp -Rp ~/.claude/{CLAUDE.md,settings.json,skills,agents,commands,hooks,scripts,rules} \
+    ~/claude-backup/
+ls ~/claude-backup
 ```
+
+`No such file or directory` is normal for a part that you do not have. The last line shows what
+the copy holds.
 
 ## Install the routing policy
 
@@ -57,18 +63,27 @@ install.sh summary
 
 ### 2. Install it for real
 
-A real home needs two flags, so that this never happens by accident:
+Your real setup needs two more flags: `--target-home` names the folder, and
+`--i-understand-this-mutates-live-home` says that you want the change. Use the command for your
+agent.
+
+**Claude Code**
 
 ```bash
-# Claude Code
 ./install.sh --platform claude --target-home "$HOME/.claude" \
   --i-understand-this-mutates-live-home --accept-example-profile
+```
 
-# OpenAI Codex
+**OpenAI Codex**
+
+```bash
 ./install.sh --platform codex --target-home "$HOME/.codex" \
   --i-understand-this-mutates-live-home --accept-example-profile
+```
 
-# Google Antigravity
+**Google Antigravity**
+
+```bash
 ./install.sh --platform antigravity --target-home "$HOME/.gemini/config" \
   --i-understand-this-mutates-live-home --accept-example-profile
 ```
@@ -99,11 +114,13 @@ changes nothing.
 | `--provider NAME` | Choose `anthropic`, `openai`, `gemini` or `zai`. See [Providers](PROVIDERS.md) |
 | `--accept-example-profile` | Say that you know that the model names and prices are dated examples |
 | `--profile FILE` | Install your own policy file in place of the example |
-| `--force` | Replace a policy file that the installer keeps by default: one with a higher version, or one of your own |
+| `--force` | Replace a policy file that the installer keeps by default: one with a higher version, or one without the word `EXAMPLE` in it |
 | `--i-understand-this-mutates-live-home` | Allow a real home: `~/.claude`, `~/.codex`, `~/.gemini` or `~/.gemini/config` |
-| `--uninstall` | [Remove](#remove) |
+| `--uninstall` | [Remove the routing policy](#remove-the-routing-policy) |
 
-| Exit code | Meaning |
+**Exit codes of `install.sh`**
+
+| Code | What it means |
 |---|---|
 | `0` | Installed, and the check passed |
 | `1` | Installed, but the check found a difference |
@@ -114,7 +131,8 @@ changes nothing.
 Run these in the target folder, for example `~/.claude`:
 
 ```bash
-CLAUDE_HOME="$PWD" SSOT="$PWD/claude/model-routing.yaml" bash claude/scripts/verify-routing.sh --full
+CLAUDE_HOME="$PWD" SSOT="$PWD/claude/model-routing.yaml" bash \
+    claude/scripts/verify-routing.sh --full
 python3 claude/scripts/resolve_route.py
 ```
 
@@ -123,11 +141,12 @@ each provider.
 
 ## Change the provider
 
-**You use the example policy.** Run `install.sh` again with the same flags and the new
+**If you use the example policy:** run `install.sh` again with the same flags and the new
 `--provider`.
 
-**You changed the policy yourself.** `install.sh` would replace your file. Do this in the
-target folder:
+**If you changed the policy yourself:** do not run `install.sh` again. It replaces an example
+that you edited, after it saves a copy. It keeps only a file with a higher version, or one
+without the word `EXAMPLE`. Do this in the target folder:
 
 1. Set `active_provider:` in `claude/model-routing.yaml`. This is the only line to change.
 2. Write the routing block again:
@@ -140,9 +159,10 @@ target folder:
 
 3. Run the [check](#check-it-later). It fails if the new provider has no model for a class.
 
-## Update
+## Update the routing policy
 
-See what an update would change. This changes nothing:
+Do this in your copy of Gearbox, the folder `gearbox-routing`. See first what an update does,
+without a change to your files:
 
 ```bash
 python3 scripts/update.py
@@ -157,14 +177,14 @@ python3 scripts/update.py --apply --i-understand-this-mutates-live-home
 - It keeps your policy and your provider. Changed files get a copy first.
 - It finds Claude Code, Codex, Antigravity, and Claude Code with GLM (`~/.claude-glm`) in their
   usual folders. For another folder, run `install.sh` again with your flags.
-- It needs a clean `master` branch. `--offline` uses the files that you have.
+- Your copy of Gearbox must be on its `master` branch, with no changes of yours. `--offline` uses the files that you have.
 - When one install fails, it stops. The installs before it keep their update.
 
 **Modules** do not update with this command. Run `./install-module <name>` again. It replaces
 the files and does not add a settings entry twice. Did you edit one of these files? Your copy
 is in `~/.claude/gearbox-backups/<time>/`, and the output says so.
 
-## Remove
+## Remove the routing policy
 
 ```bash
 ./install.sh --target-home "$HOME/.claude" --i-understand-this-mutates-live-home --uninstall
@@ -177,7 +197,7 @@ For Codex or Antigravity, give that folder as `--target-home`.
 - New files stay. `claude/.gearbox-install-ledger` lists them as `created`, so you can delete
   them. Do not delete whole folders: they can also hold your own files.
 
-An install from before this list existed has only its `.bak-` copies. Uninstall uses the
+A very old install does not have this list, only its `.bak-` copies. Uninstall then uses the
 oldest copy of each file. If the routing block is still there after that, delete it by hand.
 
 ## Modules
@@ -194,12 +214,11 @@ oldest copy of each file. If the routing block is still there after that, delete
    ```
 
 4. Start a new Claude Code session.
-5. Do **Check it works** on the card.
+5. Follow the section **Check it works** of the card.
 
 `install-module` copies the files into `~/.claude` and adds the hook entries to
-`settings.json`. It keeps your own entries, and it saves a copy of each file that it changes. It runs
-only `mkdir`, `cp`, `chmod`, `cd` and `rm`, inside `~/.claude`. Other steps of the card, it
-prints for you.
+`settings.json`. It keeps your own entries, and it saves a copy of each file that it changes. It writes
+only into `~/.claude`, or into the folder that you give with `--claude-home`. When a card has other steps, it prints them, and you run them.
 
 | Option | Use it to |
 |---|---|
@@ -225,8 +244,8 @@ files belong to two modules, and some steps delete your own data.
 - **Do not copy `harness/settings.json` or `harness/CLAUDE.md.template` over your own files.**
   They hold one person's full setup.
 - **Install into `~/.claude`.** Many files look for their parts there.
-- **Some skills name `~/your-private-harness` and `gearbox deploy`.** That is how the author
-  keeps their own copy. Without it, skip those steps and change the files in `~/.claude`.
+- **Some skills tell you to run `gearbox deploy`.** That is a tool of the author, and it is
+  not here. Skip that step, and change the files in `~/.claude`.
 - **To check your setup,** type `/doctor` in Claude Code.
 
 Something failed? [Troubleshooting](TROUBLESHOOTING.md)

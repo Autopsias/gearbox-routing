@@ -1,25 +1,26 @@
-# Documentation
+# Gearbox documentation
 
-**New here?** Read [Get started](GETTING-STARTED.md), then [Your first plan](FIRST-PLAN.md).
+Gearbox is a set of tools for AI coding agents. It picks the model for each task, splits large
+jobs into checked sessions, and guards your work. These pages show how to use it.
 
-## Learn
+## Start here
 
-| Page | You get |
+1. **[Get started](GETTING-STARTED.md)**: a guard for git, a status line and the right model for each
+   task, in 10 minutes.
+2. **[Your first plan](FIRST-PLAN.md)**: one job from start to finish. A failed test sends the
+   work back.
+
+## Install and use it
+
+| Page | Use it to |
 |---|---|
-| [Get started](GETTING-STARTED.md) | Two small parts and the model routing, in 10 minutes |
-| [Your first plan](FIRST-PLAN.md) | A real job from start to finish, with a check that refuses "done" |
-
-## Do
-
-| I want to… | Page |
-|---|---|
-| Choose modules | [Modules](MODULES.md) |
-| Find one skill, command or hook | [Catalogue](CATALOG.md) |
-| Install, update or remove | [Install](INSTALL.md) |
-| Use OpenAI, Gemini or Z.ai models | [Providers](PROVIDERS.md) |
-| Use a module in Codex | [Modules in Codex](MODULES.md#use-a-module-in-codex) |
-| Connect my own tool, agent or CI | [Integration](INTEGRATION.md) |
-| Repair a problem | [Troubleshooting](TROUBLESHOOTING.md) |
+| [Modules](MODULES.md) | Choose modules |
+| [Catalogue](CATALOG.md) | Find one skill, command or hook |
+| [Install](INSTALL.md) | Install, update or remove |
+| [Providers](PROVIDERS.md) | Use OpenAI, Gemini or Z.ai models |
+| [Modules in Codex](MODULES.md#use-a-module-in-codex) | Use a module in Codex |
+| [Integration](INTEGRATION.md) | Connect your own tool, agent or CI |
+| [Troubleshooting](TROUBLESHOOTING.md) | Repair a problem |
 
 ## Understand
 
@@ -30,12 +31,6 @@
 | [How to tune the routing](METHODOLOGY.md) | How to choose a model and an effort from evidence |
 | [What each part sends, and where](PRIVACY.md) | Which modules send your work to another company |
 
-## Contribute
-
-[Contributing](../CONTRIBUTING.md) · [Versions](VERSIONING.md) · [Changelog](../CHANGELOG.md) ·
-[Where the modules come from](HARNESS.md) · [How private data stays out](../GENERICIZATION.md) ·
-[Security](../SECURITY.md)
-
 ## Words we use
 
 | Word | Meaning |
@@ -45,13 +40,19 @@
 | **Skill** | Instructions that the agent loads when a task needs them. You can also type `/name` |
 | **Command** | Instructions that start only when you type `/name` |
 | **Hook** | A small program that Claude Code runs at a fixed moment, for example before each shell command |
-| **Module** | One or more of these with all their files, and a card that explains them |
+| **Module** | One or more skills, commands, subagents or hooks with all their files, and a card that explains them |
 | **Plan** | A large job, split into sessions, in a folder in your repo |
-| **Session** | One step of a plan, done by one subagent. Also: one run of Claude Code |
+| **Session** | In a plan: one step, done by one subagent. Outside a plan: one open conversation with Claude Code |
 | **Check** | A test or a review that a session must pass. The files call it a *gate* |
 | **Harden** | Look for what is wrong with a plan before you run it |
 | **Task class** | How hard a task is, in five steps from `mechanical` to `linchpin` |
-| **Effort** | How long a model thinks before it answers |
+| **Effort** | How much work a model puts into an answer. [Each company has its own setting](PROVIDERS.md#effort-is-not-the-same-everywhere) |
 | **Routing policy** | The file that says which class gets which model and effort |
 | **Worktree** | A second folder of the same git repo, on its own branch |
-| **Orca** | [A desktop app](https://github.com/stablyai/orca) that runs many agents in tabs. Optional |
+| **Orca** | [An open-source app](https://github.com/stablyai/orca) that runs many agents in tabs. Optional: [what it adds](modules/run-board.md#with-orca) |
+
+## About the project
+
+[Contributing](../CONTRIBUTING.md) · [Versions](VERSIONING.md) · [Changelog](../CHANGELOG.md) ·
+[Where the modules come from](HARNESS.md) · [How private data stays out](../GENERICIZATION.md) ·
+[Security](../SECURITY.md)

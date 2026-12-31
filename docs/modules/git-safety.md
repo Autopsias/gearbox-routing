@@ -5,13 +5,15 @@ It acts on `git reset --hard`, `git checkout .`, `git restore .` and `git clean 
 only when a file that git tracks has changes. A rule file also tells agents how to handle
 stashes and deletes.
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module git-safety
 ```
 
 | | |
 |---|---|
-| **Status** | Optional · stable |
+| **Status** | Stable |
 | **Platform** | Any with `git` and `python3` |
 | **Needs** | Nothing |
 
@@ -39,23 +41,21 @@ Do one of these instead:
 
 To allow one reset on purpose, start the command with `GEARBOX_ALLOW_DIRTY_RESET=1`.
 
-## What you get
+## Cautions
 
-- `harness/hooks/git-tree-guard.py`: the hook. It runs before each Bash command and blocks
-  only when `git status` shows changed tracked files.
-- `harness/rules/git-safety.md`: rules that Claude reads in every session:
-  - no `git stash` without a way to clean it up
-  - no delete of a file it did not create without your confirmation. A delete with a saved
-    copy needs only a normal yes
-  - read `origin/main` before it answers a question about the code
-  - bring your checkout up to date after a merge
-  - never hide the output of `git commit`, because a hook can refuse the commit while the
-    rest of the command continues
-- `harness/docs/reference_git_safety_playbook.md` (optional): worked examples for these rules.
+- **It is a seat belt, not a security boundary.** It reads the text of the command. A command
+  built from variables, an alias or a script gets past it.
+- **It does not protect new files that git does not track yet.** When only such files are
+  there, `git clean -f` runs and deletes them.
+- **When the guard itself fails, git commands are refused.** The message says
+  `the guard itself failed, not the command`, and you can try again. If `python3` is gone,
+  each command with `git` in its text stays refused until you repair `python3` or remove
+  the entry from `settings.json`.
+- **When the guard file is missing, commands run as usual.**
 
 ## Install
 
-`./install-module git-safety` does these steps for you.
+`./install-module git-safety` does the whole install.
 
 <details>
 <summary>Install by hand</summary>
@@ -98,14 +98,16 @@ rm ~/.claude/hooks/git-tree-guard.py ~/.claude/rules/git-safety.md
 
 Run `./install-module --remove git-safety` to take the `PreToolUse` entry out of `settings.json`.
 
-## Cautions
+## Files
 
-- **It is a seat belt, not a security boundary.** It reads the text of the command. A command
-  built from variables, an alias or a script gets past it.
-- **It does not protect new files that git does not track yet.** When only such files are
-  there, `git clean -f` runs and deletes them.
-- **When the guard itself fails, git commands are refused.** The message says
-  `the guard itself failed, not the command`, and you can try again. If `python3` is gone,
-  each command with `git` in its text stays refused until you repair `python3` or remove
-  the entry from `settings.json`.
-- **When the guard file is missing, commands run as usual.**
+- `harness/hooks/git-tree-guard.py`: the hook. It runs before each Bash command and blocks
+  only when `git status` shows changed tracked files.
+- `harness/rules/git-safety.md`: rules that Claude reads in every session:
+  - no `git stash` without a way to clean it up
+  - no delete of a file it did not create without your confirmation. A delete with a saved
+    copy needs only a normal yes
+  - read `origin/main` before it answers a question about the code
+  - bring your checkout up to date after a merge
+  - never hide the output of `git commit`, because a hook can refuse the commit while the
+    rest of the command continues
+- `harness/docs/reference_git_safety_playbook.md` (optional): worked examples for these rules.

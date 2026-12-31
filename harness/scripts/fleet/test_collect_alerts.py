@@ -189,6 +189,12 @@ def test_gearbox_drift_clean_is_healthy(tmp_path, monkeypatch):
     assert ca.gearbox_drift_alerts() == []
 
 
+def test_gearbox_drift_has_more_time_than_a_quick_command(tmp_path, monkeypatch):
+    monkeypatch.setattr(ca, "CMD_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(ca, "GEARBOX", str(_drift_stub(tmp_path, DRIFT_CLEAN, "sleep 1")))
+    assert ca.gearbox_drift_alerts() == []
+
+
 def test_gearbox_drift_nonzero_exit_with_no_output_is_not_silently_healthy(tmp_path, monkeypatch):
     # A failed command with nothing on stdout or stderr must still raise —
     # silence here previously read as "clean fleet" (rework finding 1).

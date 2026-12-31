@@ -54,11 +54,27 @@ for the default routes, quota fallback and approval rules.
 
 ### Antigravity worker
 
-1. Check `agy models` and repository approval for Google before starting work.
-2. Save the JSON from begin (`begin.json`). Iterate `json.loads(Path("begin.json").read_text())["batch"]`
-   and run the following Python call for each agy member dictionary. Use a separate output directory for each attempt.
+Prefer the **in-process** path when running inside an Antigravity session. It avoids cold `agy -p` subprocess launches and keeps worker context warm for rework. Keep the headless `agy -p` path below for external runners and CI.
 
-```python
+#### In-process path (preferred inside Antigravity)
+
+1. Check repository approval for Google before starting work.
+2. Dispatch each ready session in `begin.json` with `invoke_subagent` (single session) or `run_workflow` (parallel batch of independent sessions). Pass the exact `Model` enum from the route, for example:
+   - `gemini-4-neon@medium` -> `"Gemini Neon (Medium)"`
+   - `gemini-4-neon@high` -> `"Gemini Neon (High)"`
+   - `gemini-4-neon@xhigh` -> `"Gemini Neon (XHigh)"`
+3. When defining a reusable worker role with `define_subagent`, set `EnableSubagentTools: false` so workers do not nest fan-out.
+4. For rework or follow-up questions, resume the existing worker with `send_message` instead of launching a new subprocess. Do not start `/swarm` unprompted; it is opt-in when the user explicitly invokes it.
+5. Pass the worker's native transcript to `record-receipt --backend agy --agent-id <conversation_id> --transcript ~/.gemini/antigravity-cli/brain/<conversation_id>/.system_generated/logs/transcript.jsonl`.
+6. Pass the worker's closeout text to `apply`, then continue the shared verification, checkpoint and recovery steps.
+
+#### Headless fallback (`agy -p`)
+
+1. Check `agy models` and repository approval for Google before starting work.
+2. Save the JSON from begin (`begin.json`). Iterate `batch` with a heredoc (avoid inline `python3 -c` snippets with escaped quotes in f-strings) and run each `agy` member dictionary. Use a separate output directory for each attempt.
+
+```bash
+python3 - <<'PY'
 import json
 import subprocess
 from pathlib import Path
@@ -74,6 +90,7 @@ for member in json.loads(Path("begin.json").read_text())["batch"]:
     Path("worker.json").write_text(result.stdout)
     Path("closeout.txt").write_text(reply["response"])
     print(reply["conversation_id"])
+PY
 ```
 
 3. Run record-receipt with `--backend agy --agent-id <conversation_id> --transcript worker.json`.

@@ -3,6 +3,7 @@ import os
 import subprocess
 
 import coordinate_alarm as alarm
+import pytest
 
 NOW = 1_000_000.0
 FINE = {"power": "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t83%; charging;", "free_gb": 80.0, "listed": []}
@@ -55,3 +56,13 @@ def test_the_processor_time_goes_to_the_tab_that_started_the_program():
     before = alarm.processes("10 1 0:01.00 1000000 claude --x\n11 10 0:05.00 500000 python -m pytest\n20 1 1:00.00 200000 /Applications/Orca Helper --y\n")
     after = alarm.processes("10 1 0:01.00 1000000 claude --x\n11 10 0:25.00 500000 python -m pytest\n20 1 1:05.00 200000 /Applications/Orca Helper --y\n12 11 0:02.00 1000 git\n")
     assert alarm.shares(before, after, {"10": "Benchmark"}, 10) == [(2.2, 1.501, "Benchmark"), (0.5, 0.2, "(no tab) Orca Helper")]
+
+
+@pytest.mark.parametrize("status, warns", [("Discharging", True), ("Charging", False), ("Full", False)])
+def test_a_battery_on_linux_gives_the_same_alarm(tmp_path, status, warns):
+    (tmp_path / "AC").mkdir()
+    (tmp_path / "BAT0").mkdir()
+    (tmp_path / "BAT0" / "status").write_text(status + "\n", encoding="utf-8")
+    (tmp_path / "BAT0" / "capacity").write_text("72\n", encoding="utf-8")
+    found = alarm.alarms(NOW, {}, power=alarm.linux_power(tmp_path), free_gb=80.0, listed=[])
+    assert ("72%" in found.get("battery", "")) is warns

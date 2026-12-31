@@ -3,13 +3,15 @@
 Shows your rate limits, context use, prompt cache and model at the bottom of Claude Code.
 You see how much room is left before you hit a limit.
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module statusline
 ```
 
 | | |
 |---|---|
-| **Status** | Optional · stable |
+| **Status** | Stable |
 | **Platform** | `bash` on macOS or Linux |
 | **Needs** | `jq`. Rate limits show only on Pro and Max plans. |
 
@@ -41,13 +43,14 @@ Row 2 looks like this:
 
 A field with no data does not show. Rate limits appear after the first reply of a session.
 
-## What you get
+## Cautions
 
-- `harness/scripts/statusline.sh`: reads the data that Claude Code sends to a status line command. It uses no network.
+- **It replaces any status line you have now.**
+- **It writes one small file for each session** under `~/.gearbox-state/routing/nudge/live/`, with the model and effort. To stop this, write `off` into `~/.gearbox-state/routing/nudge/mode`.
 
 ## Install
 
-`./install-module statusline` does these steps for you. It backs up `settings.json` first.
+`./install-module statusline` does the whole install. It backs up `settings.json` first.
 
 <details>
 <summary>Install by hand</summary>
@@ -75,7 +78,6 @@ Start a new session. You see the two rows at the bottom.
 
 Run `./install-module --remove statusline`, then `rm ~/.claude/scripts/statusline.sh`.
 
-## Cautions
+## Files
 
-- **It replaces any status line you have now.**
-- **It writes one small file for each session** under `~/.gearbox-state/routing/nudge/live/`, with the model and effort. To stop this, write `off` into `~/.gearbox-state/routing/nudge/mode`.
+- `harness/scripts/statusline.sh`: reads the data that Claude Code sends to a status line command. It uses no network.

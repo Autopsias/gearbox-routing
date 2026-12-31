@@ -7,10 +7,14 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 from history import sj
 
-ORCA = shutil.which("orca") or "/Applications/Orca.app/Contents/Resources/bin/orca"
+sys.path.append(str(Path(__file__).resolve().parents[1]))       # scripts/: append, never shadow this folder
+from orca_path import orca_path  # noqa: E402
+
+ORCA = orca_path()
 BODY = """The owner answered you on the Today page at %s.
 Question: %s
 Answer: %s
@@ -20,8 +24,15 @@ Check it first: python3 ~/.claude/scripts/owner_word.py "pick %s"
 The proof says what the answer covers. Then do it now. Send no reply: your next report shows the result."""
 
 
+def there():
+    """True when this computer has the Orca program."""
+    return shutil.which(ORCA) is not None
+
+
 def orca(*args):
     """The answer of the Orca program, or None when it is not there or refuses."""
+    if not there():
+        return None                                     # no fault: the page works without Orca and says what is missing
     try:
         run = subprocess.run([ORCA, *args, "--json"], capture_output=True, text=True, timeout=15)
     except (OSError, subprocess.TimeoutExpired) as problem:
@@ -73,6 +84,8 @@ def show(tab, ask=orca, front=("open", "-b", "com.stablyai.orca")):
         return "Orca has no such tab, or it cannot tell two tabs with this name apart."
     if ((ask("terminal", "switch", "--terminal", to) or {}).get("focus") or {}).get("navigated") is not True:
         return "Orca did not show the tab. Try again, or open it in Orca."
+    if sys.platform != "darwin":
+        return None                                     # `open -b` is only on a Mac; elsewhere the switch is all that we can do
     try:
         subprocess.run(front, check=True, capture_output=True, timeout=15)        # the switch alone leaves the browser in front
     except (OSError, subprocess.SubprocessError) as problem:

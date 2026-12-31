@@ -310,7 +310,7 @@ def land_verify(plan_dir, decision, note=None):
     gates, key = parked.get("on_box") or [], st.get("gate_key")
     if by_hand := lhm.answer(plan_dir, ctx, st, decision, note):   # a PR merged by hand (issue 892)
         return by_hand
-    if red := lpm.merged_red_gates(st) or lhm.red_reviews(st):   # red gates the owner may answer
+    if red := lpm.merged_red_gates(st) or lhm.red_reviews(st, plan_dir):   # red gates the owner may answer
         if not (note or "").strip():
             return {"action": "error", "message": "say what was checked or accepted, in the owner's words (--note)"}
         gates, key = red

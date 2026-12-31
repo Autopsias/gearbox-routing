@@ -4,13 +4,15 @@ Fixes failing tests and red CI with parallel subagents, and takes your branch to
 request with green CI. These commands edit code, commit and push. `/ship-tail` also merges
 the pull request when every check is green.
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module test-and-ci
 ```
 
 | | |
 |---|---|
-| **Status** | Optional · stable |
+| **Status** | Stable |
 | **Platform** | Any `git` repo. Written for Python (pytest, ruff, mypy); covers vitest and Playwright too. |
 | **Needs** | The fixer subagents in [support agents](support-agents.md). `gh` (signed in) for CI and pull requests. `/ship-tail` also needs `/pr` and the merge script from [general commands](general-commands.md). |
 
@@ -52,24 +54,20 @@ To see the `/ship-tail` stages without running them:
 /ship-tail --dry-run
 ```
 
-## What you get
+## Cautions
 
-| Command | Files |
-|---|---|
-| `/test-orchestrate` | `harness/commands/test-orchestrate.md`, `harness/references/test-orchestrate/` |
-| `/ci-orchestrate` | `harness/commands/ci-orchestrate.md`, `harness/references/ci-orchestrate/` |
-| `/commit-orchestrate` | `harness/commands/commit-orchestrate.md`, `harness/references/commit-orchestrate/` |
-| `/ship-tail` | `harness/commands/ship-tail.md`, `harness/references/ship-tail/` |
-| `/coverage` | `harness/commands/coverage.md`, `harness/references/coverage/` |
-| `/create-test-plan` | `harness/commands/create-test-plan.md`, `harness/references/create-test-plan/` |
-| `/ci-speed` | `harness/skills/ci-speed/` |
-
-Several commands also read `harness/references/shared/` and `harness/references/lib/`.
-Put your own repositories and cost limits in `~/.claude/skills/ci-speed/references/repos.md`.
+- **`/ship-tail` merges your pull request.** It merges only when every check is green.
+  Use `--no-ci` to merge by yourself.
+- **A fix or a commit can end in a pull request.** `/test-orchestrate` goes on to
+  `/commit-orchestrate` when all tests pass after its fixes. On a feature branch,
+  `/commit-orchestrate` then goes on to open a pull request. Add `--no-chain` to stop.
+- **`/commit-orchestrate` can stage every changed file** (`git add -A`). Check your
+  working tree first.
+- **It never skips your git hooks.** It has no flag to skip them.
 
 ## Install
 
-`./install-module test-and-ci` does these steps for you. Then install the
+`./install-module test-and-ci` does the whole install. Then install the
 [support agents](support-agents.md).
 
 <details>
@@ -93,24 +91,15 @@ run and runs none of them.
 ## Remove
 
 ```bash
-rm ~/.claude/commands/{test-orchestrate,ci-orchestrate,commit-orchestrate,ship-tail,coverage,create-test-plan}.md
-rm -r ~/.claude/references/{test-orchestrate,ci-orchestrate,commit-orchestrate,ship-tail,coverage,create-test-plan}
+rm ~/.claude/commands/{test-orchestrate,ci-orchestrate,commit-orchestrate}.md
+rm ~/.claude/commands/{ship-tail,coverage,create-test-plan}.md
+rm -r ~/.claude/references/{test-orchestrate,ci-orchestrate,commit-orchestrate}
+rm -r ~/.claude/references/{ship-tail,coverage,create-test-plan}
 rm -r ~/.claude/skills/ci-speed
 ```
 
 The last line also deletes your `repos.md`. Keep `references/shared` and `references/lib`
 if another module uses them.
-
-## Cautions
-
-- **`/ship-tail` merges your pull request.** It merges only when every check is green.
-  Use `--no-ci` to merge by yourself.
-- **A fix or a commit can end in a pull request.** `/test-orchestrate` goes on to
-  `/commit-orchestrate` when all tests pass after its fixes. On a feature branch,
-  `/commit-orchestrate` then goes on to open a pull request. Add `--no-chain` to stop.
-- **`/commit-orchestrate` can stage every changed file** (`git add -A`). Check your
-  working tree first.
-- **It never skips your git hooks.** It has no flag to skip them.
 
 ## Test gates for BMAD projects (`/usertestgates`)
 
@@ -125,3 +114,16 @@ cp harness/commands/usertestgates.md ~/.claude/commands/
 cp -R harness/references/usertestgates ~/.claude/references/
 cp harness/lib/testgates_discovery.py ~/.claude/lib/
 ```
+
+## Files
+
+- `/test-orchestrate`: `harness/commands/test-orchestrate.md`, `harness/references/test-orchestrate/`
+- `/ci-orchestrate`: `harness/commands/ci-orchestrate.md`, `harness/references/ci-orchestrate/`
+- `/commit-orchestrate`: `harness/commands/commit-orchestrate.md`, `harness/references/commit-orchestrate/`
+- `/ship-tail`: `harness/commands/ship-tail.md`, `harness/references/ship-tail/`
+- `/coverage`: `harness/commands/coverage.md`, `harness/references/coverage/`
+- `/create-test-plan`: `harness/commands/create-test-plan.md`, `harness/references/create-test-plan/`
+- `/ci-speed`: `harness/skills/ci-speed/`
+
+Several commands also read `harness/references/shared/` and `harness/references/lib/`.
+Put your own repositories and cost limits in `~/.claude/skills/ci-speed/references/repos.md`.

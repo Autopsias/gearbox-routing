@@ -4,7 +4,8 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
 const PAGE = 'http://127.0.0.1:8790/'
-const ORCA = '/Applications/Orca.app/Contents/Resources/bin/orca'
+// On Linux a bare `orca` is mostly the screen reader of GNOME.
+const ORCA = process.env.ORCA_CLI_COMMAND ?? (process.platform === 'darwin' ? '/Applications/Orca.app/Contents/Resources/bin/orca' : 'orca-ide')
 
 async function tab(...args) {
   const { stdout } = await promisify(execFile)(ORCA, ['browser', 'tab', ...args, '--json'], { timeout: 3000 })

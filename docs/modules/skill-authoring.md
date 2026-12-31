@@ -5,13 +5,15 @@ A skill is a folder of instructions that Claude loads when a task needs it.
 A mod is a plugin with TypeScript event handlers that runs inside Claude Code.
 `/codex-skill-sync --apply` can delete old copies that it made.
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module skill-authoring
 ```
 
 | | |
 |---|---|
-| **Status** | Optional. `write-a-skill`: stable. `mods`: experimental. `codex-skill-sync`: written for the author's setup. |
+| **Status** | `write-a-skill`: stable. `mods`: experimental. `codex-skill-sync`: written for the author's setup. |
 | **Platform** | Any. `mods` works only in Claude Code, in a version with mod support. |
 | **Needs** | Nothing for `write-a-skill`. `codex-skill-sync` needs the Codex CLI and PyYAML. `mods` needs `claude plugin validate`. |
 
@@ -59,16 +61,16 @@ new skills:        2
 updated skills:    0
 ```
 
-## What you get
+## Cautions
 
-- `harness/skills/write-a-skill/`: the process, a template and the checklist (`references/skill-quality-rubric.md`).
-- `harness/skills/mods/`: the modes above and a script that lists your mods.
-- `harness/skills/codex-skill-sync/`: `scripts/sync_from_claude.py` and the optional `scripts/sync_clients.py`.
-- `harness/scripts/codex_parity.py` and `pyres`: helper scripts.
+- **`codex-skill-sync --apply` writes into `~/.agents/skills` and can delete old copies.** It deletes only copies that carry its own marker. Read the report first. Its list of protected skills is the author's.
+- **Some text expects the author's private repo.** It says to write skills or keep mods in `~/your-private-harness` and run `gearbox deploy`. Edit in `~/.claude/skills/` and keep mods in your own repo.
+- **One checklist line fails on your setup.** It runs `~/.claude/skills/.s08-verify-dangling-refs.sh`, which expects the whole author setup. Skip that line.
+- **`mod_inventory.py` runs `claude plugin validate` on each mod it finds.**
 
 ## Install
 
-`./install-module skill-authoring` does these steps for you. It skips the lines marked `optional` unless you add `--with-optional`.
+`./install-module skill-authoring` does the whole install. It skips the lines marked `optional` unless you add `--with-optional`.
 
 <details>
 <summary>Install by hand</summary>
@@ -108,9 +110,9 @@ python3 ~/.claude/skills/mods/scripts/mod_inventory.py
 rm -r ~/.claude/skills/write-a-skill ~/.claude/skills/mods ~/.claude/skills/codex-skill-sync
 ```
 
-## Cautions
+## Files
 
-- **`codex-skill-sync --apply` writes into `~/.agents/skills` and can delete old copies.** It deletes only copies that carry its own marker. Read the report first. Its list of protected skills is the author's.
-- **Some text expects the author's private repo.** It says to write skills or keep mods in `~/your-private-harness` and run `gearbox deploy`. Edit in `~/.claude/skills/` and keep mods in your own repo.
-- **One checklist line fails on your setup.** It runs `~/.claude/skills/.s08-verify-dangling-refs.sh`, which expects the whole author setup. Skip that line.
-- **`mod_inventory.py` runs `claude plugin validate` on each mod it finds.**
+- `harness/skills/write-a-skill/`: the process, a template and the checklist (`references/skill-quality-rubric.md`).
+- `harness/skills/mods/`: the modes above and a script that lists your mods.
+- `harness/skills/codex-skill-sync/`: `scripts/sync_from_claude.py` and the optional `scripts/sync_clients.py`.
+- `harness/scripts/codex_parity.py` and `pyres`: helper scripts.

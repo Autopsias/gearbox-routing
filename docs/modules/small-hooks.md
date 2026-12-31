@@ -10,13 +10,15 @@ The installer adds only the first hook, the agent reminder. You add the others b
 | `skill-usage-log.py` | Nothing on screen. One log line for each skill call | You want to remove or tune skills | You have few skills |
 | `instructions-inventory.py` | Nothing on screen. One log line for each instruction file that loads | You want to trim `CLAUDE.md` and rules | You do not plan to trim them |
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module small-hooks
 ```
 
 | | |
 |---|---|
-| **Status** | Optional · see the table above |
+| **Status** | See the table above |
 | **Platform** | macOS or Linux, with `python3` |
 | **Needs** | `python3`. `instructions-inventory.py` also needs the [compaction](compaction.md) module. |
 
@@ -45,20 +47,14 @@ For totals, run:
 python3 ~/.claude/hooks/instructions-inventory.py summary
 ```
 
-## What you get
+## Cautions
 
-All files are in `harness/hooks/`. The `settings.json` entries for all four are in `harness/settings.json`.
-
-| File | Event |
-|---|---|
-| `agent-elapsed-nag.py` | `PreToolUse`, `SubagentStop`, `Stop` |
-| `routing-cadence-check.py` | `SessionStart` (uses `harness/scripts/dyno_paths.py` when present) |
-| `skill-usage-log.py` | `PreToolUse` on `Skill` |
-| `instructions-inventory.py` | `InstructionsLoaded` |
+- **Removing this module can also remove a guard of the [plan pipeline](plan-pipeline.md).** One `Stop` entry holds both `turnend-guard.py` and `agent-elapsed-nag.py`. `./install-module --remove` for either module removes the whole entry. To keep the other module, add its command again by hand.
+- **The reminder is text for Claude.** It mentions a rule in `CLAUDE.md` that your file may not have.
 
 ## Install
 
-`./install-module small-hooks` does these steps for you. They install only `agent-elapsed-nag.py`.
+`./install-module small-hooks` does the whole install. They install only `agent-elapsed-nag.py`.
 For another hook, copy its file to `~/.claude/hooks/` and copy its entry from `harness/settings.json`.
 
 <details>
@@ -109,7 +105,11 @@ rm ~/.claude/hooks/agent-elapsed-nag.py
 rm -rf ~/.gearbox-state/agent-nag
 ```
 
-## Cautions
+## Files
 
-- **Removing this module can also remove a guard of the [plan pipeline](plan-pipeline.md).** One `Stop` entry holds both `turnend-guard.py` and `agent-elapsed-nag.py`. `./install-module --remove` for either module removes the whole entry. To keep the other module, add its command again by hand.
-- **The reminder is text for Claude.** It mentions a rule in `CLAUDE.md` that your file may not have.
+All files are in `harness/hooks/`. The `settings.json` entries for all four are in `harness/settings.json`.
+
+- `agent-elapsed-nag.py`: `PreToolUse`, `SubagentStop`, `Stop`
+- `routing-cadence-check.py`: `SessionStart` (uses `harness/scripts/dyno_paths.py` when present)
+- `skill-usage-log.py`: `PreToolUse` on `Skill`
+- `instructions-inventory.py`: `InstructionsLoaded`

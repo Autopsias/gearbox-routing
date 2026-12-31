@@ -7,14 +7,17 @@ terminal, no Orca, or a stale handle allows the run (crash recovery).
 """
 import os
 import subprocess
+import sys
 
 import run_state_io as rsi
 import safe_json as sj
 
 
 def _open_terminal(handle):
+    # On Linux a bare `orca` outside a terminal of Orca is the screen reader of GNOME, and a call starts it.
+    orca = "orca-ide" if sys.platform.startswith("linux") and not os.environ.get("ORCA_TERMINAL_HANDLE") else "orca"
     try:
-        out = subprocess.run(["orca", "terminal", "show", "--terminal", handle, "--json"],
+        out = subprocess.run([orca, "terminal", "show", "--terminal", handle, "--json"],
                              capture_output=True, text=True, timeout=15, check=True).stdout
     except (OSError, subprocess.SubprocessError):
         return None

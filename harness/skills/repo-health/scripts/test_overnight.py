@@ -23,10 +23,13 @@ def _git(repo: Path, *args: str) -> str:
     return p.stdout.strip()
 
 
+LOW = ["taskpolicy", "-b"] if sys.platform == "darwin" else ["nice", "-n", "19"]     # how a step runs at low priority here
+
+
 def _inner(argv):
-    """The step command after the govrun wrapper, without the optional `taskpolicy -b`."""
+    """The step command after the govrun wrapper, without the optional words for low priority."""
     inner = argv[argv.index("--") + 1:]
-    return inner[2:] if inner[:2] == ["taskpolicy", "-b"] else inner
+    return inner[len(LOW):] if inner[:len(LOW)] == LOW else inner
 
 
 def _make_repo(tmp_path: Path, name: str = "demo", *, with_pkg: bool = False) -> Path:
@@ -429,14 +432,14 @@ def test_dry_run_lists_steps_with_caps_without_mutating(tmp_path, monkeypatch):
     assert "example-project" in text
     assert "cap=7200s" in text
     assert "cap=10800s" in text
-    assert "taskpolicy -b" in text
+    assert " ".join(LOW) in text
 
 
-def test_sast_step_runs_at_normal_priority_and_other_steps_keep_taskpolicy():
+def test_sast_step_runs_at_normal_priority_and_other_steps_stay_low():
     for kind in ("sast", "secrets", "collect", "suite-wt"):
         argv, _env = overnight.build_step_command({"kind": kind, "repo": "/r", "name": "r"}, 60, govrun="/fake/govrun")
         # semgrep under taskpolicy -b passed its 3 h cap; the other steps stay low priority.
-        assert ("taskpolicy" in argv) is (kind != "sast"), kind
+        assert (LOW[0] in argv) is (kind != "sast"), kind
         assert _inner(argv)[1].endswith(".py"), argv
 
 

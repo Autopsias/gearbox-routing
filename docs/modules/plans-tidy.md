@@ -4,13 +4,15 @@ Puts the open plans of all your repos in one numbered order, on one local page. 
 [Orca](https://github.com/stablyai/orca) app, it also renames your session tabs with those
 numbers.
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module plans-tidy
 ```
 
 | | |
 |---|---|
-| **Status** | Optional · experimental — has its own tests |
+| **Status** | Experimental — has its own tests |
 | **Platform** | macOS, Linux |
 | **Needs** | The [plan pipeline](plan-pipeline.md) module, `git` and Python 3.11 or newer. Optional: the Orca app. |
 
@@ -31,16 +33,15 @@ Type `/plans-tidy` when your plans changed.
 Your order is in `~/.gearbox-state/dispatch/open-plans-order.json`. This file is yours: change
 it when you want. The page is `~/.gearbox-state/dispatch/open-plans.html`.
 
-## What you get
+## Cautions
 
-- `harness/skills/plans-tidy/SKILL.md`: the steps of `/plans-tidy`.
-- `harness/skills/plans-tidy/scripts/plans_scan.py`: finds your plans and what is wrong in the
-  order. It changes nothing without `--write`.
-- `harness/skills/plans-tidy/scripts/open_plans_page.py`: writes the page and renames the tabs.
+- **With Orca, each run of the page job renames the tabs that your order file names.** A name
+  that you typed by hand on such a tab goes away. Change `label` in the order file instead.
+- **The first order leaves out plans with no change for 14 days.** The command lists them.
 
 ## Install
 
-`./install-module plans-tidy` does these steps for you.
+`./install-module plans-tidy` does the whole install.
 
 <details>
 <summary>Install by hand</summary>
@@ -84,8 +85,9 @@ rm -r ~/.claude/skills/plans-tidy
 Delete the line in `crontab -e` if you added it. Your order file stays in
 `~/.gearbox-state/dispatch/`.
 
-## Cautions
+## Files
 
-- **With Orca, each run of the page job renames the tabs that your order file names.** A name
-  that you typed by hand on such a tab goes away. Change `label` in the order file instead.
-- **The first order leaves out plans with no change for 14 days.** The command lists them.
+- `harness/skills/plans-tidy/SKILL.md`: the steps of `/plans-tidy`.
+- `harness/skills/plans-tidy/scripts/plans_scan.py`: finds your plans and what is wrong in the
+  order. It changes nothing without `--write`.
+- `harness/skills/plans-tidy/scripts/open_plans_page.py`: writes the page and renames the tabs.

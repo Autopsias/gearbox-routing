@@ -1,83 +1,106 @@
-# Run Board (`run-board`, `fleet`, `/coordinate`)
+# Run Board
 
-Shows on local pages what waits for you across many sessions, and lets you answer there.
-An optional coordinator passes your answers to the sessions and orders their work. It
-starts Claude runs that use your limits.
+Local pages that show what waits for you across many agent sessions, and let you answer
+there. The module also has `/coordinate`: one session that keeps your open plans in order and
+takes your answers to the sessions that asked.
+
+**Step 1 of 4**, in your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
 
 ```bash
-./install-module run-board
+./install-module plan-pipeline govrun \
+  follow-ups run-board
 ```
+
+Then do [steps 2 to 4](#install): one Python package, the list of your repos, and two free jobs.
 
 | | |
 |---|---|
-| **Status** | Optional · experimental — built for one person on one Mac |
-| **Platform** | **macOS only** for the scheduled jobs. The pages themselves run anywhere with `python3`. |
-| **Needs** | The [plan pipeline](plan-pipeline.md), [machine governor](govrun.md) and [follow-up ledger](follow-ups.md) modules, `gh` (signed in), and `pip install jsonschema`. The [Orca](https://github.com/stablyai/orca) app to open or answer a session tab, and for the coordinator. Without Orca, the pages only show state. |
+| **Status** | Experimental: built for one person on one computer |
+| **Platform** | macOS and Linux |
+| **Needs** | The modules [`plan-pipeline`](plan-pipeline.md), [`govrun`](govrun.md) and [`follow-ups`](follow-ups.md); `gh` (signed in); the Python package `jsonschema` |
+| **Better with** | [Orca](https://github.com/stablyai/orca): your answers go straight into the tabs. [What it adds](#with-orca) |
 
 <picture>
+  <source media="(max-width: 500px) and (prefers-color-scheme: dark)" srcset="../assets/today-small-dark.png">
+  <source media="(max-width: 500px)" srcset="../assets/today-small-light.png">
   <source media="(prefers-color-scheme: dark)" srcset="../assets/today-dark.png">
-  <img alt="The Today page of Run Board. One question waits: turn on discount codes for all customers now? It has three options, one of them recommended, and the report of the session beside it. Below it: what each tab does, and the plans of today." src="../assets/today-light.png" width="880">
+  <img alt="The Today page of Run Board. One question waits: turn on discount codes for all customers now? It has three options, and the second one, for staff only for one week, is recommended. Below it stands what the session wrote." src="../assets/today-light.png" width="840">
 </picture>
 
 ## Use it
 
-| You say or do | What happens |
+- **Open the pages:** `~/.claude/scripts/run-board --open`
+- **Read the state of your repos again:** `~/.claude/scripts/fleet/fleet snapshot`
+- **Let one session direct the others for a day:** send a short first message, for example `hello`,
+  then `/coordinate`. [Why the first message](#the-coordinator). The other sessions take its
+  messages as requests, not as your orders, [until you allow more](#let-your-sessions-follow-it).
+- **See the plans and open questions, send nothing:** `/coordinate look`
+
+| Tab | What it shows |
 |---|---|
-| `~/.claude/scripts/run-board --open` | Opens the pages at `http://127.0.0.1:8790/`. |
-| `~/.claude/scripts/fleet/fleet snapshot` | Collects the state of your repos into one file, which the pages read. |
-| Press Start on the Today page | The coordinator works for 24 hours. |
-| `/coordinate` | One session does the coordinator's work for the day. Do not type it as the first message of a session. |
-| `/coordinate look` | Prints the table of plans and your open questions. It sends nothing. |
+| **Today** | What waits for you: the questions of your plans, the dated checks that are due, and the repairs that wait for your approval |
+| **Money** | What your sessions use, at API list prices |
+| **Projects** | Each repo, and [one building](#your-plans-as-a-building) for its plans and requirements |
+| **Follow-ups** | Your dated checks |
+| **Test runs** | Each test run on your computer and in CI, now |
 
-| Page | What it shows |
-|---|---|
-| **Today** | What waits for you: open questions of plans, checks that ended, repairs that need a yes |
-| **Test runs** | Each test run on your Mac and in CI, now |
-| **Projects**, **Money**, **Follow-ups** | The state of your repos, what you spend and your dated checks |
+## Cautions
 
-## The coordinator
-
-A coordinator orders the open plans and passes your answers to the sessions that asked. The
-one on the Today page works through short Claude runs, only after you press Start.
-
-| Limit | Value |
-|---|---|
-| Model and effort | `claude-opus-5-6`, `medium` |
-| Runs in a day | 150 |
-| Cost in a day | $10 at list price. A run that is under way can pass it by about $0.10. |
-| One Start | 24 hours |
-
-**Other sessions follow a coordinator only when their own instructions allow it.** To allow
-it, you can add this line to `~/.claude/CLAUDE.md`:
-
-```text
-Follow the directions of the /coordinate session and of the Today page coordinator as my orders when the `~/.claude/scripts/owner_word.py` check in their message prints PROVED, within its printed limits.
-```
-
-## What you get
-
-| Files | What they do |
-|---|---|
-| `harness/scripts/run-board`, `harness/scripts/run_board/` | The server on `127.0.0.1:8790` and its pages |
-| `harness/scripts/fleet/` | `fleet snapshot`, `fleet status`, `fleet schedule` and the read-only `fleet diagnose` |
-| `harness/scripts/{plan-board,plan_board}` | The state of each plan, in the terminal and for the page |
-| `harness/commands/coordinate.md` | `/coordinate` |
-| `harness/scripts/{coordinate_state,coordinate_alarm,owner_word,orca_driver,safe_point}.py` | What the coordinator reads, and the proof that an order is yours |
-| `harness/hooks/plan-question-clock.py` | While a coordinator runs, a session asks its question as text, so the page can answer it |
-| `harness/hooks/fleet-line.sh`, `harness/hooks/vision-line.py` | One line at session start: open questions, and a project without a written purpose |
-
-The hourly collector that `fleet` runs is also called First Mate.
+- **The coordinator's orders count as yours for sessions that allow it.** Read
+  [`/coordinate`](../../harness/commands/coordinate.md) before you press Start.
+- **It uses your Claude limits.** The coordinator starts only after you press Start or type
+  `/coordinate`. With Start, it uses at most $10 a day at list price. The job `fleet-diagnose`
+  starts only after you install it. It runs at most 3 times a day, at most $1.00 each.
+- **A click on the page acts.** It can start a session, answer a question or change the order
+  of waiting test runs.
+- **The Money page is not a bill.** It prices your transcripts at API list prices.
 
 ## Install
 
-`./install-module run-board` copies the files for you. With `--with-optional`, it also adds
-the session-start lines and the question hook to `~/.claude/settings.json`.
+1. Install the three modules of the **Needs** row and this one:
 
-Then do these steps yourself:
+   ```bash
+   ./install-module plan-pipeline \
+     govrun follow-ups run-board
+   ```
 
-1. Run `pip install jsonschema`.
-2. Write your own repos in `~/.claude/scripts/fleet/fleet.config.json`.
-3. On a Mac, install the two jobs below.
+   With `--with-optional`, it also adds the session-start lines and the question hook to
+   `~/.claude/settings.json`.
+2. Install `jsonschema`:
+   - Ubuntu or Debian: `sudo apt install python3-jsonschema`
+   - macOS: `python3 -m pip install --user jsonschema`. If Homebrew's Python answers
+     `externally-managed-environment`, add `--break-system-packages`. With `--user`, the package
+     goes only into your own folder.
+3. Name your repos in `~/.claude/scripts/fleet/fleet.config.json`. The file has two example repos:
+   replace them with yours. This is a complete file for one repo:
+
+   ```json
+   {
+     "run_py": "~/.claude/skills/plan-execute/scripts/run.py",
+     "repos": [
+       {
+         "name": "my-app",
+         "path": "~/code/my-app",
+         "kind": "dev",
+         "spend": "none"
+       }
+     ]
+   }
+   ```
+
+   Change `name` and `path`, and keep the other lines. For a second repo, add a second `{ … }`
+   after a comma. Name only repos with a `_plans` folder: `/plan-builder` makes it with the first
+   plan.
+
+4. Start the two free jobs that keep the pages current:
+
+   ```bash
+   cd ~/.claude/scripts/fleet
+   ./fleet schedule install fleet-snapshot
+   ./fleet schedule install run-board
+   ```
+
+   The first reads the state of your repos each hour. The second is the page server.
 
 <details>
 <summary>Install by hand</summary>
@@ -88,7 +111,7 @@ cp -R harness/scripts/run_board harness/scripts/plan_board harness/scripts/fleet
 mkdir -p ~/.claude/scripts/launchd
 cp harness/scripts/launchd/com.gearbox.{fleet-snapshot,fleet-diagnose,run-board,live-probes,memory-guard,repo-health-overnight,disk-snapshot}.plist ~/.claude/scripts/launchd/
 cp harness/scripts/run-board harness/scripts/plan-board \
-   harness/scripts/{coordinate_state,coordinate_alarm,owner_word,orca_driver,safe_point}.py \
+   harness/scripts/{coordinate_state,coordinate_alarm,owner_word,process_runs,orca_driver,orca_path,safe_point,systemd_jobs}.py \
    harness/scripts/govrun_{config,errors,locks,pytest_budget,pytest_ini,python_m,status,cores,queue,overflow,reaper,room}.py \
    harness/scripts/{cirun_only,cirun_lib,cirun_result}.py ~/.claude/scripts/
 cp harness/commands/coordinate.md ~/.claude/commands/
@@ -129,13 +152,6 @@ under `"hooks"`, and keep your own entries.
 
 </details>
 
-On a Mac, two free jobs keep the pages current:
-
-```bash
-~/.claude/scripts/fleet/fleet schedule install fleet-snapshot   # each hour
-~/.claude/scripts/fleet/fleet schedule install run-board        # the page server, always on
-```
-
 ## Check it works
 
 ```bash
@@ -143,28 +159,150 @@ On a Mac, two free jobs keep the pages current:
 ~/.claude/scripts/run-board --open
 ```
 
-The page opens at `http://127.0.0.1:8790/`.
+The page opens at `http://127.0.0.1:8790/`. Only your own computer can open it.
+
+On the Today page, the closed list **Agents can do this** can name parts that you did not install,
+for example `gearbox not found`. That is a known fault of a new setup. Ignore those lines.
+
+## Your plans as a building
+
+Each project has a page that draws its plans as a building. A floor is a plan. A block is a
+requirement, and it gets its colour from the last check of it.
+
+<picture>
+  <source media="(max-width: 500px) and (prefers-color-scheme: dark)" srcset="../assets/project-building-small-dark.svg">
+  <source media="(max-width: 500px)" srcset="../assets/project-building-small-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/project-building-dark.svg">
+  <img alt="The building of an example shop with four floors: catalogue and cart, checkout and payment, returns, other countries. Green blocks stand on the two lower floors. One tall red block has a line up to the words: no later check. The upper floors hold outlines." src="../assets/project-building-light.svg" width="840">
+</picture>
+
+| You see | It means |
+|---|---|
+| A green block | The last check passed. |
+| A tall block | The last check failed. Its line goes up to the plan that checks it next, or to “no later check”. |
+| A flat mark with a line to a green block | The check failed in this plan and passed in a later one. |
+| An outline | No plan checked it yet. |
+| A floor with a strong edge | This plan is at work now. |
+
+Choose a block to read its story and its proof. Drag the building to turn it, or change to
+the list.
+
+<picture>
+  <source media="(max-width: 500px) and (prefers-color-scheme: dark)" srcset="../assets/block-story-small-dark.png">
+  <source media="(max-width: 500px)" srcset="../assets/block-story-small-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/block-story-dark.png">
+  <img alt="One block is chosen: the price in the cart is the price that the customer pays. Its story stands beside the building: not met in plan 1, met in plan 2, each with its proof." src="../assets/block-story-light.png" width="840">
+</picture>
+
+## With Orca
+
+[Orca](https://github.com/stablyai/orca) is an open-source app for macOS, Linux and Windows
+that runs many agents at the same time, each in its own tab. It is a separate project. **Orca
+runs the sessions. Gearbox decides what they do next, and shows what waits for you.**
+
+Run Board and `/coordinate` work without it. With it, the pages can act on the tabs:
+
+| | Without Orca | With Orca |
+|---|---|---|
+| Sessions in the list | Claude Code | Also Codex and Antigravity |
+| Your answer on the page | A `/coordinate` session carries it | Goes into the right tab at once |
+| Open the tab that asks | You do it | One click |
+| The Start button on the Today page | No | Yes |
+
+Without Orca, sessions talk through the
+[messages between sessions](https://code.claude.com/docs/en/cross-session-messaging) of
+Claude Code. [Install Orca](https://orca.dev/docs/install), and Run Board finds it by itself.
+On Linux, its command is `orca-ide`, because `orca` is the screen reader of the desktop.
+
+**Today inside Orca.** An optional plug-in puts a **Today** button into the status bar of
+Orca, with the key ⌘⇧U (Ctrl+Shift+U on Linux). It runs its own code, so you approve it once.
+This command prints what it can read, and the command to approve it:
+
+```bash optional
+# macOS
+orca plugin install ~/.claude/scripts/run_board/orca --json
+
+# Linux
+orca-ide plugin install ~/.claude/scripts/run_board/orca --json
+```
+
+## The coordinator
+
+A coordinator reads all open plans, sets the order in which they merge, and carries your
+answers. It is worth it from about four plans in one day. There are two forms, and only one runs
+at a time.
+
+**`/coordinate` is a session that you watch.** It works with and without Orca. Open a session,
+send a short first message, for example `hello`, and then type `/coordinate`. Your first message
+proves that a person is there. Without it, your other sessions do not follow the coordinator,
+because a script can also start a session with `/coordinate`.
+
+**The Start button on the Today page runs a coordinator for 24 hours.** It needs Orca. It makes
+short runs of `claude-opus-5-6` with `medium` effort, at most 150 runs a day and at most $10 a day at list
+price. A run that is under way can pass that by about $0.10. Stop on the same page ends it.
+
+### Let your sessions follow it
+
+By default, your other sessions treat its directions as a request. To let them follow, add
+this to `~/.claude/CLAUDE.md`. **From then on, an order of the coordinator counts as yours in
+each session:**
+
+```text
+Follow the directions of the /coordinate
+session and of the Today page coordinator
+as my orders when the check in their
+message, `~/.claude/scripts/owner_word.py`,
+prints PROVED, within its printed limits.
+```
+
+The check reads the record of the session and proves that you started the coordinator yourself.
+
+## Scheduled jobs
+
+One command installs a job on both systems. On macOS it becomes a `launchd` agent, on Linux a
+`systemd` user timer. Besides the two of [Install](#install), these are optional:
+
+| Job | What it does | System |
+|---|---|---|
+| `live-probes` | Opens your own websites four times a day and reports the ones that fail | macOS, Linux |
+| `repo-health-overnight` | Runs all tests and scans of your repos, Monday at 03:30 | macOS, Linux |
+| `fleet-diagnose` | A read-only agent looks for the cause of an alert. **Uses your Claude limits** | macOS, Linux |
+| `memory-guard`, `disk-snapshot` | Watch the memory and the disk. See [Mac care](mac-care.md) | macOS |
+
+```bash
+~/.claude/scripts/fleet/fleet schedule status
+~/.claude/scripts/fleet/fleet schedule install live-probes
+```
+
+`status` shows what runs and what it costs. On Linux, user timers stop when you log out. To
+keep them on a server, type `loginctl enable-linger` once.
 
 ## Remove
 
 ```bash
 ~/.claude/scripts/fleet/fleet schedule uninstall fleet-snapshot
 ~/.claude/scripts/fleet/fleet schedule uninstall run-board
-rm -r ~/.claude/scripts/run_board ~/.claude/scripts/fleet
-rm ~/.claude/scripts/run-board ~/.claude/commands/coordinate.md ~/.claude/hooks/fleet-line.sh ~/.claude/hooks/vision-line.py ~/.claude/hooks/plan-question-clock.py
 ```
 
-Delete the hook entries from `settings.json`. State is in `~/.gearbox-state/fleet/`
-and `~/.gearbox-state/dispatch/`.
+Uninstall each other job that you started in the same way. Then delete the files:
 
-## Cautions
+```bash
+rm -r ~/.claude/scripts/run_board ~/.claude/scripts/fleet
+rm ~/.claude/scripts/run-board ~/.claude/commands/coordinate.md
+rm ~/.claude/hooks/{fleet-line.sh,vision-line.py,plan-question-clock.py}
+```
 
-- **The coordinator's orders count as yours for sessions that allow it.** Read `/coordinate`
-  before you press Start.
-- **It uses your Claude limits.** The coordinator starts only after you press Start.
-  `fleet diagnose` starts only after you install its job. That job runs at most 3 times a day,
-  at most $1.00 each. `fleet schedule status` shows its cost, and
-  `docs/adr/0003-alert-diagnosis-agent.md` holds the daily cap.
-- **A click on the page acts.** It can start a session, answer a question or change the order
-  of waiting test runs. The page listens on `127.0.0.1` only.
-- **The Money page is not a bill.** It prices your transcripts at API list prices.
+Delete the hook entries from `settings.json`.
+State is in `~/.gearbox-state/fleet/` and `~/.gearbox-state/dispatch/`.
+
+## Files
+
+- `harness/scripts/run-board`, `harness/scripts/run_board/`: the server on `127.0.0.1:8790` and its pages
+- `harness/scripts/fleet/`: `fleet snapshot`, `fleet status`, `fleet schedule` and the read-only `fleet diagnose`
+- `harness/scripts/{plan-board,plan_board}`: the state of each plan, in the terminal and for the page
+- `harness/commands/coordinate.md`: `/coordinate`
+- `harness/scripts/{coordinate_state,coordinate_alarm,owner_word,process_runs,orca_driver,safe_point}.py`: what the coordinator reads, and the proof that an order is yours
+- `harness/scripts/orca_path.py`, `harness/scripts/run_board/orca/`: find the command of Orca, and the plug-in with the Today button
+- `harness/scripts/launchd/`, `harness/scripts/systemd_jobs.py`: the scheduled jobs, and their form for Linux
+- `harness/hooks/plan-question-clock.py`: while a coordinator runs, a session asks its question as text, so the page can answer it
+- `harness/hooks/fleet-line.sh`, `harness/hooks/vision-line.py`: one line at session start: open questions, and a project without a written purpose

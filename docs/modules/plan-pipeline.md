@@ -4,13 +4,15 @@ Turns a large job into a plan of sessions, then runs them through subagents and 
 result. A run uses many tokens. Some checks send your diff to another vendor. With your
 permission, it pushes to your default branch.
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module plan-pipeline
 ```
 
 | | |
 |---|---|
-| **Status** | Optional · stable — large, and has its own tests |
+| **Status** | Stable — large, and has its own tests |
 | **Platform** | Any with `python3` and `git`. The scripts use the standard library only. |
 | **Needs** | Claude Code with the Agent tool. Optional: the Codex CLI and `gitleaks` (without them, each `llm-review-*` gate waits for you), research MCP servers (prior-art search), [adversarial review](adversarial-review.md) and [grilling](grilling.md) for `/plan-harden`. |
 
@@ -58,35 +60,41 @@ Two guides explain the rest: [your first plan](../FIRST-PLAN.md), step by step, 
 
 The full rules are in `harness/skills/plan-execute/SKILL.md`.
 
-## What you get
+## Cautions
 
-**Required** to build and run a plan:
-
-| Files | What they do |
-|---|---|
-| `harness/skills/plan-builder/` | The builder skill, its scripts and the dashboard template |
-| `harness/skills/plan-execute/` | The runner skill and `scripts/run.py`, the command-line tool that it calls |
-| `harness/agents/tier-*.md`, `harness/agents/session-effort-worker.md` | One small subagent for each model and effort pair |
-| `harness/model-routing.yaml` | The routing policy, read from `~/.claude/model-routing.yaml` |
-| `harness/scripts/resolve_route.py`, `harness/scripts/model_prices.py` | Read the policy and the prices |
-| `harness/scripts/plan_board/` | Warns before a session about changes on the main branch to the same files |
-| `harness/scripts/worktree_archive.py`, `harness/scripts/worktree_facts.py` | Save the ignored files of a merged plan's worktree before its removal |
-| `harness/scripts/session_senders.py` | Names what can send data out, before a session opens private data |
-| `harness/scripts/codex_supervised.py`, `harness/scripts/codex_watchdog.py` | Run Codex for a review or a session, and restart it when its output stops |
-| `harness/references/prototyping.md` | How the builder tries a doubt as a small prototype before the draft |
-
-**Optional add-ons:**
-
-| Add-on | Files | What it adds |
-|---|---|---|
-| Plan helpers | `harness/scripts/repo-profile-cache.py`, `harness/references/shared/`, `harness/references/plan-harden/` | A cache of the repo profile, shared contracts and prompts |
-| `/plan-harden` | `harness/commands/plan-harden.md` and the plan helpers | The review of a plan before you run it |
-| Guard hooks | `harness/hooks/turnend-guard.py`, `harness/hooks/verify-state-guard.py` | Claude cannot end a turn while a session that it started is open. Subagents cannot write the review record. |
-| Git hook | `harness/githooks/pre-push` | Only for a repo laid out like the harness, not for your project repo. A push waits at most 300 s while `land` pushes. |
-
-`turnend-guard.py` also refuses a reply that says `Needs you: nothing` beside work that it
-names as open. `harness/skills/plan-harden/` holds only the Codex CLI version of
-`/plan-harden`. The Claude Code version is the command file.
+- **It writes to your git repo.** It writes `_plans/` into the project and can make `plan/*`
+  branches and worktrees. `land` pushes to your default branch after your approval or with
+  `--auto`.
+- **It uses many tokens.** It dispatches many subagents, above all with `--auto`.
+- **The `llm-review-*` gates send your diff to another vendor.** Work that Claude wrote goes
+  to the Codex CLI. The lists are in `executor_policy.verification` of the routing policy.
+  Without that block, without Codex or without `gitleaks`, each of these gates waits for a
+  person.
+- **These gates do not know your clients.** They refuse a project with a secret or a `.env`
+  file, and nothing else. When a client's code must stay with one vendor, do not put an
+  `llm-review-*` gate in the plan.
+- **The default gate `code-review-gate` fails on purpose.** Use the `llm-review-*` gates, or
+  define your own in `<project>/.claude/eval-gates.json`.
+- **Do not name the `eval-smoke-baseline` gate in a plan** unless your project has its own
+  `eval` skill. This repo does not ship one.
+- **It can accept small review findings without you.** This happens only after the last repair
+  round, when the tests pass. With the [follow-up ledger](follow-ups.md), it also books a later
+  check. Without that module, it stops and asks you, except with `--auto`. The report names
+  each open finding. `--interactive` turns this off.
+- **A step that names the `council` skill is skipped until you turn it on.**
+  [Council](council.md) needs its module and `council_auto_policy` with `enabled: true` in
+  `model-routing.yaml`.
+- **It refuses a folder that iCloud, Dropbox or a network drive syncs**, unless you pass
+  `--unsafe-lock`.
+- **A retired Codex model is refused.** A session pinned to `gpt-5.6-sol` or `gpt-5.5` stops
+  and names the fix, `amend-session` with a model that your Codex plan offers.
+- **Keep one routing policy current.** This module reads `~/.claude/model-routing.yaml`.
+  `install.sh` writes a second one to `~/.claude/claude/`. To refresh this one, copy
+  `harness/model-routing.yaml`, not `claude/model-routing.yaml`, or escalation stops working.
+- **The `Stop` entry holds two hooks**, `turnend-guard.py` and `agent-elapsed-nag.py`.
+  `./install-module --remove` for either of their modules removes the whole entry. A hook
+  whose file is missing skips itself.
+- **`tier-opus-max`, `tier-sonnet-low` and `tier-sonnet-max` are for a GLM / Z.ai setup.**
 
 ## Install
 
@@ -104,7 +112,8 @@ mkdir -p ~/.claude/skills ~/.claude/agents ~/.claude/scripts ~/.claude/reference
 cp -R harness/skills/plan-builder harness/skills/plan-execute ~/.claude/skills/
 cp harness/agents/tier-*.md harness/agents/session-effort-worker.md ~/.claude/agents/
 cp harness/scripts/resolve_route.py harness/scripts/resolve_route_demo.py harness/scripts/model_prices.py \
-   harness/scripts/session_senders.py harness/scripts/worktree_archive.py harness/scripts/worktree_facts.py ~/.claude/scripts/
+   harness/scripts/session_senders.py harness/scripts/worktree_archive.py harness/scripts/worktree_facts.py \
+   harness/scripts/orca_path.py ~/.claude/scripts/
 cp harness/scripts/merge_when_green.py harness/scripts/_merge_*.py harness/scripts/_workflow_yaml.py harness/scripts/harvest_hold.py \
    harness/scripts/verified_trailer.py harness/scripts/commit_verification_count.py ~/.claude/scripts/
 cp harness/scripts/codex_supervised.py harness/scripts/codex_watchdog.py ~/.claude/scripts/
@@ -159,7 +168,8 @@ plan for <a task>", and run `/plan-execute _plans/<folder> --status`.
 ```bash
 rm -r ~/.claude/skills/plan-builder ~/.claude/skills/plan-execute
 rm ~/.claude/agents/tier-*.md ~/.claude/agents/session-effort-worker.md
-rm ~/.claude/commands/plan-harden.md ~/.claude/hooks/turnend-guard.py ~/.claude/hooks/verify-state-guard.py
+rm ~/.claude/commands/plan-harden.md ~/.claude/hooks/turnend-guard.py \
+    ~/.claude/hooks/verify-state-guard.py
 ```
 
 Keep `~/.claude/model-routing.yaml`, `~/.claude/references/prototyping.md` and the scripts if
@@ -167,38 +177,28 @@ another module uses them.
 Run `./install-module --remove plan-pipeline` to take the hook entries out of `settings.json`.
 Plans that you built stay in each project's `_plans/` folder.
 
-## Cautions
+## Files
 
-- **It writes to your git repo.** It writes `_plans/` into the project and can make `plan/*`
-  branches and worktrees. `land` pushes to your default branch after your approval or with
-  `--auto`.
-- **It uses many tokens.** It dispatches many subagents, above all with `--auto`.
-- **The `llm-review-*` gates send your diff to another vendor.** Work that Claude wrote goes
-  to the Codex CLI. The lists are in `executor_policy.verification` of the routing policy.
-  Without that block, without Codex or without `gitleaks`, each of these gates waits for a
-  person.
-- **These gates do not know your clients.** They refuse a project with a secret or a `.env`
-  file, and nothing else. When a client's code must stay with one vendor, do not put an
-  `llm-review-*` gate in the plan.
-- **The default gate `code-review-gate` fails on purpose.** Use the `llm-review-*` gates, or
-  define your own in `<project>/.claude/eval-gates.json`.
-- **Do not name the `eval-smoke-baseline` gate in a plan** unless your project has its own
-  `eval` skill. This repo does not ship one.
-- **It can accept small review findings without you.** This happens only after the last repair
-  round, when the tests pass. With the [follow-up ledger](follow-ups.md), it also books a later
-  check. Without that module, it stops and asks you, except with `--auto`. The report names
-  each open finding. `--interactive` turns this off.
-- **A step that names the `council` skill is skipped until you turn it on.**
-  [Council](council.md) needs its module and `council_auto_policy` with `enabled: true` in
-  `model-routing.yaml`.
-- **It refuses a folder that iCloud, Dropbox or a network drive syncs**, unless you pass
-  `--unsafe-lock`.
-- **A retired Codex model is refused.** A session pinned to `gpt-5.6-sol` or `gpt-5.5` stops
-  and names the fix, `amend-session` with a model that your Codex plan offers.
-- **Keep one routing policy current.** This module reads `~/.claude/model-routing.yaml`.
-  `install.sh` writes a second one to `~/.claude/claude/`. To refresh this one, copy
-  `harness/model-routing.yaml`, not `claude/model-routing.yaml`, or escalation stops working.
-- **The `Stop` entry holds two hooks**, `turnend-guard.py` and `agent-elapsed-nag.py`.
-  `./install-module --remove` for either of their modules removes the whole entry. A hook
-  whose file is missing skips itself.
-- **`tier-opus-max`, `tier-sonnet-low` and `tier-sonnet-max` are for a GLM / Z.ai setup.**
+**Required** to build and run a plan:
+
+- `harness/skills/plan-builder/`: the builder skill, its scripts and the dashboard template
+- `harness/skills/plan-execute/`: the runner skill and `scripts/run.py`, the command-line tool that it calls
+- `harness/agents/tier-*.md`, `harness/agents/session-effort-worker.md`: one small subagent for each model and effort pair
+- `harness/model-routing.yaml`: the routing policy, read from `~/.claude/model-routing.yaml`
+- `harness/scripts/resolve_route.py`, `harness/scripts/model_prices.py`: read the policy and the prices
+- `harness/scripts/plan_board/`: warns before a session about changes on the main branch to the same files
+- `harness/scripts/worktree_archive.py`, `harness/scripts/worktree_facts.py`, `harness/scripts/orca_path.py`: save the ignored files of a merged plan's worktree before its removal
+- `harness/scripts/session_senders.py`: names what can send data out, before a session opens private data
+- `harness/scripts/codex_supervised.py`, `harness/scripts/codex_watchdog.py`: run Codex for a review or a session, and restart it when its output stops
+- `harness/references/prototyping.md`: how the builder tries a doubt as a small prototype before the draft
+
+**Optional add-ons:**
+
+- **Plan helpers** (`harness/scripts/repo-profile-cache.py`, `harness/references/shared/`, `harness/references/plan-harden/`): a cache of the repo profile, shared contracts and prompts
+- `/plan-harden` (`harness/commands/plan-harden.md` and the plan helpers): the review of a plan before you run it
+- **Guard hooks** (`harness/hooks/turnend-guard.py`, `harness/hooks/verify-state-guard.py`): Claude cannot end a turn while a session that it started is open. Subagents cannot write the review record.
+- **Git hook** (`harness/githooks/pre-push`): only for a repo laid out like the harness, not for your project repo. A push waits at most 300 s while `land` pushes.
+
+`turnend-guard.py` also refuses a reply that says `Needs you: nothing` beside work that it
+names as open. `harness/skills/plan-harden/` holds only the Codex CLI version of
+`/plan-harden`. The Claude Code version is the command file.

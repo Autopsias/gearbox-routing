@@ -253,7 +253,7 @@
     var b = state.boss, until = b.until && clock(b.until) + (new Date(b.until * 1000).toDateString() === new Date().toDateString() ? " today" : " tomorrow");
     var last = b.talk[b.talk.length - 1];
     var looked = b.waits ? state.now - last.at < 300 ? " It has your order and checks first that no agent wrote it. The answer takes about two minutes." : " Your order of " + clock(last.at) + " still waits for its answer." : b.busy ? " It looks at the tabs now." : b.looked_at ? " It last looked " + when(b.looked_at) + "." : "";
-    var said = { off: b.live ? "Off. Start it, and it directs the tabs for 24 hours." : "Off. Start it, and it proposes orders for 24 hours. It sends nothing.",
+    var said = { off: b.live && !b.orca ? "Off. It needs the Orca app. Without Orca, type /coordinate in a tab." : b.live ? "Off. Start it, and it directs the tabs for 24 hours." : "Off. Start it, and it proposes orders for 24 hours. It sends nothing.",
       propose: "On trial until " + until + ": it only proposes, and your words here reach no tab." + (b.live ? " Press Stop, then Start, and it sends." : "") + looked, on: "Works until " + until + "." + looked, paused: "Paused. It sends nothing before you press Resume." }[b.mode];
     if ($("boss-state").textContent !== said) { $("boss-state").textContent = said; }      // a screen reader says each change
     var offers = { off: ["start"], paused: ["resume", "stop"] }[b.mode] || ["pause", "stop"];
@@ -368,7 +368,8 @@
     if (state && state.boss.why) { alarms.push("The coordinator paused itself. " + state.boss.why); }
     if (state && state.boss.problem) { alarms.push("The coordinator has a fault: " + state.boss.problem); }
     var none = state && state.read_at && !state.coordinator && state.boss.mode !== "on";      // no alarm: it stands in the coordinator's part, below the questions
-    $("nobody").textContent = none ? "No coordinator passes your answers on. An answer still goes to its own tab at once. For the rest, " + (state.boss.live ? "press Start." : "type /coordinate in a tab.") : "";
+    $("nobody").textContent = !none ? "" : !state.boss.orca ? "No coordinator passes your answers on, and without Orca no tab gets them by itself. Type /coordinate in a tab: it carries them." :
+      "No coordinator passes your answers on. An answer still goes to its own tab at once. For the rest, " + (state.boss.live ? "press Start." : "type /coordinate in a tab.");
     var said = alarms.join("\n");
     if ($("alarms").dataset.said !== said) { $("alarms").dataset.said = said; $("alarms").replaceChildren(...alarms.map(function (a) { return el("p", "alarm", a); })); }
     $("fresh").className = "fresh" + (lost || (state && state.problem) ? " stale" : slow ? " slow" : "");

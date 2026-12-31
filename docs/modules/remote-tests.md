@@ -4,13 +4,15 @@ Runs your tests on a fresh machine through GitHub Actions, so your own machine s
 It sends your code to GitHub and, if you choose, to a machine in your own AWS account.
 These runs can cost money.
 
+In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
+
 ```bash
 ./install-module remote-tests
 ```
 
 | | |
 |---|---|
-| **Status** | Optional · experimental |
+| **Status** | Experimental |
 | **Platform** | macOS, Linux |
 | **Needs** | `python3`, `git`, `gh` (signed in), `gitleaks`, PyYAML or `ruby`, and a GitHub repo, best a **private** one. For AWS machines: [RunsOn](https://runs-on.com) in your own AWS account. |
 
@@ -71,15 +73,24 @@ With exit 75, the line names the reason:
 
 The [contract](../../harness/docs/reference_cirun_contract.md) has every limit and rule.
 
-## What you get
+## Cautions
 
-- `harness/scripts/cirun` and `harness/scripts/cirun*.py`: the command.
-- `harness/scripts/cirun_template.yml`: the workflow that `cirun init` writes into your repo.
-- `harness/docs/reference_cirun_contract.md`: the exact behaviour.
+- **Your code leaves your machine.** `cirun` pushes a snapshot to a temporary branch,
+  with your commits that are not yet on GitHub. It deletes the branch afterwards, but
+  GitHub can still serve those commits by their id.
+- **For a public repo, the pushed commits are public.** It tests committed code only and
+  refuses uncommitted changes.
+- **The secret scan is not a guarantee.** It refuses what `gitleaks` finds, and only that.
+- **Each run on an AWS machine costs money.** The limit is $300 a month. Change it with
+  `git config --global cirun.costLimit <dollars>`. It is not a hard limit for your bill.
+- **The limit needs a recent cost figure.** Run `cirun status --refresh`. It asks AWS Cost
+  Explorer, which costs $0.01. Without an answer from the last 3 days, nothing stops.
+- **GitHub's machines use the Actions minutes of your account** in a private repo. When no
+  minutes are left, the job does not start and `cirun` ends with exit code 75.
 
 ## Install
 
-`./install-module remote-tests` does these steps for you.
+`./install-module remote-tests` does the whole install.
 
 In each repo that you want to test remotely:
 
@@ -121,17 +132,8 @@ rm ~/.claude/scripts/cirun ~/.claude/scripts/cirun.py ~/.claude/scripts/cirun_*
 
 In each repo, delete `.claude/cirun-targets.json` and the workflow file.
 
-## Cautions
+## Files
 
-- **Your code leaves your machine.** `cirun` pushes a snapshot to a temporary branch,
-  with your commits that are not yet on GitHub. It deletes the branch afterwards, but
-  GitHub can still serve those commits by their id.
-- **For a public repo, the pushed commits are public.** It tests committed code only and
-  refuses uncommitted changes.
-- **The secret scan is not a guarantee.** It refuses what `gitleaks` finds, and only that.
-- **Each run on an AWS machine costs money.** The limit is $300 a month. Change it with
-  `git config --global cirun.costLimit <dollars>`. It is not a hard limit for your bill.
-- **The limit needs a recent cost figure.** Run `cirun status --refresh`. It asks AWS Cost
-  Explorer, which costs $0.01. Without an answer from the last 3 days, nothing stops.
-- **GitHub's machines use the Actions minutes of your account** in a private repo. When no
-  minutes are left, the job does not start and `cirun` ends with exit code 75.
+- `harness/scripts/cirun` and `harness/scripts/cirun*.py`: the command.
+- `harness/scripts/cirun_template.yml`: the workflow that `cirun init` writes into your repo.
+- `harness/docs/reference_cirun_contract.md`: the exact behaviour.
