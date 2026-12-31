@@ -3,9 +3,9 @@
 In about 10 minutes, your agent finds the traps in a piece of your code, and each kind of task has
 its own model. [How to undo it](#undo-it)
 
-You need macOS or Linux, `git`, `bash`, Python 3, and one coding agent: Claude Code, Codex,
-Antigravity, Cursor, Gemini CLI, GitHub Copilot, OpenCode, or another agent that reads
-[Agent Skills](https://agentskills.io). [What works in each one](PROVIDERS.md#which-agent-can-use-what)
+You need macOS, Linux, or [Windows with WSL 2](INSTALL.md#on-windows), `git`, `bash`, Python 3, and one
+coding agent: Claude Code, Codex, Antigravity, Cursor, Gemini CLI, GitHub Copilot, OpenCode, or
+another agent that reads [Agent Skills](https://agentskills.io). [What works in each one](PROVIDERS.md#which-agent-can-use-what)
 
 ## 1. Get Gearbox
 

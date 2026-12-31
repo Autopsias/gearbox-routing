@@ -1,0 +1,76 @@
+name: windows (the same checks, in WSL 2)
+
+# Installs Ubuntu in WSL 2 on a Windows machine, as docs/INSTALL.md says, and runs scripts/check.sh in it.
+# The clone is in the Linux home folder, where the guide tells people to keep their projects.
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  wsl:
+    name: Windows with WSL 2
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      WSL_UTF8: "1"
+      MSYS_NO_PATHCONV: "1"
+      MSYS2_ENV_CONV_EXCL: WSLENV
+      WSLENV: GITHUB_REPOSITORY:GITHUB_SHA:GITLEAKS_VERSION:GITLEAKS_SHA256
+      # The same pair as in verify.yml.
+      GITLEAKS_VERSION: "8.30.0"
+      GITLEAKS_SHA256: "79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e"
+    steps:
+      # Each script is one function with an empty stdin, so that no command in it reads the rest of the script.
+      - name: Install Ubuntu in WSL 2
+        run: |
+          wsl.exe --install --no-launch
+          wsl.exe --list --verbose
+          wsl.exe -u root -e bash -euo pipefail -s <<'EOF'
+          main() {
+            useradd -m -s /bin/bash dev
+            apt-get update -qq
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git curl jq nodejs python3-venv >/dev/null
+          }
+          main </dev/null
+          EOF
+
+      - name: Verify (scripts/check.sh)
+        run: |
+          wsl.exe -u dev -e bash -euo pipefail -s <<'EOF'
+          main() {
+            cd ~
+            git clone -q "https://github.com/$GITHUB_REPOSITORY" gearbox-routing
+            cd gearbox-routing
+            git fetch -q origin "$GITHUB_SHA"
+            git checkout -q "$GITHUB_SHA"
+            mkdir -p ~/bin
+            curl -sSL --fail -o ~/gitleaks.tar.gz \
+              "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+            echo "${GITLEAKS_SHA256}  $HOME/gitleaks.tar.gz" | sha256sum -c -
+            tar -xzf ~/gitleaks.tar.gz -C ~/bin gitleaks
+            python3 -m venv ~/venv
+            export PATH="$HOME/venv/bin:$HOME/bin:$PATH" CI=true
+            pip install --disable-pip-version-check --quiet \
+              "pytest>=8,<10" "pytest-xdist>=3,<4" "mypy>=1,<3" "ruff>=0.8,<1"
+            bash scripts/check.sh
+          }
+          main </dev/null
+          EOF
+
+      - name: Install the routing policy and a module
+        run: |
+          wsl.exe -u dev -e bash -euo pipefail -s <<'EOF'
+          main() {
+            cd ~/gearbox-routing
+            ./install.sh --claude-home ~/gearbox-ci-home --accept-example-profile --provider anthropic
+            ./install-module --claude-home ~/gearbox-ci-home investigation plan-pipeline
+          }
+          main </dev/null
+          EOF

@@ -95,7 +95,8 @@ its command:
 
 ## Start
 
-You need macOS or Linux, `git`, `bash`, Python 3, and one coding agent.
+You need macOS, Linux, or Windows with WSL 2, `git`, `bash`, Python 3, and one coding agent.
+[The first steps on Windows](docs/INSTALL.md#on-windows)
 
 ```bash
 git clone https://github.com/Autopsias/gearbox-routing.git
@@ -325,9 +326,10 @@ We build Gearbox with Gearbox: its own changes pass its plans, its tests and its
 
 ## Status and help
 
-Each module page gives the status and the limits of the module. The modules run on macOS and Linux,
-and a few need a Mac. The routing file is policy version 2.11.0. Each change runs through
-[the checks](.github/workflows/verify.yml): tests, links, and an install into an empty folder.
+Each module page gives the status and the limits of the module. The modules run on macOS, Linux and
+Windows with WSL 2, and a few need a Mac. The routing file is policy version 2.11.0. Each change
+runs through [the checks](.github/workflows/verify.yml): tests, links, and an install into an empty
+folder, on Linux and [on Windows](.github/workflows/windows.yml).
 
 Something does not work? [Troubleshooting](docs/TROUBLESHOOTING.md).
 Everything else is in [the docs](docs/README.md).

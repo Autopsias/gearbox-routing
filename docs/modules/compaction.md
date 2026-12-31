@@ -12,7 +12,7 @@ In your copy of Gearbox ([how to get it](../GETTING-STARTED.md#1-get-gearbox)):
 | | |
 |---|---|
 | **Status** | Experimental. We measured its limits in our own sessions |
-| **Platform** | macOS or Linux (uses `fcntl` file locks, which Windows does not have) |
+| **Platform** | macOS or Linux (uses `fcntl` file locks) |
 | **Needs** | `python3`. Nothing else. |
 
 ## What compaction is

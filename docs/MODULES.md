@@ -28,7 +28,8 @@ works, how to remove it, and its cautions. Looking for one command?
 [Git safety guard](modules/git-safety.md) and the [Status line](modules/statusline.md). You see the
 result in minutes.
 
-Modules run on macOS and Linux with `git`, `python3` and your agent. Each line on this page is for
+Modules run on macOS, Linux and [Windows with WSL 2](INSTALL.md#on-windows), with `git`, `python3` and
+your agent. On a card, Linux includes WSL 2. Each line on this page is for
 Claude Code. For Codex, Antigravity, Cursor and others,
 [add `--agent`](#use-a-module-in-another-agent). **Needs** names what a module needs besides these. Some modules send your code or text to another company:
 [see which ones](PRIVACY.md).

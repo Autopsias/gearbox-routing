@@ -6,6 +6,12 @@ All notable changes to the Gearbox routing policy and framework. Format follows
 
 ## [Unreleased]
 
+### Added (Windows with WSL 2, 2026-12-31)
+- **Gearbox runs on Windows with WSL 2.** [The first steps on Windows](docs/INSTALL.md#on-windows) are in the
+  install guide.
+- Each change now runs through the same checks [on a Windows machine](.github/workflows/windows.yml), in
+  Ubuntu in WSL 2.
+
 ### Added (modules in every agent, 2026-12-31)
 - **`./install-module --agent codex`, `antigravity` or `other`** installs a module for that agent.
   Codex gets the 21 skills that have a Codex version. Each other skill and command gets a short file in

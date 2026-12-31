@@ -19,8 +19,8 @@ option.
 
 ## Before you start
 
-You need `bash`, `git` and Python 3, on macOS or Linux. The status line and a few modules
-also need `jq`. The scripts use only the Python standard library.
+You need `bash`, `git` and Python 3, on macOS, Linux, or [Windows with WSL 2](#on-windows). The status
+line and a few modules also need `jq`. The scripts use only the Python standard library.
 
 Both installers save a copy of a file before they change it. To save the main files of Claude Code
 yourself:
@@ -34,6 +34,32 @@ ls ~/claude-backup
 
 `No such file or directory` is normal for a part that you do not have. The last line shows what
 the copy holds.
+
+### On Windows
+
+Gearbox runs in WSL 2, the Linux system that Microsoft offers inside Windows. You keep Windows, and your
+agent and Gearbox work in a Linux window.
+
+1. Open PowerShell as administrator and type this. Then restart the computer.
+
+   ```powershell
+   wsl --install
+   ```
+
+2. Open **Ubuntu** from the Start menu. It asks for a user name and a password for Linux.
+3. In the Ubuntu window, install the tools:
+
+   ```bash
+   sudo apt update && sudo apt install -y git python3 jq
+   ```
+
+4. In the same window, install your agent with its steps for Linux. An agent that you installed in
+   Windows reads other folders, and does not see Gearbox.
+5. Keep your projects and Gearbox in the Linux home folder, for example `~/projects`. Do not use
+   `/mnt/c`, the Windows disk.
+
+From here, each command in these guides works as on Linux. Every change to Gearbox runs through its checks
+[on a Windows machine](../.github/workflows/windows.yml) too. Gearbox does not run in PowerShell or Git Bash yet.
 
 ## Install the routing policy
 
